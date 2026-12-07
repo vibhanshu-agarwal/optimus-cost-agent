@@ -10,7 +10,9 @@ A spec is JSON:
 - `{"type": "map", "values": spec}`: an object whose keys are data (never named in a finding);
 - `{"type": "array", "items": spec}`;
 - `{"type": "tuple", "items": [spec, ...]}`: an array of exactly that length, one spec per position;
-- `{"any_of": [spec, ...]}`: alternatives of distinct base types, so a value matches at most one.
+- `{"any_of": [spec, ...]}`: alternatives of distinct base types, so a value matches at most one;
+- `{"type": "any"}`: any JSON value, for a part whose shape no public rule fixes; it says nothing about the value, has no
+  branch, and is never an `any_of` alternative.
 
 Field names are `[A-Za-z0-9_-]+`; data keys belong under a map. Findings name spec paths (`$.a`, `$.a[]`, `$.a[0]`, `$.a{}`,
 `$.a|null`) and type names only, as a sorted set, never a value, a data key or an array length: the qualification guard runs on the gold. Standard library only, so its blob stays fixed while the evaluator
@@ -24,7 +26,7 @@ from collections.abc import Iterable
 from typing import Any
 
 _SCALARS = ("string", "integer", "number", "boolean", "null")
-_KINDS = (*_SCALARS, "object", "map", "array", "tuple")
+_KINDS = (*_SCALARS, "object", "map", "array", "tuple", "any")
 _NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -75,7 +77,7 @@ def check_spec(spec: Any, path: str = "$") -> list[str]:
             "object" if b in ("object", "map") else "array" if b in ("array", "tuple") else "number" if b in ("integer", "number") else b
             for b in bases
         ]
-        if "any_of" in bases or len(set(families)) != len(families):
+        if "any_of" in bases or "any" in bases or len(set(families)) != len(families):
             return [f"{path}: any_of alternatives must be of distinct base types and not nested"]
         return []
     kind = spec.get("type")
@@ -127,6 +129,8 @@ def _departures(value: Any, spec: dict[str, Any], path: str) -> list[str]:
             return [f"{path}: {_base(value)} matches no alternative"]
         return _departures(value, hit[1], f"{path}|{_kind(hit[1])}")
     kind, base = spec["type"], _base(value)
+    if kind == "any":
+        return []
     if not _matches_base(kind, base):
         return [f"{path}: expected {kind}, found {base}"]
     if kind == "object":

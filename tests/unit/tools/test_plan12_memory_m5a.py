@@ -551,6 +551,18 @@ def test_an_object_with_rest_holds_format_fields_and_data_keys_side_by_side() ->
     assert shape.conforms({"kind": "k", "d": []}, {k: v for k, v in MIXED.items() if k != "rest"}) == ["$: unknown field"]
 
 
+def test_an_any_part_says_nothing_about_its_value() -> None:
+    # round 150 run 8 (grammar 4): a part no public rule shapes is stated as `any`, never narrowed to the gold's instance
+    spec = {"type": "object", "required": {"body": {"type": "any"}}}
+    assert shape.check_spec(spec) == []
+    assert shape.check_spec({"type": "any", "items": {"type": "string"}}), "any takes no other member"
+    assert shape.check_spec({"any_of": [{"type": "any"}, {"type": "null"}]}), "any would shadow every alternative"
+    for body in ({}, [], "", 0, None, True, {"x": [1]}):
+        assert shape.conforms({"body": body}, spec) == []
+    assert shape.unexercised([{"body": {}}], spec) == [], "any has no branch to populate"
+    assert shape.conforms({}, spec) == ["$.body: missing"]
+
+
 # Task 6: the evaluator (control V1). The corpus lives in the round-145 kit, so these tests build a small kit of their own.
 
 TWIN = Path(__file__).resolve().parents[3] / "reports" / "plan12-memory-m5a" / "sealed-set" / "rehearsal-twin.json"
