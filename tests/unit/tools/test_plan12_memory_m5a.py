@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import http.server
 import json
 import threading
@@ -13,6 +15,7 @@ from typing import Any
 import pytest
 
 from context_engine.maven_model import parse_coordinate
+from tools.plan12_memory import m5a_evaluate as ev
 from tools.plan12_memory import m5a_probe as probe
 from tools.plan12_memory import m5a_shape as shape
 
@@ -491,13 +494,15 @@ def test_shape_conforms_finds_each_departure_by_path_only() -> None:
     assert shape.conforms(GOOD, CASE) == []
     bad = {"nodes": [1], "edges": [["x", "y"]], "count": True, "paths": {"secret-key": "z"}, "extra": "value-1"}
     problems = shape.conforms(bad, CASE)
-    assert problems == [
-        "$: unknown field",
-        "$.count: expected integer, found boolean",
-        "$.edges[]: tuple length differs",
-        "$.nodes[]: expected string, found integer",
-        "$.paths{}: expected array, found string",
-    ]
+    assert problems == sorted(
+        [
+            "$: unknown field",
+            "$.count: expected integer, found boolean",
+            "$.edges[]: tuple length differs",
+            "$.nodes[]: expected string, found integer",
+            "$.paths{}: expected array, found string",
+        ]
+    )
     text = " ".join(problems)
     assert "secret-key" not in text and "value-1" not in text and "extra" not in text, "findings never carry values or data keys"
     assert shape.conforms({"nodes": [], "edges": []}, CASE) == ["$.count: missing"]
@@ -506,8 +511,132 @@ def test_shape_conforms_finds_each_departure_by_path_only() -> None:
 
 
 def test_shape_unexercised_names_every_unpopulated_branch() -> None:
-    assert shape.unexercised([GOOD], CASE) == []
+    assert shape.unexercised([GOOD], CASE) == ["$.paths!absent"], "an optional field must also be seen absent"
     sparse = {"nodes": [], "edges": [["a", "b", None]], "count": 0}
     assert shape.unexercised([sparse], CASE) == ["$.edges[][2]|string", "$.nodes[]", "$.paths", "$.paths{}", "$.paths{}[]"]
     other = {"nodes": ["n"], "edges": [["a", "b", "x"]], "count": 1, "paths": {"k": ["p"]}}
     assert shape.unexercised([sparse, other], CASE) == [], "populated is judged across a gold case's mirrors"
+
+
+def test_shape_findings_never_count_elements() -> None:
+    # Fable 5.2 (v3 check, 4): one finding per failing element would disclose a gold list's length
+    for n in (1, 4, 9):
+        assert shape.conforms({"nodes": [1] * n, "edges": [], "count": 0}, CASE) == ["$.nodes[]: expected string, found integer"]
+    assert shape.conforms({"nodes": [], "edges": [["a"]] * 3, "count": 0}, CASE) == ["$.edges[]: tuple length differs"]
+
+
+def test_shape_field_names_have_a_grammar() -> None:
+    # Fable 5.2 (v3 check, 5): a data key filed as a field name, or a dotted name masking a nested one, is refused
+    assert shape.check_spec({"type": "object", "required": {"a.b": {"type": "string"}}})
+    assert shape.check_spec({"type": "object", "optional": {"org.x:y:1": {"type": "string"}}})
+    assert shape.check_spec({"type": "object", "required": {"": {"type": "string"}}})
+    assert shape.check_spec({"type": "object", "required": {"ok_name-1": {"type": "string"}}}) == []
+
+
+# Task 6: the evaluator (control V1). The corpus lives in the round-145 kit, so these tests build a small kit of their own.
+
+TWIN = Path(__file__).resolve().parents[3] / "reports" / "plan12-memory-m5a" / "sealed-set" / "rehearsal-twin.json"
+CONTROL_ID = "control-jackson-yaml-public-subtree"
+
+
+def _twin_control() -> dict[str, Any]:
+    return json.loads(TWIN.read_text(encoding="utf-8"))["cases"][CONTROL_ID]
+
+
+def test_evaluate_strict_json_refuses_duplicate_keys_and_non_json_constants() -> None:
+    assert ev.strict_json(b'{"a": [1, null]}') == {"a": [1, None]}
+    for raw in (b'{"a": 1, "a": 2}', b'{"a": NaN}', b'{"a": Infinity}'):
+        with pytest.raises(ValueError):
+            ev.strict_json(raw)
+
+
+def test_evaluate_compares_graphs_by_resolved_coordinates() -> None:
+    expected = _twin_control()
+    # the same graph indexed another way: non-root coordinates reversed, every index rewritten to match
+    order = [0, *reversed(range(1, len(expected["coordinates"])))]
+    moved = {old: new for new, old in enumerate(order)}
+    same = copy.deepcopy(expected)
+    same["coordinates"] = [expected["coordinates"][i] for i in order]
+    same["edges"] = [[moved[a], moved[b], scope] for a, b, scope in expected["edges"]]
+    same["paths"] = {
+        "all_for_target": [[moved[i] for i in path] for path in expected["paths"]["all_for_target"]],
+        "direct": [moved[i] for i in expected["paths"]["direct"]],
+        "multi_hop": [moved[i] for i in expected["paths"]["multi_hop"]],
+    }
+    assert ev.compare(expected, same) == []
+    raw = copy.deepcopy(expected)
+    raw["coordinates"] = [expected["coordinates"][i] for i in order]  # indices left as they were: another graph
+    assert {"edges", "paths"} <= set(ev.compare(expected, raw))
+    assert ev.gates_tripped(expected, {**expected, "coverage": "complete"}, ev.GRAPH_GATES) == {"completeness"}
+
+
+def test_evaluate_fuzz_trips_the_intended_gate_for_every_mutation_and_its_revert_misses(monkeypatch: pytest.MonkeyPatch) -> None:
+    cases = {CONTROL_ID: _twin_control()}
+    result = ev.fuzz(cases, ev.GRAPH_GATES, {})
+    assert result["all_detected"] and not result["empty_classes"] and result["mutations"] > 100
+    # revert check: gates that trip on nothing let every mutation through, and the fuzz says so
+    monkeypatch.setattr(ev, "gates_tripped", lambda expected, actual, gate_of: set())
+    blind = ev.fuzz(cases, ev.GRAPH_GATES, {})
+    assert not blind["all_detected"] and len(blind["missed"]) == result["mutations"]
+
+
+def _kit(tmp: Path, *, body: bytes = b"<project/>") -> tuple[Path, Path]:
+    """A repository with a manifest pinning a one-exchange corpus, and the kit holding that body."""
+    repo, kit = tmp / "repo", tmp / "kit"
+    (kit / "bodies").mkdir(parents=True)
+    (kit / "bodies" / "b").write_bytes(body)
+    digest = "hex:" + hashlib.sha256(b"<project/>").hexdigest()
+    index = {
+        "schema": "plan12-memory-m5a.corpus-index.v1",
+        "exchanges": [
+            {
+                "method": "GET",
+                "url": "https://x/a.pom",
+                "status": 200,
+                "started_utc": "2026-12-04T18:55:35.405405Z",
+                "body_sha256": digest,
+                "body_path": "bodies/b",
+            }
+        ],
+        "workspace_roots": {},
+    }
+    files = {
+        "index.json": index,
+        "contract.json": {"corpus_index_sha256": None},
+        "twin.json": {"schema": ev.TWIN_SCHEMA, "cases": {CONTROL_ID: _twin_control()}},
+        "witness.json": {"cases": {"4": {"input_witness_sha256": [digest]}}},
+    }
+    files["contract.json"]["corpus_index_sha256"] = "hex:" + hashlib.sha256(ev.canonical(index)).hexdigest()
+    manifest: dict[str, Any] = {"schema": ev.MANIFEST_SCHEMA, "case_shapes": None, "shape_checker": "git:" + "f" * 40, "controls": {}}
+    for name, value in files.items():
+        data = ev.canonical(value)
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(data)
+        entry = {"path": name, "sha256": "hex:" + hashlib.sha256(data).hexdigest()}
+        manifest[
+            {"index.json": "corpus_index", "contract.json": "contract", "twin.json": "twin", "witness.json": "frontier_witness"}[name]
+        ] = entry
+    (repo / ev.MANIFEST).parent.mkdir(parents=True)
+    (repo / ev.MANIFEST).write_bytes(ev.canonical(manifest))
+    return repo, kit
+
+
+def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ev, "_git", lambda repository, *args: "f" * 40)
+    monkeypatch.setattr(ev, "replay_twin_case", lambda loaded, case: ev._expected(case))  # the producers are tested elsewhere
+    repo, kit = _kit(tmp_path)
+    monkeypatch.chdir(repo)
+    args = ["--phase", "rehearsal", "--contract", "contract.json", "--kit", str(kit), "--output", str(tmp_path / "out.json")]
+    assert ev.main(args) == 1, "the case shapes are not pinned yet, so the rehearsal must not pass"
+    report = json.loads((tmp_path / "out.json").read_bytes())
+    assert report["required"] == {"case_shapes_pinned": False, "custody": True, "fuzz_all_detected": True, "twin_cases_match": True}
+    assert report["gold_opened"] is False
+    with pytest.raises(ev.Refused):
+        ev.main(args)  # the output must be fresh
+    (kit / "bodies" / "b").write_bytes(b"<project>changed</project>")
+    assert ev.load(Path("contract.json"), kit, repo).custody["corpus_bodies"] == "substituted: 1"
+    (kit / "bodies" / "b").unlink()
+    assert ev.load(Path("contract.json"), kit, repo).custody["corpus_rows"] == "corpus_malformed: 1"
+    (repo / "twin.json").write_bytes(b"{}\n")
+    with pytest.raises(ev.Refused, match="substituted"):
+        ev.load(Path("contract.json"), kit, repo)

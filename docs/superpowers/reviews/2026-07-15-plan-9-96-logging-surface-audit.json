@@ -8207,6 +8207,46 @@
       "sanitizer": "constant diagnostic",
       "test_node": "tests/unit/context/test_deps_command.py::test_a_fault_inside_the_service_is_answered_and_logged",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the evaluator's own report (custody verdicts, per-case field names and gate ids, fuzz counts) as sorted-key JSON for the fresh output; no gold value is ever loaded in rehearsal and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:load:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: renders the failing custody checks (check names and fixed fault codes) into a Refused message; no input content, path value or body is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the required-check booleans of the rehearsal as JSON on stdout; fixed names and booleans only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: one stdout line naming the operator-chosen output path, its digest, the pass verdict and the required-check booleans; no case content or diagnostic.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:mutations:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: JSON is used only to compare list elements for the order mutation (whether a list has distinct members); nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_fuzz_trips_the_intended_gate_for_every_mutation_and_its_revert_misses",
+      "evidence_tier": "unit"
     }
   ]
 }

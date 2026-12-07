@@ -1,0 +1,540 @@
+"""Plan 12.17 Task 6 (M5a) evaluation driver, control V1:
+
+    python -m tools.plan12_memory.m5a_evaluate --phase {rehearsal,qualification} --contract <case contract> --kit <round-145 kit>
+        --output <fresh path>
+
+run from the repository root. `--kit` is a recorded deviation from the plan's command: the case contract names no paths, and the
+corpus bodies live in the round-145 kit.
+
+The evaluation manifest (`tests/fixtures/plan12_memory_m5a/evaluation-manifest.json`) pins every public input by digest: the case
+contract, the rehearsal twin, the case shapes, the frontier witness, the corpus index, the synthetic controls and the shape
+checker's blob. Custody faults are separate gates: `substituted` (a digest that differs) and `corpus_malformed` (a body or index
+row that is missing or does not parse).
+
+Each twin case is replayed through the production producers: an in-process Gateway over the captured corpus only (the CP1 replay
+plumbing, with the approved caps and the 30-second explicit allowance, no capacity override), the host's dependency client, and the
+walker in waves as the service runs it. The product's typed result is projected into the case's gold shape and compared with the
+case's expected record. Every scored field carries its provenance (the corpus exchanges it rests on) and its credit is computed per
+assertion: only corpus exchanges earn `live` credit, a synthetic control earns `mechanism` credit only.
+
+`rehearsal` never opens the gold. It verifies custody, replays every twin case, fuzzes the comparator (each mutation must trip the
+gate its field belongs to) and exits nonzero on any required failure. `qualification` (Task 8, once) rehearses every public control
+first, writes the opening record durably, then reads the gold once, verifies its digest, parses it strictly, runs the shape guard
+(a mismatch spends the opening and fails) and scores.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import subprocess
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+from tools.plan12_memory import m5a_shape as shape
+
+REHEARSAL_SCHEMA: Final = "plan12-memory-m5a.driver-rehearsal.v1"
+MANIFEST_SCHEMA: Final = "plan12-memory-m5a.evaluation-manifest.v1"
+MANIFEST: Final = Path("tests/fixtures/plan12_memory_m5a/evaluation-manifest.json")
+TWIN_SCHEMA: Final = "plan12-memory-m5a.gold.v1.twin"
+ADDED_TWIN_KEYS: Final = ("mirrors", "inputs")  # a mirror's own keys; the shape and the comparison exclude them
+CENTRAL: Final = "https://repo1.maven.org/maven2/"
+
+# The gate each graph field belongs to: a mutation of that field must trip that gate, any other failure does not count.
+GRAPH_GATES: Final = {
+    "root": "coordinate",
+    "coordinates": "coordinate",
+    "edges": "edges",
+    "runtime_scope_on_compile_edges": "edges",
+    "paths": "paths",
+    "frontier": "frontier",
+    "coverage": "completeness",
+    "note_subjects": "notes",
+    "runtime_dependency_count": "counts",
+    "evidence": "provenance",
+    "input_pom_sha256": "substituted",
+    "encoding": "encoding",
+}
+NOTE_KEYS: Final = {"non_explicit_profile": "non_explicit_profiles", "declares_repositories": "repositories"}
+
+
+class Refused(SystemExit):
+    """An input, checkout or custody condition the driver will not go past."""
+
+
+class Unprojected(Exception):
+    """The product produced something the case's gold shape has no place for: never silently dropped."""
+
+
+# --- canonical bytes and strict JSON ------------------------------------------------------------------------------------------
+
+
+def canonical(value: Any) -> bytes:
+    return (json.dumps(value, indent=1, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+
+
+def write_canonical(path: Path, value: Any) -> bytes:
+    """Write `value` as canonical sorted-key JSON and prove it round-trips: read back, re-serialized, the same bytes."""
+    data = canonical(value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    if canonical(json.loads(path.read_bytes())) != data:
+        raise Refused(f"{path} does not round-trip as canonical JSON")
+    return data
+
+
+def sha256(data: bytes) -> str:
+    return "hex:" + hashlib.sha256(data).hexdigest()
+
+
+def strict_json(data: bytes) -> Any:
+    """JSON with no duplicate key and no NaN or infinity; raises ValueError otherwise (a parser failure is its own gate)."""
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        keys = [key for key, _ in items]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a duplicate key")
+        return dict(items)
+
+    def constant(name: str) -> Any:
+        raise ValueError(f"a non-JSON constant {name}")
+
+    return json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+
+
+def _git(repository: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repository), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+# --- custody ------------------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Loaded:
+    manifest: Mapping[str, Any]
+    contract: Mapping[str, Any]
+    twin: Mapping[str, Any]
+    shapes: Mapping[str, Any] | None
+    witness: Mapping[str, Any]
+    index: Mapping[str, Any]
+    controls: Mapping[str, Mapping[str, Any]]
+    kit: Path
+    custody: Mapping[str, str]  # check -> "PASS" or the failing gate's reason
+
+
+def _pinned(repository: Path, entry: Mapping[str, Any], label: str, custody: dict[str, str]) -> Any:
+    """The file an entry pins, checked against its digest: `substituted` on a mismatch, `corpus_malformed` if unreadable."""
+    path = repository / entry["path"]
+    try:
+        data = path.read_bytes()
+    except OSError:
+        custody[label] = "corpus_malformed: missing"
+        return None
+    if sha256(data) != entry["sha256"]:
+        custody[label] = "substituted"
+        return None
+    try:
+        value = strict_json(data)
+    except ValueError:
+        custody[label] = "corpus_malformed: not strict JSON"
+        return None
+    custody[label] = "PASS"
+    return value
+
+
+def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
+    manifest = strict_json((repository / MANIFEST).read_bytes())
+    if manifest.get("schema") != MANIFEST_SCHEMA:
+        raise Refused(f"{MANIFEST} is not {MANIFEST_SCHEMA}")
+    if contract_path.resolve() != (repository / manifest["contract"]["path"]).resolve():
+        raise Refused("--contract is not the manifest's case contract")
+    custody: dict[str, str] = {}
+    contract = _pinned(repository, manifest["contract"], "contract", custody)
+    twin = _pinned(repository, manifest["twin"], "twin", custody)
+    witness = _pinned(repository, manifest["frontier_witness"], "frontier_witness", custody)
+    index = _pinned(repository, manifest["corpus_index"], "corpus_index", custody)
+    shapes = _pinned(repository, manifest["case_shapes"], "case_shapes", custody) if manifest.get("case_shapes") else None
+    if shapes is None and not manifest.get("case_shapes"):
+        custody["case_shapes"] = "UNRUN: not pinned yet (Codex round 150)"
+    controls = {
+        name: _pinned(repository, entry, f"control {name}", custody) for name, entry in sorted(manifest.get("controls", {}).items())
+    }
+    if None in (contract, twin, witness, index):
+        raise Refused("custody: " + json.dumps({k: v for k, v in custody.items() if v != "PASS"}, sort_keys=True))
+    if (
+        index["schema"] != "plan12-memory-m5a.corpus-index.v1"
+        or "hex:" + manifest["corpus_index"]["sha256"].removeprefix("hex:") != contract["corpus_index_sha256"]
+    ):
+        raise Refused("the corpus index is not the one the case contract pins")
+    if twin.get("schema") != TWIN_SCHEMA:
+        raise Refused("the twin is not a gold-shaped twin")
+    blob = _git(repository, "rev-parse", "HEAD:tools/plan12_memory/m5a_shape.py")
+    custody["shape_checker"] = "PASS" if f"git:{blob}" == manifest["shape_checker"] else "substituted"
+    custody.update(_corpus(index, kit))
+    custody.update(_body_sets(index, witness, kit))
+    return Loaded(manifest, contract, twin, shapes, witness, index, {k: v for k, v in controls.items() if v is not None}, kit, custody)
+
+
+def _corpus(index: Mapping[str, Any], kit: Path) -> dict[str, str]:
+    """Every indexed body present, with its digest: one result per fault class."""
+    substituted = malformed = 0
+    for row in index["exchanges"]:
+        if not isinstance(row, dict) or not {"method", "url", "status", "started_utc", "body_sha256"} <= set(row):
+            malformed += 1
+            continue
+        if row.get("body_path") is None:
+            continue
+        try:
+            body = (kit / row["body_path"]).read_bytes()
+        except OSError:
+            malformed += 1
+            continue
+        substituted += sha256(body) != row["body_sha256"]
+    return {
+        "corpus_bodies": "PASS" if not substituted else f"substituted: {substituted}",
+        "corpus_rows": "PASS" if not malformed else f"corpus_malformed: {malformed}",
+    }
+
+
+def body_set_digest(digests: Sequence[str]) -> str:
+    """The frontier witness's body-set encoding: unique bare lowercase digests, sorted, one per line with a final LF."""
+    lines = sorted({d.removeprefix("hex:").lower() for d in digests})
+    return sha256("".join(f"{line}\n" for line in lines).encode("utf-8"))
+
+
+def _body_sets(index: Mapping[str, Any], witness: Mapping[str, Any], kit: Path) -> dict[str, str]:
+    """Each witnessed input digest is a corpus body (a frontier witness naming an absent body is a substitution)."""
+    present = {row["body_sha256"] for row in index["exchanges"] if isinstance(row, dict) and row.get("body_path")}
+    present |= set(index.get("workspace_roots", {}).values())
+    out = {}
+    for case_id, case in sorted(witness["cases"].items()):
+        named = case.get("input_witness_sha256", [])
+        digests = list(named.values()) if isinstance(named, dict) else list(named)
+        missing = [d for d in digests if d not in present]
+        out[f"witness {case_id} inputs"] = "PASS" if not missing else f"substituted: {len(missing)} absent"
+    return out
+
+
+# --- replay -------------------------------------------------------------------------------------------------------------------
+
+
+def _pom_url(identity: Any) -> str:
+    return f"{CENTRAL}{identity.group.replace('.', '/')}/{identity.artifact}/{identity.version}/{identity.artifact}-{identity.version}.pom"
+
+
+@dataclass(frozen=True)
+class GraphReplay:
+    result: Any  # context_engine.dependency.ClosureResult
+    stops: tuple[str, ...]
+    provenance: Mapping[str, Mapping[str, Any]]  # model -> its corpus exchange (url, body digest, started_utc)
+
+
+def replay_public_root(loaded: Loaded, root_text: str) -> GraphReplay:
+    """The walker over a public root, as the service runs it (waves until no newly nameable identity), through the corpus only."""
+    from context_engine.dependency import ClosureSession
+    from context_engine.maven_model import parse_coordinate
+    from optimus.guardrails.permissions import ExecutionMode
+    from optimus_gateway.dependency_fixture import FixtureTransport
+    from optimus_security.dependency_policy import parse_policy
+    from tools.plan12_memory import m5a_capacity as capacity
+
+    policy = parse_policy({**_APPROVED_POLICY, "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "true"})  # the `/deps` lookup path
+    transport = FixtureTransport.from_corpus(loaded.kit / "seal" / "corpus-index.json", loaded.kit)
+    root = parse_coordinate(root_text)
+    replay = capacity._Replay(transport, policy)
+    stops: list[str] = []
+    with replay.session() as (client, _scripts):
+        run = client.open_run(session_id="m5a-evaluate", mode=ExecutionMode.AGENT)
+        run.register_closure((root,), {})
+        walker = ClosureSession(lambda identity: capacity._read(run, root, {}, identity, stops, {}))
+        read_before = -1
+        while True:
+            stops.clear()
+            result = walker.walk((root,))
+            if "origin_unknown" not in stops or len(result.models_read) == read_before:
+                break
+            read_before = len(result.models_read)
+    rows = {row["url"]: row for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_path")}
+    provenance = {}
+    for model in result.models_read:
+        row = rows.get(_pom_url(model))
+        if row is None:
+            raise Unprojected(f"a model read with no corpus exchange: {model}")
+        provenance[str(model)] = {"url": row["url"], "body_sha256": row["body_sha256"], "started_utc": row["started_utc"]}
+    return GraphReplay(result, tuple(sorted(set(stops))), provenance)
+
+
+_APPROVED_POLICY: Final = {  # .env.gateway.example's reviewed dependency policy, with the caps the operator approved at CP1
+    "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+    "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
+    "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,org.springframework.cloud",
+    "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "none",
+    "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
+    "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "320",
+    "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "800",
+}
+
+
+def project_graph(replay: GraphReplay, target: str | None, encoding: str) -> dict[str, Any]:
+    """The product's closure in the twin's graph shape: coordinates indexed from zero with the root first, edges as (source,
+    target, scope), paths as coordinate indices, notes by subject. Anything the shape has no place for raises Unprojected."""
+    result = replay.result
+    if any(stop.endswith("_cap") or stop == "limit" for stop in replay.stops):
+        raise Unprojected("a cap or deadline cut")  # a cut replay never passes (gate `cut`)
+    [root] = result.roots
+    others = sorted(str(node) for node in result.nodes if node != root)
+    coordinates = [str(root), *others]
+    at = {text: i for i, text in enumerate(coordinates)}
+    edges = sorted([at[str(e.source)], at[str(e.target)], e.scope] for e in result.edges)
+    notes: dict[str, set[str]] = {}
+    for note in result.notes:
+        marker, _, rest = note.partition(":")
+        if marker not in NOTE_KEYS:
+            raise Unprojected(f"a note the shape has no place for: {marker}")
+        subject = rest.rsplit(":", 1)[0] if marker == "non_explicit_profile" else rest
+        notes.setdefault(NOTE_KEYS[marker], set()).add(subject)
+    if result.frontier or result.conflicts:
+        raise Unprojected("a frontier or conflict: its shape comes with the round-150 case shapes")
+    record: dict[str, Any] = {
+        "root": str(root),
+        "coordinates": coordinates,
+        "edges": edges,
+        "runtime_dependency_count": len(others),
+        "runtime_scope_on_compile_edges": [],
+        "frontier": [],
+        "coverage": "incomplete" if result.notes or result.frontier else "complete",
+        "note_subjects": {key: sorted(subjects) for key, subjects in sorted(notes.items())},
+        "evidence": "captured_public_models",
+        "input_pom_sha256": sorted({entry["body_sha256"] for entry in replay.provenance.values()}),
+        "encoding": encoding,
+    }
+    if target is not None:
+        from context_engine.dependency_evidence import _paths
+        from context_engine.maven_model import parse_coordinate
+
+        found = [[at[str(path[0].source)], *(at[str(edge.target)] for edge in path)] for path in _paths(result, {parse_coordinate(target)})]
+        record["paths"] = {
+            "all_for_target": sorted(found),
+            "direct": next((p for p in found if len(p) == 2), []),
+            "multi_hop": next((p for p in found if len(p) > 2), []),
+        }
+    return record
+
+
+# --- comparison ---------------------------------------------------------------------------------------------------------------
+
+
+def _resolved(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A graph record with its indices resolved to coordinates: a consistent re-indexing is the same graph, any other change is
+    not. Indices that point nowhere resolve to a marker that equals nothing."""
+    coordinates = record.get("coordinates")
+    if not isinstance(coordinates, list):
+        return dict(record)
+
+    def name(i: Any) -> Any:
+        return coordinates[i] if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(coordinates) else ["<bad index>", i]
+
+    out = dict(record)
+    out["coordinates"] = [coordinates[0] if coordinates else None, sorted(map(str, coordinates[1:]))]
+    if isinstance(record.get("edges"), list):
+        out["edges"] = sorted(
+            ([name(e[0]), name(e[1]), *e[2:]] if isinstance(e, list) and len(e) >= 2 else ["<bad edge>", e] for e in record["edges"]),
+            key=json.dumps,
+        )
+    paths = record.get("paths")
+    if isinstance(paths, dict):
+        out["paths"] = {
+            key: (
+                sorted(([name(i) for i in p] if isinstance(p, list) else p for p in value), key=json.dumps)
+                if key == "all_for_target" and isinstance(value, list)
+                else [name(i) for i in value]
+                if isinstance(value, list)
+                else value
+            )
+            for key, value in paths.items()
+        }
+    return out
+
+
+def compare(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> list[str]:
+    """Every top-level field that differs, by name (graph records compared with their indices resolved)."""
+    e, a = _resolved(expected), _resolved(actual)
+    return sorted(name for name in set(e) | set(a) if name not in ADDED_TWIN_KEYS and canonical(e.get(name)) != canonical(a.get(name)))
+
+
+def gates_tripped(expected: Mapping[str, Any], actual: Mapping[str, Any], gate_of: Mapping[str, str]) -> set[str]:
+    return {gate_of.get(name, f"unmapped:{name}") for name in compare(expected, actual)}
+
+
+# --- fuzz ---------------------------------------------------------------------------------------------------------------------
+
+
+def _paths_of(value: Any, path: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, ...], Any]]:
+    yield path, value
+    if isinstance(value, dict):
+        for key in sorted(value):
+            yield from _paths_of(value[key], (*path, key))
+    elif isinstance(value, list):
+        for i, inner in enumerate(value):
+            yield from _paths_of(inner, (*path, i))
+
+
+def _set(value: Any, path: tuple[Any, ...], new: Any) -> Any:
+    out = copy.deepcopy(value)
+    holder = out
+    for step in path[:-1]:
+        holder = holder[step]
+    holder[path[-1]] = new
+    return out
+
+
+def mutations(expected: Mapping[str, Any]) -> Iterator[tuple[str, tuple[Any, ...], Any]]:
+    """(class, path, mutated record) for every field below the top level; the top-level field is path[0]."""
+    base = {k: v for k, v in expected.items() if k not in ADDED_TWIN_KEYS}
+    for path, value in list(_paths_of(base)):
+        if not path:
+            continue
+        if isinstance(value, str):
+            yield "identity", path, _set(base, path, value + "x")
+            if any(ch.isdigit() for ch in value):
+                yield "serialized", path, _set(base, path, "".join(str((int(c) + 1) % 10) if c.isdigit() else c for c in value))
+        if isinstance(value, bool):
+            yield "identity", path, _set(base, path, not value)
+        elif isinstance(value, int):
+            yield "serialized", path, _set(base, path, value + 1)
+            yield "types", path, _set(base, path, str(value))
+            yield "ties", path, _set(base, path, 0 if value else 1)
+        if isinstance(value, dict):
+            for key in list(value):
+                yield "membership", path, _set(base, path, {k: v for k, v in value.items() if k != key})
+            yield "types", path, _set(base, path, list(value.values()))
+        if isinstance(value, list):
+            for i in range(len(value)):
+                yield "membership", path, _set(base, path, value[:i] + value[i + 1 :])
+            if value:
+                yield "ties", path, _set(base, path, [value[0], *value])
+                yield "membership", path, _set(base, path, [*value, copy.deepcopy(value[-1])])
+            if len(value) >= 2 and len({json.dumps(v, sort_keys=True) for v in value}) > 1:
+                yield "order", path, _set(base, path, list(reversed(value)))
+        if value is None:
+            yield "types", path, _set(base, path, "null")
+
+
+def fuzz(cases: Mapping[str, Mapping[str, Any]], gate_of: Mapping[str, str], specs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Each mutation of each expected record must be caught: by the shape guard when it breaks the case's shape (the parser gate),
+    else by the comparator through the gate its top-level field belongs to. A reorder the record defines as unordered (a graph's
+    non-root coordinates with their edges re-indexed) is no mutation; a raw reorder of indices is. Classes with zero mutations fail."""
+    counts: dict[str, dict[str, int]] = {}
+    missed: list[str] = []
+    for case_id, expected in sorted(cases.items()):
+        base = {k: v for k, v in expected.items() if k not in ADDED_TWIN_KEYS}
+        seen = {canonical(base)}
+        spec = specs.get(case_id)
+        for kind, path, mutated in mutations(base):
+            key = canonical(mutated)
+            if key in seen:
+                continue
+            seen.add(key)
+            if not compare(base, mutated) and spec is None:
+                continue  # an equivalent representation under the record's own semantics
+            parser = bool(spec is not None and shape.conforms(mutated, spec))
+            label = "parser" if parser else kind
+            entry = counts.setdefault(label, {"mutations": 0, "detected": 0})
+            entry["mutations"] += 1
+            intended = gate_of.get(str(path[0]), f"unmapped:{path[0]}")
+            if parser or intended in gates_tripped(base, mutated, gate_of):
+                entry["detected"] += 1
+            else:
+                missed.append(f"{case_id}:{kind}:{'/'.join(map(str, path))}")
+    required = ("identity", "membership", "types", "order", "ties", "serialized")
+    empty = [kind for kind in required if not counts.get(kind, {}).get("mutations")]
+    total = sum(entry["mutations"] for entry in counts.values())
+    found = sum(entry["detected"] for entry in counts.values())
+    return {
+        "classes": dict(sorted(counts.items())),
+        "mutations": total,
+        "detected": found,
+        "empty_classes": empty,
+        "missed": missed,
+        "all_detected": total == found and not missed and not empty,
+    }
+
+
+# --- phases -------------------------------------------------------------------------------------------------------------------
+
+
+def _expected(case: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in case.items() if k not in ADDED_TWIN_KEYS}
+
+
+def replay_twin_case(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
+    """The product's record for one twin case. Graph controls only until the round-150 shapes bring the other kinds."""
+    if "coordinates" in case and "root" in case:
+        paths = case.get("paths")
+        target = case["coordinates"][paths["direct"][-1]] if isinstance(paths, dict) and paths.get("direct") else None
+        return project_graph(replay_public_root(loaded, case["root"]), target, case["encoding"])
+    raise Unprojected("no replay for this case kind yet")
+
+
+def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
+    results: dict[str, Any] = {}
+    expected_cases: dict[str, dict[str, Any]] = {}
+    for case_id, case in sorted(loaded.twin["cases"].items()):
+        expected = _expected(case)
+        expected_cases[case_id] = expected
+        try:
+            actual = replay_twin_case(loaded, case)
+        except Unprojected as reason:
+            results[case_id] = {"status": "FAIL", "gate": "unprojected", "reason": str(reason)}
+            continue
+        differs = compare(expected, actual)
+        results[case_id] = {
+            "status": "PASS" if not differs else "FAIL",
+            "differs": differs,
+            "gates": sorted({GRAPH_GATES.get(name, f"unmapped:{name}") for name in differs}),
+            "mirrors": case.get("mirrors"),
+        }
+    specs = {cid: loaded.shapes["cases"][c["mirrors"]] for cid, c in loaded.twin["cases"].items() if loaded.shapes and c.get("mirrors")}
+    fuzzed = fuzz(expected_cases, GRAPH_GATES, specs)
+    required = {
+        "custody": all(v == "PASS" for k, v in loaded.custody.items() if k != "case_shapes"),
+        "case_shapes_pinned": loaded.custody.get("case_shapes") == "PASS",
+        "twin_cases_match": all(r["status"] == "PASS" for r in results.values()),
+        "fuzz_all_detected": fuzzed["all_detected"],
+    }
+    return {
+        "schema": REHEARSAL_SCHEMA,
+        "custody": dict(sorted(loaded.custody.items())),
+        "cases": results,
+        "fuzz": fuzzed,
+        "required": required,
+        "passed": all(required.values()),
+        "gold_opened": False,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m tools.plan12_memory.m5a_evaluate")
+    parser.add_argument("--phase", choices=("rehearsal", "qualification"), required=True)
+    parser.add_argument("--contract", type=Path, required=True)
+    parser.add_argument("--kit", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    repository = Path.cwd()
+    if args.output.exists():
+        raise Refused(f"{args.output} exists: the output must be fresh")
+    loaded = load(args.contract, args.kit, repository)
+    if args.phase == "qualification":
+        raise Refused("qualification is built with the round-150 case shapes")
+    report = rehearsal(loaded, repository)
+    data = write_canonical(args.output, report)
+    print(f"{args.output}: {sha256(data)} passed={report['passed']} required={json.dumps(report['required'], sort_keys=True)}")
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

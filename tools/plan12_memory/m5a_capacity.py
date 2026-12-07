@@ -29,13 +29,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
 import math
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -83,8 +84,8 @@ _BOOT = "4.1.3"
 class _Replay:
     """One in-process Gateway over the corpus, fresh state per run."""
 
-    def __init__(self, transport: FixtureTransport) -> None:
-        self.transport = transport
+    def __init__(self, transport: FixtureTransport, policy: Any = _POLICY) -> None:
+        self.transport, self.policy = transport, policy
         identity = gi.compose_identity(
             provider="openrouter",
             base_url="http://127.0.0.1:9/api/v1",
@@ -104,16 +105,18 @@ class _Replay:
             provider="openrouter",
             provider_api_key="capacity-replay",  # pragma: allowlist secret - no provider is ever called
             base_url="http://127.0.0.1:9/api/v1",
-            dependency_policy=_POLICY,
+            dependency_policy=policy,
             local_identity=gi.ServedIdentity(identity, gi.proof_key(_KEY)),
-            dependency_attestation=da.ServedAttestation.compose(digest=identity.digest, projection=_POLICY.projection(), hmac_key=_KEY),
+            dependency_attestation=da.ServedAttestation.compose(digest=identity.digest, projection=policy.projection(), hmac_key=_KEY),
         )
 
-    def run(self, root: Coordinate, workspace: Mapping[Coordinate, bytes]) -> dict[str, Any]:
+    @contextlib.contextmanager
+    def session(self) -> Iterator[tuple[DependencyClient, InMemoryRunScripts]]:
+        """The Gateway served on loopback with fresh run state and an empty cache, and a client bound to it (Task 6 reuses this)."""
         scripts = InMemoryRunScripts()
         assert self.config.dependency_attestation is not None
         routes = dr.DependencyRoutes(
-            policy=_POLICY,  # type: ignore[arg-type]
+            policy=self.policy,
             attestation=self.config.dependency_attestation,
             state=DependencyRunState(client=scripts),
             cache=DependencyCache(client=InMemoryCacheClient()),
@@ -124,15 +127,25 @@ class _Replay:
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         try:
-            client = DependencyClient(
-                binding=da.LaunchBinding.compose(identity_digest=routes.attestation.digest, policy=_POLICY, hmac_key=_KEY),  # type: ignore[arg-type]
-                settings=OptimusGatewaySettings(
-                    gateway_url=f"http://127.0.0.1:{server.server_address[1]}",
-                    optimus_api_key=SecretStr(_SECRET),
-                    gateway_identity=routes.attestation.digest,
+            yield (
+                DependencyClient(
+                    binding=da.LaunchBinding.compose(identity_digest=routes.attestation.digest, policy=self.policy, hmac_key=_KEY),
+                    settings=OptimusGatewaySettings(
+                        gateway_url=f"http://127.0.0.1:{server.server_address[1]}",
+                        optimus_api_key=SecretStr(_SECRET),
+                        gateway_identity=routes.attestation.digest,
+                    ),
+                    guard=PreToolGuard.for_workspace(workspace_root=".", allowed_network_hosts=(), public_metadata_enabled=True),
                 ),
-                guard=PreToolGuard.for_workspace(workspace_root=".", allowed_network_hosts=(), public_metadata_enabled=True),
+                scripts,
             )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+
+    def run(self, root: Coordinate, workspace: Mapping[Coordinate, bytes]) -> dict[str, Any]:
+        with self.session() as (client, scripts):
             started = time.monotonic()
             run = client.open_run(session_id="capacity", mode=ExecutionMode.AGENT)
             run._explicit_left = math.inf  # measurement only: counts, not the 30 s allowance, decide this run
@@ -148,10 +161,6 @@ class _Replay:
                 [{"group": node.group, "artifact": node.artifact, "version": node.version} for node in result.nodes]
             )
             seconds = time.monotonic() - started
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(5)
         [record] = scripts.hashes.values()
         operations, sends = int(record["ops"]), int(record["sends"])
         components = len(admissible) + (root not in workspace)  # a public root is queried by its own explicit lookup

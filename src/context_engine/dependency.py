@@ -213,8 +213,8 @@ class _Walker:
             for profile in model.profiles:
                 if profile.id in profiles:
                     properties.update(profile.properties)
-                elif profile.activation != "none" and (profile.properties or profile.dependencies or profile.dependency_management):
-                    notes.append(f"implicit_profile:{model_identity}:{profile.id}")
+                else:  # the contract's note rule: every profile outside the explicitly selected build, even one that changes no edge
+                    notes.append(f"non_explicit_profile:{model_identity}:{profile.id}")
             if model.declares_repositories:
                 notes.append(f"declares_repositories:{model_identity}")
         child = chain[0][1]

@@ -329,15 +329,18 @@ def test_parent_and_import_cycles_and_identity_mismatch_stop() -> None:
     assert [stop.reason for stop in walk(liar, "org.asked:a:1").frontier] == ["identity_mismatch"]
 
 
-def test_implicit_profiles_and_declared_repositories_mark_the_result_incomplete() -> None:
+def test_non_explicit_profiles_and_declared_repositories_mark_the_result_incomplete() -> None:
     profile = (
         "<profiles><profile><id>os</id><activation><os><family>unix</family></os></activation><dependencies>"
         + dep("org.n:n:1")
         + "</dependencies></profile></profiles>"
     )
     repo = Repo(pom("org.app:app:1", extra=profile), pom("org.r:r:1", extra="<repositories/>"))
-    assert walk(repo, "org.app:app:1").notes == ("implicit_profile:org.app:app:1:os",)
+    assert walk(repo, "org.app:app:1").notes == ("non_explicit_profile:org.app:app:1:os",)
     assert walk(repo, "org.r:r:1").notes == ("declares_repositories:org.r:r:1",)
+    # the case contract's note rule (Task 6 rehearsal): a profile that is never activated and changes nothing is still noted
+    inert = Repo(pom("org.i:i:1", extra="<profiles><profile><id>release</id></profile></profiles>"))
+    assert walk(inert, "org.i:i:1").notes == ("non_explicit_profile:org.i:i:1:release",)
 
 
 def test_every_identity_read_comes_from_a_root_parent_import_or_edge() -> None:

@@ -1,0 +1,22 @@
+{
+ "case_shapes": null,
+ "contract": {
+  "path": "reports/plan12-memory-m5a/sealed-set/case-contract.json",
+  "sha256": "hex:086e5f9eec30fb7acc5c6a61f97720177d70857adaa2f609b8a9f387b5d8917d"
+ },
+ "controls": {},
+ "corpus_index": {
+  "path": "reports/plan12-memory-m5a/corpus-index.json",
+  "sha256": "hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c"
+ },
+ "frontier_witness": {
+  "path": "reports/plan12-memory-m5a/sealed-set/frontier-coverage.json",
+  "sha256": "hex:af74165e85c2abd4dee948a58a2486f52039078013acb06e42fd125914cc8d42"
+ },
+ "schema": "plan12-memory-m5a.evaluation-manifest.v1",
+ "shape_checker": "git:529b570a2894b64a29242fc7a70c48a94dcae370",
+ "twin": {
+  "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin.json",
+  "sha256": "hex:be7c95e031976d847ccb63c6043f8433d9937153c8f6a11985cc432da4fa4574"
+ }
+}
