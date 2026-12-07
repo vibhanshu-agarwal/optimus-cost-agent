@@ -809,3 +809,16 @@ def test_a_corpus_post_replays_only_under_the_request_bytes_its_caller_names(rig
     assert answer["results"] == [{"ids": ["GHSA-abcd-efgh-ijkl"], "vulns_present": True, "continuation": False}]
     other = {**body, "identities": [{**identity, "version": "4.1.2"}]}
     assert rig.post(ADVISORY_ROUTE, other) == (502, {"error": "upstream_failed", "rule_id": "fixture_unmatched", "sends": 1})
+
+
+def test_a_refusal_leaves_one_gateway_log_line_with_fixed_codes_only(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
+    """CP1 P6: the Gateway logs each refusal by its rule id, status and send count; nothing the caller wrote reaches the log."""
+    marker = "com.acme.private-thing"
+    body = {"action": "model", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "group": marker,
+            "artifact": marker, "version": "1", "cache_only": False, "extra": marker}  # fmt: skip
+    with caplog.at_level("INFO", logger="optimus_gateway.dependency_routes"):
+        status, reply = rig.post(MAVEN_ROUTE, body)
+    assert (status, reply["rule_id"]) == (400, "action_malformed")
+    lines = [r.getMessage() for r in caplog.records if r.name == "optimus_gateway.dependency_routes"]
+    assert lines == ["Dependency request refused: action_malformed (status 400, sends 0)"]
+    assert marker not in caplog.text

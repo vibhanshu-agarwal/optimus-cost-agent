@@ -8247,6 +8247,22 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_fuzz_trips_the_intended_gate_for_every_mutation_and_its_revert_misses",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_routes:handle_dependency_request:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.17 CP1 P6. One INFO line per refused dependency request with the fixed rule id, the HTTP status and the run's send count; the request body, coordinates and run id are never formatted into it.",
+      "sanitizer": "fixed rule codes and integers only; no request text",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_refusal_leaves_one_gateway_log_line_with_fixed_codes_only",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:osv_requests:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: rebuilds the probe's three OSV request bodies from the probe contract's two public coordinates to compare their digests with the recorded ones, and serializes the same values in the product's form as in-memory replay keys; nothing is persisted, logged or sent off the loopback replay.",
+      "sanitizer": "request bodies from released contract coordinates only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_osv_requests_are_rebuilt_and_proven_through_the_pinned_probe_chain",
+      "evidence_tier": "unit"
     }
   ]
 }

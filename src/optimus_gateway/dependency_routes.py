@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -71,6 +72,9 @@ _FIELDS: Mapping[str, frozenset[str]] = {
     "osv_batch": _COMMON | {"identities"},
     "osv_query": _COMMON | {"identity"},
 }
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class _Refused(Exception):
@@ -141,7 +145,15 @@ class _Run:
 
 
 def handle_dependency_request(*, routes: DependencyRoutes, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    """The reply for one authenticated dependency request. Refusals carry fixed codes only."""
+    """The reply for one authenticated dependency request. Refusals carry fixed codes only, and each leaves one Gateway log
+    line with those codes and the run's send count (CP1 P6), never the request's text."""
+    status, reply = _handle(routes, path, body)
+    if status != 200:
+        _LOG.info("Dependency request refused: %s (status %d, sends %d)", reply["rule_id"], status, reply.get("sends", 0))
+    return status, reply
+
+
+def _handle(routes: DependencyRoutes, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     action = body.get("action")
     run: _Run | None = None
     try:
