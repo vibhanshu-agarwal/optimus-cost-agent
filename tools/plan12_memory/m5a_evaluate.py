@@ -146,6 +146,17 @@ def _pinned(repository: Path, entry: Mapping[str, Any], label: str, custody: dic
     return value
 
 
+def _kit_control(kit: Path, entry: Mapping[str, Any], label: str, custody: dict[str, str]) -> Any:
+    """A synthetic control pinned by `kit_path`, relative to the folder that holds the sealed kit (round 150's released
+    bundle sits beside it). The controls stay out of the repository: their Maven `.sha1` replies are bare hex the local
+    secret scan flags, and their approved bytes may not change (operator, 2026-12-08)."""
+    rel = entry.get("kit_path")
+    if set(entry) != {"kit_path", "sha256"} or not isinstance(rel, str) or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        custody[label] = "corpus_malformed: not a kit-pinned control"
+        return None
+    return _pinned(kit.parent, {"path": rel, "sha256": entry["sha256"]}, label, custody)
+
+
 def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
     manifest = strict_json((repository / MANIFEST).read_bytes())
     if manifest.get("schema") != MANIFEST_SCHEMA:
@@ -160,9 +171,7 @@ def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
     shapes = _pinned(repository, manifest["case_shapes"], "case_shapes", custody) if manifest.get("case_shapes") else None
     if shapes is None and not manifest.get("case_shapes"):
         custody["case_shapes"] = "UNRUN: not pinned yet (Codex round 150)"
-    controls = {
-        name: _pinned(repository, entry, f"control {name}", custody) for name, entry in sorted(manifest.get("controls", {}).items())
-    }
+    controls = {name: _kit_control(kit, entry, f"control {name}", custody) for name, entry in sorted(manifest.get("controls", {}).items())}
     if None in (contract, twin, witness, index):
         raise Refused("custody: " + json.dumps({k: v for k, v in custody.items() if v != "PASS"}, sort_keys=True))
     if (

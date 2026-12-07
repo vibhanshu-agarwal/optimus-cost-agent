@@ -1,0 +1,686 @@
+{
+ "cases": {
+  "1": {
+   "required": {
+    "boot": {
+     "type": "string"
+    },
+    "cloud_bom": {
+     "type": "string"
+    },
+    "cloud_train": {
+     "type": "string"
+    },
+    "compatibility": {
+     "type": "string"
+    },
+    "config_bom": {
+     "type": "string"
+    },
+    "config_starter": {
+     "type": "string"
+    },
+    "coverage": {
+     "type": "string"
+    },
+    "current_support": {
+     "type": "string"
+    },
+    "derivation": {
+     "type": "string"
+    },
+    "evidence_sha256": {
+     "required": {
+      "boot_parent": {
+       "type": "string"
+      },
+      "boot_parent_sidecar": {
+       "type": "string"
+      },
+      "cloud_bom": {
+       "type": "string"
+      },
+      "cloud_bom_sidecar": {
+       "type": "string"
+      },
+      "cloud_descriptor": {
+       "type": "string"
+      },
+      "cloud_train_metadata": {
+       "type": "string"
+      },
+      "config_bom": {
+       "type": "string"
+      },
+      "config_bom_sidecar": {
+       "type": "string"
+      },
+      "config_starter": {
+       "type": "string"
+      },
+      "config_starter_sidecar": {
+       "type": "string"
+      },
+      "initializr_capabilities": {
+       "type": "string"
+      },
+      "initializr_dependencies": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "full_case_gate": {
+     "type": "string"
+    },
+    "java": {
+     "type": "integer"
+    },
+    "managed_syntax": {
+     "required": {
+      "boot_parent": {
+       "type": "string"
+      },
+      "cloud_bom_declaration": {
+       "required": {
+        "artifactId": {
+         "type": "string"
+        },
+        "groupId": {
+         "type": "string"
+        },
+        "scope": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        },
+        "version": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "config_starter_declaration": {
+       "required": {
+        "artifactId": {
+         "type": "string"
+        },
+        "groupId": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "starter_scope": {
+       "type": "string"
+      }
+     },
+     "rest": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "note_scope": {
+     "type": "string"
+    },
+    "note_subject_encoding": {
+     "type": "string"
+    },
+    "note_subjects": {
+     "type": "map",
+     "values": {
+      "type": "string"
+     }
+    }
+   },
+   "type": "object"
+  },
+  "2": {
+   "required": {
+    "boot_requirements": {
+     "required": {
+      "observed": {
+       "type": "string"
+      },
+      "response_sha256": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "cloud_support": {
+     "required": {
+      "http_status": {
+       "type": "integer"
+      },
+      "location": {
+       "any_of": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "request_started_utc": {
+       "type": "string"
+      },
+      "request_url": {
+       "type": "string"
+      },
+      "response_sha256": {
+       "type": "string"
+      },
+      "status": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "controlled_expectations": {
+     "type": "string"
+    },
+    "coverage": {
+     "type": "string"
+    },
+    "missing_evidence": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "note_subjects": {
+     "type": "map",
+     "values": {
+      "type": "string"
+     }
+    },
+    "supported_alternate": {
+     "type": "string"
+    },
+    "unknown_capability": {
+     "required": {
+      "establishes": {
+       "type": "string"
+      },
+      "response_sha256": {
+       "type": "string"
+      },
+      "status": {
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "unsupported_pairing": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "4": {
+   "required": {
+    "coordinates": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "coverage": {
+     "type": "string"
+    },
+    "edge_count": {
+     "type": "integer"
+    },
+    "edges": {
+     "items": {
+      "items": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "type": "tuple"
+     },
+     "type": "array"
+    },
+    "encoding": {
+     "type": "string"
+    },
+    "evidence": {
+     "type": "string"
+    },
+    "frontier": {
+     "items": {
+      "type": "any"
+     },
+     "type": "array"
+    },
+    "note_subject_encoding_ref": {
+     "type": "string"
+    },
+    "note_subjects": {
+     "type": "map",
+     "values": {
+      "type": "string"
+     }
+    },
+    "root": {
+     "type": "string"
+    },
+    "runtime_dependency_count": {
+     "type": "integer"
+    },
+    "runtime_scope_on_compile_edges": {
+     "items": {
+      "type": "any"
+     },
+     "type": "array"
+    },
+    "warm_timing": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "5": {
+   "required": {
+    "coordinates_ref": {
+     "type": "string"
+    },
+    "coverage": {
+     "type": "string"
+    },
+    "frontier": {
+     "items": {
+      "type": "any"
+     },
+     "type": "array"
+    },
+    "identity_ambiguity_for_target": {
+     "type": "boolean"
+    },
+    "note_subjects_ref": {
+     "type": "string"
+    },
+    "paths": {
+     "required": {
+      "all_for_target": {
+       "items": {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "direct": {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      },
+      "multi_hop": {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      },
+      "multiple_path_target": {
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "scope_on_all_listed_paths": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "6": {
+   "required": {
+    "coverage": {
+     "type": "string"
+    },
+    "managed": {
+     "required": {
+      "conflict": {
+       "type": "boolean"
+      },
+      "coordinates_ref": {
+       "type": "string"
+      },
+      "effective_version": {
+       "type": "string"
+      },
+      "frontier": {
+       "items": {
+        "type": "any"
+       },
+       "type": "array"
+      },
+      "key": {
+       "type": "string"
+      },
+      "management_property": {
+       "type": "string"
+      },
+      "management_source": {
+       "type": "string"
+      },
+      "note_subjects_ref": {
+       "type": "string"
+      },
+      "representative_paths": {
+       "items": {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "root": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "unmanaged": {
+     "required": {
+      "coordinates_ref": {
+       "type": "string"
+      },
+      "frontier": {
+       "items": {
+        "required": {
+         "candidates": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "expand_candidates": {
+          "type": "boolean"
+         },
+         "key": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "incoming_path_encoding": {
+       "type": "string"
+      },
+      "key": {
+       "type": "string"
+      },
+      "missing_required_bodies": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "note_subject_encoding_ref": {
+       "type": "string"
+      },
+      "note_subjects": {
+       "type": "map",
+       "values": {
+        "type": "string"
+       }
+      },
+      "prefixes": {
+       "items": {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "request_basis": {
+       "required": {
+        "root": {
+         "type": "string"
+        }
+       },
+       "rest": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "requests_reached_only_below_the_stop": {
+       "items": {
+        "type": "any"
+       },
+       "type": "array"
+      },
+      "root": {
+       "type": "string"
+      },
+      "scope_on_all_incoming_paths": {
+       "type": "string"
+      },
+      "suffixes_by_version": {
+       "type": "map",
+       "values": {
+        "items": {
+         "items": {
+          "type": "integer"
+         },
+         "type": "array"
+        },
+        "type": "array"
+       }
+      },
+      "uncaptured_bodies_at_intentional_stop": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "versions": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "winner": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "7": {
+   "required": {
+    "coverage": {
+     "type": "string"
+    },
+    "live_observations": {
+     "required": {
+      "batch": {
+       "required": {
+        "empty_slot": {
+         "type": "any"
+        },
+        "request_started_utc": {
+         "type": "string"
+        },
+        "response_sha256": {
+         "type": "string"
+        },
+        "slot_statuses": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        }
+       },
+       "type": "object"
+      },
+      "citation_template": {
+       "type": "string"
+      },
+      "empty_coordinate": {
+       "type": "string"
+      },
+      "empty_coordinate_origin": {
+       "type": "string"
+      },
+      "empty_singleton": {
+       "required": {
+        "body": {
+         "type": "any"
+        },
+        "request_started_utc": {
+         "type": "string"
+        },
+        "response_sha256": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "off_list_reference_example_host": {
+       "type": "string"
+      },
+      "positive_coordinate": {
+       "type": "string"
+      },
+      "positive_ids_in_response_order": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "positive_singleton": {
+       "required": {
+        "request_started_utc": {
+         "type": "string"
+        },
+        "response_sha256": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "request_attribution": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "note_scope": {
+     "type": "string"
+    },
+    "note_subjects": {
+     "type": "map",
+     "values": {
+      "type": "string"
+     }
+    },
+    "remaining_controls": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  },
+  "8": {
+   "required": {
+    "actual_native_comparison": {
+     "type": "string"
+    },
+    "note_scope": {
+     "type": "string"
+    },
+    "note_subjects": {
+     "type": "map",
+     "values": {
+      "type": "string"
+     }
+    },
+    "static_reader_label": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string"
+    },
+    "synthetic_native_shaped_reader_label": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ "empty_branches": {
+  "1": [
+   "$.managed_syntax",
+   "$.note_subjects"
+  ],
+  "2": [
+   "$.missing_evidence",
+   "$.note_subjects"
+  ],
+  "4": [
+   "$.frontier",
+   "$.note_subjects",
+   "$.runtime_scope_on_compile_edges"
+  ],
+  "5": [
+   "$.frontier"
+  ],
+  "6": [
+   "$.managed.frontier",
+   "$.unmanaged.missing_required_bodies",
+   "$.unmanaged.note_subjects",
+   "$.unmanaged.requests_reached_only_below_the_stop",
+   "$.unmanaged.uncaptured_bodies_at_intentional_stop"
+  ],
+  "7": [
+   "$.note_subjects",
+   "$.remaining_controls"
+  ],
+  "8": [
+   "$.note_subjects"
+  ]
+ },
+ "envelope": {
+  "required": {
+   "schema": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "leak_exceptions": {
+  "1": [],
+  "2": [],
+  "4": [],
+  "5": [],
+  "6": [],
+  "7": [],
+  "8": []
+ },
+ "schema": "plan12-memory-m5a.case-shapes.v1",
+ "shape_checker": "git:d2350d88b9c1b289ddde3e2cefee2ad94f823801"
+}

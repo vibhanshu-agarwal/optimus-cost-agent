@@ -1,0 +1,484 @@
+{
+ "cases": {
+  "control-jackson-yaml-public-subtree": {
+   "coordinates": [
+    "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.12.2",
+    "com.fasterxml.jackson.core:jackson-annotations:2.12.2",
+    "com.fasterxml.jackson.core:jackson-core:2.12.2",
+    "com.fasterxml.jackson.core:jackson-databind:2.12.2",
+    "org.yaml:snakeyaml:1.27"
+   ],
+   "coverage": "incomplete",
+   "edges": [
+    [
+     0,
+     2,
+     "compile"
+    ],
+    [
+     0,
+     3,
+     "compile"
+    ],
+    [
+     0,
+     4,
+     "compile"
+    ],
+    [
+     3,
+     1,
+     "compile"
+    ],
+    [
+     3,
+     2,
+     "compile"
+    ]
+   ],
+   "encoding": "Coordinates are indexed from zero with the root at index 0. Edges are source index, target index and effective declaration scope after management. Paths are coordinate indices.",
+   "evidence": "captured_public_models",
+   "frontier": [],
+   "input_pom_sha256": [
+    "hex:025b868ded9578325c88fd185378393442f28b264be266211dbad3ed512bcdab",
+    "hex:13812506ab35e79bdea275945367d437eb29ef1aea9a0cb8480ef46dbec86b01",
+    "hex:49a20b0dadb2761e51b104edfd02d3403a29d9c031dfeac00b1dca9fb70ad11c",
+    "hex:55997b986dcf7745a1a7f74f5720b0140bafb0e9cf10ee111868595e928d8bbd",
+    "hex:62aa1c1679ade09f173dbf1b6c32d35c55e75800238fd5e48f13aa4337c0875b",
+    "hex:6a216cfb43990b394d72633d78604a9133592a2e3ce6a3a984bd6d8ab305c8cd",
+    "hex:af650fa4dd400bc5769320bcef08ed93813f349cabe8213d469acafbbd945d8a",
+    "hex:b495c4ed5a8d05513c1d881246dc50d5e15977c3cf6aaf9ad4283e06ac40477a",
+    "hex:c5a105accd8dea2abac2f5ea14ebed92a728d9c3fe6fbf91049750f51a5dea68",
+    "hex:eae4af34f7cef620faf0779e2d3779d9f5104a397f0d349abe20269a9d2ab2d4"
+   ],
+   "note_subjects": {
+    "non_explicit_profiles": [
+     "com.fasterxml.jackson.core:jackson-databind:2.12.2",
+     "com.fasterxml.jackson:jackson-base:2.12.2",
+     "com.fasterxml:oss-parent:41",
+     "org.yaml:snakeyaml:1.27"
+    ],
+    "repositories": [
+     "com.fasterxml.jackson.core:jackson-annotations:2.12.2",
+     "com.fasterxml.jackson.core:jackson-core:2.12.2",
+     "com.fasterxml.jackson.core:jackson-databind:2.12.2",
+     "com.fasterxml.jackson.dataformat:jackson-dataformats-text:2.12.2",
+     "com.fasterxml.jackson:jackson-bom:2.12.2",
+     "com.fasterxml.jackson:jackson-parent:2.12",
+     "com.fasterxml:oss-parent:41"
+    ]
+   },
+   "paths": {
+    "all_for_target": [
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      3,
+      2
+     ]
+    ],
+    "direct": [
+     0,
+     2
+    ],
+    "multi_hop": [
+     0,
+     3,
+     2
+    ]
+   },
+   "root": "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.12.2",
+   "runtime_dependency_count": 4,
+   "runtime_scope_on_compile_edges": []
+  },
+  "graph-a": {
+   "coordinates": [
+    "dev.firgrove.sample.workspace:turntable:73.9.41",
+    "dev.firgrove.sample:actuator:73.9.41",
+    "dev.firgrove.sample:guide:73.9.41",
+    "dev.firgrove.sample:needle:73.9.41",
+    "dev.firgrove.sample:spindle:73.9.41",
+    "dev.firgrove.sample:track:73.9.41"
+   ],
+   "coverage": "complete",
+   "edge_count": 6,
+   "edges": [
+    [
+     0,
+     1,
+     "compile"
+    ],
+    [
+     0,
+     2,
+     "runtime"
+    ],
+    [
+     0,
+     4,
+     "runtime"
+    ],
+    [
+     0,
+     5,
+     "compile"
+    ],
+    [
+     4,
+     2,
+     "compile"
+    ],
+    [
+     4,
+     3,
+     "compile"
+    ]
+   ],
+   "encoding": "Root first, remaining coordinates lexicographic. Each edge stores its endpoint indices and post-management declaration scope.",
+   "evidence": "mechanism",
+   "frontier": [],
+   "inputs": {
+    "controls": [
+     "graph-reader-a",
+     "graph-models-a"
+    ],
+    "corpus": []
+   },
+   "mirrors": "4",
+   "note_subject_encoding_ref": "POM identity to applicable declaration note",
+   "note_subjects": {},
+   "root": "dev.firgrove.sample.workspace:turntable:73.9.41",
+   "runtime_dependency_count": 5,
+   "runtime_scope_on_compile_edges": [
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     3
+    ]
+   ],
+   "warm_timing": "UNRUN"
+  },
+  "graph-b": {
+   "coordinates": [
+    "dev.beech.manual.workspace:receiving:73.9.41",
+    "dev.beech.manual:clasp:73.9.41"
+   ],
+   "coverage": "incomplete, with notes",
+   "edge_count": 1,
+   "edges": [
+    [
+     0,
+     1,
+     "runtime"
+    ]
+   ],
+   "encoding": "Root first, remaining coordinates lexicographic. Each edge stores its endpoint indices and post-management declaration scope.",
+   "evidence": "mechanism",
+   "frontier": [
+    "dev.beech.manual:remote-pinion:73.9.41: unavailable model"
+   ],
+   "inputs": {
+    "controls": [
+     "graph-reader-b",
+     "graph-models-b"
+    ],
+    "corpus": []
+   },
+   "mirrors": "4",
+   "note_subject_encoding_ref": "POM identity to applicable declaration note",
+   "note_subjects": {
+    "dev.beech.manual.workspace:receiving:73.9.41": "non-explicit profile declarations"
+   },
+   "root": "dev.beech.manual.workspace:receiving:73.9.41",
+   "runtime_dependency_count": 1,
+   "runtime_scope_on_compile_edges": [],
+   "warm_timing": "UNRUN"
+  },
+  "graph-c": {
+   "coordinates": [
+    "dev.alder.rehearsal.workspace:sorting:73.9.41"
+   ],
+   "coverage": "incomplete",
+   "edge_count": 0,
+   "edges": [],
+   "encoding": "Root first, remaining coordinates lexicographic. Each edge stores its endpoint indices and post-management declaration scope.",
+   "evidence": "mechanism",
+   "frontier": [
+    "dev.alder.rehearsal:missing-rotor:73.9.41: unavailable model"
+   ],
+   "inputs": {
+    "controls": [
+     "graph-reader-c",
+     "graph-models-c"
+    ],
+    "corpus": []
+   },
+   "mirrors": "4",
+   "note_subject_encoding_ref": "POM identity to applicable declaration note",
+   "note_subjects": {},
+   "root": "dev.alder.rehearsal.workspace:sorting:73.9.41",
+   "runtime_dependency_count": 0,
+   "runtime_scope_on_compile_edges": [],
+   "warm_timing": "UNRUN"
+  },
+  "osv-control-a": {
+   "coverage": "mechanism",
+   "inputs": {
+    "controls": [
+     "graph-reader-a",
+     "graph-models-a",
+     "osv-overlay-a"
+    ],
+    "corpus": []
+   },
+   "live_observations": {
+    "batch": {
+     "empty_slot": {},
+     "request_started_utc": "2026-12-05T09:23:48.153782Z",
+     "response_sha256": "hex:6db7c6550ce2d410a528c4f7d1e184e07f37444170e397f27f2f1eece09846fa",
+     "slot_statuses": [
+      "no match",
+      "no match",
+      "matched",
+      "no match",
+      "no match"
+     ]
+    },
+    "citation_template": "https://osv.dev/vulnerability/<id>",
+    "empty_coordinate": "dev.firgrove.sample:actuator:73.9.41",
+    "empty_coordinate_origin": "Model declared in the synthetic workspace graph",
+    "empty_singleton": {
+     "body": {},
+     "request_started_utc": "2026-12-05T09:23:48.153782Z",
+     "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    "off_list_reference_example_host": "bulletin.firgrove.invalid",
+    "positive_coordinate": "dev.firgrove.sample:needle:73.9.41",
+    "positive_ids_in_response_order": [
+     "GHSA-6wcf-9fm8-x8cw"
+    ],
+    "positive_singleton": {
+     "request_started_utc": "2026-12-05T09:23:48.153782Z",
+     "response_sha256": "hex:714fda7b97ec3d66dd85d6b5d2ffea55baa4cd6e1c174d3f9c95f989ffbd4cc8"
+    },
+    "request_attribution": "Synthetic envelope replies under the exact JSON request supplied by this overlay"
+   },
+   "mirrors": "7",
+   "note_scope": "Applicable notes from the synthetic workspace and admitted models",
+   "note_subjects": {},
+   "remaining_controls": [
+    "Continuation slot and denial controls"
+   ]
+  },
+  "osv-control-b": {
+   "coverage": "mechanism",
+   "inputs": {
+    "controls": [
+     "osv-reader-b",
+     "graph-models-a",
+     "osv-overlay-b"
+    ],
+    "corpus": []
+   },
+   "live_observations": {
+    "batch": {
+     "empty_slot": {},
+     "request_started_utc": "2026-12-05T09:23:48.153782Z",
+     "response_sha256": "hex:8ecb1d79d2b89fdacf851aa3acb88f604fbdc9175aa22e97976456474f5cddc4",
+     "slot_statuses": [
+      "no match",
+      "failed",
+      "matched",
+      "no match",
+      "failed"
+     ]
+    },
+    "citation_template": "https://osv.dev/vulnerability/<id>",
+    "empty_coordinate": "dev.firgrove.sample:actuator:73.9.41",
+    "empty_coordinate_origin": "Model declared in the synthetic workspace graph",
+    "empty_singleton": {
+     "body": {},
+     "request_started_utc": "2026-12-05T09:23:48.153782Z",
+     "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    "off_list_reference_example_host": "bulletin.firgrove.invalid",
+    "positive_coordinate": "dev.firgrove.sample:needle:73.9.41",
+    "positive_ids_in_response_order": [
+     "GHSA-6wcf-9fm8-x8cw"
+    ],
+    "positive_singleton": {
+     "request_started_utc": "2026-12-05T09:23:48.153782Z",
+     "response_sha256": "hex:714fda7b97ec3d66dd85d6b5d2ffea55baa4cd6e1c174d3f9c95f989ffbd4cc8"
+    },
+    "request_attribution": "Synthetic envelope replies under the exact JSON request supplied by this overlay"
+   },
+   "mirrors": "7",
+   "note_scope": "Applicable notes from the synthetic workspace and admitted models",
+   "note_subjects": {
+    "dev.firgrove.sample.workspace:turntable:73.9.41": "non-explicit profile declarations"
+   },
+   "remaining_controls": []
+  },
+  "reader-label-a": {
+   "actual_native_comparison": "deferred_to_m5a_2",
+   "inputs": {
+    "controls": [
+     "reader-static-a",
+     "reader-native-a"
+    ],
+    "corpus": []
+   },
+   "mirrors": "8",
+   "note_scope": "Selected workspace model declarations",
+   "note_subjects": {},
+   "static_reader_label": "static estimate from declared POMs, not a resolved build",
+   "status": "synthetic_only_label_handling",
+   "synthetic_native_shaped_reader_label": "static estimate from declared POMs, not a resolved build"
+  },
+  "reader-label-b": {
+   "actual_native_comparison": "deferred_to_m5a_2",
+   "inputs": {
+    "controls": [
+     "reader-static-b",
+     "reader-native-b"
+    ],
+    "corpus": []
+   },
+   "mirrors": "8",
+   "note_scope": "Selected workspace model declarations",
+   "note_subjects": {
+    "dev.cedar.reader:reader-component-b:64.7.19": "non-explicit profile declarations"
+   },
+   "static_reader_label": "static estimate from declared POMs, not a resolved build",
+   "status": "synthetic_only_label_handling",
+   "synthetic_native_shaped_reader_label": "static estimate from declared POMs, not a resolved build"
+  },
+  "why-path-a": {
+   "coordinates_ref": "cases.graph-a.coordinates",
+   "coverage": "complete",
+   "frontier": [],
+   "identity_ambiguity_for_target": false,
+   "inputs": {
+    "controls": [
+     "graph-reader-a",
+     "graph-models-a"
+    ],
+    "corpus": []
+   },
+   "mirrors": "5",
+   "note_subjects_ref": "No applicable declaration notes in this input",
+   "paths": {
+    "all_for_target": [
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      4,
+      2
+     ]
+    ],
+    "direct": [
+     0,
+     2
+    ],
+    "multi_hop": [
+     0,
+     4,
+     2
+    ],
+    "multiple_path_target": 2
+   },
+   "scope_on_all_listed_paths": "runtime"
+  },
+  "why-path-b": {
+   "coordinates_ref": "Brake drum fixture occurrence coordinates including stopped requests",
+   "coverage": "incomplete",
+   "frontier": [
+    "dev.aspen.conflict:yoke: unresolved version requests"
+   ],
+   "identity_ambiguity_for_target": true,
+   "inputs": {
+    "controls": [
+     "why-reader-b",
+     "why-models-b"
+    ],
+    "corpus": []
+   },
+   "mirrors": "5",
+   "note_subjects_ref": "The workspace and models declare no repositories or profiles",
+   "paths": {
+    "all_for_target": [
+     [
+      0,
+      5
+     ],
+     [
+      0,
+      3,
+      5
+     ]
+    ],
+    "direct": [
+     0,
+     5
+    ],
+    "multi_hop": [
+     0,
+     3,
+     5
+    ],
+    "multiple_path_target": 5
+   },
+   "scope_on_all_listed_paths": "compile"
+  },
+  "why-path-c": {
+   "coordinates_ref": "cases.graph-a.coordinates",
+   "coverage": "incomplete, with notes",
+   "frontier": [],
+   "identity_ambiguity_for_target": false,
+   "inputs": {
+    "controls": [
+     "osv-reader-b",
+     "graph-models-a"
+    ],
+    "corpus": []
+   },
+   "mirrors": "5",
+   "note_subjects_ref": "Applicable profile note on the selected descriptor",
+   "paths": {
+    "all_for_target": [
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      4,
+      2
+     ]
+    ],
+    "direct": [
+     0,
+     2
+    ],
+    "multi_hop": [
+     0,
+     4,
+     2
+    ],
+    "multiple_path_target": 2
+   },
+   "scope_on_all_listed_paths": "runtime"
+  }
+ },
+ "schema": "plan12-memory-m5a.gold.v1.twin",
+ "version": 2
+}

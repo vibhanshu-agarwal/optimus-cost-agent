@@ -680,6 +680,28 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
         ev.load(Path("contract.json"), kit, repo)
 
 
+def test_a_control_is_pinned_beside_the_kit_and_never_from_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ev, "_git", lambda repository, *args: "f" * 40)
+    repo, kit = _kit(tmp_path)
+    data = b'{"schema": "plan12-memory-m5a.control.v1"}\n'
+    (tmp_path / "released" / "controls").mkdir(parents=True)
+    (tmp_path / "released" / "controls" / "x.json").write_bytes(data)
+    (repo / "x.json").write_bytes(data)
+    manifest = json.loads((repo / ev.MANIFEST).read_bytes())
+
+    def custody(entry: dict[str, Any]) -> str:
+        (repo / ev.MANIFEST).write_bytes(ev.canonical({**manifest, "controls": {"x": entry}}))
+        return ev.load(Path("contract.json"), kit, repo).custody["control x"]
+
+    monkeypatch.chdir(repo)
+    pin = "hex:" + hashlib.sha256(data).hexdigest()
+    assert custody({"kit_path": "released/controls/x.json", "sha256": pin}) == "PASS"
+    assert custody({"kit_path": "released/controls/x.json", "sha256": "hex:" + "0" * 64}) == "substituted"
+    assert custody({"path": "x.json", "sha256": pin}) == "corpus_malformed: not a kit-pinned control", "a repository copy is refused"
+    assert custody({"kit_path": "../repo/x.json", "sha256": pin}) == "corpus_malformed: not a kit-pinned control"
+    assert custody({"kit_path": str(repo / "x.json"), "sha256": pin}) == "corpus_malformed: not a kit-pinned control"
+
+
 def _summaries() -> dict[str, dict[str, Any]]:
     """Product-output summaries shaped like summarize(): case 4 complete enough, case 6 stopped at one two-version conflict."""
     web = {"runtime_dependencies": 39, "frontier": [], "conflicts": [], "stops": [], "notes": 3, "coverage": "incomplete",

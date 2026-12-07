@@ -1,10 +1,74 @@
 {
- "case_shapes": null,
+ "case_shapes": {
+  "path": "reports/plan12-memory-m5a/sealed-set/case-shapes.json",
+  "sha256": "hex:3e0b89fab8b7d50722449ef925f99a954eccaebc0bc3fd43704ab407f6aea50a"
+ },
  "contract": {
   "path": "reports/plan12-memory-m5a/sealed-set/case-contract.json",
   "sha256": "hex:086e5f9eec30fb7acc5c6a61f97720177d70857adaa2f609b8a9f387b5d8917d"
  },
- "controls": {},
+ "controls": {
+  "graph-models-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-models-a.json",
+   "sha256": "hex:218d545a2ac0f36fe198875e605ecbf0aa9770303c1a8652e4889daffac5121a"
+  },
+  "graph-models-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-models-b.json",
+   "sha256": "hex:a23c2a843f9e55fc63492aea522e52d7e92e1e935da2e7e44fa3dbe14306c28c"
+  },
+  "graph-models-c": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-models-c.json",
+   "sha256": "hex:10b2d091eed145c833b65be544641ed5de8af59160dcae87c9f18a013e661f6f"
+  },
+  "graph-reader-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-reader-a.json",
+   "sha256": "hex:f1b3fa56b0e0e9fb9759fcb23d691e300b01e26e79efba2f9f27b40484576fcd"
+  },
+  "graph-reader-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-reader-b.json",
+   "sha256": "hex:82bb25c8fec2435abd64a1fff3d1beb38d8594d9085f5e756fdd4c593b6e9eaf"
+  },
+  "graph-reader-c": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-reader-c.json",
+   "sha256": "hex:d3d262c65248dfd798809469ccb500d23d3a1cde2c3a181d2b285ef632bacb4e"
+  },
+  "osv-overlay-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/osv-overlay-a.json",
+   "sha256": "hex:d2d5fabdd02957dbf3c2266a0feed47593644b25b9eb85bc27a6ea9cafbb752e"
+  },
+  "osv-overlay-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/osv-overlay-b.json",
+   "sha256": "hex:5af497e4e3f5a35ee854fa17aeeec15c237044c5bf2c7c3dc6e2d911bfe429b7"
+  },
+  "osv-reader-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/osv-reader-b.json",
+   "sha256": "hex:bd5164c2354294143892b59469ffb9f48d4941db57059bc4282df355ab8900a9"
+  },
+  "reader-native-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-native-a.json",
+   "sha256": "hex:719096aecec4301277b94ab116a1f64d86d3ded876cbea564848e6caf2b6c8d7"
+  },
+  "reader-native-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-native-b.json",
+   "sha256": "hex:b6b21e76aba8e6536087121cf60d7dd067c117ff1cca0039348cc27b13557f11"
+  },
+  "reader-static-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-static-a.json",
+   "sha256": "hex:905467222364f58fc430297c8526cab9e0547fafc2d4a8e8f3c6689003d9f38c"
+  },
+  "reader-static-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-static-b.json",
+   "sha256": "hex:9423749d606dc6e842f4c82b140a8d65fad3b9c01326a9b5c6e44004747d29f8"
+  },
+  "why-models-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/why-models-b.json",
+   "sha256": "hex:6168f76c525744cb19903ed540ddc7e3f6b9622b02365596aef54b2f7b0be81c"
+  },
+  "why-reader-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/why-reader-b.json",
+   "sha256": "hex:c490851095c2813bd67cdccd0baaa0899c9b4a12521301fe64e76be5e07908af"
+  }
+ },
  "corpus_index": {
   "path": "reports/plan12-memory-m5a/corpus-index.json",
   "sha256": "hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c"
@@ -16,7 +80,7 @@
  "schema": "plan12-memory-m5a.evaluation-manifest.v1",
  "shape_checker": "git:d2350d88b9c1b289ddde3e2cefee2ad94f823801",
  "twin": {
-  "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin.json",
-  "sha256": "hex:be7c95e031976d847ccb63c6043f8433d9937153c8f6a11985cc432da4fa4574"
+  "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin-v2.json",
+  "sha256": "hex:961c8afea823c8901cd93df2971e539c4bf09739a06c20ae4c249dd150810ddd"
  }
 }
