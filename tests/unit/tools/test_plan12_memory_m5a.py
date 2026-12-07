@@ -14,6 +14,7 @@ import pytest
 
 from context_engine.maven_model import parse_coordinate
 from tools.plan12_memory import m5a_probe as probe
+from tools.plan12_memory import m5a_shape as shape
 
 CONTRACT = Path(__file__).resolve().parents[2] / "fixtures" / "plan12_memory_m5a" / "probe-contract.json"
 SOURCE = {"head": "git:" + "a" * 40, "dirty": False, "files": {"x": "hex:" + "b" * 64}}
@@ -459,3 +460,54 @@ def test_bom_version_resolution_refuses_anything_but_literal_project_version_or_
     assert probe._resolve("7.8.9", model, identity) == "7.8.9"
     with pytest.raises(probe.CoordinateRejected):
         probe._resolve("${env.HOME}", model, identity)
+
+
+# Task 6: the shape checker shared by the gold-side twin round and the qualification guard.
+
+EDGE = {"type": "tuple", "items": [{"type": "string"}, {"type": "string"}, {"any_of": [{"type": "string"}, {"type": "null"}]}]}
+CASE = {
+    "type": "object",
+    "required": {
+        "nodes": {"type": "array", "items": {"type": "string"}},
+        "edges": {"type": "array", "items": EDGE},
+        "count": {"type": "integer"},
+    },
+    "optional": {"paths": {"type": "map", "values": {"type": "array", "items": {"type": "string"}}}},
+}
+GOOD = {"nodes": ["a:b:1"], "edges": [["a:b:1", "c:d:2", None], ["a:b:1", "e:f:3", "test"]], "count": 2, "paths": {"secret-key": ["a"]}}
+
+
+def test_shape_spec_grammar_is_strict() -> None:
+    assert shape.check_spec(CASE) == []
+    assert shape.check_spec({"type": "object", "required": {"a": {"type": "string"}}, "optional": {"a": {"type": "string"}}})
+    assert shape.check_spec({"type": "string", "items": {"type": "string"}})
+    assert shape.check_spec({"type": "tuple", "items": []})
+    assert shape.check_spec({"any_of": [{"type": "integer"}, {"type": "number"}]}), "integer and number would both match 1"
+    assert shape.check_spec({"any_of": [{"type": "object"}, {"type": "map", "values": {"type": "string"}}]})
+    assert shape.check_spec({"type": "decimal"})
+
+
+def test_shape_conforms_finds_each_departure_by_path_only() -> None:
+    assert shape.conforms(GOOD, CASE) == []
+    bad = {"nodes": [1], "edges": [["x", "y"]], "count": True, "paths": {"secret-key": "z"}, "extra": "value-1"}
+    problems = shape.conforms(bad, CASE)
+    assert problems == [
+        "$: unknown field",
+        "$.count: expected integer, found boolean",
+        "$.edges[]: tuple length differs",
+        "$.nodes[]: expected string, found integer",
+        "$.paths{}: expected array, found string",
+    ]
+    text = " ".join(problems)
+    assert "secret-key" not in text and "value-1" not in text and "extra" not in text, "findings never carry values or data keys"
+    assert shape.conforms({"nodes": [], "edges": []}, CASE) == ["$.count: missing"]
+    assert shape.conforms({**GOOD, "count": 2.0}, CASE) == ["$.count: expected integer, found number"]
+    assert shape.conforms(3, {"type": "number"}) == []
+
+
+def test_shape_unexercised_names_every_unpopulated_branch() -> None:
+    assert shape.unexercised([GOOD], CASE) == []
+    sparse = {"nodes": [], "edges": [["a", "b", None]], "count": 0}
+    assert shape.unexercised([sparse], CASE) == ["$.edges[][2]|string", "$.nodes[]", "$.paths", "$.paths{}", "$.paths{}[]"]
+    other = {"nodes": ["n"], "edges": [["a", "b", "x"]], "count": 1, "paths": {"k": ["p"]}}
+    assert shape.unexercised([sparse, other], CASE) == [], "populated is judged across a gold case's mirrors"
