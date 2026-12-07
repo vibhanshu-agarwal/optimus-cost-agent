@@ -784,3 +784,28 @@ def test_an_osv_error_object_is_not_the_empty_slot_and_is_never_cached(rig: Rig,
         status, answer = rig.post(ADVISORY_ROUTE, body)
         assert (status, answer["status"], answer["results"]) == (200, "observed", [{"invalid": True}])
     assert len(rig.transport.calls) == 2  # sent again: never cached
+
+
+def test_a_corpus_post_replays_only_under_the_request_bytes_its_caller_names(rig: Rig, tmp_path) -> None:
+    """K1, Plan 12.17 Task 6: a captured OSV reply answers exactly the request the caller proved it answers, at its capture
+    time; an unnamed POST row is not replayed, and any other request bytes stop unmatched with no network fallback."""
+    package = dr._osv_package("org.springframework.boot", "spring-boot", "4.1.3")
+    request = json.dumps({"queries": [package]}, sort_keys=True, separators=(",", ":")).encode("ascii")
+    reply = json.dumps({"results": [{"vulns": [{"id": "GHSA-abcd-efgh-ijkl"}]}]}).encode()
+    digest = hashlib.sha256(reply).hexdigest()
+    (tmp_path / digest).write_bytes(reply)
+    captured = dr.format_utc(rig.clock[0] - 1_000)
+    row = {"method": "POST", "url": "https://api.osv.dev/v1/querybatch", "status": 200, "body_path": digest,
+           "body_sha256": "hex:" + digest, "n": 1, "started_utc": captured[:-1] + "000Z"}  # fmt: skip
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"schema": "plan12-memory-m5a.corpus-index.v1", "exchanges": [row]}), encoding="utf-8")
+    assert FixtureTransport.from_corpus(index, tmp_path).exchanges == {}, "a POST nobody names is not replayed"
+    rig.transport.inner = FixtureTransport.from_corpus(index, tmp_path, posts={"hex:" + digest: request})
+    assert rig.open()[0] == 200
+    identity = {"group": "org.springframework.boot", "artifact": "spring-boot", "version": "4.1.3"}
+    body = {"action": "osv_batch", "identities": [identity], "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000)}
+    status, answer = rig.post(ADVISORY_ROUTE, body)
+    assert (status, answer["status"], answer["observed_utc"]) == (200, "observed", captured)
+    assert answer["results"] == [{"ids": ["GHSA-abcd-efgh-ijkl"], "vulns_present": True, "continuation": False}]
+    other = {**body, "identities": [{**identity, "version": "4.1.2"}]}
+    assert rig.post(ADVISORY_ROUTE, other) == (502, {"error": "upstream_failed", "rule_id": "fixture_unmatched", "sends": 1})

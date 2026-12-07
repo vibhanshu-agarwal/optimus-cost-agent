@@ -624,7 +624,7 @@ def _kit(tmp: Path, *, body: bytes = b"<project/>") -> tuple[Path, Path]:
 def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev, "_git", lambda repository, *args: "f" * 40)
     monkeypatch.setattr(ev, "replay_twin_case", lambda loaded, case: ev._expected(case))  # the producers are tested elsewhere
-    monkeypatch.setattr(ev, "input_only", lambda loaded: ev.judge_predicates(_summaries(), "incomplete, with notes"))
+    monkeypatch.setattr(ev, "input_only", lambda loaded, repo: ev.judge_predicates(_summaries(), "incomplete, with notes"))
     repo, kit = _kit(tmp_path)
     monkeypatch.chdir(repo)
     args = ["--phase", "rehearsal", "--contract", "contract.json", "--kit", str(kit), "--output", str(tmp_path / "out.json")]
@@ -635,7 +635,7 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
         "custody": True,
         "every_gate_controlled_and_rejected": False,  # the frontier and parser gates wait on the round-150 mirrors and shapes
         "fuzz_all_detected": True,
-        "input_only_predicates": False,  # case 7's ordered slots are UNRUN
+        "input_only_predicates": True,
         "twin_cases_match": True,
     }
     assert report["gold_opened"] is False
@@ -657,14 +657,18 @@ def _summaries() -> dict[str, dict[str, Any]]:
     starter = {"runtime_dependencies": 39, "frontier": [["unmanaged_conflict", "g:s:1"], ["unmanaged_conflict", "g:s:2"]],
                "conflicts": [["g:s", ["1", "2"]]], "stops": [], "notes": 2, "coverage": "incomplete",
                "reads": ["g:starter:1", "g:a:1"], "pruned": []}  # fmt: skip
-    return {"4": web, "6": starter}
+    empty = {"ids": [], "vulns_present": False, "continuation": False}
+    osv = {"batch": [{"ids": ["GHSA-x"], "vulns_present": True, "continuation": False}, empty],
+           "positive": {"ids": ["GHSA-x"], "vulns_present": True, "continuation": False}, "empty": empty,
+           "observed": ["2026-12-04T18:55:41.282Z"] * 3, "recorded": ["2026-12-04T18:55:41.282Z"] * 3}  # fmt: skip
+    return {"4": web, "6": starter, "7": osv}
 
 
 def test_evaluate_input_only_predicates_pass_the_public_inputs_and_reject_each_targeted_negative() -> None:
     judged = ev.judge_predicates(_summaries(), "incomplete, with notes")
     assert set(judged["verdicts"].values()) == {"PASS"} and set(judged["targeted_rejection"].values()) == {"PASS"}
     assert set(judged["verdicts"]) == set(ev.PREDICATE_NEGATIVES), "every predicate has its targeted negative"
-    assert judged["unrun"], "case 7's ordered slots stay UNRUN until the OSV envelopes replay"
+    assert judged["unrun"] == {}
 
 
 @pytest.mark.parametrize(
@@ -677,6 +681,11 @@ def test_evaluate_input_only_predicates_pass_the_public_inputs_and_reject_each_t
         pytest.param("6", {"pruned": ["g:a:1"], "reads": ["g:a:1"]}, {"6/through_cut"}, id="read-a-pruned-identity"),
         pytest.param("6", {"frontier": [["unmanaged_conflict", "g:s:1"]]}, {"6/winner_unknown"}, id="a-winner-chosen"),
         pytest.param("6", {"conflicts": [], "frontier": []}, {"6/two_unmanaged_requests", "6/winner_unknown"}, id="no-conflict"),
+        pytest.param(
+            "7", {"batch": [{"ids": ["GHSA-x"], "vulns_present": True, "continuation": False}]}, {"7/ordered_slots"}, id="a-missing-slot"
+        ),  # fmt: skip
+        pytest.param("7", {"empty": {"invalid": True}}, {"7/singleton_envelopes"}, id="an-error-object-is-not-empty"),
+        pytest.param("7", {"observed": []}, {"7/capture_time_kept"}, id="no-observation"),
     ],
 )
 def test_evaluate_input_only_predicates_fail_exactly_on_what_they_guard(case: str, change: dict[str, Any], failing: set[str]) -> None:
@@ -719,3 +728,41 @@ def test_evaluate_the_gold_cases_public_inputs_come_from_the_contract_and_the_in
         ev._gold_input_roots(contract, {**index, "workspace_roots": {}})
     with pytest.raises(ev.Refused, match="Web MVC starter"):
         ev._gold_input_roots(contract, {**index, "pinned_roots": []})
+
+
+def test_evaluate_osv_requests_are_rebuilt_and_proven_through_the_pinned_probe_chain(tmp_path: Path) -> None:
+    """Case 7: each recorded OSV request is rebuilt from the probe contract and must hash to the probe record's request digest
+    and the case contract's pin; the replay key is the product's serialization of that same JSON value."""
+    positive, empty = "org.x:a:1", "com.example:e:1"
+
+    def package(text: str) -> dict[str, Any]:
+        group, artifact, version = text.split(":")
+        return {"package": {"ecosystem": "Maven", "name": f"{group}:{artifact}"}, "version": version}
+
+    values = {"batch": {"queries": [package(positive), package(empty)]}, "positive_singleton": package(positive),
+              "empty_singleton": package(empty)}  # fmt: skip
+    recorded = {kind: "hex:" + hashlib.sha256(json.dumps(v).encode()).hexdigest() for kind, v in values.items()}
+    repo, kit = tmp_path / "repo", tmp_path / "kit"
+    (repo / ev.PROBE_CONTRACT).parent.mkdir(parents=True)
+    probe_contract = json.dumps({"osv_positive": positive, "osv_empty": empty}).encode()
+    (repo / ev.PROBE_CONTRACT).write_bytes(probe_contract)
+    rows = [{"method": "POST", "request_sha256": d, "body_sha256": f"hex:{n}", "started_utc": "2026-12-04T18:55:41.282625Z"}
+            for n, d in enumerate(recorded.values())]  # fmt: skip
+    probe = json.dumps({"contract_sha256": "hex:" + hashlib.sha256(probe_contract).hexdigest(), "exchanges": rows}).encode()
+    (kit / ev.PROBE_RECORD).parent.mkdir(parents=True)
+    (kit / ev.PROBE_RECORD).write_bytes(probe)
+    contract = {"probe_record_sha256": "hex:" + hashlib.sha256(probe).hexdigest(), "sources": {"osv": {"request_sha256": recorded}}}
+    loaded = ev.Loaded({}, contract, {}, None, {}, {}, {}, kit, {})
+    requests = ev.osv_requests(loaded, repo)
+    assert requests["batch"]["request"] == json.dumps(values["batch"], sort_keys=True, separators=(",", ":")).encode()
+    assert requests["batch"]["identities"] == [positive, empty] and requests["empty_singleton"]["identities"] == [empty]
+    assert {kind: entry["provenance"]["request_sha256"] for kind, entry in requests.items()} == recorded
+    wrong = {**contract, "sources": {"osv": {"request_sha256": {**recorded, "batch": "hex:" + "0" * 64}}}}
+    with pytest.raises(ev.Refused, match="batch OSV request"):
+        ev.osv_requests(ev.Loaded({}, wrong, {}, None, {}, {}, {}, kit, {}), repo)
+    (repo / ev.PROBE_CONTRACT).write_bytes(probe_contract + b" ")
+    with pytest.raises(ev.Refused, match="probe contract"):
+        ev.osv_requests(loaded, repo)
+    (kit / ev.PROBE_RECORD).write_bytes(probe + b" ")
+    with pytest.raises(ev.Refused, match="probe record"):
+        ev.osv_requests(loaded, repo)

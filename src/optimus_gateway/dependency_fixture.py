@@ -41,21 +41,26 @@ class FixtureTransport:
         return reply
 
     @classmethod
-    def from_corpus(cls, index: Path, bodies_root: Path, *, label: str = "plan12-memory-m5a corpus") -> FixtureTransport:
-        """GET exchanges from a `plan12-memory-m5a.corpus-index.v1` file. A POST has no recorded request identity there,
-        so it is not replayed: OSV answers come from labelled controls instead."""
+    def from_corpus(
+        cls, index: Path, bodies_root: Path, *, label: str = "plan12-memory-m5a corpus", posts: Mapping[str, bytes] | None = None
+    ) -> FixtureTransport:
+        """GET exchanges from a `plan12-memory-m5a.corpus-index.v1` file. A POST has no recorded request identity there, so
+        it is replayed only when ``posts`` names its reply digest with the request bytes it answers (the caller proves those
+        bytes against the probe record's request digest, Plan 12.17 Task 6); any other POST is not replayed."""
         data = json.loads(index.read_text(encoding="utf-8"))
         if data.get("schema") != "plan12-memory-m5a.corpus-index.v1":
             raise ValueError("not a corpus index")
+        posts = posts or {}
         exchanges: dict[tuple[str, str, str], Reply] = {}
         for row in data["exchanges"]:
-            if row["method"] != "GET" or row.get("body_path") is None:
+            request = posts.get(row.get("body_sha256", "")) if row["method"] == "POST" else None
+            if (row["method"] != "GET" and request is None) or row.get("body_path") is None:
                 continue
             body = (bodies_root / row["body_path"]).read_bytes()
             if "hex:" + hashlib.sha256(body).hexdigest() != row["body_sha256"]:
                 raise ValueError("a corpus body does not match its digest")
             observed = _epoch_ms(row["started_utc"])  # a replayed fact is as old as its capture, never fresh
-            exchanges.setdefault((row["method"], row["url"], ""), Reply(int(row["status"]), body, observed))
+            exchanges.setdefault((row["method"], row["url"], _request_digest(request)), Reply(int(row["status"]), body, observed))
         return cls(exchanges=exchanges, label=label)
 
     @classmethod

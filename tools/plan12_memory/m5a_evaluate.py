@@ -534,20 +534,41 @@ def case6_predicates(summary: Mapping[str, Any], managed: Mapping[str, Any]) -> 
     }
 
 
+def case7_predicates(summary: Mapping[str, Any]) -> dict[str, bool]:
+    """Case 7, on the captured OSV envelopes replayed through the product's advisory route under their recorded request
+    identities: the batch answers one slot per query in query order (the positive first, then the qualified empty slot `{}`),
+    the singletons answer positive and empty separately, and every reply keeps its capture time (replay never restarts
+    freshness)."""
+    empty = {"ids": [], "vulns_present": False, "continuation": False}
+    batch, positive = summary["batch"], summary["positive"]
+    return {
+        "ordered_slots": len(batch) == 2 and bool(batch[0].get("ids")) and batch[1] == empty,
+        "singleton_envelopes": bool(positive.get("ids")) and not positive.get("continuation") and summary["empty"] == empty,
+        "capture_time_kept": bool(summary["observed"]) and summary["observed"] == summary["recorded"],
+    }
+
+
 def _without(rows: list[Any], drop: int) -> list[Any]:
     return rows[:drop] + rows[drop + 1 :]
 
 
-# predicate -> the change to (case summary, managed summary) that must make it false
-PREDICATE_NEGATIVES: Final[Mapping[str, Callable[[dict[str, Any], dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]]]] = {
-    "4/runtime_floor_24": lambda s, m: ({**s, "runtime_dependencies": 23}, m),
-    "4/runtime_frontier_empty": lambda s, m: ({**s, "frontier": [["unsupported", "g:a:1"]]}, m),
-    "4/no_cut": lambda s, m: ({**s, "stops": [*s["stops"], "operations_cap"]}, m),
-    "4/coverage_label": lambda s, m: ({**s, "notes": 0, "coverage": "complete"}, m),
-    "6/two_unmanaged_requests": lambda s, m: ({**s, "conflicts": [[k, v[:1]] for k, v in s["conflicts"]]}, m),
-    "6/winner_unknown": lambda s, m: ({**s, "frontier": _without(s["frontier"], 0)}, m),
-    "6/through_cut": lambda s, m: ({**s, "reads": [*s["reads"], s["frontier"][0][1] if s["frontier"] else "g:a:1"]}, m),
-    "6/managed_counterpart": lambda s, m: (s, {**m, "conflicts": [*m["conflicts"], *s["conflicts"][:1]]}),
+def _first_subject(s: Mapping[str, Any]) -> str:
+    return s["6"]["frontier"][0][1] if s["6"]["frontier"] else "g:a:1"
+
+
+# predicate -> the change to the case summaries ("4", "6", "7") that must make that predicate false
+PREDICATE_NEGATIVES: Final[Mapping[str, Callable[[dict[str, Any]], None]]] = {
+    "4/runtime_floor_24": lambda s: s["4"].update(runtime_dependencies=23),
+    "4/runtime_frontier_empty": lambda s: s["4"].update(frontier=[["unsupported", "g:a:1"]]),
+    "4/no_cut": lambda s: s["4"].update(stops=[*s["4"]["stops"], "operations_cap"]),
+    "4/coverage_label": lambda s: s["4"].update(notes=0, coverage="complete"),
+    "6/two_unmanaged_requests": lambda s: s["6"].update(conflicts=[[k, v[:1]] for k, v in s["6"]["conflicts"]]),
+    "6/winner_unknown": lambda s: s["6"].update(frontier=_without(s["6"]["frontier"], 0)),
+    "6/through_cut": lambda s: s["6"].update(reads=[*s["6"]["reads"], _first_subject(s)]),
+    "6/managed_counterpart": lambda s: s["4"].update(conflicts=[*s["4"]["conflicts"], *s["6"]["conflicts"][:1]]),
+    "7/ordered_slots": lambda s: s["7"].update(batch=list(reversed(s["7"]["batch"]))),
+    "7/singleton_envelopes": lambda s: s["7"].update(positive={**s["7"]["positive"], "ids": []}),
+    "7/capture_time_kept": lambda s: s["7"].update(observed=["2026-12-07T00:00:00.000Z" for _ in s["7"]["observed"]]),
 }
 
 
@@ -564,33 +585,128 @@ def _gold_input_roots(contract: Mapping[str, Any], index: Mapping[str, Any]) -> 
     return {"4": web[0], "6": starter}
 
 
+def _verdicts(summaries: Mapping[str, Mapping[str, Any]], expected_label: str) -> dict[str, bool]:
+    return (
+        {f"4/{k}": v for k, v in case4_predicates(summaries["4"], expected_label).items()}
+        | {f"6/{k}": v for k, v in case6_predicates(summaries["6"], summaries["4"]).items()}
+        | {f"7/{k}": v for k, v in case7_predicates(summaries["7"]).items()}
+    )
+
+
 def judge_predicates(summaries: Mapping[str, dict[str, Any]], expected_label: str) -> dict[str, Any]:
     """Every predicate on the public inputs (must pass) and on its targeted negative (must be rejected)."""
-
-    def run(case4: Mapping[str, Any], case6: Mapping[str, Any], managed: Mapping[str, Any]) -> dict[str, bool]:
-        verdicts = {f"4/{k}": v for k, v in case4_predicates(case4, expected_label).items()}
-        return verdicts | {f"6/{k}": v for k, v in case6_predicates(case6, managed).items()}
-
-    clean = run(summaries["4"], summaries["6"], summaries["4"])
+    clean = _verdicts(summaries, expected_label)
     rejected = {}
     for name, negative in PREDICATE_NEGATIVES.items():
-        case = name.split("/", 1)[0]
-        mutated, managed = negative(copy.deepcopy(summaries[case]), copy.deepcopy(summaries["4"]))
-        verdicts = run(mutated if case == "4" else summaries["4"], mutated if case == "6" else summaries["6"], managed)
-        rejected[name] = verdicts[name] is False
+        mutated = copy.deepcopy(dict(summaries))
+        negative(mutated)
+        rejected[name] = _verdicts(mutated, expected_label)[name] is False
     return {
         "verdicts": {name: "PASS" if ok else "FAIL" for name, ok in sorted(clean.items())},
         "targeted_rejection": {name: "PASS" if ok else "FAIL" for name, ok in sorted(rejected.items())},
-        "unrun": {"7/ordered_slots": "UNRUN: the OSV envelopes need the POST-aware corpus loader (K1)"},
+        "unrun": {},
     }
 
 
-def input_only(loaded: Loaded) -> dict[str, Any]:
-    """Replay each gold case's public input and judge its input-only predicates. The report keeps a digest of each summary."""
+# --- case 7's captured OSV envelopes ---------------------------------------------------------------------------------------------
+
+PROBE_RECORD: Final = "live/probe-1/initializr-probe.json"  # in the round-145 kit; the case contract pins its digest
+PROBE_CONTRACT: Final = Path("tests/fixtures/plan12_memory_m5a/probe-contract.json")  # the probe record pins its digest
+OSV_KINDS: Final = ("batch", "positive_singleton", "empty_singleton")
+
+
+def _osv_package(text: str) -> dict[str, Any]:
+    group, artifact, version = text.split(":")
+    return {"package": {"ecosystem": "Maven", "name": f"{group}:{artifact}"}, "version": version}
+
+
+def osv_requests(loaded: Loaded, repository: Path) -> dict[str, dict[str, Any]]:
+    """Each captured OSV exchange under its recorded request identity. The probe's request bytes are rebuilt from the probe
+    contract's public coordinates and must hash to the request digest the probe recorded and the case contract pins; the
+    replay key is the same JSON value in the product's own serialization (sorted, compact), so the product's request matches
+    exactly that recorded request and no other. custody: case contract -> probe record -> probe contract, each by digest."""
+    probe_bytes = (loaded.kit / PROBE_RECORD).read_bytes()
+    if sha256(probe_bytes) != loaded.contract["probe_record_sha256"]:
+        raise Refused("substituted: the probe record is not the one the case contract pins")
+    probe = strict_json(probe_bytes)
+    probe_contract_bytes = (repository / PROBE_CONTRACT).read_bytes()
+    if sha256(probe_contract_bytes) != probe["contract_sha256"]:
+        raise Refused("substituted: the probe contract is not the one the probe record pins")
+    probe_contract = strict_json(probe_contract_bytes)
+    positive, empty = _osv_package(probe_contract["osv_positive"]), _osv_package(probe_contract["osv_empty"])
+    values = {"batch": {"queries": [positive, empty]}, "positive_singleton": positive, "empty_singleton": empty}
+    pinned = loaded.contract["sources"]["osv"]["request_sha256"]
+    posts = [row for row in probe["exchanges"] if row.get("method") == "POST"]
+    out = {}
+    for kind in OSV_KINDS:
+        recorded = sha256(json.dumps(values[kind]).encode())  # the probe's own serialization (m5a_probe.osv_body)
+        rows = [row for row in posts if row.get("request_sha256") == recorded]
+        if recorded != pinned[kind] or len(rows) != 1:
+            raise Refused(f"the {kind} OSV request does not rebuild to the one recorded request the contract pins")
+        out[kind] = {
+            "identities": [probe_contract["osv_positive"], probe_contract["osv_empty"]] if kind == "batch" else
+            [probe_contract["osv_positive" if kind == "positive_singleton" else "osv_empty"]],
+            "request": json.dumps(values[kind], sort_keys=True, separators=(",", ":")).encode("ascii"),
+            "provenance": {"request_sha256": recorded, "body_sha256": rows[0]["body_sha256"], "started_utc": rows[0]["started_utc"]},
+        }  # fmt: skip
+    return out
+
+
+def replay_osv(loaded: Loaded, requests: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The batch and both singletons through the product's advisory route (the `/deps` direct path), over the corpus with
+    only those recorded POST exchanges named."""
+    from context_engine.maven_model import parse_coordinate
+    from optimus.guardrails.permissions import ExecutionMode
+    from optimus_gateway.dependency_fixture import FixtureTransport
+    from optimus_security.dependency_policy import ADVISORY_ROUTE, parse_policy
+    from tools.plan12_memory import m5a_capacity as capacity
+
+    policy = parse_policy({**_APPROVED_POLICY, "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "true"})
+    posts = {entry["provenance"]["body_sha256"]: entry["request"] for entry in requests.values()}
+    transport = FixtureTransport.from_corpus(loaded.kit / "seal" / "corpus-index.json", loaded.kit, posts=posts)
+
+    def identity(text: str) -> dict[str, str]:
+        c = parse_coordinate(text)
+        return {"group": c.group, "artifact": c.artifact, "version": c.version}
+
+    replies = {}
+    with capacity._Replay(transport, policy).session() as (client, _scripts):
+        run = client.open_run(session_id="m5a-evaluate-osv", mode=ExecutionMode.AGENT)
+        for kind, entry in requests.items():
+            action = "osv_batch" if kind == "batch" else "osv_query"
+            items = [identity(text) for text in entry["identities"]]
+            fields = {"identities": items} if action == "osv_batch" else {"identity": items[0]}
+            grant = run.grant_direct(action, fields)
+            replies[kind] = run.call(ADVISORY_ROUTE, action, fields, phase="explicit", origin="direct", grant=grant)
+    if any(reply.get("status") != "observed" for reply in replies.values()):
+        raise Unprojected("a recorded OSV exchange was not observed through the product route")
+
+    def millis(value: str) -> str:
+        return value[:23] + "Z"  # the capture's microseconds as the route reports them (milliseconds)
+
+    return {
+        "batch": replies["batch"]["results"],
+        "positive": replies["positive_singleton"]["results"][0],
+        "empty": replies["empty_singleton"]["results"][0],
+        "observed": [replies[kind]["observed_utc"] for kind in OSV_KINDS],
+        "recorded": [millis(requests[kind]["provenance"]["started_utc"]) for kind in OSV_KINDS],
+    }
+
+
+def input_only(loaded: Loaded, repository: Path) -> dict[str, Any]:
+    """Replay each gold case's public input and judge its input-only predicates. The report keeps a digest of each summary and
+    case 7's envelope provenance (live credit for the observed reply bytes under their recorded request identities)."""
     roots = _gold_input_roots(loaded.contract, loaded.index)
     summaries = {case: summarize(replay_root(loaded, root)) for case, root in sorted(roots.items())}
+    requests = osv_requests(loaded, repository)
+    summaries["7"] = replay_osv(loaded, requests)
     judged = judge_predicates(summaries, loaded.contract["note_rule"]["expected_result"])
-    return {"inputs": roots, "summary_sha256": {case: sha256(canonical(s)) for case, s in summaries.items()}, **judged}
+    return {
+        "inputs": {**roots, "7": sorted(OSV_KINDS)},
+        "summary_sha256": {case: sha256(canonical(s)) for case, s in sorted(summaries.items())},
+        "case7_provenance": {kind: {**entry["provenance"], "credit": "live"} for kind, entry in requests.items()},
+        **judged,
+    }
 
 
 # --- gate coverage (design v3.1 D3): every gate needs a passing public control and a targeted rejection ----------------------------
@@ -685,7 +801,7 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         }
     specs = {cid: loaded.shapes["cases"][c["mirrors"]] for cid, c in loaded.twin["cases"].items() if loaded.shapes and c.get("mirrors")}
     fuzzed = fuzz(expected_cases, GRAPH_GATES, specs)
-    predicates = input_only(loaded)
+    predicates = input_only(loaded, repository)
     coverage = gate_coverage(
         results, expected_cases, fuzzed, loaded.custody, custody_rejections((repository / loaded.manifest["twin"]["path"]).read_bytes())
     )
