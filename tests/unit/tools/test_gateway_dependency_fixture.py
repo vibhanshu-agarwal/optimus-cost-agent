@@ -196,3 +196,40 @@ def test_the_entry_serves_exactly_the_identity_the_agent_composes_for_the_slot(t
     assert served == {"identity": inputs.expected_identity, "transport": transport, "attested": True}
     assert [r for r in _rows(tmp_path / "record.ndjson") if r["event"] == "ready"][0]["identity"] == inputs.expected_identity
     assert "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED" in inputs.env and "--auto-composition" in inputs.argv
+
+
+# --- the suite's binding of the fixture inputs to the slot's record ------------------------------------------------------
+
+
+def _slot_with_fixture(tmp_path: Path) -> tuple[Any, dict[str, Any]]:
+    import hashlib
+
+    corpus, control = tmp_path / "corpus-index.json", _control(tmp_path)
+    corpus.write_text("{}", encoding="utf-8")
+    digest = {p: "hex:" + hashlib.sha256(p.read_bytes()).hexdigest() for p in (corpus, control)}
+    record = {
+        "corpus": {"path": str(corpus), "sha256": digest[corpus]},
+        "bodies": str(tmp_path),
+        "controls": {"osv-a": {"path": str(control), "sha256": digest[control]}},
+    }
+    (tmp_path / "slot.json").write_text(json.dumps({"dependency_fixture": record}), encoding="utf-8")
+    scenario = {"fixture": {"controls": ["osv-a"], "unmatched": 0, "hold": "/org/", "hold_seconds": 3}}
+    return SimpleNamespace(root=tmp_path), scenario
+
+
+def test_the_suite_serves_only_the_inputs_the_slot_recorded(tmp_path: Path) -> None:
+    from tests.e2e.acp.test_acpx_runtime_scenarios import _fixture_inputs
+
+    slot, scenario = _slot_with_fixture(tmp_path)
+    argv = _fixture_inputs(slot, scenario)
+    assert argv == ["--corpus", str(tmp_path / "corpus-index.json"), "--bodies", str(tmp_path), "--control", str(tmp_path / "osv-a.json"),
+                    "--hold", "/org/", "--hold-seconds", "3"]  # fmt: skip
+    (tmp_path / "osv-a.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="not the input the slot recorded"):
+        _fixture_inputs(slot, scenario)
+    scenario["fixture"]["controls"] = ["osv-b"]
+    with pytest.raises(RuntimeError, match="records no control osv-b"):
+        _fixture_inputs(slot, scenario)
+    (tmp_path / "slot.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="records no dependency_fixture"):
+        _fixture_inputs(slot, scenario)

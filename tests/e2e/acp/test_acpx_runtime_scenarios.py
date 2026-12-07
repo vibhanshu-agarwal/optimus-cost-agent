@@ -65,7 +65,9 @@ SLOT_ENV = "TEST_ACP_SUITE_SLOT"
 CALL_COST = Decimal("0.00001")  # the stub's synthetic cost per delivered 200 reply, chat and System One alike
 RUNNER_SECONDS = 600
 CLEANUP_SECONDS = 15
-INPUTS = ("runner.mjs", "stub_provider.py", "package.json", "package-lock.json")
+INPUTS = ("runner.mjs", "late_release.mjs", "stub_provider.py", "package.json", "package-lock.json")
+FIXTURE_RECORD = "fixture-gateway.ndjson"  # the fixture Gateway's own record (tests/support/gateway_dependency_fixture.py)
+FIXTURE_READY_SECONDS = 60
 CANCEL_RECEIVED = "session/cancel notification received"  # Optimus's own debug-trace row
 WIRE_TICK = timedelta(milliseconds=1)
 
@@ -175,7 +177,7 @@ def _wait_for_stub(stub: subprocess.Popen[bytes], log: Path, port: int) -> None:
     raise RuntimeError("the stub provider did not report ready")
 
 
-def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, manifest: dict[str, Any]) -> None:
+def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, manifest: dict[str, Any], seconds: float) -> None:
     """Start the runner as one job, wait, then end the whole job and confirm it is empty."""
     with (out / "runner-stdout.txt").open("wb") as stdout, (out / "runner-stderr.txt").open("wb") as stderr:
         runner = popen(
@@ -185,9 +187,9 @@ def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, man
             stderr=stderr,
         )
         try:
-            manifest["runner_exit"] = runner.wait(timeout=RUNNER_SECONDS)
+            manifest["runner_exit"] = runner.wait(timeout=seconds)
         except subprocess.TimeoutExpired:
-            manifest["runner_exit"] = f"timed out after {RUNNER_SECONDS} s"
+            manifest["runner_exit"] = f"timed out after {seconds} s"
         finally:
             kill_tree(runner)  # node, the agent and its Gateway are one job: nothing outlives the run
             deadline = time.monotonic() + CLEANUP_SECONDS
@@ -196,6 +198,63 @@ def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, man
                 manifest["cleanup"] = "job empty" if wait_for_empty(runner, deadline=deadline) else "job still has processes"
             except subprocess.TimeoutExpired:
                 manifest["cleanup"] = "runner not reaped"
+
+
+def _fixture_inputs(slot: Slot, scenario: dict[str, Any]) -> list[str]:
+    """Plan 12.17 Task 6: the fixture Gateway's corpus and controls, each by the digest the slot's record binds, so a run never
+    serves inputs the operator did not prepare."""
+    record = json.loads((slot.root / "slot.json").read_text(encoding="utf-8")).get("dependency_fixture")
+    if not isinstance(record, dict):
+        raise RuntimeError("the slot records no dependency_fixture inputs: python -m tests.support.acp_memory_slot add-dependency")
+
+    def checked(entry: dict[str, str]) -> str:
+        path = Path(entry["path"])
+        if "hex:" + hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
+            raise RuntimeError(f"{path.name} is not the input the slot recorded")
+        return str(path)
+
+    fixture = scenario["fixture"]
+    argv = ["--corpus", checked(record["corpus"]), "--bodies", str(record["bodies"])]
+    for name in fixture["controls"]:
+        if name not in record["controls"]:
+            raise RuntimeError(f"the slot records no control {name}")
+        argv += ["--control", checked(record["controls"][name])]
+    if "hold" in fixture:
+        argv += ["--hold", fixture["hold"], "--hold-seconds", str(fixture["hold_seconds"])]
+    return argv
+
+
+def _start_fixture(slot: Slot, scenario: dict[str, Any], out: Path) -> subprocess.Popen[bytes]:
+    """The Gateway the agent borrows (#465): ready once its record says it serves the identity the agent expects."""
+    argv = [
+        sys.executable,
+        "-m",
+        "tests.support.gateway_dependency_fixture",
+        "--slot",
+        str(slot.root),
+        "--record",
+        str(out / FIXTURE_RECORD),
+    ]
+    with (out / "fixture-gateway.log").open("wb") as log:
+        process = popen([*argv, *_fixture_inputs(slot, scenario)], cwd=REPO, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + FIXTURE_READY_SECONDS
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"the fixture Gateway exited ({process.returncode}) before it was ready; see fixture-gateway.log")
+        if any(row.get("event") == "ready" for row in _ndjson(out / FIXTURE_RECORD)):
+            return process
+        time.sleep(0.2)
+    _stop_fixture(process)
+    raise RuntimeError("the fixture Gateway did not report ready")
+
+
+def _stop_fixture(process: subprocess.Popen[bytes]) -> str:
+    kill_tree(process)
+    try:
+        process.wait(timeout=CLEANUP_SECONDS)
+    except subprocess.TimeoutExpired:
+        return "fixture Gateway not reaped"
+    return "stopped"
 
 
 def _session_reply(out: Path) -> str:
@@ -277,6 +336,7 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
         pytest.skip(f"no slot of {SLOT_ENV} serves needs {scenario.get('needs', [])} (tests/support/acp_memory_slot.py)")
     node = _require_acpx()
     manifest: dict[str, Any] = {"runner_exit": "not started", "cleanup": "not started", "before": _source_state(scenario_path)}
+    runner_seconds = max(RUNNER_SECONDS, scenario.get("timeoutMs", 0) / 1000 + 120)  # A2 waits out a run deadline (Plan 12.17)
     with lease_any(pool) as slot:
         out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
         manifest["slot"] = str(slot.root)
@@ -291,11 +351,24 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
             out.mkdir(parents=True)
             launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent, out / "debug-acp.ndjson")
             stub = subprocess.Popen(
-                [sys.executable, "-I", str(FIXTURE / "stub_provider.py"), str(out), str(scenario_path), str(slot.stub_port), "900"]
+                [
+                    sys.executable,
+                    "-I",
+                    str(FIXTURE / "stub_provider.py"),
+                    str(out),
+                    str(scenario_path),
+                    str(slot.stub_port),
+                    str(int(max(900, runner_seconds + 60))),
+                ]  # fmt: skip
             )
             try:
                 _wait_for_stub(stub, out / "stub-requests.ndjson", slot.stub_port)
-                _drive(node, slot, scenario_path, launcher, out, manifest)
+                fixture = _start_fixture(slot, scenario, out) if "dependency_fixture" in slot.features else None
+                try:
+                    _drive(node, slot, scenario_path, launcher, out, manifest, runner_seconds)
+                finally:
+                    if fixture is not None:
+                        manifest["fixture"] = _stop_fixture(fixture)
             finally:
                 stub.terminate()
                 stub.wait(timeout=10)
@@ -345,6 +418,7 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
     assert manifest["runner_exit"] == 0 and results["error"] is None, (
         f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
     )
+    assert manifest.get("fixture", "stopped") == "stopped", f"{manifest['fixture']}; evidence {out}"
     return _evidence(scenario, out) | {"redis": manifest["redis"]}
 
 
@@ -357,6 +431,7 @@ def _evidence(scenario: dict[str, Any], out: Path) -> dict[str, Any]:
         "results": results,
         "steps": {step["id"]: step for step in results["steps"]},
         "stub": [row for row in stub_rows if row.get("path")],  # admissions, in script order
+        "fixture": _ndjson(out / FIXTURE_RECORD),  # the fixture Gateway's record; empty off the fixture
         "settled": {(row["kind"], row["case"], row["index"]): row for row in stub_rows if row.get("event") in ("sent", "client_gone")},
         "wire": [row["message"] | {"_direction": row["direction"], "_at": row["at"]} for row in _ndjson(out / "wire.ndjson")],
         "trace": _ndjson(out / "debug-acp.ndjson"),
@@ -515,6 +590,13 @@ def _assert_cancel_on_wire(run: dict[str, Any], step: dict[str, Any]) -> None:
             "the cancel goes out while the question is pending, then the question is answered"
         )
         assert turn[answers[0]]["result"]["outcome"] == {"outcome": "cancelled"}
+    elif step["cancel"] == "in_dependency_read":
+        assert asked == [], "cancelled in a dependency read: no permission was asked"
+        held = [row for row in run["fixture"] if row.get("event") == "held"]
+        cancel_from, _ = _wire_span(turn[cancels[0]])
+        assert len(held) == 1 and datetime.fromtimestamp(held[0]["at_ms"] / 1000, UTC) < cancel_from, (
+            "the fixture Gateway held the request before the cancel went out"
+        )
     else:
         assert asked == [], "cancelled in the model call: no permission was asked"
         held = [row for row in _turn_calls(run, step) if row.get("held")]
@@ -563,6 +645,22 @@ def test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn(runs, 
     }
     undelivered = [row for row in rows if _key(row) not in in_flight and run["settled"].get(_key(row), {}).get("event") != "sent"]
     assert undelivered == [], "every reply except one held across a cancel was delivered"
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_fixture_gateway_refused_only_what_the_scenario_expects_and_nothing_left_the_machine(runs, name: str) -> None:
+    """Plan 12.17 Task 6 (K1, C2): vendor sends are observed by the fixture Gateway's socket guard, not assumed."""
+    run = runs(name)
+    fixture = run["scenario"].get("fixture")
+    if fixture is None:
+        assert run["fixture"] == [], "only a fixture scenario runs the fixture Gateway"
+        return
+    rows = run["fixture"]
+    assert [row["event"] for row in rows[:3]] == ["start", "inputs", "ready"], "the record starts with its inputs and identity"
+    assert [row for row in rows if row.get("event") in ("guard", "identity_mismatch")] == [], "nothing left the machine"
+    unmatched = [row for row in rows if row.get("event") == "exchange" and not row["matched"]]
+    assert len(unmatched) == fixture["unmatched"], f"unmatched dependency requests: {unmatched}"
+    assert sorted(rows[1]["controls"]) == sorted(fixture["controls"]), "the controls the scenario names, and only those"
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -634,6 +732,19 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         assert got["result"]["status"] == "cancelled"
         _assert_cancel_on_wire(run, step)
 
+    def late() -> None:  # Plan 12.17 A2: approved after the run deadline, inside both lifetimes, with no Gateway request between
+        facts = got.get("late") or {"error": "the step recorded no late answer"}
+        assert "error" not in facts, facts["error"]
+        until = facts["evidence_valid_until"]
+        evidence_ms = float("inf") if until is None else datetime.fromisoformat(until.replace("Z", "+00:00")).timestamp() * 1000
+        assert facts["deadline_ms"] < facts["release_ms"] <= facts["answered_at_ms"] < min(facts["plan_expires_at_ms"], evidence_ms)
+        between = [
+            row
+            for row in run["fixture"]
+            if row.get("event") == "exchange" and facts["deadline_ms"] <= row["at_ms"] <= facts["answered_at_ms"]
+        ]
+        assert between == [], f"dependency requests reached the Gateway while the approval waited: {between}"
+
     def max_seconds() -> None:
         took = _duration(run, step, got)
         assert took <= expect["max_seconds"], f"the turn took {took:.2f} s, more than {expect['max_seconds']} s"
@@ -669,6 +780,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "text": text,
         "trace": trace,
         "cancel": cancel,
+        "late": late,
         "max_seconds": max_seconds,
         "usage": usage,
         "capture": capture,
@@ -677,6 +789,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "options": "options" in expect,
         "text": "text" in expect,
         "cancel": "cancel" in step,
+        "late": "answer_after_run_deadline" in step,
         "max_seconds": "max_seconds" in expect,
         "chat_models": "chat_models" in expect,
         "trace": "trace" in expect,

@@ -48,7 +48,7 @@ RESERVED_PORTS = frozenset({8765})  # the default Gateway port: a slot never sha
 SLOT_INDEXES = range(1, 8)
 # Plan 12.16 Task 5: what a slot serves beyond the plain launch (tests/support/acp_memory_slot.py adds both). A scenario's
 # "needs" must equal a slot's features for the run to take that slot, so plain scenarios never meet a memory store or ledger.
-FEATURES = frozenset({"memory_store", "usage_ledger"})
+FEATURES = frozenset({"context_index", "dependency_fixture", "memory_store", "usage_ledger"})
 REDIS_CONTAINER = "optimus-redis"
 REDIS_PORT = 6379
 REDIS_DATABASES = range(1, 16)  # never 0, the database every other launch uses

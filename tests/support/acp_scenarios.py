@@ -4,13 +4,23 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
   name (equal to the file name), about, stub: {case: {"systemone": [reply...], "chat": [reply...]}} (replies: see
   stub_provider.py, whose own check validates them here), optional "needs": the slot features it runs on (Plan 12.16
   Task 5: "memory_store", "usage_ledger"; a run takes only a slot whose features equal them, so a scenario without needs
-  never meets a memory store or ledger), and steps: [{"id", one of "prompt" | "set_mode" |
+  never meets a memory store or ledger; Plan 12.17 Task 6 adds "context_index" and "dependency_fixture"), optional
+  "timeoutMs": acpx's request timeout for the run (default 180000; a step that waits out a run deadline needs more),
+  optional "fixture" (needs "dependency_fixture"): {"controls": [control name...], "unmatched": the exact number of
+  dependency requests the fixture Gateway must refuse unmatched, optional "hold": a URL substring and "hold_seconds": how
+  long the fixture Gateway holds the first such request (for an in_dependency_read cancel)}, and steps: [{"id", one of
+  "prompt" | "set_mode" |
   "set_config": {"key", "value"}, and for a prompt:
     "answers": [optionId | "kind:<option kind>"...]  the turn's permission requests, in order; none means it must ask
                none; "kind:allow_once" picks the request's option of that kind (an option id that carries a fresh nonce),
     "capture": {name: regex}  (optional) the first group of the regex's first match in this turn's text, for later
                steps: a later prompt or expected text may say {{name}} (an id the agent made up, such as an episode id),
-    "cancel": "on_permission" | "in_model_call"  (optional; in_model_call needs exactly one delayed reply in the turn),
+    "cancel": "on_permission" | "in_model_call" | "in_dependency_read"  (optional; in_model_call needs exactly one
+               delayed reply in the turn; in_dependency_read cancels once the fixture Gateway holds the request "hold" names),
+    "answer_after_run_deadline": seconds  (optional, needs answers and "dependency_fixture"): the permission is answered
+               that long after the signed deadline of the turn's dependency run, read from Optimus's debug trace, and only
+               if that is still inside the stored plan's and its evidence's lifetimes; otherwise nothing is answered and
+               the step records why (Plan 12.17 A2, a real wait),
     "expect": {
       "calls": ["systemone <case>" | "chat <case>" | "answer", ...]  every upstream call made during this turn, and
                every permission answer the client sent ("answer", any outcome, a cancelled one included), in the order
@@ -54,11 +64,11 @@ SCENARIOS = (
     "stub_sequences",
 )  # every tracked scenario file (tests/unit/tools/test_acp_scenario_files.py)
 ACTIONS = ("prompt", "set_mode", "set_config")
-FEATURES = ("memory_store", "usage_ledger")  # tests/support/acp_suite_slot.FEATURES
+FEATURES = ("context_index", "dependency_fixture", "memory_store", "usage_ledger")  # tests/support/acp_suite_slot.FEATURES
 OPTION_KINDS = ("allow_once", "allow_always", "reject_once", "reject_always")
 PLACEHOLDER = re.compile(r"\{\{([a-z_]{1,32})\}\}")
 CAPTURE_NAME = re.compile(r"[a-z_]{1,32}")
-CANCELS = ("on_permission", "in_model_call")
+CANCELS = ("on_permission", "in_model_call", "in_dependency_read")
 USAGE = ("reported", "unknown", "none")
 GAPS = ("usage", "max_seconds")
 CALL = re.compile(r"(systemone|chat) ([A-Za-z0-9-]{1,16})")
@@ -66,6 +76,9 @@ ISSUE = re.compile(r"#[0-9]+")
 DIR = "<dir>"
 ANSWER = "answer"
 EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace")
+TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture"})
+MAX_TIMEOUT_MS = 5_400_000  # 90 minutes: A2's real wait past a 3,590-second run deadline, with margin
+CONTROL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
 def _stub_module() -> Any:
@@ -108,8 +121,8 @@ def fill(text: str, captured: dict[str, str]) -> str:
 
 def scenario_problems(name: str, scenario: Any) -> list[str]:
     """Everything that makes a scenario file unreadable or self-contradictory; empty when it is sound."""
-    if not isinstance(scenario, dict) or set(scenario) - {"name", "about", "stub", "steps", "needs"} or scenario.get("name") != name:
-        return ["the file must be an object with name (equal to the file name), about, stub, steps and optional needs only"]
+    if not isinstance(scenario, dict) or set(scenario) - TOP_KEYS or scenario.get("name") != name:
+        return ["the file must be an object with name (equal to the file name), about, stub, steps and optional needs, timeoutMs, fixture"]
     needs = scenario.get("needs", [])
     if "needs" in scenario and not (
         isinstance(needs, list)
@@ -119,6 +132,12 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
         and len(set(needs)) == len(needs)
     ):
         return [f"needs is a non-empty list of distinct features from {FEATURES}"]
+    timeout = scenario.get("timeoutMs", 180_000)
+    if not (type(timeout) is int and 1_000 <= timeout <= MAX_TIMEOUT_MS):
+        return [f"timeoutMs is a whole number of milliseconds from 1000 to {MAX_TIMEOUT_MS}"]
+    fixture = scenario.get("fixture")
+    if fixture_problem := _fixture_problem(fixture, needs):
+        return [fixture_problem]
     steps, stub = scenario.get("steps"), scenario.get("stub")
     if not isinstance(steps, list) or not steps or not all(isinstance(step, dict) for step in steps):
         return ["steps must be a non-empty list of objects"]
@@ -149,7 +168,7 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
             ):
                 problems.append(f"{where}: set_config is {{'key': option id, 'value': value id}}")
             continue
-        problems += [f"{where}: {problem}" for problem in _prompt_problems(step, stub, called)]
+        problems += [f"{where}: {problem}" for problem in _prompt_problems(step, stub, called, fixture=fixture)]
         problems += [f"{where}: {problem}" for problem in _capture_problems(step, captured)]
     scripted = Counter({(case, kind): len(replies) for case, kinds in stub.items() for kind, replies in kinds.items()})
     if called != scripted:
@@ -157,6 +176,29 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
             f"the expected calls must use every scripted reply exactly once: expected {dict(called)}, scripted {dict(scripted)}"
         )
     return problems
+
+
+def _fixture_problem(fixture: Any, needs: list[str]) -> str | None:
+    """Plan 12.17 Task 6: a scenario on the fixture Gateway says which controls it loads and how many refusals it expects."""
+    if fixture is None:
+        return 'a scenario that needs "dependency_fixture" must say its "fixture"' if "dependency_fixture" in needs else None
+    if "dependency_fixture" not in needs:
+        return 'fixture needs "dependency_fixture"'
+    hold, seconds = fixture.get("hold"), fixture.get("hold_seconds") if isinstance(fixture, dict) else None
+    if not (
+        isinstance(fixture, dict)
+        and set(fixture) <= {"controls", "unmatched", "hold", "hold_seconds"}
+        and {"controls", "unmatched"} <= set(fixture)
+        and isinstance(fixture["controls"], list)
+        and all(isinstance(c, str) and CONTROL_NAME.fullmatch(c) for c in fixture["controls"])
+        and len(set(fixture["controls"])) == len(fixture["controls"])
+        and type(fixture["unmatched"]) is int
+        and fixture["unmatched"] >= 0
+        and (hold is None) == (seconds is None)
+        and (hold is None or (isinstance(hold, str) and hold and type(seconds) in (int, float) and 0 < seconds <= 600))
+    ):
+        return "fixture is {controls: [name...], unmatched: n, and optionally hold (a URL substring) with hold_seconds (0-600]}"
+    return None
 
 
 def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
@@ -186,11 +228,13 @@ def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
     return problems
 
 
-def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]]) -> list[str]:
+def _prompt_problems(
+    step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]], *, fixture: dict[str, Any] | None = None
+) -> list[str]:
     """One prompt step's problems; counts its calls into `called` (the script positions they take)."""
     expect = step.get("expect")
     if (
-        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture"}
+        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline"}
         or not isinstance(step.get("prompt"), str)
         or not isinstance(expect, dict)
     ):
@@ -200,6 +244,12 @@ def _prompt_problems(step: dict[str, Any], stub: dict[str, Any], called: Counter
     problems = []
     if step.get("cancel", CANCELS[0]) not in CANCELS or ("cancel" in step and "answers" in step):
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
+    if step.get("cancel") == "in_dependency_read" and (fixture is None or "hold" not in fixture):
+        problems.append("an in_dependency_read cancel needs the scenario's fixture to hold a request")
+    if "answer_after_run_deadline" in step:
+        after = step["answer_after_run_deadline"]
+        if not (type(after) in (int, float) and 0 < after <= 60) or not step.get("answers") or fixture is None:
+            problems.append("answer_after_run_deadline is 0-60 seconds, on a step with answers, in a scenario with a fixture")
     if not (
         isinstance(step.get("answers", []), list)
         and all(isinstance(a, str) and (not a.startswith("kind:") or a[5:] in OPTION_KINDS) for a in step.get("answers", []))

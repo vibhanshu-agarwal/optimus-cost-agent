@@ -43,7 +43,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tests.support.acp_suite_slot import FEATURES, SLOT_INDEXES, Slot, SlotError
+from tests.support.acp_suite_slot import SLOT_INDEXES, Slot, SlotError
+
+MEMORY_FEATURES = ("memory_store", "usage_ledger")  # what add-memory provisions; other features have their own steps
 
 LEDGER_IMAGE = "postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"  # postgres:16-alpine, pinned
 LEDGER_DATABASE = "acpsuite"
@@ -122,7 +124,7 @@ def add_memory(slot: Slot, *, keyring_backend: Any) -> dict[str, Any]:
         encoding="utf-8",
     )
     data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
-    data["features"] = sorted(FEATURES)
+    data["features"] = sorted({*data.get("features", []), *MEMORY_FEATURES})
     (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return {
         "memory_store": str(store),

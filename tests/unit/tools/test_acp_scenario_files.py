@@ -200,3 +200,57 @@ def test_captures_feed_later_steps_and_kind_answers_are_valid() -> None:
     )
     assert scenario_problems("x", local) == []
     assert fill("purge {{ep}} and {{other}}", {"ep": "ep-0123456789abcdef"}) == "purge ep-0123456789abcdef and {{other}}"
+
+
+def _on_fixture(scenario: dict) -> dict:
+    """SOUND on the fixture Gateway (Plan 12.17 Task 6): an A2 late answer, and an in_dependency_read cancel."""
+    scenario = copy.deepcopy(scenario)
+    scenario.update(needs=["context_index", "dependency_fixture"], timeoutMs=4_200_000)
+    scenario["fixture"] = {"controls": ["osv-a"], "unmatched": 1, "hold": "/org/x/", "hold_seconds": 30}
+    scenario["steps"][0]["answer_after_run_deadline"] = 5
+    scenario["steps"][1]["cancel"] = "in_dependency_read"
+    scenario["stub"]["B"]["chat"][0].pop("delay")
+    scenario["steps"][1]["expect"].pop("gaps")
+    return scenario
+
+
+def test_a_fixture_scenario_with_a_late_answer_and_a_read_cancel_is_sound() -> None:
+    assert scenario_problems("x", _on_fixture(SOUND)) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        pytest.param(lambda s: s.pop("fixture"), 'must say its "fixture"', id="fixture-missing"),
+        pytest.param(lambda s: s.update(needs=["context_index"]), 'fixture needs "dependency_fixture"', id="fixture-without-need"),
+        pytest.param(lambda s: s["fixture"].pop("unmatched"), "fixture is {controls", id="fixture-without-unmatched"),
+        pytest.param(lambda s: s["fixture"].pop("hold_seconds"), "fixture is {controls", id="hold-without-seconds"),
+        pytest.param(lambda s: s["fixture"].update(controls=["osv-a.json"]), "fixture is {controls", id="control-name-with-suffix"),
+        pytest.param(lambda s: s["fixture"].update(hold_seconds=601), "fixture is {controls", id="hold-too-long"),
+        pytest.param(lambda s: s.update(timeoutMs=5_400_001), "timeoutMs is a whole number", id="timeout-too-long"),
+        pytest.param(lambda s: s.update(timeoutMs=4.2e6), "timeoutMs is a whole number", id="timeout-not-whole"),
+        pytest.param(
+            lambda s: (s["fixture"].pop("hold"), s["fixture"].pop("hold_seconds")),
+            "in_dependency_read cancel needs",
+            id="read-cancel-without-hold",
+        ),
+        pytest.param(lambda s: s["steps"][0].update(answer_after_run_deadline=61), "answer_after_run_deadline is", id="late-too-long"),
+        pytest.param(lambda s: s["steps"][0].update(answer_after_run_deadline=True), "answer_after_run_deadline is", id="late-bool"),
+        pytest.param(
+            lambda s: (s["steps"][0].pop("answers"), s["steps"][0]["expect"]["calls"].remove("answer")),
+            "answer_after_run_deadline is",
+            id="late-without-answers",
+        ),
+    ],
+)
+def test_a_malformed_fixture_scenario_is_refused(change, why) -> None:
+    scenario = _on_fixture(SOUND)
+    change(scenario)
+    problems = scenario_problems("x", scenario)
+    assert any(why in problem for problem in problems), problems
+
+
+def test_a_late_answer_needs_a_fixture() -> None:
+    scenario = copy.deepcopy(SOUND)
+    scenario["steps"][0]["answer_after_run_deadline"] = 5
+    assert any("answer_after_run_deadline is" in p for p in scenario_problems("x", scenario))
