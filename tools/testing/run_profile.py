@@ -123,6 +123,7 @@ RUN_SCHEMA = "test-profile-run-v1"
 _OWNED: dict[int, subprocess.Popen[bytes]] = {}  # every subrun process this runner started and has not reaped
 _POLL_SECONDS = 0.2
 _START_TIMEOUT_SECONDS = 300.0
+_EVIDENCE_TIMEOUT_SECONDS = 300.0  # Same bounded allowance as starting a phase; a timeout never counts overlap.
 
 
 def _iso(moment: datetime) -> str:
@@ -401,6 +402,30 @@ def wait_until_executing(root: Path, result: SubrunResult, process: subprocess.P
     raise profiles.SelectionError(f"subrun {result.name} did not begin a test phase within {_START_TIMEOUT_SECONDS:.0f} s")
 
 
+def _phase_boundaries(folder: Path, started: str | None) -> tuple[str, str] | None:
+    entries, refused, state = records.read_entries(folder / "phases.jsonl", "phases")
+    if not started or not entries or refused or state != "ok":
+        return None
+    began = datetime.fromisoformat(started)
+    first = _iso(began + timedelta(seconds=float(entries[0]["at"])))
+    last = _iso(began + timedelta(seconds=max(float(e["at"]) + float(e["seconds"]) for e in entries)))
+    return first, last
+
+
+def _persisted_overlap(root: Path, load: SubrunResult, attempts: list[SubrunResult]) -> bool:
+    located = _run_record(root, load.pid, load.existing)
+    if located is None:
+        return False
+    folder, record = located
+    boundaries = _phase_boundaries(folder, _record_time(record.get("started_utc")))
+    if record.get("mode") != "active" or boundaries is None:
+        return False
+    first, last = boundaries
+    return all(
+        a.started_utc is not None and a.finished_utc is not None and first <= a.started_utc and a.finished_utc <= last for a in attempts
+    )
+
+
 def finish_subrun(root: Path, result: SubrunResult, process: subprocess.Popen[bytes], *, terminate: bool = False) -> SubrunResult:
     """Reap a subrun (stopping it first when asked) and read its identity and times from its records."""
     if terminate and process.poll() is None:
@@ -425,12 +450,9 @@ def finish_subrun(root: Path, result: SubrunResult, process: subprocess.Popen[by
         result.started_utc = _record_time(record.get("started_utc"))
         if not result.terminated:
             result.finished_utc = _record_time(record.get("finished_utc"))
-        entries, _, _ = records.read_entries(folder / "phases.jsonl", "phases")
-        if entries and result.started_utc:
-            began = datetime.fromisoformat(result.started_utc)
-            result.executing_utc = _iso(began + timedelta(seconds=float(entries[0]["at"])))  # type: ignore[arg-type]
-            last = max(float(entry["at"]) + float(entry["seconds"]) for entry in entries)  # type: ignore[arg-type]
-            result.executing_until_utc = _iso(began + timedelta(seconds=last))
+        boundaries = _phase_boundaries(folder, result.started_utc)
+        if boundaries is not None:
+            result.executing_utc, result.executing_until_utc = boundaries
     return result
 
 
@@ -535,9 +557,22 @@ def overlap(
             if still_running:
                 covering[len(attempts) - 1] = current
         for load in [load for load in loads if load.name not in reaped]:
-            alive = processes[load.name].poll() is None
+            process = processes[load.name]
+            alive = process.poll() is None
+            candidates = [attempts[index] for index, candidate in covering.items() if candidate is load and attempts[index].problem is None]
+            if alive and load is not required and candidates and verdict not in ("failed", "invalid"):
+                # A running phase is recorded only after it ends; wait for evidence, not the entire audit.
+                notify(f"{load.name} awaiting evidence")
+                deadline = time.monotonic() + _EVIDENCE_TIMEOUT_SECONDS
+                while process.poll() is None and not _persisted_overlap(root, load, candidates):
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(_POLL_SECONDS)
+                alive = process.poll() is None
             # The required load always runs to its end; an extra load iteration is load only.
-            finish_subrun(root, load, processes[load.name], terminate=verdict in ("failed", "invalid") or (load is not required and alive))
+            finish_subrun(root, load, process, terminate=verdict in ("failed", "invalid") or (load is not required and alive))
+            if verdict not in ("failed", "invalid") and not load.terminated and load.exit_code != 0:
+                verdict, detail = "failed", f"load run {load.name} exited {load.exit_code}"
         for index, load in covering.items():
             attempt = attempts[index]
             if covers(load, attempt):
