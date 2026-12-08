@@ -1,0 +1,9 @@
+[
+  {
+    "file": "page-updates.json",
+    "document": "lld",
+    "page": "16",
+    "old": "| Policy-gated web search / extract | Yes | Yes | ToolInvocationPolicy and provenance |",
+    "new": "| Policy-gated web search / extract | No | Yes | Plan/Chat mode guard; Agent ToolInvocationPolicy and provenance |"
+  }
+]
