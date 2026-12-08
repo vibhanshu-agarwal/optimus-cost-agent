@@ -274,7 +274,7 @@ _LOAD = f"{_THIS}::test_profile_probe_load"
 _REPEAT = f"{_THIS}::test_profile_probe_repeat"
 
 
-def test_profile_probe_load() -> None:
+def test_profile_probe_load(_rollover_teardown: object) -> None:
     """Synthetic load target for the overlap controls; a no-op in an ordinary run."""
     _profile_probe_load()
 
@@ -866,6 +866,20 @@ def test_a_subrun_s_record_prefers_its_own_root_and_never_guesses_between_two(tm
 
 
 def _profile_probe_load() -> None:
+    rollover = os.environ.get("OPTIMUS_TEST_PROFILE_ROLLOVER_DIR")
+    if rollover:
+        marker = Path(rollover) / "first"
+        try:
+            marker.mkdir()
+            return
+        except FileExistsError:
+            release_path = Path(rollover) / "release"
+            deadline = time.monotonic() + 120
+            while not release_path.exists():
+                if time.monotonic() >= deadline:
+                    pytest.fail("timed out waiting for replacement load release")
+                time.sleep(0.05)
+            return
     release = os.environ.get("OPTIMUS_TEST_PROFILE_PROBE_LOAD_RELEASE")
     if release:
         # Bound a lost release while leaving time for three nested runs on a busy host.
@@ -900,3 +914,77 @@ def _overlap_positive(tmp_path: Path, env: dict[str, str]) -> run_profile.Overla
         run_profile.ROOT, tmp_path / "out", (_LOAD,), (_REPEAT,), repeats=3, env=env, progress=release_after_repeats
     )
     return outcome
+
+
+@pytest.fixture
+def _rollover_teardown() -> object:
+    rollover = os.environ.get("OPTIMUS_TEST_PROFILE_ROLLOVER_DIR")
+    replacement = bool(rollover and (Path(rollover) / "first").exists())
+    yield
+    if replacement and rollover:
+        deadline = time.monotonic() + 120
+        while not (Path(rollover) / "finish").exists():
+            if time.monotonic() >= deadline:
+                pytest.fail("timed out waiting for replacement teardown release")
+            time.sleep(0.05)
+
+
+def test_malformed_phase_stream_cannot_supply_overlap_boundaries(tmp_path: Path) -> None:
+    result, process = run_profile.start_subrun(run_profile.ROOT, tmp_path / "out", "malformed", (_REPEAT,), env=_env(tmp_path))
+    try:
+        assert process.wait(timeout=120) == 0
+        located = run_profile._run_record(run_profile.ROOT, result.pid, result.existing)  # noqa: SLF001
+        assert located is not None
+        with (located[0] / "phases.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write("not-json\n")
+        run_profile.finish_subrun(run_profile.ROOT, result, process)
+        assert result.executing_utc is None and result.executing_until_utc is None
+    finally:
+        run_profile._stop_all_owned()  # noqa: SLF001
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="load-overlap repeats are Windows-only")
+def test_replacement_load_persists_the_phase_covering_the_repeat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    control = tmp_path / "rollover"
+    control.mkdir()
+    env = _env(tmp_path, OPTIMUS_TEST_PROFILE_ROLLOVER_DIR=str(control))
+
+    def coordinate(event: str) -> None:
+        if event == "load-1 started":
+            deadline = time.monotonic() + 120
+            while run_profile.owned_processes_alive():
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+        elif event == "load-2 awaiting evidence":
+            monkeypatch.setattr(run_profile, "_EVIDENCE_TIMEOUT_SECONDS", 10)
+            (control / "release").touch()
+
+    outcome = run_profile.overlap(run_profile.ROOT, tmp_path / "out", (_LOAD,), (_REPEAT,), repeats=1, env=env, progress=coordinate)
+    assert outcome.verdict == "complete", outcome
+    assert len(outcome.loads) == 2 and len(outcome.attempts) == 1 and len(outcome.counted) == 1
+    assert outcome.required.exit_code == 0
+    assert outcome.counted[0].load_run_id == outcome.loads[1].run_id
+    assert outcome.loads[1].terminated  # its later teardown stayed blocked
+    assert run_profile.owned_processes_alive() == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="load-overlap repeats are Windows-only")
+def test_replacement_load_evidence_timeout_is_unrun_and_owned_processes_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    control = tmp_path / "rollover"
+    control.mkdir()
+    env = _env(tmp_path, OPTIMUS_TEST_PROFILE_ROLLOVER_DIR=str(control))
+
+    def coordinate(event: str) -> None:
+        if event == "load-1 started":
+            deadline = time.monotonic() + 120
+            while run_profile.owned_processes_alive():
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+        elif event == "load-2 awaiting evidence":
+            monkeypatch.setattr(run_profile, "_EVIDENCE_TIMEOUT_SECONDS", 0.1)
+
+    outcome = run_profile.overlap(run_profile.ROOT, tmp_path / "out", (_LOAD,), (_REPEAT,), repeats=1, env=env, progress=coordinate)
+    assert outcome.verdict == "unrun", outcome
+    assert not outcome.counted
+    assert len(outcome.loads) == 2 and len(outcome.attempts) == 1
+    assert outcome.loads[1].terminated and run_profile.owned_processes_alive() == 0
