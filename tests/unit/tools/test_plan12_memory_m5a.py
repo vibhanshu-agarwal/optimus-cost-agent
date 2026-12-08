@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import http.server
 import json
@@ -754,10 +755,10 @@ def test_a_mirror_replay_refuses_duplicate_rows_a_corpus_group_overlapping_reade
 def _summaries() -> dict[str, dict[str, Any]]:
     """Product-output summaries shaped like summarize(): case 4 complete enough, case 6 stopped at one two-version conflict."""
     web = {"runtime_dependencies": 39, "frontier": [], "conflicts": [], "stops": [], "notes": 3, "coverage": "incomplete",
-           "reads": ["g:web:1", "g:a:1"], "pruned": []}  # fmt: skip
+           "reads": ["g:web:1", "g:a:1"], "pruned": [], "scope_invariant": []}  # fmt: skip
     starter = {"runtime_dependencies": 39, "frontier": [["unmanaged_conflict", "g:s:1"], ["unmanaged_conflict", "g:s:2"]],
                "conflicts": [["g:s", ["1", "2"]]], "stops": [], "notes": 2, "coverage": "incomplete",
-               "reads": ["g:starter:1", "g:a:1"], "pruned": []}  # fmt: skip
+               "reads": ["g:starter:1", "g:a:1"], "pruned": [], "scope_invariant": []}  # fmt: skip
     empty = {"ids": [], "vulns_present": False, "continuation": False}
     osv = {"batch": [{"ids": ["GHSA-x"], "vulns_present": True, "continuation": False}, empty],
            "positive": {"ids": ["GHSA-x"], "vulns_present": True, "continuation": False}, "empty": empty,
@@ -778,6 +779,8 @@ def test_evaluate_input_only_predicates_pass_the_public_inputs_and_reject_each_t
         pytest.param("4", {"runtime_dependencies": 24}, set(), id="24-is-enough"),
         pytest.param("4", {"stops": ["sends_cap"]}, {"4/no_cut"}, id="a-cap-cut"),
         pytest.param("4", {"notes": 0}, {"4/coverage_label"}, id="incomplete-without-notes"),
+        pytest.param("4", {"scope_invariant": ["x"]}, {"4/scope_invariant", "6/scope_invariant"}, id="scope-gate-on-the-web-fixture"),
+        pytest.param("6", {"scope_invariant": ["x"]}, {"6/scope_invariant"}, id="scope-gate-on-the-starter"),
         pytest.param("6", {"reads": ["g:s:2"]}, {"6/through_cut"}, id="read-a-stopped-subject"),
         pytest.param("6", {"pruned": ["g:a:1"], "reads": ["g:a:1"]}, {"6/through_cut"}, id="read-a-pruned-identity"),
         pytest.param("6", {"frontier": [["unmanaged_conflict", "g:s:1"]]}, {"6/winner_unknown"}, id="a-winner-chosen"),
@@ -893,8 +896,6 @@ def _scope_world(root_scope: str) -> tuple[Any, Any, bytes]:
 
 
 def test_the_scope_gate_passes_a_governed_provided_edge_and_rejects_a_flipped_or_wrongly_kept_one() -> None:
-    import dataclasses
-
     result, root, root_pom = _scope_world("")
     edge = next(e for e in result.edges if e.target.artifact == "c" and e.source.artifact == "a")
     assert (edge.scope, edge.declared_scope) == ("compile", "provided")
@@ -930,3 +931,164 @@ def test_the_scope_gate_reads_root_management_before_defaulting_an_omitted_scope
     assert ev.scope_invariant(result.edges, root, root_pom, elsewhere) == [
         "scope_invariant: governing scope managed outside the root descriptor: org.a:a:1->org.c:c:1"
     ]
+
+
+def test_a_coordinates_reference_binds_only_by_an_equal_list() -> None:
+    """Design v4.9 section 3: `cases.<id>.coordinates` is valid only when the product's ordered list equals the referenced one."""
+    lists = {"graph-a": ["r:r:1", "a:a:1", "b:b:1"]}
+    assert ev.coordinates_reference("cases.graph-a.coordinates", lists, ["r:r:1", "a:a:1", "b:b:1"]) == "ok"
+    assert ev.coordinates_reference("cases.graph-a.coordinates", lists, ["r:r:1", "b:b:1", "a:a:1"]) == "mismatch"
+    for prose in ("Brake drum fixture occurrence coordinates", "cases.graph-z.coordinates", "cases.graph-a.edges", None, 4):
+        assert ev.coordinates_reference(prose, lists, lists["graph-a"]) == "unprojected", prose
+    assert ev.decode_indices([0, 2], lists["graph-a"]) == ["r:r:1", "b:b:1"]
+    for bad in ([0, 3], [0, -1], [True], "0,1"):
+        with pytest.raises(ev.Unprojected):
+            ev.decode_indices(bad, lists["graph-a"])
+
+
+def test_the_note_gate_scores_exact_subjects_and_kinds_and_is_unrun_without_a_reference() -> None:
+    product = ev.product_notes(
+        ["non_explicit_profile:dev.x:a:1:p1", "non_explicit_profile:dev.x:a:1:p2", "declares_repositories:dev.x:b:1"]
+    )
+    assert product == {"dev.x:a:1": frozenset({"non_explicit_profile"}), "dev.x:b:1": frozenset({"declares_repositories"})}
+    record = {"dev.x:a:1": "non-explicit profile declarations", "dev.x:b:1": "Repository declarations"}  # a spelling variant
+    assert ev.note_gate(product, sharing=record) == "pass"
+    assert ev.note_gate(product, expectation=record) == "pass"  # a pinned independent expectation when no case shares the input
+    assert ev.note_gate(product) == "UNRUN"  # UNRUN never passes
+    for wrong in (
+        {"dev.x:a:1": "non-explicit profile declarations"},  # a subject removed
+        {**record, "dev.x:c:1": "repository declarations"},  # a subject added
+        {**record, "dev.x:b:1": "non-explicit profile declarations"},  # another kind's word
+        {**record, "dev.x:b:1": "declarations"},  # a word in no set
+    ):
+        assert ev.note_gate(product, sharing=wrong) == "fail", wrong
+    both = ev.product_notes(["non_explicit_profile:dev.x:a:1:p", "declares_repositories:dev.x:a:1"])
+    assert ev.notes_match({"dev.x:a:1": "non-explicit profile declarations; repository declarations"}, both)
+    assert not ev.notes_match({"dev.x:a:1": "repository declarations; non-explicit profile declarations"}, both)  # unsorted
+    twice = {"dev.x:a:1": "non-explicit profile declarations; non-explicit profile declarations"}
+    assert not ev.notes_match(twice, ev.product_notes(["non_explicit_profile:dev.x:a:1:p"]))  # one kind listed twice
+    with pytest.raises(ev.Unprojected):
+        ev.product_notes(["implicit_activation:dev.x:a:1"])
+
+
+def test_input_identity_covers_root_profiles_overrides_workspace_and_models_only() -> None:
+    files, models = {"pom.xml": b"<project/>"}, {"dev.x:a:1": "hex:aa"}
+    same = ev.input_identity("dev.x:r:1", workspace=files, models=models)
+    assert same == ev.input_identity("dev.x:r:1", workspace=dict(files), models=dict(models))
+    changed = [
+        ev.input_identity("dev.x:r:2", workspace=files, models=models),
+        ev.input_identity("dev.x:r:1", profiles=["p"], workspace=files, models=models),
+        ev.input_identity("dev.x:r:1", overrides={"v": "2"}, workspace=files, models=models),
+        ev.input_identity("dev.x:r:1", workspace={"pom.xml": b"<project></project>"}, models=models),
+        ev.input_identity("dev.x:r:1", workspace=files, models={"dev.x:a:1": "hex:bb"}),
+    ]
+    assert same not in changed and len(set(changed)) == len(changed)
+
+
+def test_a_replay_with_a_scope_gate_failure_is_never_projected_and_its_summary_carries_the_failure() -> None:
+    result, _root, _pom = _scope_world("")
+    failing = ev.GraphReplay(result, (), {}, (), ("scope_invariant: org.a:a:1->org.c:c:1 is runtime, expected one of ['compile']",))
+    assert ev.summarize(failing)["scope_invariant"] == list(failing.scope)
+    with pytest.raises(ev.Unprojected, match="scope_invariant"):
+        ev.project_graph(failing, None, "e")
+    assert ev.summarize(ev.GraphReplay(result, (), {}, ()))["scope_invariant"] == []
+
+
+def _graph_world(*, missing: str = "org.m:m:1", reason: str = "dependency.unknown:http_404") -> ev.GraphReplay:
+    """app -> a (compile) -> r (runtime-declared) -> x (declared compile, effective runtime), app -> m (unavailable), a -> p with an
+    unreadable parent; a declares a repository."""
+    from context_engine.dependency import ModelUnavailable, walk_maven_closure
+    from context_engine.maven_model import project_pom
+
+    def model(gav: str, deps: str = "", extra: str = "") -> bytes:
+        g, a, v = gav.split(":")
+        head = f"<project><modelVersion>4.0.0</modelVersion>{extra}<groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+        return (head + (f"<dependencies>{deps}</dependencies>" if deps else "") + "</project>").encode()
+
+    def dep(gav: str, scope: str = "") -> str:
+        g, a, v = gav.split(":")
+        return (
+            f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+            + (f"<scope>{scope}</scope>" if scope else "")
+            + "</dependency>"
+        )
+
+    repos = "<repositories><repository><id>r</id><url>https://repo.example.invalid/</url></repository></repositories>"
+    parent = "<parent><groupId>org.q</groupId><artifactId>q</artifactId><version>1</version></parent>"
+    models = {
+        "org.app:app:1": model("org.app:app:1", dep("org.a:a:1") + dep(missing)),
+        "org.a:a:1": model("org.a:a:1", dep("org.r:r:1", "runtime") + dep("org.p:p:1")).replace(
+            b"</project>", repos.encode() + b"</project>"
+        ),
+        "org.r:r:1": model("org.r:r:1", dep("org.x:x:1")),
+        "org.x:x:1": model("org.x:x:1"),
+        "org.p:p:1": model("org.p:p:1", extra=parent),
+    }
+
+    def read(identity: Any) -> Any:
+        if str(identity) not in models:
+            raise ModelUnavailable(reason)
+        return project_pom(models[str(identity)])
+
+    result = walk_maven_closure((parse_coordinate("org.app:app:1"),), read)
+    return ev.GraphReplay(result, (), {}, ())
+
+
+def _shapes() -> dict[str, Any]:
+    return json.loads(Path("reports/plan12-memory-m5a/sealed-set/case-shapes.json").read_text(encoding="utf-8"))
+
+
+def test_case_4_projection_drops_unavailable_models_by_path_and_scores_with_the_codec() -> None:
+    """Design v4.9 sections 4 and 6: m (a 404) and p (its parent q is a 404) leave coordinates and edges and appear only in the
+    frontier, by the stop's subject; the edge scope is the declared one; the note and coverage words are the frozen ones."""
+    actual = ev.project_case4(_graph_world(), "mechanism")
+    assert actual["coordinates"] == ["org.app:app:1", "org.a:a:1", "org.r:r:1", "org.x:x:1"]
+    assert actual["edges"] == [[0, 1, "compile"], [1, 2, "runtime"], [2, 3, "compile"]] and actual["edge_count"] == 3
+    assert actual["runtime_scope_on_compile_edges"] == [[2, 3]]  # declared compile, effective runtime, on one occurrence
+    assert actual["frontier"] == ["org.m:m:1: unavailable model", "org.q:q:1: unavailable model"]
+    assert actual["note_subjects"] == {"org.a:a:1": "repository declarations"} and actual["coverage"] == "incomplete, with notes"
+    spec = _shapes()["cases"]["4"]
+    mirror = {**actual, "encoding": "any prose", "note_subject_encoding_ref": "any prose", "mirrors": "4", "inputs": {}}
+    assert ev.score_record("4", mirror, actual, spec)["status"] == "PASS"  # descriptive fields and mirror keys are not scored
+    variant = {**mirror, "frontier": ["org.m:m:1: Unavailable-Model", "org.q:q:1: unavailable_model"], "coverage": "Incomplete, With Notes"}
+    assert ev.score_record("4", variant, actual, spec)["status"] == "PASS"  # spelling variants only
+
+
+@pytest.mark.parametrize(
+    ("change", "gates"),
+    [
+        pytest.param(
+            {"coordinates": ["org.app:app:1", "org.a:a:1", "org.r:r:2", "org.x:x:1"]},
+            {"coordinate", "edges"},
+            id="a-node-changed-its-edge-too",
+        ),
+        pytest.param({"edges": [[0, 1, "compile"], [1, 2, "runtime"], [2, 3, "runtime"]]}, {"edges"}, id="an-edge-scope-flipped"),
+        pytest.param({"runtime_scope_on_compile_edges": [[0, 1], [2, 3]]}, {"edges"}, id="a-compile-runtime-pair-added"),
+        pytest.param({"frontier": ["org.m:m:1: unavailable model"]}, {"frontier"}, id="a-stop-dropped"),
+        pytest.param({"frontier": ["org.m:m:1: missing", "org.q:q:1: unavailable model"]}, {"frontier"}, id="a-word-in-no-set"),
+        pytest.param({"note_subjects": {}}, {"notes"}, id="a-note-subject-removed"),
+        pytest.param({"coverage": "complete"}, {"completeness"}, id="coverage-shown-complete"),
+        pytest.param({"runtime_dependency_count": 4}, {"counts"}, id="a-count-changed"),
+        pytest.param({"evidence": "live"}, {"provenance"}, id="synthetic-credited-live"),
+        pytest.param({"warm_timing": "PASS"}, {"timing"}, id="warm-timing-claimed"),
+    ],
+)
+def test_case_4_targeted_rejections_trip_their_own_gate(change: dict[str, Any], gates: set[str]) -> None:
+    actual = ev.project_case4(_graph_world(), "mechanism")
+    scored = ev.score_record("4", {**actual, **change}, actual, _shapes()["cases"]["4"])
+    assert scored["status"] == "FAIL" and set(scored["gates"]) == gates, scored
+
+
+def test_case_4_projection_refuses_other_reasons_cuts_and_an_unavailable_root() -> None:
+    with pytest.raises(ev.Unprojected, match="no word"):
+        ev.project_case4(_graph_world(reason="dependency.unknown:http_503"), "mechanism")
+    cut = _graph_world()
+    with pytest.raises(ev.Unprojected, match="cut"):
+        ev.project_case4(ev.GraphReplay(cut.result, ("sends_cap",), {}, ()), "mechanism")
+    from context_engine.dependency import FrontierStop
+
+    root_gone = dataclasses.replace(
+        cut.result, frontier=(FrontierStop("dependency.unknown:http_404", "org.app:app:1", ("org.app:app:1",)),)
+    )
+    with pytest.raises(ev.Unprojected, match="unavailable root"):
+        ev.project_case4(ev.GraphReplay(root_gone, (), {}, ()), "mechanism")

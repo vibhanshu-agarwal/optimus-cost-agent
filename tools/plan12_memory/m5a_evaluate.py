@@ -30,12 +30,14 @@ import contextlib
 import copy
 import hashlib
 import json
+import re
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from tools.plan12_memory import m5a_codec as codec
 from tools.plan12_memory import m5a_shape as shape
 
 REHEARSAL_SCHEMA: Final = "plan12-memory-m5a.driver-rehearsal.v1"
@@ -243,12 +245,13 @@ class GraphReplay:
     stops: tuple[str, ...]
     provenance: Mapping[str, Mapping[str, Any]]  # model -> its corpus exchange (url, body digest, started_utc) or workspace root
     reads: tuple[str, ...] = ()  # every identity the host's reader was asked for, in order, over all waves (cache hits included)
+    scope: tuple[str, ...] = ()  # the effective-scope gate's failures on this replay (v4.10 Q1, v4.12)
 
 
 def replay_root(loaded: Loaded, root_text: str) -> GraphReplay:
     """The walker over a root, as the service runs it (waves until no newly nameable identity), through the corpus only. A root
     the corpus index lists as a workspace root (a generated fixture) is read locally, as a workspace descriptor is."""
-    from context_engine.dependency import ClosureSession
+    from context_engine.dependency import ClosureSession, FrontierStop
     from context_engine.maven_model import parse_coordinate
     from optimus.guardrails.permissions import ExecutionMode
     from optimus_gateway.dependency_fixture import FixtureTransport
@@ -278,6 +281,12 @@ def replay_root(loaded: Loaded, root_text: str) -> GraphReplay:
             if "origin_unknown" not in stops or len(result.models_read) == read_before:
                 break
             read_before = len(result.models_read)
+        inventory = walker.inventory(root)
+    managed_by = (
+        None
+        if isinstance(inventory, FrontierStop)
+        else {(d.group, d.artifact, d.type, d.classifier): d.managed_by for d in inventory.declarations}
+    )
     rows = {row["url"]: row for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_path")}
     local = {str(name): {"workspace_root_sha256": digest} for name, digest in loaded.index.get("workspace_roots", {}).items()}
     provenance = {}
@@ -289,7 +298,23 @@ def replay_root(loaded: Loaded, root_text: str) -> GraphReplay:
         if row is None:
             raise Unprojected(f"a model read with no corpus exchange: {model}")
         provenance[str(model)] = {"url": row["url"], "body_sha256": row["body_sha256"], "started_utc": row["started_utc"]}
-    return GraphReplay(result, tuple(sorted(set(stops))), provenance, tuple(reads))
+    root_pom = workspace[root] if root in workspace else _corpus_body(loaded, rows.get(_pom_url(root)))
+    scope = (
+        tuple(scope_invariant(result.edges, root, root_pom, managed_by))
+        if root_pom is not None
+        else ("scope_invariant: root model unread",)
+    )
+    return GraphReplay(result, tuple(sorted(set(stops))), provenance, tuple(reads), scope)
+
+
+def _corpus_body(loaded: Loaded, row: Mapping[str, Any] | None) -> bytes | None:
+    """A corpus exchange's body, digest-checked against its row; None when there is no such exchange."""
+    if row is None:
+        return None
+    data = (loaded.kit / row["body_path"]).read_bytes()
+    if sha256(data) != row["body_sha256"]:
+        raise Refused(f"corpus body digest mismatch: {row['url']}")
+    return data
 
 
 def summarize(replay: GraphReplay) -> dict[str, Any]:
@@ -304,6 +329,7 @@ def summarize(replay: GraphReplay) -> dict[str, Any]:
         "coverage": "incomplete" if result.notes or result.frontier else "complete",
         "reads": sorted(set(replay.reads)),
         "pruned": sorted(map(str, result.pruned)),
+        "scope_invariant": list(replay.scope),
     }
 
 
@@ -324,6 +350,8 @@ def project_graph(replay: GraphReplay, target: str | None, encoding: str) -> dic
     result = replay.result
     if any(stop.endswith("_cap") or stop == "limit" for stop in replay.stops):
         raise Unprojected("a cap or deadline cut")  # a cut replay never passes (gate `cut`)
+    if replay.scope:
+        raise Unprojected("scope_invariant")  # fail closed for every case this replay backs (v4.10 Q1)
     [root] = result.roots
     others = sorted(str(node) for node in result.nodes if node != root)
     coordinates = [str(root), *others]
@@ -376,14 +404,15 @@ _MAVEN_TRANSITIVE: Final = {
 
 
 def scope_invariant(
-    edges: Sequence[Any], root: Any, root_pom: bytes, managed_by: Mapping[tuple[str, str, str, str], str | None]
+    edges: Sequence[Any], root: Any, root_pom: bytes, managed_by: Mapping[tuple[str, str, str, str], str | None] | None
 ) -> list[str]:
     """Failures for each retained edge declared `test` or `provided`: such an edge is kept only by a root direct declaration, so
-    its effective scope must be the table's result for that declaration's governing scope: its literal scope, else the root
-    descriptor's own literal management of the key, else `compile` when `managed_by` (the root inventory's `managed_by` per
-    key) shows that no other model manages it. A declaration missing from the root descriptor, a property in a scope, or a
-    scope managed outside the root descriptor fails closed; nothing guesses. When a source's incoming edges disagree, any of
-    them may give the result (named looseness: the typed result does not record which edge expanded the source)."""
+    its effective scope must be the table's result for that declaration's governing scope. That is its literal scope, else the
+    root descriptor's own literal management of the key, else `compile` when `managed_by` (the root inventory's `managed_by` per
+    key) shows that no other model manages it. A declaration missing from the root descriptor, a property in a scope, a scope
+    managed outside the root descriptor, or an unreadable inventory (`managed_by` None) fails closed; nothing guesses. When a
+    source's incoming edges disagree, any of them may give the result (named looseness: the typed result does not record which
+    edge expanded the source)."""
     from context_engine.maven_model import project_pom
 
     def keyed(dependencies: Iterable[Any]) -> dict[tuple[str, str, str, str], str | None]:
@@ -397,7 +426,7 @@ def scope_invariant(
             continue
         name = f"{edge.source}->{edge.target}"
         key = (edge.target.group, edge.target.artifact, edge.type, edge.classifier)
-        if key in direct and direct[key] is None and key not in managed and managed_by.get(key) is not None:
+        if key in direct and direct[key] is None and key not in managed and (managed_by is None or managed_by.get(key) is not None):
             failures.append(f"scope_invariant: governing scope managed outside the root descriptor: {name}")
             continue
         governing = (direct[key] or managed.get(key) or "compile") if key in direct else "${"
@@ -529,6 +558,14 @@ def _resolved(record: Mapping[str, Any]) -> dict[str, Any]:
             ([name(e[0]), name(e[1]), *e[2:]] if isinstance(e, list) and len(e) >= 2 else ["<bad edge>", e] for e in record["edges"]),
             key=json.dumps,
         )
+    if isinstance(record.get("runtime_scope_on_compile_edges"), list):
+        out["runtime_scope_on_compile_edges"] = sorted(
+            (
+                [name(i) for i in pair] if isinstance(pair, list) else ["<bad pair>", pair]
+                for pair in record["runtime_scope_on_compile_edges"]
+            ),
+            key=json.dumps,
+        )
     paths = record.get("paths")
     if isinstance(paths, dict):
         out["paths"] = {
@@ -552,6 +589,251 @@ def compare(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> list[str]
 
 def gates_tripped(expected: Mapping[str, Any], actual: Mapping[str, Any], gate_of: Mapping[str, str]) -> set[str]:
     return {gate_of.get(name, f"unmapped:{name}") for name in compare(expected, actual)}
+
+
+# --- case 4 projection and codec scoring (design v4.9 sections 2, 4 and 6) ----------------------------------------------------
+
+_CUT_REASONS: Final = frozenset({"depth_limit", "size_limit"})
+_NO_WORD: Final = "\x00no word"  # a gold word in no set: equals nothing, and its value never leaves the scorer (K3)
+
+
+def replay_estimate(estimate: Any) -> GraphReplay:
+    """A host-path replay (`DependencySession.estimate`, the `/deps` path) as a GraphReplay, with the effective-scope gate run on
+    the selected root's own descriptor bytes and the estimate's inventory."""
+    from context_engine.dependency import FrontierStop
+
+    root = estimate.root
+    inventory = estimate.inventory
+    managed_by = (
+        None
+        if isinstance(inventory, FrontierStop)
+        else {(d.group, d.artifact, d.type, d.classifier): d.managed_by for d in inventory.declarations}
+    )
+    root_pom = estimate.selection.descriptors.get(root)
+    scope = (
+        tuple(scope_invariant(estimate.closure.edges, root, root_pom, managed_by))
+        if root_pom is not None
+        else ("scope_invariant: root model unread",)
+    )
+    provenance = {str(model): {"model_sha256": digest} for model, digest in estimate.models.items()}
+    return GraphReplay(estimate.closure, (), provenance, (), scope)
+
+
+def project_case4(replay: GraphReplay, evidence: str) -> dict[str, Any]:
+    """The product's closure in case 4's frozen form. An unavailable model is located by the stop's path, not its subject (an
+    unread parent or BOM can be the subject): it and its incident edges leave `coordinates` and `edges` and appear only in
+    `frontier`. An unmanaged conflict keeps both version occurrences. Any other frontier reason raises Unprojected."""
+    result = replay.result
+    if _cut(replay.stops) or "limit" in result.notes or any(stop.reason in _CUT_REASONS for stop in result.frontier):
+        raise Unprojected("a cap or deadline cut")
+    if replay.scope:
+        raise Unprojected("scope_invariant")
+    [root] = result.roots
+    blocked: set[str] = set()
+    frontier: set[str] = set()
+    for stop in result.frontier:
+        code = codec.FRONTIER_CODES.get(stop.reason)
+        if code is None:
+            raise Unprojected("a frontier reason the codec has no word for")
+        if code == "unavailable_model":
+            if len(stop.path) < 2:
+                raise Unprojected("an unavailable root")
+            blocked.add(stop.path[-1])
+            frontier.add(f"{stop.subject}: {codec.word('frontier_reason', code)}")
+        else:
+            group, artifact, _version = stop.subject.split(":")
+            frontier.add(f"{group}:{artifact}: {codec.word('frontier_reason', code)}")
+    others = sorted(str(node) for node in result.nodes if node != root and str(node) not in blocked)
+    coordinates = [str(root), *others]
+    at = {text: i for i, text in enumerate(coordinates)}
+    kept = [e for e in result.edges if str(e.source) not in blocked and str(e.target) not in blocked]
+    notes = product_notes(result.notes)
+    coverage = "incomplete_with_notes" if notes else "incomplete" if frontier else "complete"
+    return {
+        "root": str(root),
+        "coordinates": coordinates,
+        "edges": sorted([at[str(e.source)], at[str(e.target)], e.declared_scope] for e in kept),
+        "edge_count": len(kept),
+        "runtime_dependency_count": len(others),
+        "runtime_scope_on_compile_edges": sorted(
+            [at[str(e.source)], at[str(e.target)]] for e in kept if e.declared_scope == "compile" and e.scope == "runtime"
+        ),
+        "frontier": sorted(frontier),
+        "coverage": codec.word("coverage", coverage),
+        "note_subjects": {
+            subject: "; ".join(sorted(codec.word("note_kind", code) for code in codes)) for subject, codes in sorted(notes.items())
+        },
+        "evidence": evidence,
+        "warm_timing": "UNRUN",
+    }
+
+
+def _branch_fits(value: Any, spec: Mapping[str, Any]) -> bool:
+    kind = spec.get("type")
+    return {
+        "string": isinstance(value, str),
+        "null": value is None,
+        "boolean": isinstance(value, bool),
+        "integer": isinstance(value, int) and not isinstance(value, bool),
+        "object": isinstance(value, dict),
+        "map": isinstance(value, dict),
+        "array": isinstance(value, list),
+        "tuple": isinstance(value, list),
+    }.get(kind, True)
+
+
+def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any]) -> Any:
+    """A record in the codec's comparison form: descriptive leaves dropped, every word leaf replaced by its product code (a word
+    in no set by a marker that equals nothing). Shape is checked elsewhere; a value that does not fit its spec is kept as is."""
+    drop = object()
+
+    def leaf(value: Any, path: str) -> Any:
+        rule = codec.RULES[f"{case_id}:{path}"]
+        if rule.cls == "descriptive":
+            return drop
+        domains = re.findall(r"words:(\w+)", rule.encoding)
+        if not domains or not isinstance(value, str):
+            return value
+        if rule.encoding.startswith("'<subject>: <word>'"):
+            subject, sep, word = value.rpartition(": ")
+            return [subject, codec.code_for(domains[0], word) or _NO_WORD] if sep else _NO_WORD
+        if domains[0] == "note_kind":
+            parts = value.split("; ")
+            codes = [codec.code_for("note_kind", part) for part in parts]
+            if parts != sorted(parts) or None in codes or len(set(codes)) != len(codes):
+                return _NO_WORD
+            return sorted(str(code) for code in codes)
+        return codec.code_for(domains[0], value) or _NO_WORD
+
+    def walk(value: Any, sub: Mapping[str, Any], path: str) -> Any:
+        if "any_of" in sub:
+            for i, branch in enumerate(sub["any_of"]):
+                if _branch_fits(value, branch):
+                    return walk(value, branch, f"{path}|{i}")
+            return value
+        kind = sub["type"]
+        if kind == "object" and isinstance(value, dict):
+            named = {**sub.get("required", {}), **sub.get("optional", {})}
+            out = {}
+            for key, item in value.items():
+                child, child_path = (named[key], f"{path}.{key}") if key in named else (sub.get("rest"), f"{path}{{}}")
+                done = item if child is None else walk(item, child, child_path)
+                if done is not drop:
+                    out[key] = done
+            return out
+        if kind == "map" and isinstance(value, dict):
+            return {key: walk(item, sub["values"], f"{path}{{}}") for key, item in value.items()}
+        if kind == "array" and isinstance(value, list):
+            return [walk(item, sub["items"], f"{path}[]") for item in value]
+        if kind == "tuple" and isinstance(value, list) and len(value) == len(sub["items"]):
+            return [walk(item, s, f"{path}[{i}]") for i, (item, s) in enumerate(zip(value, sub["items"], strict=True))]
+        if kind in ("object", "map", "array", "tuple"):
+            return value
+        return leaf(value, path)
+
+    return walk(record, spec, "$")
+
+
+def score_record(case_id: str, expected: Mapping[str, Any], actual: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Any]:
+    """An expected record against the product's projection, in the codec's form: the differing top-level fields and the gates
+    they trip, by name only (K3: no word, value or encoding diagnostic leaves the scorer)."""
+    e = _resolved(canonical_record(case_id, {k: v for k, v in expected.items() if k not in ADDED_TWIN_KEYS}, spec))
+    a = _resolved(canonical_record(case_id, actual, spec))
+    differs = sorted(name for name in set(e) | set(a) if canonical(e.get(name)) != canonical(a.get(name)))
+    gate_of: dict[str, set[str]] = {}
+    for key, rule in codec.RULES.items():
+        case, _, path = key.partition(":")
+        if case == case_id and (field := re.match(r"\$\.(\w+)", path)):
+            gate_of.setdefault(field.group(1), set()).add(rule.gate)
+    gates = sorted({gate for name in differs for gate in gate_of.get(name, {f"unmapped:{name}"})})
+    return {"status": "PASS" if not differs else "FAIL", "differs": differs, "gates": gates}
+
+
+# --- references and notes (design v4.9 section 3) ---------------------------------------------------------------------------
+
+_COORDINATES_REF: Final = re.compile(r"cases\.([A-Za-z0-9_-]+)\.coordinates")
+
+
+def coordinates_reference(ref: Any, coordinates_of: Mapping[str, Sequence[str]], product: Sequence[str]) -> str:
+    """`ok` only for a `cases.<id>.coordinates` reference whose list equals this replay's ordered coordinate list exactly;
+    `unprojected` for prose or an unknown case (indices need a list); `mismatch` for a list that differs."""
+    match = _COORDINATES_REF.fullmatch(ref) if isinstance(ref, str) else None
+    if match is None or match.group(1) not in coordinates_of:
+        return "unprojected"
+    return "ok" if list(coordinates_of[match.group(1)]) == list(product) else "mismatch"
+
+
+def decode_indices(path: Any, coordinates: Sequence[str]) -> list[str]:
+    """A path of coordinate indices as coordinates; a non-integer or out-of-bounds index raises Unprojected."""
+    if not isinstance(path, list):
+        raise Unprojected("a path that is not a list")
+    out = []
+    for i in path:
+        if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(coordinates):
+            raise Unprojected("an index out of bounds")
+        out.append(coordinates[i])
+    return out
+
+
+def product_notes(notes: Iterable[str]) -> dict[str, frozenset[str]]:
+    """The product's notes by subject POM identity, as note-kind codes. A marker with no code raises Unprojected."""
+    out: dict[str, set[str]] = {}
+    for note in notes:
+        marker, _, rest = note.partition(":")
+        if marker not in codec.WORDS["note_kind"]:
+            raise Unprojected("a note the codec has no kind for")
+        subject = rest.rsplit(":", 1)[0] if marker == "non_explicit_profile" else rest
+        out.setdefault(subject, set()).add(marker)
+    return {subject: frozenset(codes) for subject, codes in out.items()}
+
+
+def notes_match(record: Any, product: Mapping[str, frozenset[str]]) -> bool:
+    """A record's `note_subjects` (subject to words; two notes on a subject sorted and joined by `; `) against the product's
+    notes: the same subjects, and each subject's words in the same codes. A word in no set fails (K3: no diagnostic leaves)."""
+    if not isinstance(record, dict) or set(record) != set(product):
+        return False
+    for subject, words in record.items():
+        if not isinstance(words, str):
+            return False
+        parts = words.split("; ")
+        codes = [codec.code_for("note_kind", part) for part in parts]
+        if parts != sorted(parts) or len(set(codes)) != len(codes) or set(codes) != product[subject]:
+            return False
+    return True
+
+
+def note_gate(product: Mapping[str, frozenset[str]], *, sharing: Any = None, expectation: Any = None) -> str:
+    """The note gate, independent of `coverage`: the product's exact notes against the `note_subjects` of a case on the same
+    input identity, else a pinned independent expectation. With neither it is `UNRUN`, and `UNRUN` never passes."""
+    reference = sharing if sharing is not None else expectation
+    if reference is None:
+        return "UNRUN"
+    return "pass" if notes_match(reference, product) else "fail"
+
+
+def input_identity(
+    root: str,
+    *,
+    module: str = "",
+    profiles: Iterable[str] = (),
+    overrides: Mapping[str, str] | None = None,
+    workspace: Mapping[str, bytes] | None = None,
+    models: Mapping[str, str] | None = None,
+) -> str:
+    """A replay's input identity: root and module, active profiles and overrides, workspace paths and bytes, and the keyed model
+    inputs (corpus body or model-control digests). OSV overlays are left out: they change neither the graph nor its notes."""
+    return sha256(
+        canonical(
+            {
+                "root": root,
+                "module": module,
+                "profiles": sorted(profiles),
+                "overrides": dict(sorted((overrides or {}).items())),
+                "workspace": {path: sha256(data) for path, data in sorted((workspace or {}).items())},
+                "models": dict(sorted((models or {}).items())),
+            }
+        )
+    )
 
 
 # --- fuzz ---------------------------------------------------------------------------------------------------------------------
@@ -671,6 +953,7 @@ def case4_predicates(summary: Mapping[str, Any], expected_label: str) -> dict[st
         "runtime_frontier_empty": not summary["frontier"],
         "no_cut": not _cut(summary["stops"]),
         "coverage_label": summary["coverage"] == label and (summary["notes"] > 0 or "with notes" not in expected_label),
+        "scope_invariant": not summary["scope_invariant"],
     }
 
 
@@ -687,6 +970,7 @@ def case6_predicates(summary: Mapping[str, Any], managed: Mapping[str, Any]) -> 
         and all(f"{key}:{version}" in subjects for key, versions in summary["conflicts"] for version in versions),
         "through_cut": not (subjects & asked) and not (set(summary["pruned"]) & asked),
         "managed_counterpart": not keys & {key for key, _versions in managed["conflicts"]},
+        "scope_invariant": not summary["scope_invariant"] and not managed["scope_invariant"],
     }
 
 
@@ -718,6 +1002,8 @@ PREDICATE_NEGATIVES: Final[Mapping[str, Callable[[dict[str, Any]], None]]] = {
     "4/runtime_frontier_empty": lambda s: s["4"].update(frontier=[["unsupported", "g:a:1"]]),
     "4/no_cut": lambda s: s["4"].update(stops=[*s["4"]["stops"], "operations_cap"]),
     "4/coverage_label": lambda s: s["4"].update(notes=0, coverage="complete"),
+    "4/scope_invariant": lambda s: s["4"].update(scope_invariant=["scope_invariant: a->c is runtime, expected one of ['compile']"]),
+    "6/scope_invariant": lambda s: s["6"].update(scope_invariant=["scope_invariant: governing scope unreadable: a->c"]),
     "6/two_unmanaged_requests": lambda s: s["6"].update(conflicts=[[k, v[:1]] for k, v in s["6"]["conflicts"]]),
     "6/winner_unknown": lambda s: s["6"].update(frontier=_without(s["6"]["frontier"], 0)),
     "6/through_cut": lambda s: s["6"].update(reads=[*s["6"]["reads"], _first_subject(s)]),

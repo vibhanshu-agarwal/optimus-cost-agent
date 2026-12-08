@@ -1178,6 +1178,7 @@ serial = [
   "tests/unit/tools/plan1126_runtime_audit/test_serving_custody.py",
   "tests/unit/tools/test_coverage_products.py",
   "tests/unit/tools/test_debug_trace_message_rule.py",
+  "tests/unit/tools/test_gateway_dependency_fixture.py",
   "tests/unit/tools/test_plan1126_unrun_binding.py",
   "tests/unit/tools/test_plan12_memory_m1_evaluate.py",
   "tests/unit/tools/test_registry_maintenance.py",

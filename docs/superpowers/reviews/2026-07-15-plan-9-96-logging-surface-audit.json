@@ -8241,6 +8241,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a_evaluate:mirror_session:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a released control row's request as sorted compact JSON bytes so the mirror's fetch stand-in can match the host's request to that row; the bytes stay in memory and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_a_mirror_replays_its_controls_through_the_host_service_with_its_own_groups_listed",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m5a_evaluate:mutations:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: JSON is used only to compare list elements for the order mutation (whether a list has distinct members); nothing is persisted or logged.",

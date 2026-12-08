@@ -26,6 +26,7 @@ from optimus_security.launch_manifest import APPROVAL_HMAC_KEY_ENTRY, APPROVAL_K
 from tests.support import child_keyring
 from tests.support import gateway_dependency_fixture as entry
 from tests.unit.acp.conftest import FakeKeyring
+from tools.tracked_repository_files import tracked_repository_files
 
 REPO = Path(__file__).resolve().parents[3]
 URL = "https://repo1.maven.org/maven2/org/x/a/1/a-1.pom"
@@ -82,7 +83,7 @@ def test_both_gateway_launch_sites_keep_the_literal_module_name(path: str) -> No
 
 def test_nothing_in_src_imports_tests() -> None:
     offenders = []
-    for path in (REPO / "src").rglob("*.py"):
+    for path in (p for p in tracked_repository_files(REPO, pathspecs=("src",)) if p.suffix == ".py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             names = (
                 [a.name for a in node.names]
