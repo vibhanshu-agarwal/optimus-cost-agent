@@ -656,6 +656,8 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
     monkeypatch.setattr(ev, "_git", lambda repository, *args: "f" * 40)
     monkeypatch.setattr(ev, "replay_twin_case", lambda loaded, case: ev._expected(case))  # the producers are tested elsewhere
     monkeypatch.setattr(ev, "input_only", lambda loaded, repo: ev.judge_predicates(_summaries(), "incomplete, with notes"))
+    real_obligations = ev.obligations
+    monkeypatch.setattr(ev, "obligations", lambda loaded: {**real_obligations(loaded), "held": {"7:14": "no field"}})
     repo, kit = _kit(tmp_path)
     monkeypatch.chdir(repo)
     args = ["--phase", "rehearsal", "--contract", "contract.json", "--kit", str(kit), "--output", str(tmp_path / "out.json")]
@@ -663,12 +665,17 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
     report = json.loads((tmp_path / "out.json").read_bytes())
     assert report["required"] == {
         "case_shapes_pinned": False,
+        "codec_covers_shapes": False,  # no pinned shapes: nothing to cover
         "custody": True,
         "every_gate_controlled_and_rejected": False,  # the frontier and parser gates wait on the round-150 mirrors and shapes
         "fuzz_all_detected": True,
         "input_only_predicates": True,
+        "j5_case5_shares_case4_input": False,  # the stubbed input-only replay computes no J5
+        "nothing_held": False,  # a held rejection keeps the rehearsal from passing
+        "section5_rejections": False,  # no pinned shapes: no mirror's rejections ran
         "twin_cases_match": True,
     }
+    assert report["held"] == {"rejection 7:14": "no field"}
     assert report["gold_opened"] is False
     with pytest.raises(ev.Refused):
         ev.main(args)  # the output must be fresh
@@ -848,8 +855,14 @@ def test_evaluate_gate_coverage_needs_a_populated_passing_mirror_and_a_caught_mu
     assert coverage["frontier"]["control"].startswith("FAIL"), "an empty frontier is no control for the frontier gate"
     assert coverage["parser"]["control"].startswith("UNRUN")
     failed = ev.gate_coverage({CONTROL_ID: {"status": "FAIL"}}, expected, {"gates": {}}, {"contract": "substituted"}, {})
-    assert {gate: set(v.values()) for gate, v in failed.items() if gate != "parser"} == {
-        gate: {"FAIL: no passing mirror populates this gate", "FAIL: no mutation tripped this gate"} for gate in failed if gate != "parser"
+    held = {gate for gate, v in failed.items() if v["control"].startswith("HELD")}
+    assert held == {rule.gate for rule in ev.codec.RULES.values()} - set(ev.GRAPH_GATES.values()), (
+        "no mirror: every codec-only gate is held"
+    )
+    assert {gate: set(v.values()) for gate, v in failed.items() if gate != "parser" and gate not in held} == {
+        gate: {"FAIL: no passing mirror populates this gate", "FAIL: no mutation tripped this gate"}
+        for gate in failed
+        if gate != "parser" and gate not in held
     } | {g: {"FAIL: a custody check fails", "FAIL: a tampered copy was not rejected"} for g in ("substituted", "corpus_malformed")}
 
 
@@ -1459,6 +1472,61 @@ def test_case_8_targeted_rejections_trip_their_own_gate(tmp_path: Path, change: 
         "8", {**mirror, **change}, ev.project_case8(observed, "synthetic_only_label_handling"), _shapes()["cases"]["8"]
     )
     assert scored["status"] == "FAIL" and set(scored["gates"]) == gates, scored
+
+
+_OSV_OBLIGATIONS: Final = {
+    "1-batch-and-singleton-swapped", "2-misattributed", "3-match-dropped-slot-0", "4-no-match-shown-missing-slot-1",
+    "7-off-list-reference-passed-through", "8-non-canonical-citation", "9-host-query-citation-bound-wrongly",
+    "10-empty-vs-missing", "11-slots-reordered", "12-ids-reordered", "12-reply-ids-not-the-products",
+    "13-observation-time-restarted", "15-synthetic-credited-live", "note-added",
+}  # fmt: skip
+
+
+def test_section_5_obligations_build_each_rejection_from_the_mirror_and_require_its_own_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worlds = []
+    for name, build, wanted in (
+        ("osv-x", _osv_world, _OSV_OBLIGATIONS),
+        ("label-x", _label_world, {"resolved-wording-on-static-evidence", "both-labels-from-one-workspace"}),
+    ):
+        (tmp_path / name).mkdir()
+        loaded, mirror = build(tmp_path / name)
+        contract = {**loaded.contract, "cases": {**loaded.contract.get("cases", {}), "8": {"mode": mirror.get("status")}}}
+        world = dataclasses.replace(loaded, twin={"cases": {name: mirror}}, shapes=_shapes(), contract=contract)
+        result = ev.obligations(world)
+        assert set(result["rejections"]) == {f"{name}:{w}" for w in wanted}
+        assert result["all_rejected"], result["rejections"]
+        assert result["held"] == {"7:14": ev.HELD_REJECTIONS["7:14"]}
+        worlds.append(world)
+    monkeypatch.setattr(ev, "score_record", lambda *args: {"status": "PASS", "differs": [], "gates": []})
+    for world in worlds:
+        blind = ev.obligations(world)
+        assert not blind["all_rejected"], "a scorer that passes everything must leave rejections unrejected"
+    monkeypatch.setattr(ev, "score_record", lambda *args: {"status": "FAIL", "differs": ["x"], "gates": ["timing"]})
+    wrong = ev.obligations(worlds[0])
+    assert not wrong["all_rejected"], "a rejection under another gate is not its own gate's rejection"
+
+
+def test_fuzz_scores_a_round_150_mirror_through_the_codec_and_counts_a_miss(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = _shapes()["cases"]["5"]
+    mirror = {**_why_mirror(), "inputs": {"controls": ["reader"], "corpus": []}, "mirrors": "5"}
+    seen = ev.fuzz({"m": mirror}, ev.GRAPH_GATES, {"m": spec}, {"m": "5"})
+    assert seen["mutations"] == seen["detected"] > 0 and not seen["missed"] and "paths" in seen["gates"], seen
+    monkeypatch.setattr(ev, "score_record", lambda *args: {"status": "PASS", "differs": [], "gates": []})
+    assert ev.fuzz({"m": mirror}, ev.GRAPH_GATES, {"m": spec}, {"m": "5"})["missed"]
+
+
+def test_j5_refuses_a_contract_that_moves_case_5_off_the_web_fixture(tmp_path: Path) -> None:
+    contract = {
+        "selectors": {"workspace_input_body_sha256": {"web": "hex:w"}, "explicit_profiles": [], "root_property_overrides": {}},
+        "cases": {"4": {"pass": "the generated web fixture"}, "5": {"pass": "paths in the cloud fixture"}},
+    }
+    loaded = ev.Loaded({}, contract, {}, None, {}, {"workspace_roots": {"c:web:1": "hex:w"}}, {}, tmp_path, {})
+    with pytest.raises(ev.Refused, match="case 5"):
+        ev.gold_note_sharing(loaded, "c:web:1")
+    with pytest.raises(ev.Refused, match="case 4's fixture"):
+        ev.gold_note_sharing(loaded, "c:other:1")
 
 
 def test_case_8_refuses_a_mirror_without_one_static_and_one_native_reader(tmp_path: Path) -> None:

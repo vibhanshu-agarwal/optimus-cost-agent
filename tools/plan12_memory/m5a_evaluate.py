@@ -28,6 +28,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import dataclasses
+import functools
 import hashlib
 import json
 import re
@@ -1086,6 +1088,8 @@ def mirror_identity(loaded: Loaded, controls: Sequence[str]) -> str:
 
 def sharing_notes(loaded: Loaded, cases: Mapping[str, Mapping[str, Any]], name: str) -> Any:
     """The `note_subjects` of another mirror on the same input identity (the note gate's reference), or None (`UNRUN`)."""
+    if name not in cases:
+        raise Unprojected(f"no twin case named {name}")
     own = mirror_identity(loaded, mirror_controls(cases[name]))
     for other, case in sorted(cases.items()):
         if other != name and "note_subjects" in case and isinstance(case.get("inputs"), dict) and case["inputs"].get("controls"):
@@ -1148,10 +1152,18 @@ def mutations(expected: Mapping[str, Any]) -> Iterator[tuple[str, tuple[Any, ...
             yield "types", path, _set(base, path, "null")
 
 
-def fuzz(cases: Mapping[str, Mapping[str, Any]], gate_of: Mapping[str, str], specs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+def fuzz(
+    cases: Mapping[str, Mapping[str, Any]],
+    gate_of: Mapping[str, str],
+    specs: Mapping[str, Mapping[str, Any]],
+    mirror_of: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """Each mutation of each expected record must be caught: by the shape guard when it breaks the case's shape (the parser gate),
     else by the comparator through the gate its top-level field belongs to. A reorder the record defines as unordered (a graph's
-    non-root coordinates with their edges re-indexed) is no mutation; a raw reorder of indices is. Classes with zero mutations fail."""
+    non-root coordinates with their edges re-indexed) is no mutation; a raw reorder of indices is. Classes with zero mutations fail.
+    A round-150 mirror (`mirror_of`: its case) is scored through the codec: a mutation that leaves its codec form unchanged (a
+    descriptive leaf, enforced by its named gate) is no mutation, and each other one counts under the gates the scorer names."""
+    mirror_of = mirror_of or {}
     counts: dict[str, dict[str, int]] = {}
     gates: dict[str, dict[str, int]] = {}
     missed: list[str] = []
@@ -1167,6 +1179,22 @@ def fuzz(cases: Mapping[str, Mapping[str, Any]], gate_of: Mapping[str, str], spe
             if not compare(base, mutated) and spec is None:
                 continue  # an equivalent representation under the record's own semantics
             parser = bool(spec is not None and shape.conforms(mutated, spec))
+            if case_id in mirror_of and spec is not None and not parser:
+                of = mirror_of[case_id]
+                if canonical(_resolved(canonical_record(of, mutated, spec))) == canonical(_resolved(canonical_record(of, base, spec))):
+                    continue  # descriptive only: the codec drops it and its named gate enforces the requirement
+                scored = score_record(of, mutated, base, spec)
+                entry = counts.setdefault(kind, {"mutations": 0, "detected": 0})
+                entry["mutations"] += 1
+                if scored["status"] == "FAIL":
+                    entry["detected"] += 1
+                else:
+                    missed.append(f"{case_id}:{kind}:{'/'.join(map(str, path))}")
+                for gate in scored["gates"]:
+                    per = gates.setdefault(gate, {"mutations": 0, "detected": 0})
+                    per["mutations"] += 1
+                    per["detected"] += 1
+                continue
             label = "parser" if parser else kind
             entry = counts.setdefault(label, {"mutations": 0, "detected": 0})
             entry["mutations"] += 1
@@ -1402,11 +1430,35 @@ def input_only(loaded: Loaded, repository: Path) -> dict[str, Any]:
     summaries["7"] = replay_osv(loaded, requests)
     judged = judge_predicates(summaries, loaded.contract["note_rule"]["expected_result"])
     return {
+        "j5": gold_note_sharing(loaded, roots["4"]),
         "inputs": {**roots, "7": sorted(OSV_KINDS)},
         "summary_sha256": {case: sha256(canonical(s)) for case, s in sorted(summaries.items())},
         "case7_provenance": {kind: {**entry["provenance"], "credit": "live"} for kind, entry in requests.items()},
         **judged,
     }
+
+
+_CASE_INPUT: Final = {"4": "web", "5": "web"}  # the contract's pass text: "the generated web fixture"; "in the web fixture"
+
+
+def gold_note_sharing(loaded: Loaded, web_root: str) -> dict[str, Any]:
+    """J5 (design v4.9 section 3): gold case 5's notes are scored against gold case 4's `note_subjects`, which holds only if
+    both rest on one public input. The contract must put both on the web fixture and the corpus must hold that fixture as the
+    one workspace root (else Refused, before any replay); the shared identity is then the contract's profiles and overrides
+    plus the fixture body and every model one replay of it read."""
+    selectors = loaded.contract["selectors"]
+    for case, fixture in sorted(_CASE_INPUT.items()):  # every refusal before any replay
+        if f"{fixture} fixture" not in str(loaded.contract["cases"][case].get("pass")):
+            raise Refused(f"the contract no longer puts case {case} on the {fixture} fixture")
+        digest = selectors["workspace_input_body_sha256"][fixture]
+        if next((name for name, d in loaded.index["workspace_roots"].items() if d == digest), None) != web_root:
+            raise Refused(f"case {case}'s fixture is not the corpus's {fixture} workspace root")
+    replay = replay_root(loaded, web_root)
+    models = {m: str(p.get("body_sha256") or p.get("workspace_root_sha256")) for m, p in replay.provenance.items()}
+    identity = input_identity(
+        web_root, profiles=selectors["explicit_profiles"], overrides=selectors["root_property_overrides"], models=models
+    )
+    return {"cases": sorted(_CASE_INPUT), "identity": identity, "shared": True}
 
 
 # --- gate coverage (design v3.1 D3): every gate needs a passing public control and a targeted rejection ----------------------------
@@ -1440,6 +1492,25 @@ def gate_coverage(
             "control": "PASS" if clean else "FAIL: a custody check fails",
             "rejection": "PASS" if custody_rejection.get(gate) else "FAIL: a tampered copy was not rejected",
         }
+    mirrored = {str(case.get("mirrors")) for case in expected_cases.values() if case.get("mirrors")}
+    for gate in sorted({rule.gate for key, rule in codec.RULES.items() if key.partition(":")[0] in mirrored} - set(out)):
+        controls = [
+            cid
+            for cid, result in cases.items()
+            if result.get("status") == "PASS"
+            and any(
+                expected_cases[cid].get(re.match(r"\$\.(\w+)", key.partition(":")[2]).group(1)) not in (None, [], {}, "")  # type: ignore[union-attr]
+                for key, rule in codec.RULES.items()
+                if rule.gate == gate and key.partition(":")[0] == expected_cases[cid].get("mirrors")
+            )
+        ]
+        caught = fuzzed.get("gates", {}).get(gate, {}).get("detected", 0)
+        out[gate] = {
+            "control": "PASS" if controls else "FAIL: no passing mirror populates this gate",
+            "rejection": "PASS" if caught else "FAIL: no mutation tripped this gate",
+        }
+    for gate in sorted({rule.gate for key, rule in codec.RULES.items() if key.partition(":")[0] not in mirrored} - set(out)):
+        out[gate] = {"control": "HELD: no released mirror exercises this gate yet", "rejection": "HELD"}
     parser = fuzzed.get("classes", {}).get("parser", {})
     out["parser"] = {
         "control": "PASS" if custody.get("case_shapes") == "PASS" else "UNRUN: the case shapes are not pinned",
@@ -1473,7 +1544,24 @@ def _expected(case: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def replay_twin_case(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
-    """The product's record for one twin case. Graph controls only until the round-150 shapes bring the other kinds."""
+    """The product's record for one twin case: a round-150 mirror through the host path in its case's frozen form (design
+    v4.9 sections 1 to 5), or the v1 frozen control in its own v1 projection."""
+    cases = loaded.twin["cases"]
+    kind = case.get("mirrors")
+    if kind in ("4", "5"):
+        with mirror_session(loaded, mirror_controls(case)) as (session, _record):
+            replay = replay_estimate(session.estimate(phase="explicit"))
+        if kind == "4":
+            return project_case4(replay, "mechanism")
+        name = next(n for n, c in cases.items() if c is case)
+        refs = {n: c["coordinates"] for n, c in cases.items() if isinstance(c.get("coordinates"), list)}
+        return project_case5(replay, case, coordinates_of=refs, sharing=sharing_notes(loaded, cases, name))
+    if kind == "7":
+        return project_case7(case7_observations(loaded, case), case, "mechanism")
+    if kind == "8":
+        return project_case8(case8_observations(loaded, case), loaded.contract["cases"]["8"]["mode"])
+    if kind is not None:
+        raise Unprojected(f"no replay for case {kind} mirrors yet")
     if "coordinates" in case and "root" in case:
         paths = case.get("paths")
         target = case["coordinates"][paths["direct"][-1]] if isinstance(paths, dict) and paths.get("direct") else None
@@ -1481,16 +1569,255 @@ def replay_twin_case(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
     raise Unprojected("no replay for this case kind yet")
 
 
+# --- section 5 obligations on the real mirrors (design v4.9 section 5) -------------------------------------------------------
+# Each targeted rejection is built from the released mirror's own values (never a hand-written value set), run through the same
+# host projection, and must FAIL under its own gate. Product-side faults tamper the product's observations, never the mirror.
+
+_REFUSED: Final = frozenset({"unprojected", "refused"})
+HELD_REJECTIONS: Final = {
+    "7:14": "graph and advisory counts tied: no case 7 field carries a count to tie (named for CP3)",
+}
+
+
+def _changed(record: Mapping[str, Any], path: Sequence[Any], value: Any) -> dict[str, Any]:
+    out = copy.deepcopy(dict(record))
+    holder: Any = out
+    for step in path[:-1]:
+        holder = holder[step]
+    holder[path[-1]] = value(holder[path[-1]]) if callable(value) else value
+    return out
+
+
+def _other_scope(word: Any) -> str:
+    return "compile" if word == "runtime" else "runtime"
+
+
+def _graph_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+    coords, edges, pairs = case["coordinates"], case.get("edges") or [], case.get("runtime_scope_on_compile_edges") or []
+    notes = case.get("note_subjects") or {}
+    out = [("node-changed", _changed(case, ("coordinates", len(coords) - 1), lambda c: c + "-x"), "coordinate")]
+    if edges:
+        out.append(("edge-dropped", _changed(case, ("edges",), edges[1:]), "edges"))
+        out.append(("edge-scope-flipped", _changed(case, ("edges", 0, 2), _other_scope), "edges"))
+        out.append(
+            (
+                "compile-runtime-pair-flipped",
+                _changed(case, ("runtime_scope_on_compile_edges",), pairs[1:] if pairs else [edges[0][:2]]),
+                "edges",
+            )
+        )
+    if notes:
+        out.append(("note-subject-removed", _changed(case, ("note_subjects",), dict(list(notes.items())[1:])), "notes"))
+    else:
+        out.append(
+            (
+                "note-subject-added",
+                _changed(case, ("note_subjects",), {coords[0]: codec.word("note_kind", "declares_repositories")}),
+                "notes",
+            )
+        )
+    return out
+
+
+def _why_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+    paths = case["paths"]
+    first = paths["all_for_target"][0]
+    out = [
+        ("index-changed", _changed(case, ("paths", "all_for_target", 0), [*first[:-1], 0 if first[-1] else 1]), "paths"),
+        ("scope-flipped", _changed(case, ("scope_on_all_listed_paths",), _other_scope), "paths"),
+        ("ambiguity-flipped", _changed(case, ("identity_ambiguity_for_target",), lambda v: not v), "paths"),
+        ("prose-coordinates-ref", _changed(case, ("coordinates_ref",), "the occurrence coordinates in prose"), "reference"),
+    ]
+    if len(paths["all_for_target"]) > 1:
+        out.append(("path-dropped", _changed(case, ("paths", "all_for_target"), paths["all_for_target"][1:]), "paths"))
+    return out
+
+
+def _osv_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+    lo = case["live_observations"]
+    slots = lo["batch"]["slot_statuses"]
+
+    def swapped(record: dict[str, Any]) -> dict[str, Any]:
+        out = copy.deepcopy(record)
+        a, p = out["live_observations"]["batch"], out["live_observations"]["positive_singleton"]
+        a["response_sha256"], p["response_sha256"] = p["response_sha256"], a["response_sha256"]
+        return out
+
+    def slot(i: int, word: str) -> dict[str, Any]:
+        return _changed(case, ("live_observations", "batch", "slot_statuses", i), word)
+
+    out = [
+        ("1-batch-and-singleton-swapped", swapped(dict(case)), "custody"),
+        (
+            "2-misattributed",
+            _changed(
+                _changed(case, ("live_observations", "positive_coordinate"), lo["empty_coordinate"]),
+                ("live_observations", "empty_coordinate"),
+                lo["positive_coordinate"],
+            ),
+            "advisories",
+        ),
+        ("8-non-canonical-citation", _changed(case, ("live_observations", "citation_template"), "https://osv.dev/<id>"), "advisories"),
+        ("10-empty-vs-missing", _changed(case, ("live_observations", "empty_singleton", "body"), {"vulns": []}), "custody"),
+        ("15-synthetic-credited-live", _changed(case, ("coverage",), "live"), "provenance"),
+        (
+            "note-added",
+            _changed(
+                case, ("note_subjects",), lambda n: {**n, lo["positive_coordinate"]: codec.word("note_kind", "declares_repositories")}
+            ),
+            "notes",
+        ),
+    ]
+    out += [
+        (f"3-match-dropped-slot-{i}", slot(i, codec.word("slot_status", "no_match")), "advisories")
+        for i, s in enumerate(slots)
+        if s == "matched"
+    ]
+    out += [(f"4-no-match-shown-missing-slot-{i}", slot(i, "missing"), "advisories") for i, s in enumerate(slots) if s == "no match"]
+    out += [
+        (f"5-6-failure-hidden-slot-{i}", slot(i, codec.word("slot_status", "no_match")), "advisories")
+        for i, s in enumerate(slots)
+        if s == "failed"
+    ]
+    if slots != list(reversed(slots)):
+        out.append(
+            ("11-slots-reordered", _changed(case, ("live_observations", "batch", "slot_statuses"), list(reversed(slots))), "advisories")
+        )
+    ids = lo["positive_ids_in_response_order"]
+    if len(ids) > 1:
+        out.append(
+            ("12-ids-reordered", _changed(case, ("live_observations", "positive_ids_in_response_order"), list(reversed(ids))), "advisories")
+        )
+    return out
+
+
+def _osv_faults(case: Mapping[str, Any]) -> list[tuple[str, Callable[[dict[str, Any]], None], str]]:
+    """Product-side faults: the product's own observations tampered (rows, rendered text, citations, reply IDs)."""
+    from context_engine.dependency_evidence import OSV_QUERY
+
+    host = case["live_observations"]["off_list_reference_example_host"]
+
+    def restart(observed: dict[str, Any]) -> None:
+        for row in observed["record"]["rows"].values():
+            row["observed_utc"] = "2000-01-01T00:00:00.000000Z"
+
+    def render(observed: dict[str, Any]) -> None:
+        adv = observed["advisories"]
+        observed["advisories"] = dataclasses.replace(adv, rows=(*adv.rows[:-1], adv.rows[-1] + f" https://{host}/x"))
+
+    def rebind(observed: dict[str, Any]) -> None:
+        adv = observed["advisories"]
+        cites = tuple(
+            dataclasses.replace(c, observed_utc="2000-01-01T00:00:00.000Z") if c.source == OSV_QUERY else c for c in adv.citations
+        )
+        observed["advisories"] = dataclasses.replace(adv, citations=cites)
+
+    def drop(observed: dict[str, Any]) -> None:
+        result = observed["singles"]["positive_singleton"]["results"][0]
+        result["ids"] = result["ids"][:-1]
+
+    return [
+        ("7-off-list-reference-passed-through", render, "advisories"),
+        ("9-host-query-citation-bound-wrongly", rebind, "custody"),
+        ("12-reply-ids-not-the-products", drop, "advisories"),
+        ("13-observation-time-restarted", restart, "custody"),
+    ]
+
+
+def _project7(loaded: Loaded, mirror: Mapping[str, Any]) -> dict[str, Any]:
+    return project_case7(case7_observations(loaded, mirror), mirror, "mechanism")
+
+
+def _faulted7(observed: Mapping[str, Any], tamper: Callable[[dict[str, Any]], None], mirror: Mapping[str, Any]) -> dict[str, Any]:
+    copied = {**observed, "record": copy.deepcopy(observed["record"]), "singles": copy.deepcopy(observed["singles"])}
+    tamper(copied)
+    return project_case7(copied, mirror, "mechanism")
+
+
+def _project8(loaded: Loaded, mirror: Mapping[str, Any], mode: str) -> dict[str, Any]:
+    return project_case8(case8_observations(loaded, mirror), mode)
+
+
+def obligations(loaded: Loaded) -> dict[str, Any]:
+    """Every released mirror's section 5 rejections, each `PASS` only when the scorer FAILs it under its own gate (a refused
+    or unprojected run counts for a fault the projection itself refuses: a cut, overlapping readers)."""
+    cases, specs = loaded.twin["cases"], (loaded.shapes or {}).get("cases", {})
+    refs = {n: c["coordinates"] for n, c in cases.items() if isinstance(c.get("coordinates"), list)}
+    out: dict[str, str] = {}
+
+    def judge(label: str, gates: Iterable[str], kind: str, expected: Mapping[str, Any], produce: Callable[[], Mapping[str, Any]]) -> None:
+        try:
+            scored = score_record(kind, expected, produce(), specs[kind])
+        except Unprojected:
+            scored = {"status": "FAIL", "gates": ["unprojected"]}
+        except Refused:
+            scored = {"status": "FAIL", "gates": ["refused"]}
+        tripped = set(scored["gates"])
+        out[label] = "PASS" if scored["status"] == "FAIL" and tripped & set(gates) else f"FAIL: tripped {sorted(tripped)}"
+
+    for name, case in sorted(cases.items()):
+        kind = case.get("mirrors")
+        if kind not in ("4", "5", "7", "8") or name in HELD_MIRRORS or kind not in specs:
+            continue
+        if kind in ("4", "5"):
+            with mirror_session(loaded, mirror_controls(case)) as (session, _record):
+                replay = replay_estimate(session.estimate(phase="explicit"))
+        if kind == "4":
+            for label, mutated, gate in _graph_rejections(case):
+                judge(f"{name}:{label}", {gate}, kind, mutated, functools.partial(project_case4, replay, "mechanism"))
+            for label, stop in (("cap-cut", "model_cap"), ("deadline-cut", "limit")):
+                cut = dataclasses.replace(replay, stops=(*replay.stops, stop))
+                judge(f"{name}:{label}", _REFUSED, kind, case, functools.partial(project_case4, cut, "mechanism"))
+        elif kind == "5":
+            sharing = sharing_notes(loaded, cases, name)
+            other = {**(sharing or {}), str(case.get("root", "x")): codec.word("note_kind", "declares_repositories")}
+            runs = [*_why_rejections(case), ("note-reference-differs", case, "notes")]
+            for label, mutated, gate in runs:
+                notes = other if label == "note-reference-differs" else sharing
+                project = functools.partial(project_case5, replay, mutated, coordinates_of=refs, sharing=notes)
+                judge(f"{name}:{label}", {gate}, kind, mutated, project)
+        elif kind == "7":
+            for label, mutated, gate in _osv_rejections(case):
+                judge(f"{name}:{label}", {gate}, kind, mutated, functools.partial(_project7, loaded, mutated))
+            observed = case7_observations(loaded, case)
+            for label, tamper, gate in _osv_faults(case):
+                judge(f"{name}:{label}", {gate}, kind, case, functools.partial(_faulted7, observed, tamper, case))
+        else:
+            mode = loaded.contract["cases"]["8"]["mode"]
+            resolved = _changed(case, ("static_reader_label",), "resolved build")
+            judge(
+                f"{name}:resolved-wording-on-static-evidence", {"labels"}, kind, resolved, functools.partial(_project8, loaded, case, mode)
+            )
+            first = mirror_controls(case)[0]
+            same = _changed(case, ("inputs", "controls"), [first, first])
+            judge(f"{name}:both-labels-from-one-workspace", _REFUSED, kind, case, functools.partial(_project8, loaded, same, mode))
+    return {"rejections": out, "held": dict(HELD_REJECTIONS), "all_rejected": bool(out) and all(v == "PASS" for v in out.values())}
+
+
+HELD_MIRRORS: Final = {"why-path-b": "replaced by the repair round's transitive-only conflict mirror (design v4.9 section 7)"}
+
+
 def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
     results: dict[str, Any] = {}
     expected_cases: dict[str, dict[str, Any]] = {}
+    held: dict[str, str] = {}
     for case_id, case in sorted(loaded.twin["cases"].items()):
-        expected = _expected(case)
+        if case_id in HELD_MIRRORS:
+            held[f"mirror {case_id}"] = HELD_MIRRORS[case_id]
+            results[case_id] = {"status": "HELD", "reason": HELD_MIRRORS[case_id], "mirrors": case.get("mirrors")}
+            continue
+        expected = case if case.get("mirrors") else _expected(case)
         expected_cases[case_id] = expected
         try:
             actual = replay_twin_case(loaded, case)
         except Unprojected as reason:
             results[case_id] = {"status": "FAIL", "gate": "unprojected", "reason": str(reason)}
+            continue
+        if case.get("mirrors") and loaded.shapes:
+            results[case_id] = {
+                **score_record(case["mirrors"], case, actual, loaded.shapes["cases"][case["mirrors"]]),
+                "mirrors": case["mirrors"],
+            }
             continue
         differs = compare(expected, actual)
         results[case_id] = {
@@ -1499,20 +1826,34 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
             "gates": sorted({GRAPH_GATES.get(name, f"unmapped:{name}") for name in differs}),
             "mirrors": case.get("mirrors"),
         }
-    specs = {cid: loaded.shapes["cases"][c["mirrors"]] for cid, c in loaded.twin["cases"].items() if loaded.shapes and c.get("mirrors")}
-    fuzzed = fuzz(expected_cases, GRAPH_GATES, specs)
+    specs = {cid: loaded.shapes["cases"][c["mirrors"]] for cid, c in expected_cases.items() if loaded.shapes and c.get("mirrors")}
+    mirror_of = {cid: str(c["mirrors"]) for cid, c in expected_cases.items() if c.get("mirrors")}
+    fuzzed = fuzz(expected_cases, GRAPH_GATES, specs, mirror_of)
+    codec_coverage = codec.coverage(loaded.shapes) if loaded.shapes else None
+    held.update(
+        {f"codec {leaf}": "case 6's unmanaged index waits on the repair rule (N5)" for leaf in (codec_coverage or {}).get("held", [])}
+    )
     predicates = input_only(loaded, repository)
     coverage = gate_coverage(
         results, expected_cases, fuzzed, loaded.custody, custody_rejections((repository / loaded.manifest["twin"]["path"]).read_bytes())
     )
+    obliged = obligations(loaded)
+    held.update({f"rejection {k}": v for k, v in obliged["held"].items()})
+    if "obligations" in coverage:
+        coverage["obligations"]["rejection"] = "PASS" if obliged["all_rejected"] else "FAIL: a section 5 rejection was not rejected"
     required = {
         "custody": all(v == "PASS" for k, v in loaded.custody.items() if k != "case_shapes"),
         "case_shapes_pinned": loaded.custody.get("case_shapes") == "PASS",
-        "twin_cases_match": all(r["status"] == "PASS" for r in results.values()),
+        "twin_cases_match": all(r["status"] == "PASS" for r in results.values() if r["status"] != "HELD"),
         "fuzz_all_detected": fuzzed["all_detected"],
         "input_only_predicates": all(v == "PASS" for part in ("verdicts", "targeted_rejection") for v in predicates[part].values())
         and not predicates["unrun"],
         "every_gate_controlled_and_rejected": all(set(gate.values()) == {"PASS"} for gate in coverage.values()),
+        "section5_rejections": obliged["all_rejected"],
+        "codec_covers_shapes": codec_coverage is not None
+        and not (codec_coverage["missing"] or codec_coverage["extra"] or codec_coverage["bad"]),
+        "j5_case5_shares_case4_input": predicates.get("j5", {}).get("shared") is True,
+        "nothing_held": not held,
     }
     return {
         "schema": REHEARSAL_SCHEMA,
@@ -1521,6 +1862,9 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         "fuzz": fuzzed,
         "input_only": predicates,
         "gate_coverage": coverage,
+        "codec_coverage": codec_coverage,
+        "obligations": obliged,
+        "held": dict(sorted(held.items())),
         "required": required,
         "passed": all(required.values()),
         "gold_opened": False,
