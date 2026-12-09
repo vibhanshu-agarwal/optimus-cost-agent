@@ -49,10 +49,15 @@ class ModelUnavailable(Exception):
 
 
 class _Stop(Exception):
-    def __init__(self, reason: str, subject: str) -> None:
+    def __init__(self, reason: str, subject: str, also: tuple[str, ...] = ()) -> None:
         super().__init__(reason)
         self.reason = reason
         self.subject = subject
+        self.also = also  # sibling imports waiting for the same retried reason: asked in the same wave
+
+    @property
+    def subjects(self) -> tuple[str, ...]:
+        return (self.subject, *self.also)
 
 
 ModelReader = Callable[[Coordinate], PomModel]
@@ -183,6 +188,7 @@ def _last_wins(entries: list[Dependency]) -> dict[Key, Dependency]:
 @dataclass
 class _Walker:
     read: ModelReader
+    retry: frozenset[str] = frozenset()  # stops a later walk retries: sibling imports are still asked in the same wave
     cache: dict[Coordinate, PomModel] = field(default_factory=dict)
     effective_cache: dict[tuple[Coordinate, frozenset[str]], EffectiveModel] = field(default_factory=dict)
     order: list[Coordinate] = field(default_factory=list)
@@ -270,13 +276,26 @@ class _Walker:
                 notes.append(f"unresolved_management:{source}")  # an unreadable entry may govern a version: never silently complete
                 continue
             management[managed_key] = managed
+        waiting: _Stop | None = None  # the first import a later walk retries: this view stops on it once every import is asked
         for entry in imports:  # explicit entries win; then imports in declaration order, first one wins
             bom = self._import_identity(entry, properties)
-            imported = self.effective(bom, frozenset(), (*importing, identity))
+            try:
+                imported = self.effective(bom, frozenset(), (*importing, identity))
+            except _Stop as stop:
+                if stop.reason not in self.retry:
+                    raise (waiting or stop) from None  # a pending import still comes first, as when it stopped the loop
+                if waiting is None:
+                    waiting = stop
+                elif stop.reason == waiting.reason:
+                    named = dict.fromkeys((*waiting.subjects, *stop.subjects))
+                    waiting = _Stop(waiting.reason, waiting.subject, tuple(named)[1:])
+                continue
             models += [model for model in imported.models if model not in models]
             notes += imported.notes
             for key, managed in imported.management.items():
                 management.setdefault(key, managed)
+        if waiting is not None:
+            raise waiting
         result = EffectiveModel(
             identity=identity,
             properties=properties,
@@ -407,7 +426,7 @@ class ClosureSession:
     reading it first would send the conflict's own subject. A walk with nothing pending is unchanged."""
 
     def __init__(self, read_model: ModelReader, *, retry: frozenset[str] = frozenset()) -> None:
-        self._walker = _Walker(read_model)
+        self._walker = _Walker(read_model, retry)
         self._retry = retry
 
     def named(self, identity: Coordinate) -> tuple[frozenset[Coordinate], bool]:
@@ -418,10 +437,13 @@ class ClosureSession:
         try:
             effective = self._walker.effective(identity)
         except _Stop as stop:
-            try:
-                return frozenset({parse_coordinate(stop.subject)}), False
-            except CoordinateRejected:
-                return frozenset(), False
+            waiting: set[Coordinate] = set()
+            for subject in stop.subjects:  # every import the view asked for and is still waiting on
+                try:
+                    waiting.add(parse_coordinate(subject))
+                except CoordinateRejected:
+                    continue
+            return frozenset(waiting), False
         found: set[Coordinate] = set(effective.models)
         candidates = [(key[0], key[1], managed.version) for key, managed in effective.management.items()]
         for dependency in effective.dependencies:
@@ -535,7 +557,8 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
     try:
         root_effective = walker.effective(root, active_profiles)
     except _Stop as stop:
-        return ClosureResult((root,), (), (), (), (FrontierStop(stop.reason, stop.subject, (str(root),)),), (), ())
+        stops = tuple(FrontierStop(stop.reason, subject, (str(root),)) for subject in stop.subjects)
+        return ClosureResult((root,), (), (), (), stops, (), ())
     governors = _governors(walker, root_effective)
     edges: dict[tuple[Coordinate, Coordinate], Edge] = {}
     nodes: dict[Coordinate, None] = {root: None}
@@ -559,7 +582,7 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
         try:
             effective = root_effective if is_root else walker.effective(identity)
         except _Stop as stop:
-            frontier.append(FrontierStop(stop.reason, stop.subject, _names(path)))
+            frontier += [FrontierStop(stop.reason, subject, _names(path)) for subject in stop.subjects]
             if stop.reason in retry and horizon is None:
                 horizon = (len(path), stop.reason)
             continue

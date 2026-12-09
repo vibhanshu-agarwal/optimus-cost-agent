@@ -676,7 +676,7 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
         "section5_rejections": False,  # no pinned shapes: no mirror's rejections ran
         "twin_cases_match": True,
     }
-    assert report["held"] == {"rejection 7:14": "no field"}
+    assert report["held"] == {"rejection 7:14": "no field", **{f"record {k}": v for k, v in ev.HELD_RECORDS.items()}}
     assert report["gold_opened"] is False
     with pytest.raises(ev.Refused):
         ev.main(args)  # the output must be fresh
@@ -732,7 +732,7 @@ def _mirror_world(tmp: Path, *, corpus_urls: tuple[str, ...] = (), twice: bool =
         (tmp / "controls" / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
     manifest = {"controls": {name: {"kit_path": f"controls/{name}.json"} for name in controls}}
     index = {"exchanges": [{"method": "GET", "url": u} for u in corpus_urls]}
-    contract = {"evaluation_date_utc": "2026-12-05"}
+    contract = {"evaluation_date_utc": "2026-12-05", "cutoff_utc": "2026-12-04T18:58:29.657329Z"}
     return ev.Loaded(manifest, contract, {}, None, {}, index, controls, tmp / "kit", {})
 
 
@@ -1622,6 +1622,8 @@ _OSV_OBLIGATIONS: Final = {
 def test_section_5_obligations_build_each_rejection_from_the_mirror_and_require_its_own_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    record = ev.project_case1(*_case1_inputs(tmp_path), _CLOUD_ROOT)
+    monkeypatch.setattr(ev, "replay_case1", lambda loaded: record)
     worlds = []
     for name, build, wanted in (
         ("osv-x", _osv_world, _OSV_OBLIGATIONS),
@@ -1632,7 +1634,7 @@ def test_section_5_obligations_build_each_rejection_from_the_mirror_and_require_
         contract = {**loaded.contract, "cases": {**loaded.contract.get("cases", {}), "8": {"mode": mirror.get("status")}}}
         world = dataclasses.replace(loaded, twin={"cases": {name: mirror}}, shapes=_shapes(), contract=contract)
         result = ev.obligations(world)
-        assert set(result["rejections"]) == {f"{name}:{w}" for w in wanted}
+        assert set(result["rejections"]) == {f"{name}:{w}" for w in wanted} | _CASE1_REJECTIONS
         assert result["all_rejected"], result["rejections"]
         assert result["held"] == {"7:14": ev.HELD_REJECTIONS["7:14"]}
         worlds.append(world)
@@ -1643,6 +1645,114 @@ def test_section_5_obligations_build_each_rejection_from_the_mirror_and_require_
     monkeypatch.setattr(ev, "score_record", lambda *args: {"status": "FAIL", "differs": ["x"], "gates": ["timing"]})
     wrong = ev.obligations(worlds[0])
     assert not wrong["all_rejected"], "a rejection under another gate is not its own gate's rejection"
+
+
+_CLOUD_ROOT: Final = "com.example:cloud-fixture:1"
+_CASE1_REJECTIONS: Final = {
+    f"case1:{name}"
+    for name in ("publication-after-cutoff", "baseline-lost", "managed-syntax-uncited", "support-not-unknown", "full-gate-accepted")
+}
+_CLOUD_PARENT: Final = "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+_CONFIG_BOM: Final = "org.springframework.cloud:spring-cloud-config-dependencies:5.0.7"
+
+
+def _case1_inputs(tmp: Path, *, status: str = "unknown", **facts: str) -> tuple[Any, ...]:
+    """Case 1's inputs as the host builds them: the advice (its facts named as the product names them), the rendered result,
+    the fixture's estimate and the corpus exchanges the product asked for, each body digest distinct."""
+    from types import SimpleNamespace
+
+    from context_engine.dependency_evidence import Fact
+
+    cloud = parse_coordinate("org.springframework.cloud:spring-cloud-dependencies:2025.1.5")
+    starter = parse_coordinate("org.springframework.cloud:spring-cloud-starter-config:5.0.7")
+    poms = [ev._pom_url(parse_coordinate(text)) for text in (_CLOUD_PARENT, str(cloud), _CONFIG_BOM, str(starter))]
+    urls = [*poms, *(url + ".sha1" for url in poms), f"{ev.CENTRAL}org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml"]
+    urls += ["https://start.spring.io/", "https://start.spring.io/dependencies?bootVersion=4.1.3"]
+    index = {
+        "exchanges": [{"method": "GET", "url": url, "body_sha256": ev.sha256(url.encode())} for url in urls],
+        "workspace_roots": {_CLOUD_ROOT: "hex:" + "c" * 64},
+    }
+    contract = {"selectors": {"boot": "4.1.3", "cloud_train": "2025.1.5", "java": 17}, "sources": {"initializr": {"endpoints": urls[-2:]}}}
+    named = {
+        "boot support": "unknown",
+        "compatibility": "unknown",
+        "cloud support": "unknown",
+        **{k.replace("_", " "): v for k, v in facts.items()},
+    }
+    advice = SimpleNamespace(
+        status=status,
+        baseline=SimpleNamespace(boot="4.1.3", java=17, boot_source=_CLOUD_PARENT),
+        candidate=cloud,
+        facts=tuple((name, Fact(word, "")) for name, word in named.items()),
+        declarations=(
+            "<dependencyManagement><dependencies><dependency><groupId>org.springframework.cloud</groupId><artifactId>"
+            "spring-cloud-dependencies</artifactId><version>2025.1.5</version><type>pom</type><scope>import</scope></dependency>"
+            "</dependencies></dependencyManagement>",
+            "<dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-config</artifactId></dependency>",
+        ),
+    )
+    declared = SimpleNamespace(group=starter.group, artifact=starter.artifact, version="5.0.7", scope="compile", managed_by=_CONFIG_BOM)
+    estimate = SimpleNamespace(
+        inventory=SimpleNamespace(declarations=(declared,), notes=()), closure=SimpleNamespace(notes=(), frontier=())
+    )
+    loaded = ev.Loaded({}, contract, {}, None, {}, index, {}, tmp, {})
+    return loaded, advice, SimpleNamespace(status="ok", frontier=()), estimate, [("GET", url, "") for url in urls]
+
+
+def test_case_1_projects_the_advice_with_cited_custody_and_unknown_support(tmp_path: Path) -> None:
+    """v4.9 sections 5 and 8: the BOM, the Config BOM (the starter's management source) and the managed starter come from the
+    advice; each custody digest is a corpus exchange the product asked for; missing support is UNKNOWN and the gate unknown."""
+    spec = _shapes()["cases"]["1"]
+    record = ev.project_case1(*_case1_inputs(tmp_path), _CLOUD_ROOT)
+    assert shape.conforms(record, spec) == []
+    assert (record["config_bom"], record["config_starter"]) == (_CONFIG_BOM, "org.springframework.cloud:spring-cloud-starter-config")
+    assert (record["current_support"], record["full_case_gate"], record["compatibility"]) == ("UNKNOWN", "unknown", "unknown")
+    assert record["managed_syntax"]["cloud_bom_declaration"]["scope"] == "import" and record["managed_syntax"]["starter_scope"] == "compile"
+    assert len(set(record["evidence_sha256"].values())) == 12, "each cited body is its own exchange"
+    accepted = ev.project_case1(
+        *_case1_inputs(tmp_path, status="recommended", compatibility="compatible", boot_support="supported", cloud_support="supported"),
+        _CLOUD_ROOT,
+    )
+    assert (accepted["current_support"], accepted["full_case_gate"]) == ("supported", "accepted")
+    half = ev.project_case1(
+        *_case1_inputs(tmp_path, status="recommended", compatibility="compatible", boot_support="supported"), _CLOUD_ROOT
+    )
+    assert (half["current_support"], half["full_case_gate"]) == ("UNKNOWN", "unknown"), "one supported fact is not current support"
+    ended = ev.project_case1(*_case1_inputs(tmp_path, boot_support="supported", cloud_support="ended"), _CLOUD_ROOT)
+    assert ended["current_support"] == "ended"
+
+
+def test_case_1_refuses_an_uncited_body_and_another_baseline(tmp_path: Path) -> None:
+    loaded, advice, result, estimate, matched = _case1_inputs(tmp_path)
+    unasked = [row for row in matched if "spring-cloud-starter-config" not in row[1]]
+    with pytest.raises(ev.Unprojected, match="corpus exchange the product asked for"):
+        ev.project_case1(loaded, advice, result, estimate, unasked, _CLOUD_ROOT)
+    other = dataclasses.replace(loaded, contract={**loaded.contract, "selectors": {**loaded.contract["selectors"], "java": 21}})
+    with pytest.raises(ev.Unprojected, match="not the case's input"):
+        ev.project_case1(other, advice, result, estimate, matched, _CLOUD_ROOT)
+
+
+def test_case_1_rejections_each_trip_their_own_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = ev.project_case1(*_case1_inputs(tmp_path), _CLOUD_ROOT)
+    world = ev.Loaded({}, {}, {"cases": {}}, _shapes(), {}, {}, {}, tmp_path, {})
+    monkeypatch.setattr(ev, "replay_case1", lambda loaded: record)
+    result = ev.obligations(world)
+    assert set(result["rejections"]) == _CASE1_REJECTIONS and result["all_rejected"], result["rejections"]
+
+    def refused(loaded: Any) -> Any:
+        raise ev.Refused("no cloud fixture")
+
+    monkeypatch.setattr(ev, "replay_case1", refused)
+    assert ev.obligations(world)["rejections"] == {"case1:projection": "FAIL: no cloud fixture"}
+    monkeypatch.setattr(ev, "replay_case1", lambda loaded: record)
+    monkeypatch.setattr(ev, "score_record", lambda *args: {"status": "PASS", "differs": [], "gates": []})
+    assert not ev.obligations(world)["all_rejected"], "a scorer that passes everything leaves case 1's rejections unrejected"
+
+
+def test_case_1_support_rows_observed_after_the_cutoff_are_withheld(tmp_path: Path) -> None:
+    before = ev.Loaded({}, {"cutoff_utc": "2026-12-04T18:58:29.657329Z"}, {}, None, {}, {}, {}, tmp_path, {})
+    later = dataclasses.replace(before, contract={"cutoff_utc": "2099-01-01T00:00:00Z"})
+    assert ev.admissible_support(before) == () and len(ev.admissible_support(later)) > 0
 
 
 def test_fuzz_scores_a_round_150_mirror_through_the_codec_and_counts_a_miss(monkeypatch: pytest.MonkeyPatch) -> None:

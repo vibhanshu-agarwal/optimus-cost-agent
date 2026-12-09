@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
+from context_engine.dependency import FrontierStop
 from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, OperationResult, load_support, render
 from context_engine.maven_model import parse_coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
@@ -322,6 +323,69 @@ def test_a_wave_reads_nothing_deeper_than_a_model_still_pending(tmp_path: Path) 
         sent = " ".join(skew.sent())
         assert "org/x/qp/1/qp-1.pom" in sent
         assert "org/x/z/" not in sent, "a conflicting version was read before its sibling could be known"
+    finally:
+        online.close()
+
+
+BOMS = {f"org.x:bom{i}:1": pom(f"org.x:bom{i}:1", packaging="pom", managed=dep(f"org.x:m{i}:1")) for i in range(3)}
+
+
+def test_a_wave_queues_every_bom_import_a_model_still_needs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan 12.17 Task 6, case 1: a model importing many BOMs (a Spring Cloud project imports dozens) must not learn one per
+    wave. Every import still pending is queued in the same wave, so three imports need one wave, not three."""
+    import optimus.context.dependency_service as service
+
+    monkeypatch.setattr(service, "MAX_WAVES", 2)
+    rows = controls() + [
+        r
+        for gav, data in BOMS.items()
+        for r in (("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data)))
+    ]
+    online = world(rows)
+    boms = next(online)
+    try:
+        imports = "".join(
+            f"<dependency><groupId>org.x</groupId><artifactId>bom{i}</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency>"
+            for i in range(3)
+        )
+        files = {"pom.xml": pom("com.acme:boms:1", managed=imports, deps=dep("org.x:m2"))}
+        estimate = boms.session(workspace(tmp_path, files)).estimate(phase="explicit")
+        assert not isinstance(estimate.inventory, FrontierStop), estimate.inventory  # type: ignore[union-attr]
+        declared = {(d.artifact, d.version) for d in estimate.inventory.declarations}  # type: ignore[union-attr]
+        assert declared == {("m2", "1")}, "the third import's management reached the root"
+    finally:
+        online.close()
+
+
+def _import(gav: str) -> str:
+    group, artifact, version = gav.split(":")
+    return f"<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId><version>{version}</version><type>pom</type><scope>import</scope></dependency>"
+
+
+UNLISTED = {f"org.z:bom{i}:1": pom(f"org.z:bom{i}:1", packaging="pom", managed=dep(f"org.x:n{i}:1")) for i in range(3)}
+HUB = {"org.x:hub:1": pom("org.x:hub:1", packaging="pom", managed="".join(_import(gav) for gav in UNLISTED))}
+
+
+def test_a_wave_admits_every_unlisted_import_that_verified_bytes_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """org.z is not a listed group, so its BOMs are admitted only once the verified hub names them and the closure awaits
+    them. All three must be admitted in the wave after the hub, not one per wave."""
+    import optimus.context.dependency_service as service
+
+    monkeypatch.setattr(service, "MAX_WAVES", 2)
+    served = {**UNLISTED, **HUB}
+    rows = controls() + [
+        r
+        for gav, data in served.items()
+        for r in (("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data)))
+    ]
+    online = world(rows)
+    hub = next(online)
+    try:
+        files = {"pom.xml": pom("com.acme:hubbed:1", managed=_import("org.x:hub:1"), deps=dep("org.x:n2"))}
+        estimate = hub.session(workspace(tmp_path, files)).estimate(phase="explicit")
+        assert not isinstance(estimate.inventory, FrontierStop), estimate.inventory  # type: ignore[union-attr]
+        assert {(d.artifact, d.version) for d in estimate.inventory.declarations} == {("n2", "1")}  # type: ignore[union-attr]
+        assert all(f"org/z/bom{i}/1/bom{i}-1.pom" in " ".join(hub.sent()) for i in range(3))
     finally:
         online.close()
 

@@ -25,7 +25,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from context_engine.dependency import ClosureSession, ModelUnavailable
 from context_engine.maven_model import (
@@ -63,6 +63,7 @@ Origin = Literal["listed", "verified_central", "direct"]
 _IDENTITY_ACTIONS = frozenset({"model", "publication", "osv_batch", "osv_query"})
 BOOT_GROUP = "org.springframework.boot"  # the implicit group of Initializr's boot_version
 _AWAITED = "dependency.awaiting_verified_model"
+_RETRY: Final = frozenset({_AWAITED})  # every awaited import of a view is admitted in the same wave as the first
 Phase = Literal["automatic", "explicit"]
 _RULE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -606,8 +607,8 @@ class _Provenance:
         self._roots: tuple[Coordinate, ...] = ()
         self._local: dict[Coordinate, PomModel] = {}
         self._verified: dict[Coordinate, PomModel] = {}
-        self._session = ClosureSession(self._read)
-        self._public = ClosureSession(self._read_verified)  # local bytes are invisible here, so they name nothing
+        self._session = ClosureSession(self._read, retry=_RETRY)
+        self._public = ClosureSession(self._read_verified, retry=_RETRY)  # local bytes are invisible here, so they name nothing
         self._named: set[Coordinate] = set()
         self._pending: set[Coordinate] = set()
         self._stale = False
@@ -629,7 +630,7 @@ class _Provenance:
     def register(self, roots: tuple[Coordinate, ...], local: Mapping[Coordinate, PomModel]) -> None:
         self._roots = tuple(dict.fromkeys((*self._roots, *roots)))
         self._local.update(local)
-        self._session = ClosureSession(self._read)  # local descriptors changed what earlier reads would have returned
+        self._session = ClosureSession(self._read, retry=_RETRY)  # local descriptors changed what earlier reads would have returned
         self._stale = True
 
     def add(self, identity: Coordinate, model: PomModel) -> None:

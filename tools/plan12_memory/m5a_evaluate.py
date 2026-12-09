@@ -550,14 +550,12 @@ def _host_session(loaded: Loaded, files: Mapping[str, bytes], transport: Any, po
     import tempfile
     from datetime import date
 
-    from context_engine.dependency_evidence import load_support
     from optimus.context.dependency_service import DependencyService, DependencySession
     from optimus.guardrails.file_policy import FilePolicy
     from optimus.guardrails.permissions import ExecutionMode
-    from optimus_gateway import dependency_routes as dr
     from tools.plan12_memory import m5a_capacity as capacity
 
-    support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
+    support = admissible_support(loaded)
     with tempfile.TemporaryDirectory() as tmp:
         workspace = Path(tmp)
         for rel, data in sorted(files.items()):
@@ -579,19 +577,42 @@ def _host_session(loaded: Loaded, files: Mapping[str, bytes], transport: Any, po
             yield session
 
 
+def admissible_support(loaded: Loaded) -> tuple[Any, ...]:
+    """The packaged support rows observed at or before the contract's cutoff (v4.9 section 5, case 1: no evidence after the
+    cutoff). The packaged snapshot is later, so support stays unknown, as the contract's case 1 disposition states (CP3)."""
+    from datetime import datetime
+
+    from context_engine.dependency_evidence import load_support
+    from optimus_gateway import dependency_routes as dr
+
+    cutoff = datetime.fromisoformat(loaded.contract["cutoff_utc"])
+    packaged = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
+    return tuple(row for row in packaged if row.observed <= cutoff)
+
+
 @contextlib.contextmanager
 def corpus_session(loaded: Loaded, root_text: str) -> Iterator[tuple[Any, dict[str, Any]]]:
     """Q3' (design v4.11, v4.12 section 3): the host path over the pinned corpus, with the root's captured Central POM placed
     as the workspace `pom.xml` (no wrapper: it would change the root, the depths and the governance). Before it is placed, its
-    captured `.sha1` sidecar must match the body and its own identity must be the named root; else Refused."""
+    captured `.sha1` sidecar must match the body and its own identity must be the named root; else Refused. A root the corpus
+    index lists as a workspace root (a generated fixture) is placed from its digest-checked descriptor instead."""
     from context_engine.maven_model import parse_coordinate, project_pom
     from optimus_gateway.dependency_fixture import FixtureTransport
     from optimus_security.dependency_policy import parse_policy
 
     root = parse_coordinate(root_text)
     rows = {row["url"]: row for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_path")}
-    body = _corpus_body(loaded, rows.get(_pom_url(root)))
-    sidecar = _corpus_body(loaded, rows.get(_pom_url(root) + ".sha1"))
+    if root_text in loaded.index.get("workspace_roots", {}):
+        from tools.plan12_memory import m5a_capacity as capacity
+
+        try:
+            body: bytes | None = capacity._workspace(loaded.index, loaded.kit)[root]
+        except SystemExit:
+            raise Refused("a workspace descriptor does not match its digest") from None
+        sidecar: bytes | None = hashlib.sha1(body).hexdigest().encode()  # noqa: S324 (a local fixture: its digest is the index's)
+    else:
+        body = _corpus_body(loaded, rows.get(_pom_url(root)))
+        sidecar = _corpus_body(loaded, rows.get(_pom_url(root) + ".sha1"))
     if body is None or sidecar is None:
         raise Refused("the root's POM or its .sha1 sidecar is not in the corpus")
     if sidecar.decode("ascii", "replace").split()[:1] != [hashlib.sha1(body).hexdigest()]:  # noqa: S324 (Central's own checksum)
@@ -1121,6 +1142,133 @@ def decode_indices(path: Any, coordinates: Sequence[str]) -> list[str]:
             raise Unprojected("an index out of bounds")
         out.append(coordinates[i])
     return out
+
+
+@contextlib.contextmanager
+def recorded_advice() -> Iterator[list[Any]]:
+    """Every structured `Advice` the host's advice path builds, in order: the rendered rows are its text form."""
+    from optimus.context import dependency_service as service
+
+    made: list[Any] = []
+    real = service.advise_cloud
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    service.advise_cloud = record
+    try:
+        yield made
+    finally:
+        service.advise_cloud = real
+
+
+def _dependency_xml(text: str) -> dict[str, str | None]:
+    """A rendered declaration's `<dependency>` element children, by tag (the product's own text)."""
+    import xml.etree.ElementTree as ET  # noqa: S405 (the product's own rendering, never a reply body)
+
+    node = ET.fromstring(text)
+    found = node if node.tag == "dependency" else node.find(".//dependency")
+    if found is None:
+        raise Unprojected("a rendered declaration without a dependency")
+    return {child.tag: child.text for child in found}
+
+
+def project_case1(
+    loaded: Loaded, advice: Any, result: Any, estimate: Any, matched: Sequence[tuple[str, str, str]], root: str
+) -> dict[str, Any]:
+    """The host's advice on the cloud fixture in case 1's frozen form (v4.9 sections 5 and 8). Inputs are cross-checked with
+    the contract's selectors; the Config BOM is the management source of the declared starter the advice renders; current
+    support is `supported` only when both the Boot line and the train are, `ended` when either has ended; the full gate is
+    accepted only for a recommended, compatible, supported advice. Every custody digest is a corpus exchange the product
+    asked for."""
+    from context_engine.maven_model import coordinate, parse_coordinate
+
+    selectors = loaded.contract["selectors"]
+    base, candidate = advice.baseline, advice.candidate
+    if result.status == "failed" or candidate is None or len(advice.declarations) != 2:
+        raise Unprojected("the advice named no BOM and single managed starter")
+    if (base.boot, candidate.version, base.java) != (selectors["boot"], selectors["cloud_train"], selectors["java"]):
+        raise Unprojected("the advice's baseline or train is not the case's input")
+    bom, starter = (_dependency_xml(text) for text in advice.declarations)
+    declared = [d for d in estimate.inventory.declarations if (d.group, d.artifact) == (starter.get("groupId"), starter.get("artifactId"))]
+    if len(declared) != 1 or declared[0].managed_by is None or declared[0].version is None:
+        raise Unprojected("the managed starter is not one managed declaration of the fixture")
+    [starter_decl] = declared
+    facts = dict(advice.facts)
+    supports = {facts[name].status for name in ("boot support", "cloud support") if name in facts}
+    current = "ended" if "ended" in supports else "supported" if supports == {"supported"} else "unknown"
+    compatibility = facts["compatibility"].status
+    accepted = advice.status == "recommended" and compatibility == "compatible" and current == "supported"
+    if starter_decl.scope not in codec.WORDS["scope"] or compatibility not in codec.WORDS["compatibility"]:
+        raise Unprojected("a scope or compatibility the codec has no word for")
+    digests = {row["url"]: row["body_sha256"] for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_sha256")}
+    asked = {url for _method, url, _digest in matched}
+
+    def custody(url: str) -> str:
+        if url not in asked or url not in digests:
+            raise Unprojected("a cited body is not a corpus exchange the product asked for")
+        return str(digests[url])
+
+    config_bom = parse_coordinate(starter_decl.managed_by)
+    config_starter = coordinate(starter_decl.group, starter_decl.artifact, starter_decl.version)
+    poms = {
+        "boot_parent": parse_coordinate(base.boot_source or ""),
+        "cloud_bom": candidate,
+        "config_bom": config_bom,
+        "config_starter": config_starter,
+    }
+    evidence = {name: custody(_pom_url(identity)) for name, identity in poms.items()}
+    evidence |= {f"{name}_sidecar": custody(_pom_url(identity) + ".sha1") for name, identity in poms.items()}
+    initializr = loaded.contract["sources"]["initializr"]["endpoints"]
+    evidence |= {
+        "cloud_descriptor": loaded.index["workspace_roots"][root],
+        "cloud_train_metadata": custody(f"{CENTRAL}{candidate.group.replace('.', '/')}/{candidate.artifact}/maven-metadata.xml"),
+        "initializr_capabilities": custody(initializr[0]),
+        "initializr_dependencies": custody(initializr[1]),
+    }
+    notes = product_notes(dict.fromkeys((*estimate.closure.notes, *estimate.inventory.notes)))
+    stopped = estimate.closure.frontier or result.frontier
+    return {
+        "boot": base.boot,
+        "cloud_train": candidate.version,
+        "java": base.java,
+        "cloud_bom": str(candidate),
+        "config_bom": str(config_bom),
+        "config_starter": f"{starter_decl.group}:{starter_decl.artifact}",
+        "compatibility": codec.word("compatibility", compatibility),
+        "coverage": codec.word("coverage", "incomplete_with_notes" if notes else "incomplete" if stopped else "complete"),
+        "current_support": codec.word("support", current),
+        "derivation": "the host's advice on the cloud fixture (DependencySession.advice)",
+        "evidence_sha256": dict(sorted(evidence.items())),
+        "full_case_gate": codec.word("case_gate", "accepted" if accepted else "unknown"),
+        "managed_syntax": {
+            "boot_parent": str(poms["boot_parent"]),
+            "cloud_bom_declaration": {name: bom.get(name) for name in ("artifactId", "groupId", "scope", "type", "version")},
+            "config_starter_declaration": {name: starter.get(name) for name in ("artifactId", "groupId")},
+            "starter_scope": codec.word("scope", starter_decl.scope),
+        },
+        "note_scope": "the fixture's closure and its selected model",
+        "note_subject_encoding": "group:artifact:version",
+        "note_subjects": {
+            subject: "; ".join(sorted(codec.word("note_kind", code) for code in codes)) for subject, codes in sorted(notes.items())
+        },
+    }
+
+
+def replay_case1(loaded: Loaded) -> dict[str, Any]:
+    """Case 1 on its public input: the cloud fixture the contract selects, on the host path over the pinned corpus."""
+    selectors = loaded.contract["selectors"]
+    digest = selectors["workspace_input_body_sha256"]["cloud"]
+    roots = [name for name, value in loaded.index["workspace_roots"].items() if value == digest]
+    if len(roots) != 1:
+        raise Refused("the cloud fixture is not one workspace root of the corpus")
+    with corpus_session(loaded, roots[0]) as (session, record), recorded_advice() as made:
+        result = session.advice(phase="explicit", starters=tuple(selectors["cloud_fixture_capabilities"]))
+        estimate = session.estimate(phase="explicit")
+    if len(made) != 1:
+        raise Unprojected("the advice path built no single advice")
+    return project_case1(loaded, made[0], result, estimate, record["matched"], roots[0])
 
 
 def product_notes(notes: Iterable[str]) -> dict[str, frozenset[str]]:
@@ -1709,6 +1857,23 @@ def _changed(record: Mapping[str, Any], path: Sequence[Any], value: Any) -> dict
     return out
 
 
+def _case1_rejections(record: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+    """v4.9 section 5, case 1: one shape-valid mutation per obligation, each under its own gate."""
+    group, artifact, _version = str(record["cloud_bom"]).split(":")
+    later = "9999.0.0"  # a train no capture before the cutoff names
+    published = _changed(record, ("cloud_bom",), f"{group}:{artifact}:{later}")
+    published = _changed(published, ("managed_syntax", "cloud_bom_declaration", "version"), later)
+    lost = _changed(record, ("managed_syntax", "boot_parent"), lambda parent: parent.rsplit(":", 1)[0] + ":0.0.0")
+    uncited = _changed(record, ("evidence_sha256", "config_starter"), "hex:" + "0" * 64)
+    return [
+        ("publication-after-cutoff", published, "mapping"),
+        ("baseline-lost", lost, "mapping"),
+        ("managed-syntax-uncited", uncited, "custody"),
+        ("support-not-unknown", _changed(record, ("current_support",), codec.word("support", "supported")), "support"),
+        ("full-gate-accepted", _changed(record, ("full_case_gate",), codec.word("case_gate", "accepted")), "support"),
+    ]
+
+
 def _other_scope(word: Any) -> str:
     return "compile" if word == "runtime" else "runtime"
 
@@ -1912,10 +2077,22 @@ def obligations(loaded: Loaded) -> dict[str, Any]:
             first = mirror_controls(case)[0]
             same = _changed(case, ("inputs", "controls"), [first, first])
             judge(f"{name}:both-labels-from-one-workspace", _REFUSED, kind, case, functools.partial(_project8, loaded, same, mode))
+    if "1" in specs:  # until section 8 pins the independent record, the product's own projection is the reference
+        try:
+            record: Mapping[str, Any] = replay_case1(loaded)
+        except (Unprojected, Refused) as reason:
+            out["case1:projection"] = f"FAIL: {reason}"
+        else:
+            for label, mutated, gate in _case1_rejections(record):
+                judge(f"case1:{label}", {gate}, "1", mutated, functools.partial(dict, record))
     return {"rejections": out, "held": dict(HELD_REJECTIONS), "all_rejected": bool(out) and all(v == "PASS" for v in out.values())}
 
 
 HELD_MIRRORS: Final = {"why-path-b": "replaced by the repair round's transitive-only conflict mirror (design v4.9 section 7)"}
+HELD_RECORDS: Final = {  # the positive controls of cases 1 and 2: the Claude-side round pins their records (v4.9 section 8)
+    "1": "the independent record for case 1, pinned by the Claude-side round (v4.9 section 8)",
+    "2": "the independent records and four support controls for case 2, pinned by the Claude-side round (v4.9 section 8)",
+}
 
 
 def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
@@ -1960,6 +2137,7 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
     )
     obliged = obligations(loaded)
     held.update({f"rejection {k}": v for k, v in obliged["held"].items()})
+    held.update({f"record {k}": v for k, v in HELD_RECORDS.items()})
     if "obligations" in coverage:
         coverage["obligations"]["rejection"] = "PASS" if obliged["all_rejected"] else "FAIL: a section 5 rejection was not rejected"
     required = {
