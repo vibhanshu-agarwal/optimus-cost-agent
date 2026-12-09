@@ -77,6 +77,44 @@
   "path": "reports/plan12-memory-m5a/sealed-set/frontier-coverage.json",
   "sha256": "hex:af74165e85c2abd4dee948a58a2486f52039078013acb06e42fd125914cc8d42"
  },
+ "independent": {
+  "control-2-outage": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-outage.json",
+   "sha256": "hex:fd2d234c283cccdbb5bfd1b20cdc9e7eefacaf81b946ecb89f903ae22d70c7f9"
+  },
+  "control-2-stale": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-stale.json",
+   "sha256": "hex:b96cbbe69b14e1fcc8df2347935296b95c0968e6c2192657d651a9f6decaafd3"
+  },
+  "control-2-supported": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-supported.json",
+   "sha256": "hex:e620bf0666fd32c10fbb3a353e6c07457a920f0e8aec09631649a62689618c52"
+  },
+  "control-2-unsupported": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-unsupported.json",
+   "sha256": "hex:5265d41808f1a856027e48c3cf86f3dd9c0d59bb186d768859d8f2836815650e"
+  },
+  "record-1": {
+   "kit_path": "round-151-p1217-records/pinned/record-1.json",
+   "sha256": "hex:f93096975bfa40bf2c453ccdeaaf27e59dafa167448e422c5bbf13660edb0bd6"
+  },
+  "record-2-outage": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-outage.json",
+   "sha256": "hex:12c8b3c8a854b6bc2131f995a9c345766f0c1c3ba45e9cdd4a97c441064f98c8"
+  },
+  "record-2-stale": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-stale.json",
+   "sha256": "hex:59eb2dedc42b3f4325fb872fc5f0a0ac81aa3242176f38a3afcea4d7ad48c12b"
+  },
+  "record-2-supported": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-supported.json",
+   "sha256": "hex:8fbbbba1d0e9738d4a0c1018353f21ea09d0cfee2be2319671dd2caa9d8e2111"
+  },
+  "record-2-unsupported": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-unsupported.json",
+   "sha256": "hex:f3af9e2b761d4c5a9ef9d59d31184187dfe93d2eebfa1e1c6b490185940ec9e7"
+  }
+ },
  "schema": "plan12-memory-m5a.evaluation-manifest.v1",
  "shape_checker": "git:d2350d88b9c1b289ddde3e2cefee2ad94f823801",
  "twin": {
