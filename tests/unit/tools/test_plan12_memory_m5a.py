@@ -1755,6 +1755,150 @@ def test_case_1_support_rows_observed_after_the_cutoff_are_withheld(tmp_path: Pa
     assert ev.admissible_support(before) == () and len(ev.admissible_support(later)) > 0
 
 
+_TODAY: Final = "2026-12-05"
+
+
+def _support_rows(kind: str) -> Any:
+    """A case 2 control in the packaged snapshot's schema: supported, unsupported (2025.1 leaves Boot 4.1; 2025.2 covers it),
+    ended (2025.1 covers Boot 4.1 but its support has ended),
+    stale (no stated ends, observed long before the evaluation date) or an outage (the snapshot unreadable)."""
+    from context_engine.dependency_evidence import load_support
+
+    if kind == "outage":
+        return "support_unreadable"
+    observed = "2026-09-01T00:00:00Z" if kind == "stale" else "2026-12-04T00:00:00Z"
+    end = None if kind == "stale" else "2027-07-31"
+    source, digest = "https://api.spring.io/projects/spring-cloud/generations", "sha256:" + "a" * 64
+    common = {"source": source, "observed_utc": observed, "digest": digest}
+    rows = [
+        {"id": "boot", "kind": "boot_support", "scope": {"boot": "4.1"}, "support_end": end, **common},
+        {"id": "java", "kind": "boot_requirements", "scope": {"boot": "4.1"}, "java_min": 17, "java_max": 27, **common},
+        {"id": "c1", "kind": "cloud_train", "scope": {"train": "2025.1"}, "support_end": "2026-01-31" if kind == "ended" else end, **common,
+         "boot_generations": ["4.0"] if kind == "unsupported" else ["4.0", "4.1"]},
+        {"id": "c2", "kind": "cloud_train", "scope": {"train": "2025.2"}, "support_end": end, "boot_generations": ["4.1"], **common},
+    ]  # fmt: skip
+    return load_support(json.dumps({"schema": "optimus.dependency.spring_support/1", "rows": rows}).encode("ascii"))
+
+
+def _case2_advice(support: Any) -> tuple[Any, Any]:
+    """The product's own advice functions on the cloud fixture's baseline under a control, as the service calls them (an
+    outage: no rows and the service's unavailable-snapshot frontier)."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from context_engine.dependency_evidence import Baseline, Observed, Publication, advise_cloud, central_citation, facts_result
+
+    initializr = json.dumps(
+        {
+            "bootVersion": "4.1.3",
+            "boms": {
+                "spring-cloud": {"groupId": "org.springframework.cloud", "artifactId": "spring-cloud-dependencies", "version": "2025.1.5"}
+            },
+            "dependencies": {
+                "cloud-config-client": {
+                    "groupId": "org.springframework.cloud",
+                    "artifactId": "spring-cloud-starter-config",
+                    "bom": "spring-cloud",
+                }
+            },
+        }
+    ).encode()
+    metadata = (
+        b"<metadata><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-dependencies</artifactId>"
+        b"<versioning><versions><version>2025.1.5</version></versions></versioning></metadata>"
+    )
+    cloud = parse_coordinate("org.springframework.cloud:spring-cloud-dependencies:2025.1.5")
+    rows = () if isinstance(support, str) else support
+    advice = advise_cloud(
+        Baseline(17, "java.version", "4.1.3", _CLOUD_PARENT, "2025.1.5"),
+        starters=("web", "cloud-config-client", "m5a-unknown-capability"),
+        initializr=Observed("observed", "2026-12-04T18:55:36Z", initializr),
+        publication=Publication(Observed("observed", "2026-12-04T18:55:40Z", metadata), {"2025.1.5": central_citation(cloud, "")}),
+        rows=rows,
+        today=date.fromisoformat(_TODAY),
+    )
+    result = facts_result("advice", advice)
+    if isinstance(support, str):
+        result = dataclasses.replace(result, frontier=(*result.frontier, f"support snapshot unavailable ({support})"))
+    estimate = SimpleNamespace(inventory=SimpleNamespace(notes=()), closure=SimpleNamespace(notes=(), frontier=()))
+    return advice, (result, estimate)
+
+
+def _case2_world(tmp: Path) -> ev.Loaded:
+    spring = ["https://spring.io/projects/spring-cloud", "https://docs.spring.io/spring-boot/system-requirements.html"]
+    unknown = "https://start.spring.io/pom.xml?type=maven-project&dependencies=m5a-unknown-capability"
+    rows = [
+        {"method": "GET", "url": spring[0], "status": 308, "location": "/projects/spring-cloud/", "started_utc": "2026-12-04T18:55:40Z",
+         "body_sha256": "hex:" + "e" * 64},
+        {"method": "GET", "url": spring[1], "status": 200, "location": None, "started_utc": "2026-12-04T18:55:41Z", "body_sha256": "hex:" + "d" * 64},
+        {"method": "GET", "url": unknown, "status": 400, "location": None, "started_utc": "2026-12-04T18:55:39Z", "body_sha256": "hex:" + "b" * 64},
+    ]  # fmt: skip
+    contract = {
+        "selectors": {"unknown_capability_control": "m5a-unknown-capability"},
+        "sources": {"spring": {"captured_endpoints": spring}},
+    }
+    return ev.Loaded({}, contract, {}, None, {}, {"exchanges": rows}, {}, tmp, {})
+
+
+_CASE2_EXPECTED: Final = {  # control -> (status word, pairing, alternate, java bound)
+    "supported": ("supported", "none", "none", "Java 17 to 27"),
+    "unsupported": ("unsupported", "Boot 4.1 with Spring Cloud 2025.1", "2025.2", "Java 17 to 27"),
+    "ended": ("unsupported", "Boot 4.1 with Spring Cloud 2025.1", "2025.2", "Java 17 to 27"),  # 2025.1 covers 4.1, support ended
+    "stale": ("stale", "unknown", "unknown", "unknown"),
+    "outage": ("outage", "unknown", "unknown", "unknown"),
+}
+
+
+def test_case_2_classifies_each_support_control_with_the_products_own_advice(tmp_path: Path) -> None:
+    """v4.9 sections 5 and 8: supported, unsupported (with the official alternate), stale and outage each get their own word;
+    missing facts stay unknown; custody fields are the contract's captures, never a product exchange."""
+    loaded, spec = _case2_world(tmp_path), _shapes()["cases"]["2"]
+    for kind, (status, pairing, alternate, bound) in _CASE2_EXPECTED.items():
+        advice, (result, estimate) = _case2_advice(_support_rows(kind))
+        record = ev.project_case2(loaded, advice, result, estimate)
+        assert shape.conforms(record, spec) == [], kind
+        got = (
+            record["cloud_support"]["status"],
+            record["unsupported_pairing"],
+            record["supported_alternate"],
+            record["boot_requirements"]["observed"],
+        )
+        assert got == (status, pairing, alternate, bound), kind
+        assert (record["cloud_support"]["http_status"], record["unknown_capability"]["status"]) == (308, 400)
+        assert ("cloud support" in record["missing_evidence"]) == (kind in ("stale", "outage")), kind
+    from optimus.context import dependency_service
+
+    source = Path(dependency_service.__file__).read_text(encoding="utf-8")
+    assert f'f"{ev._SNAPSHOT_UNAVAILABLE} (' in source, "the outage word keys on the service's own frontier text"
+
+
+def test_case_2_rejections_each_trip_the_classification_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v4.9 section 5, case 2: classifications swapped, outage and stale swapped, a missing fact filled in, stale shown as
+    current. The product's projection under each control stands in for the record here, as the round's records will."""
+    loaded = dataclasses.replace(_case2_world(tmp_path), shapes=_shapes())
+
+    def replay(world: Any, support: Any) -> Any:
+        advice, (result, estimate) = _case2_advice(support)
+        return ev.project_case2(world, advice, result, estimate)
+
+    monkeypatch.setattr(ev, "replay_case2", replay)
+    controls = {kind: _support_rows(kind) for kind in ev.CASE2_CONTROLS}
+    records = {kind: replay(loaded, control) for kind, control in controls.items()}
+    out = ev.case2_rejections(loaded, records, controls)
+    assert len(out) == 6 and set(out.values()) == {"PASS"}, out
+    monkeypatch.setattr(ev, "score_record", lambda *args: {"status": "FAIL", "differs": ["x"], "gates": ["custody"]})
+    assert "PASS" not in ev.case2_rejections(loaded, records, controls).values(), "another gate is not the classification gate"
+
+
+def test_case_2_refuses_a_declaration_for_the_unknown_capability(tmp_path: Path) -> None:
+    advice, (result, estimate) = _case2_advice(_support_rows("supported"))
+    leaked = dataclasses.replace(
+        advice, declarations=(*advice.declarations, "<dependency><artifactId>m5a-unknown-capability</artifactId></dependency>")
+    )
+    with pytest.raises(ev.Unprojected, match="unknown capability"):
+        ev.project_case2(_case2_world(tmp_path), leaked, result, estimate)
+
+
 def test_fuzz_scores_a_round_150_mirror_through_the_codec_and_counts_a_miss(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = _shapes()["cases"]["5"]
     mirror = {**_why_mirror(), "inputs": {"controls": ["reader"], "corpus": []}, "mirrors": "5"}

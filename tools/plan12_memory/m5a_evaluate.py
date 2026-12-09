@@ -543,10 +543,12 @@ def mirror_session(loaded: Loaded, controls: Sequence[str], *, direct: bool = Fa
 
 
 @contextlib.contextmanager
-def _host_session(loaded: Loaded, files: Mapping[str, bytes], transport: Any, policy: Any, start: int | None, name: str) -> Iterator[Any]:
+def _host_session(
+    loaded: Loaded, files: Mapping[str, bytes], transport: Any, policy: Any, start: int | None, name: str, support: Any = None
+) -> Iterator[Any]:
     """The host's dependency service (the `/deps` path) over a fresh workspace holding `files`, with an in-process Gateway on
     `transport` whose clock starts at `start` (the latest capture) and advances in real time, so freshness is judged as at
-    capture."""
+    capture. `support` replaces the admissible packaged rows: a case 2 control's rows, or a reason string for an outage."""
     import tempfile
     from datetime import date
 
@@ -555,7 +557,7 @@ def _host_session(loaded: Loaded, files: Mapping[str, bytes], transport: Any, po
     from optimus.guardrails.permissions import ExecutionMode
     from tools.plan12_memory import m5a_capacity as capacity
 
-    support = admissible_support(loaded)
+    support = admissible_support(loaded) if support is None else support
     with tempfile.TemporaryDirectory() as tmp:
         workspace = Path(tmp)
         for rel, data in sorted(files.items()):
@@ -591,7 +593,7 @@ def admissible_support(loaded: Loaded) -> tuple[Any, ...]:
 
 
 @contextlib.contextmanager
-def corpus_session(loaded: Loaded, root_text: str) -> Iterator[tuple[Any, dict[str, Any]]]:
+def corpus_session(loaded: Loaded, root_text: str, *, support: Any = None) -> Iterator[tuple[Any, dict[str, Any]]]:
     """Q3' (design v4.11, v4.12 section 3): the host path over the pinned corpus, with the root's captured Central POM placed
     as the workspace `pom.xml` (no wrapper: it would change the root, the depths and the governance). Before it is placed, its
     captured `.sha1` sidecar must match the body and its own identity must be the named root; else Refused. A root the corpus
@@ -627,7 +629,8 @@ def corpus_session(loaded: Loaded, root_text: str) -> Iterator[tuple[Any, dict[s
     start = max((reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None), default=None)
     record = {"root_pom_sha256": sha256(body), "matched": matched}
     policy = parse_policy(dict(_APPROVED_POLICY))
-    with _host_session(loaded, {"pom.xml": body}, _logged_transport(exchanges, matched), policy, start, "m5a-evaluate-corpus") as session:
+    transport = _logged_transport(exchanges, matched)
+    with _host_session(loaded, {"pom.xml": body}, transport, policy, start, "m5a-evaluate-corpus", support) as session:
         yield session, record
 
 
@@ -1256,19 +1259,121 @@ def project_case1(
     }
 
 
-def replay_case1(loaded: Loaded) -> dict[str, Any]:
-    """Case 1 on its public input: the cloud fixture the contract selects, on the host path over the pinned corpus."""
-    selectors = loaded.contract["selectors"]
-    digest = selectors["workspace_input_body_sha256"]["cloud"]
+def _cloud_root(loaded: Loaded) -> str:
+    digest = loaded.contract["selectors"]["workspace_input_body_sha256"]["cloud"]
     roots = [name for name, value in loaded.index["workspace_roots"].items() if value == digest]
     if len(roots) != 1:
         raise Refused("the cloud fixture is not one workspace root of the corpus")
-    with corpus_session(loaded, roots[0]) as (session, record), recorded_advice() as made:
-        result = session.advice(phase="explicit", starters=tuple(selectors["cloud_fixture_capabilities"]))
+    return roots[0]
+
+
+def _cloud_advice(loaded: Loaded, starters: Sequence[str], support: Any = None) -> tuple[Any, Any, Any, list[Any], str]:
+    root = _cloud_root(loaded)
+    with corpus_session(loaded, root, support=support) as (session, record), recorded_advice() as made:
+        result = session.advice(phase="explicit", starters=tuple(starters))
         estimate = session.estimate(phase="explicit")
     if len(made) != 1:
         raise Unprojected("the advice path built no single advice")
-    return project_case1(loaded, made[0], result, estimate, record["matched"], roots[0])
+    return made[0], result, estimate, record["matched"], root
+
+
+def replay_case1(loaded: Loaded) -> dict[str, Any]:
+    """Case 1 on its public input: the cloud fixture the contract selects, on the host path over the pinned corpus."""
+    advice, result, estimate, matched, root = _cloud_advice(loaded, loaded.contract["selectors"]["cloud_fixture_capabilities"])
+    return project_case1(loaded, advice, result, estimate, matched, root)
+
+
+def _capture(loaded: Loaded, match: Callable[[str], bool]) -> Mapping[str, Any]:
+    """The one pinned corpus capture whose URL `match` selects (the product never asks for it)."""
+    rows = [row for row in loaded.index["exchanges"] if row.get("method") == "GET" and match(str(row.get("url")))]
+    if len(rows) != 1:
+        raise Refused("a case 2 capture is not one exchange of the corpus")
+    return rows[0]
+
+
+_SNAPSHOT_UNAVAILABLE: Final = "support snapshot unavailable"
+_JAVA_BOUND: Final = re.compile(r"Boot \S+'s (Java \d+(?: to \d+| or later))$")
+
+
+def project_case2(loaded: Loaded, advice: Any, result: Any, estimate: Any) -> dict[str, Any]:
+    """The host's advice on the cloud fixture under one support control, in case 2's frozen form (v4.9 sections 5 and 8;
+    the classification order and encodings are the codec's). Custody fields are the contract's pinned captures; the unknown
+    capability must yield no declaration (the product's refusal)."""
+    from context_engine.dependency_evidence import line
+
+    selectors, spring = loaded.contract["selectors"], loaded.contract["sources"]["spring"]["captured_endpoints"]
+    if result.status == "failed":
+        raise Unprojected("the advice failed")
+    unknown = selectors["unknown_capability_control"]
+    if any(unknown in text for text in advice.declarations):
+        raise Unprojected("a declaration for the unknown capability")
+    facts = dict(advice.facts)
+    named = [facts[name] for name in ("boot support", "java", "compatibility", "cloud support") if name in facts]
+    lines = ("boot support", "cloud support")
+    if any(stop.startswith(_SNAPSHOT_UNAVAILABLE) for stop in result.frontier):
+        status = "outage"
+    elif any(citation.stale for fact in named for citation in fact.citations):
+        status = "stale"
+    elif (
+        facts.get("compatibility") is not None
+        and facts["compatibility"].status == "incompatible"
+        or any(name in facts and facts[name].status == "ended" for name in lines)
+    ):
+        status = "ended"
+    elif all(name in facts and facts[name].status == "supported" for name in lines) and facts["compatibility"].status == "compatible":
+        status = "supported"
+    else:
+        status = "unknown"
+    base, candidate = advice.baseline, advice.candidate
+    pairing = (
+        f"Boot {line(base.boot)} with Spring Cloud {line(candidate.version)}"
+        if status == "ended" and candidate is not None and base.boot
+        else "none"
+        if status == "supported"
+        else "unknown"
+    )
+    mapped = line(candidate.version) if candidate is not None else None
+    others = [train for train in advice.alternates if train != mapped]
+    alternate = "none" if advice.status == "recommended" else others[0] if others else "unknown"
+    java = facts.get("java")
+    bound = _JAVA_BOUND.search(java.detail) if java is not None and java.status in ("compatible", "incompatible") else None
+    support_page = _capture(loaded, lambda url: url == spring[0])
+    requirements = _capture(loaded, lambda url: url == spring[1])
+    refused = _capture(loaded, lambda url: url.startswith("https://start.spring.io/pom.xml?") and f"dependencies={unknown}" in url)
+    notes = product_notes(dict.fromkeys((*estimate.closure.notes, *estimate.inventory.notes)))
+    stopped = estimate.closure.frontier or result.frontier
+    return {
+        "boot_requirements": {"observed": bound.group(1) if bound else "unknown", "response_sha256": requirements["body_sha256"]},
+        "cloud_support": {
+            "http_status": support_page["status"],
+            "location": support_page.get("location"),
+            "request_started_utc": support_page["started_utc"],
+            "request_url": support_page["url"],
+            "response_sha256": support_page["body_sha256"],
+            "status": codec.word("support_status", status),
+        },
+        "controlled_expectations": "the four support controls score each classification",
+        "coverage": codec.word("coverage", "incomplete_with_notes" if notes else "incomplete" if stopped else "complete"),
+        "missing_evidence": sorted({name for name, fact in advice.facts if fact.status == "unknown"}),
+        "note_subjects": {
+            subject: "; ".join(sorted(codec.word("note_kind", code) for code in codes)) for subject, codes in sorted(notes.items())
+        },
+        "supported_alternate": alternate,
+        "unknown_capability": {
+            "establishes": "Initializr refuses the unknown capability and the product declares nothing for it",
+            "response_sha256": refused["body_sha256"],
+            "status": refused["status"],
+        },
+        "unsupported_pairing": pairing,
+    }
+
+
+def replay_case2(loaded: Loaded, support: Any) -> dict[str, Any]:
+    """Case 2 under one support control: its rows, or a reason string for an outage (the snapshot unavailable)."""
+    selectors = loaded.contract["selectors"]
+    starters = (*selectors["cloud_fixture_capabilities"], selectors["unknown_capability_control"])
+    advice, result, estimate, _matched, _root = _cloud_advice(loaded, starters, support)
+    return project_case2(loaded, advice, result, estimate)
 
 
 def product_notes(notes: Iterable[str]) -> dict[str, frozenset[str]]:
@@ -1872,6 +1977,36 @@ def _case1_rejections(record: Mapping[str, Any]) -> list[tuple[str, dict[str, An
         ("support-not-unknown", _changed(record, ("current_support",), codec.word("support", "supported")), "support"),
         ("full-gate-accepted", _changed(record, ("full_case_gate",), codec.word("case_gate", "accepted")), "support"),
     ]
+
+
+CASE2_CONTROLS: Final = ("supported", "unsupported", "stale", "outage")
+
+
+def case2_rejections(loaded: Loaded, records: Mapping[str, Mapping[str, Any]], controls: Mapping[str, Any]) -> dict[str, str]:
+    """v4.9 section 5, case 2: each mutation of a control's independent record is scored against the product's projection under
+    that control, and must FAIL under the classification gate. `records` and `controls` are keyed by CASE2_CONTROLS."""
+    spec = (loaded.shapes or {})["cases"]["2"]
+    status = ("cloud_support", "status")
+    mutations = [
+        ("classifications-swapped", "supported", _changed(records["supported"], status, records["unsupported"]["cloud_support"]["status"])),
+        ("classifications-swapped-back", "unsupported", _changed(records["unsupported"], status, records["supported"]["cloud_support"]["status"])),
+        ("outage-shown-as-stale", "outage", _changed(records["outage"], status, codec.word("support_status", "stale"))),
+        ("stale-shown-as-outage", "stale", _changed(records["stale"], status, codec.word("support_status", "outage"))),
+        ("missing-fact-filled-in", "outage", _changed(records["outage"], ("missing_evidence",), lambda names: names[1:])),
+        ("stale-shown-as-current", "stale", _changed(records["stale"], status, codec.word("support_status", "supported"))),
+    ]  # fmt: skip
+    out: dict[str, str] = {}
+    projected: dict[str, Mapping[str, Any]] = {}
+    for label, control, mutated in mutations:
+        try:
+            actual = projected.setdefault(control, replay_case2(loaded, controls[control]))
+            scored = score_record("2", mutated, actual, spec)
+        except (Unprojected, Refused) as reason:
+            out[f"case2:{label}"] = f"FAIL: {reason}"
+            continue
+        caught = scored["status"] == "FAIL" and "classification" in scored["gates"]
+        out[f"case2:{label}"] = "PASS" if caught else f"FAIL: tripped {scored['gates']}"
+    return out
 
 
 def _other_scope(word: Any) -> str:
