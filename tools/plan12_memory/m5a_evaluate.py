@@ -47,7 +47,8 @@ MANIFEST_SCHEMA: Final = "plan12-memory-m5a.evaluation-manifest.v1"
 MANIFEST: Final = Path("tests/fixtures/plan12_memory_m5a/evaluation-manifest.json")
 TWIN_SCHEMA: Final = "plan12-memory-m5a.gold.v1.twin"
 CONTROL_SCHEMA: Final = "plan12-memory-m5a.control.v1"
-ADDED_TWIN_KEYS: Final = ("mirrors", "inputs")  # a mirror's own keys; the shape and the comparison exclude them
+REPAIR_PINS: Final = ("index_convention", "d3_exceptions", "d3_derived")  # pinned beside twin v3 (operator approval 2026-12-09)
+ADDED_TWIN_KEYS: Final = ("mirrors", "inputs", "mirror_metadata")  # a mirror's own keys; the shape and the comparison exclude them
 CENTRAL: Final = "https://repo1.maven.org/maven2/"
 
 # The gate each graph field belongs to: a mutation of that field must trip that gate, any other failure does not count.
@@ -131,6 +132,7 @@ class Loaded:
     kit: Path
     custody: Mapping[str, str]  # check -> "PASS" or the failing gate's reason
     independent: Mapping[str, Any] = field(default_factory=dict)  # v4.9 section 8: the Claude-side records and controls
+    repair: Mapping[str, Any] = field(default_factory=dict)  # round 152's approved index convention and D3 lists (v4.14, v4.16)
 
 
 def _pinned(repository: Path, entry: Mapping[str, Any], label: str, custody: dict[str, str]) -> Any:
@@ -182,7 +184,10 @@ def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
     independent = {
         name: _kit_control(kit, entry, f"independent {name}", custody) for name, entry in sorted(manifest.get("independent", {}).items())
     }
-    if None in (contract, twin, witness, index):
+    if any(manifest.get(key) for key in REPAIR_PINS) and not all(manifest.get(key) for key in REPAIR_PINS):
+        raise Refused("the manifest pins part of the repair set: " + ", ".join(REPAIR_PINS) + " go together")
+    repair = {key: _pinned(repository, manifest[key], key, custody) for key in REPAIR_PINS if manifest.get(key)}
+    if None in (contract, twin, witness, index, *repair.values()):
         raise Refused("custody: " + json.dumps({k: v for k, v in custody.items() if v != "PASS"}, sort_keys=True))
     if (
         index["schema"] != "plan12-memory-m5a.corpus-index.v1"
@@ -195,9 +200,11 @@ def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
     custody["shape_checker"] = "PASS" if f"git:{blob}" == manifest["shape_checker"] else "substituted"
     custody.update(_corpus(index, kit))
     custody.update(_body_sets(index, witness, kit))
+    if repair:
+        d3_unrun(twin, repair)  # G6 and G4 refuse at load
     kept = {k: v for k, v in controls.items() if v is not None}
     pinned = {k: v for k, v in independent.items() if v is not None}
-    return Loaded(manifest, contract, twin, shapes, witness, index, kept, kit, custody, pinned)
+    return Loaded(manifest, contract, twin, shapes, witness, index, kept, kit, custody, pinned, repair)
 
 
 def _corpus(index: Mapping[str, Any], kit: Path) -> dict[str, str]:
@@ -388,10 +395,11 @@ def project_graph(replay: GraphReplay, target: str | None, encoding: str) -> dic
         "encoding": encoding,
     }
     if target is not None:
-        from context_engine.dependency_evidence import _paths
         from context_engine.maven_model import parse_coordinate
 
-        found = [[at[str(path[0].source)], *(at[str(edge.target)] for edge in path)] for path in _paths(result, {parse_coordinate(target)})]
+        found = [
+            [at[str(path[0].source)], *(at[str(edge.target)] for edge in path)] for path in _all_paths(result, {parse_coordinate(target)})
+        ]
         record["paths"] = {
             "all_for_target": sorted(found),
             "direct": next((p for p in found if len(p) == 2), []),
@@ -852,7 +860,6 @@ def project_case5(
     asks about (`multiple_path_target`, decoded on the product's coordinate list); everything else is recomputed. A reference
     that is not `cases.<id>.coordinates` equal to that list, and a note gate that does not pass against `sharing` (the
     `note_subjects` of a case on the same input identity), each leave a value that equals nothing (gates `reference`, `notes`)."""
-    from context_engine.dependency_evidence import _paths
 
     graph = project_case4(replay, "mechanism")
     coordinates = graph["coordinates"]
@@ -864,7 +871,7 @@ def project_case5(
     if not occurrences:
         raise Unprojected("a target that is the root")
     targets = {node for node in replay.result.nodes if str(node) in at and node.key == key and str(node) != coordinates[0]}
-    found = [p for p in _paths(replay.result, targets) if all(str(e.target) in at for e in p)]
+    found = [p for p in _all_paths(replay.result, targets) if all(str(e.target) in at for e in p)]
     listed = sorted([at[str(p[0].source)], *(at[str(e.target)] for e in p)] for p in found)
 
     def one(name: str, fits: Callable[[list[int]], bool]) -> list[int]:
@@ -889,6 +896,243 @@ def project_case5(
             "multiple_path_target": min(occurrences),
         },
         "scope_on_all_listed_paths": codec.word("scope", scopes.pop()) if len(scopes) == 1 else _NO_WORD,
+    }
+
+
+# --- case 6: the unmanaged conflict and its managed counterpart (design v4.13 C3, C4; v4.14 W1, F1, F4, X3) ----------------
+
+
+def _central_pom(identity: str) -> str:
+    group, artifact, version = identity.split(":")
+    return f"{CENTRAL}{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
+
+
+def case6_observations(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
+    """Run a case 6 mirror once through the host path (`/deps`): the replay, the root's declarations, every model's digest, the
+    management entries of each model the session verified, the control URLs served and the URLs the product asked for."""
+    from context_engine.dependency import FrontierStop
+
+    with mirror_session(loaded, mirror_controls(case)) as (session, record):
+        estimate = session.estimate(phase="explicit")
+        verified = {str(identity): entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor
+    inventory = estimate.inventory
+    return {
+        "replay": replay_estimate(estimate),
+        "declarations": () if isinstance(inventory, FrontierStop) else tuple(inventory.declarations),
+        "models": {str(identity): digest for identity, digest in estimate.models.items()},
+        "management": {name: tuple(model.dependency_management) for name, model in verified.items()},
+        "served": frozenset(url for _method, url, _digest in record["rows"]),
+        "asked": tuple(url for _method, url, _digest in record["matched"]),
+    }
+
+
+def _chain(path: Sequence[Any]) -> tuple[str, ...]:
+    return (str(path[0].source), *(str(edge.target) for edge in path))
+
+
+def _all_paths(result: Any, targets: set[Any]) -> list[Any]:
+    """`_paths`, refusing rather than truncating: at the product's MAX_PATHS cap the set may be incomplete (Fable CP3 5)."""
+    from context_engine.dependency_evidence import MAX_PATHS, _paths
+
+    found = _paths(result, targets)
+    if len(found) >= MAX_PATHS:
+        raise Unprojected("the path enumeration reached its cap")
+    return found
+
+
+def graph_chains(result: Any, key: tuple[str, str], versions: Iterable[str]) -> dict[str, set[tuple[str, ...]]]:
+    """Every simple path from the root to each version's occurrence of the key, as coordinate chains (the product's side of C3)."""
+
+    out: dict[str, set[tuple[str, ...]]] = {}
+    for version in versions:
+        targets = {node for node in result.nodes if node.key == key and node.version == version and node not in result.roots}
+        out[version] = {_chain(path) for path in _all_paths(result, targets)}
+    return out
+
+
+def splice_chains(prefixes: Any, suffixes: Any, coordinates: Sequence[str]) -> dict[str, set[tuple[str, ...]]] | None:
+    """v4.13 C3 on a record's own indices: each suffix `[requester, occurrence]` joined to every prefix ending at its requester,
+    decoded on the coordinate list, per version key. None for an index out of bounds or not an integer, a prefix that does not
+    start at the root or repeats, a suffix that is not one edge or repeats within its version, a suffix with no prefix, or a
+    prefix no suffix uses. Raw indices are never compared."""
+    if not isinstance(prefixes, list) or not isinstance(suffixes, dict) or not all(isinstance(r, list) for r in suffixes.values()):
+        return None
+    try:
+        pre = [tuple(decode_indices(p, coordinates)) for p in prefixes]
+        suf = {version: [tuple(decode_indices(s, coordinates)) for s in rows] for version, rows in suffixes.items()}
+    except Unprojected:
+        return None
+    if len(set(pre)) != len(pre) or any(len(p) < 2 or p[0] != coordinates[0] for p in pre):
+        return None
+    if any(len(s) != 2 for rows in suf.values() for s in rows) or any(len(set(rows)) != len(rows) for rows in suf.values()):
+        return None
+    ends = {p[-1] for p in pre}
+    used = {s[0] for rows in suf.values() for s in rows}
+    if ends != used:
+        return None
+    return {version: {p + s[1:] for s in rows for p in pre if p[-1] == s[0]} for version, rows in suf.items()}
+
+
+def chains_on_graph(chains: Mapping[str, set[tuple[str, ...]]], result: Any, key: tuple[str, str]) -> bool:
+    """Each decoded chain runs from the root to its own version's occurrence of the key, edge by edge in the replay graph. In
+    `project_case6` equality with the graph's own chains already implies it; C3 names it, so it stays, tested directly."""
+    edges = {(str(e.source), str(e.target)) for e in result.edges}
+    root = str(result.roots[0])
+    return all(
+        chain[0] == root
+        and chain[-1] == f"{key[0]}:{key[1]}:{version}"
+        and all(pair in edges for pair in zip(chain, chain[1:], strict=False))
+        for version, found in chains.items()
+        for chain in found
+    )
+
+
+def splice_encoding(
+    chains: Mapping[str, set[tuple[str, ...]]], coordinates: Sequence[str]
+) -> tuple[list[list[int]], dict[str, list[list[int]]]]:
+    """The approved convention's own indices for a set of chains: distinct root-to-requester prefixes, and per version the
+    deduplicated (requester, occurrence) edges, each list in lexicographic integer order (index-convention.json)."""
+    at = {text: i for i, text in enumerate(coordinates)}
+    prefixes = sorted({tuple(at[c] for c in chain[:-1]) for found in chains.values() for chain in found})
+    suffixes = {v: sorted({(at[chain[-2]], at[chain[-1]]) for chain in found}) for v, found in sorted(chains.items())}
+    return [list(p) for p in prefixes], {v: [list(s) for s in rows] for v, rows in suffixes.items()}
+
+
+def conflict_paths_hold(result: Any, conflict: Any) -> bool:
+    """v4.13 C4, the internal check that replaces a public `request_basis` entry rule: every `Conflict.paths` chain starts at the
+    root, follows graph edges and ends at the key under one of `versions`; every version is reached; and the chains' last hops
+    are exactly the graph's edges into the key's occurrences (a requester dropped where another asks for the same version fails)."""
+    edges = {(str(e.source), str(e.target)) for e in result.edges}
+    root = str(result.roots[0])
+    key = f"{conflict.key[0]}:{conflict.key[1]}"
+    reached, hops = set(), set()
+    for path in conflict.paths:
+        head, _, version = path[-1].rpartition(":") if path else ("", "", "")
+        if len(path) < 2 or path[0] != root or head != key or version not in conflict.versions:
+            return False
+        if any(pair not in edges for pair in zip(path, path[1:], strict=False)):
+            return False
+        reached.add(version)
+        hops.add((path[-2], path[-1]))
+    incoming = {(s, t) for s, t in edges if t.rpartition(":")[0] == key}
+    return reached == set(conflict.versions) and hops == incoming
+
+
+def _ga(text: Any) -> tuple[str, str]:
+    parts = text.split(":") if isinstance(text, str) else []
+    if len(parts) != 2 or not all(parts):
+        raise Unprojected("a case 6 key that is not group:artifact")
+    return parts[0], parts[1]
+
+
+def project_case6(
+    observed: Mapping[str, Any], expected: Mapping[str, Any], *, coordinates_of: Mapping[str, Sequence[str]], sharing: Any
+) -> dict[str, Any]:
+    """The product's conflict record in case 6's frozen form, from one replay holding both the managed key and the unmanaged
+    conflict. The graph is case 4's projection of the same replay (its cut, scope, frontier and coverage gates hold here too).
+    The index leaves are compared as decoded joined chains per version (C3): a record whose chains equal the product's keeps its
+    own indices, any other gets the product's own convention encoding, so the difference trips `paths`. A failed C4 check
+    leaves `request_basis.root` equal to nothing (gate `trace`)."""
+    replay = observed["replay"]
+    result = replay.result
+    graph = project_case4(replay, "mechanism")
+    coordinates = graph["coordinates"]
+    root = coordinates[0]
+    managed = expected.get("managed") if isinstance(expected.get("managed"), dict) else {}
+    unmanaged = expected.get("unmanaged") if isinstance(expected.get("unmanaged"), dict) else {}
+    mkey, ukey = _ga(managed.get("key")), _ga(unmanaged.get("key"))
+    conflicts = {conflict.key: conflict for conflict in result.conflicts}
+    if ukey not in conflicts:
+        raise Unprojected("an unmanaged key the replay has no conflict for")
+    conflict = conflicts[ukey]
+    declaration = next((d for d in observed["declarations"] if (d.group, d.artifact) == mkey and d.managed_by), None)
+    if declaration is None:
+        raise Unprojected("a managed key no root declaration is managed for")
+    at = {text: i for i, text in enumerate(coordinates)}
+
+    def ref(value: Any) -> Any:
+        return value if coordinates_reference(value, coordinates_of, coordinates) == "ok" else _NO_WORD
+
+    entries = [d for d in observed["management"].get(declaration.managed_by, ()) if (d.group, d.artifact) == mkey]
+    prop = re.fullmatch(r"\$\{([^}]+)\}", entries[0].version or "") if len(entries) == 1 else None
+
+    managed_targets = {node for node in result.nodes if node.key == mkey and str(node) != root and str(node) in at}
+    note_status = note_gate(product_notes(result.notes), sharing=sharing)
+    stops: dict[tuple[str, str, str], list[str]] = {}
+    for stop in result.frontier:
+        group, artifact, _version = stop.subject.split(":", 2)
+        stops.setdefault((group, artifact, codec.FRONTIER_CODES[stop.reason]), []).append(stop.subject)
+    asked = set(observed["asked"])
+
+    def expanded(subjects: Sequence[str]) -> bool:  # a candidate's model asked for, or anything walked below a conflict
+        return any(_central_pom(s) in asked for s in subjects) or bool(result.pruned)
+
+    candidates = [f"{ukey[0]}:{ukey[1]}:{version}" for version in conflict.versions]
+    unavailable = [s for (_g, _a, code), subjects in stops.items() if code == "unavailable_model" for s in subjects]
+    found = graph_chains(result, ukey, conflict.versions)
+    record_chains = (
+        splice_chains(unmanaged.get("prefixes"), unmanaged.get("suffixes_by_version"), coordinates)
+        if ref(unmanaged.get("coordinates_ref")) is not _NO_WORD
+        else None
+    )
+    if record_chains is not None and chains_on_graph(record_chains, result, ukey) and record_chains == found:
+        prefixes, suffixes = unmanaged.get("prefixes"), unmanaged.get("suffixes_by_version")
+    else:
+        prefixes, suffixes = splice_encoding(found, coordinates)
+    scopes = {e.scope for e in result.edges if e.target.key == ukey}  # the edges into the key, not a capped path list
+    models = observed["models"]
+    requesters = sorted({chain[-2] for chains in found.values() for chain in chains})
+    return {
+        "coverage": graph["coverage"],
+        "managed": {
+            "conflict": mkey in conflicts,
+            "coordinates_ref": ref(managed.get("coordinates_ref")),
+            "effective_version": declaration.version,
+            "frontier": graph["frontier"],
+            "key": f"{mkey[0]}:{mkey[1]}",
+            "management_property": prop.group(1) if prop else _NO_WORD,
+            "management_source": declaration.managed_by,
+            "note_subjects_ref": managed.get("note_subjects_ref") if note_status == "pass" else _NO_WORD,
+            "representative_paths": sorted([at[c] for c in _chain(p)] for p in _all_paths(result, managed_targets)),
+            "root": root,
+        },
+        "unmanaged": {
+            "coordinates_ref": ref(unmanaged.get("coordinates_ref")),
+            "frontier": [
+                {
+                    "candidates": sorted(subjects),
+                    "expand_candidates": expanded(subjects),
+                    "key": f"{group}:{artifact}",
+                    "reason": codec.word("frontier_reason", code),
+                }
+                for (group, artifact, code), subjects in sorted(stops.items())
+            ],
+            "incoming_path_encoding": unmanaged.get("incoming_path_encoding"),
+            "key": f"{ukey[0]}:{ukey[1]}",
+            "missing_required_bodies": sorted(
+                url for s in unavailable for url in (_central_pom(s), _central_pom(s) + ".sha1") if url not in observed["served"]
+            ),
+            "note_subject_encoding_ref": unmanaged.get("note_subject_encoding_ref"),
+            "note_subjects": graph["note_subjects"],
+            "prefixes": prefixes,
+            "request_basis": {
+                "root": "hex:" + models[root].removeprefix("local:")
+                if root in models and conflict_paths_hold(result, conflict)
+                else _NO_WORD,
+                **{r: "hex:" + models[r].removeprefix("local:") for r in requesters if r in models},
+            },
+            "requests_reached_only_below_the_stop": sorted(map(str, result.pruned)),
+            "root": root,
+            "scope_on_all_incoming_paths": codec.word("scope", scopes.pop()) if len(scopes) == 1 else _NO_WORD,
+            "suffixes_by_version": suffixes,
+            "uncaptured_bodies_at_intentional_stop": sorted(
+                url for s in candidates for url in (_central_pom(s), _central_pom(s) + ".sha1") if url not in observed["served"]
+            ),
+            "versions": list(conflict.versions),
+            "winner": codec.word("winner", "unknown")
+            if all(s in {stop.subject for stop in result.frontier if stop.reason == "unmanaged_conflict"} for s in candidates)
+            else _NO_WORD,
+        },
     }
 
 
@@ -1936,6 +2180,10 @@ def replay_twin_case(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
         name = next(n for n, c in cases.items() if c is case)
         refs = {n: c["coordinates"] for n, c in cases.items() if isinstance(c.get("coordinates"), list)}
         return project_case5(replay, case, coordinates_of=refs, sharing=sharing_notes(loaded, cases, name))
+    if kind == "6":
+        name = next(n for n, c in cases.items() if c is case)
+        refs = {n: c["coordinates"] for n, c in cases.items() if isinstance(c.get("coordinates"), list)}
+        return project_case6(case6_observations(loaded, case), case, coordinates_of=refs, sharing=sharing_notes(loaded, cases, name))
     if kind == "7":
         return project_case7(case7_observations(loaded, case), case, "mechanism")
     if kind == "8":
@@ -1954,8 +2202,9 @@ def replay_twin_case(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
 # host projection, and must FAIL under its own gate. Product-side faults tamper the product's observations, never the mirror.
 
 _REFUSED: Final = frozenset({"unprojected", "refused"})
-HELD_REJECTIONS: Final = {
-    "7:14": "graph and advisory counts tied: no case 7 field carries a count to tie (named for CP3)",
+HELD_REJECTIONS: Final[Mapping[str, str]] = {}
+NAMED_DEVIATIONS: Final = {  # accepted at CP3 (Fable 5.2 finding 6): reported, never held
+    "7:14": "graph and advisory counts tied: no case 7 field carries a count to tie",
 }
 
 
@@ -2098,6 +2347,196 @@ def _why_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], 
     return out
 
 
+def _conflict_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+    """Case 6's targeted rejections, each built from the mirror's own values (v4.9 section 5; v4.13 C3; v4.14 F1)."""
+    u, m = case["unmanaged"], case["managed"]
+    sbv = u["suffixes_by_version"]
+    versions = sorted(sbv)
+    first, last = versions[0], versions[-1]
+    shared = next(v for v in versions if len(sbv[v]) > 1)  # a version two requesters ask for
+    moved = {**sbv, first: [*sbv[first], *sbv[last]], last: []}
+    requesters = [s[0] for rows in sbv.values() for s in rows]
+    lone = next(s for s in sbv[shared] if requesters.count(s[0]) == 1)  # a requester with one suffix, on the shared version
+    out = [
+        ("index-out-of-bounds", _changed(case, ("unmanaged", "prefixes", 0), lambda p: [*p[:-1], 10**6]), "paths"),
+        ("index-not-an-integer", _changed(case, ("unmanaged", "prefixes", 0), lambda p: [*p[:-1], str(p[-1])]), "paths"),
+        ("prefix-not-from-the-root", _changed(case, ("unmanaged", "prefixes", 0), lambda p: p[1:]), "paths"),
+        ("chain-moved-to-another-version", _changed(case, ("unmanaged", "suffixes_by_version"), moved), "paths"),
+        ("requester-dropped-on-a-shared-version", _changed(case, ("unmanaged", "suffixes_by_version", shared), sbv[shared][1:]), "paths"),
+        ("version-key-missing", _changed(case, ("unmanaged", "suffixes_by_version"), {v: sbv[v] for v in versions[:-1]}), "paths"),
+        ("version-key-extra", _changed(case, ("unmanaged", "suffixes_by_version"), {**sbv, "0.0.0-x": []}), "paths"),
+        (  # pairing intact (the requester has a prefix), so only the edge check can reject it (Fable CP3 finding 1)
+            "edge-the-graph-lacks",
+            _changed(case, ("unmanaged", "suffixes_by_version", last), [*sbv[last], [sbv[first][0][0], sbv[last][0][1]]]),
+            "paths",
+        ),
+        (  # pairing intact and every chain on the graph, so only the set comparison can reject it (Fable CP3 finding 2)
+            "chain-dropped-with-its-prefix",
+            {
+                **case,
+                "unmanaged": {
+                    **u,
+                    "prefixes": [p for p in u["prefixes"] if p[-1] != lone[0]],
+                    "suffixes_by_version": {**sbv, shared: [s for s in sbv[shared] if s != lone]},
+                },
+            },
+            "paths",
+        ),
+        ("prose-coordinates-ref", _changed(case, ("unmanaged", "coordinates_ref"), "the companion's coordinates in prose"), "reference"),
+        ("versions-dropped", _changed(case, ("unmanaged", "versions"), u["versions"][:1]), "conflict"),
+        ("winner-named", _changed(case, ("unmanaged", "winner"), first), "conflict"),
+        ("scope-flipped", _changed(case, ("unmanaged", "scope_on_all_incoming_paths"), _other_scope), "paths"),
+        ("candidate-dropped", _changed(case, ("unmanaged", "frontier", 0, "candidates"), lambda c: c[1:]), "frontier"),
+        (
+            "reason-changed",
+            _changed(case, ("unmanaged", "frontier", 0, "reason"), codec.word("frontier_reason", "unavailable_model")),
+            "frontier",
+        ),
+        ("expansion-claimed", _changed(case, ("unmanaged", "frontier", 0, "expand_candidates"), lambda v: not v), "trace"),
+        ("request-basis-root-changed", _changed(case, ("unmanaged", "request_basis", "root"), "hex:" + "0" * 64), "trace"),
+        ("managed-conflict-claimed", _changed(case, ("managed", "conflict"), lambda v: not v), "conflict"),
+        ("management-source-changed", _changed(case, ("managed", "management_source"), lambda s: s + "-x"), "conflict"),
+        ("management-property-changed", _changed(case, ("managed", "management_property"), lambda s: s + ".x"), "conflict"),
+        ("effective-version-changed", _changed(case, ("managed", "effective_version"), lambda s: s + "-x"), "conflict"),
+        ("managed-path-changed", _changed(case, ("managed", "representative_paths", 0), lambda p: [*p[:-1], 0 if p[-1] else 1]), "paths"),
+    ]
+    return out if m.get("representative_paths") else [r for r in out if r[0] != "managed-path-changed"]
+
+
+def _conflict_faults(case: Mapping[str, Any]) -> list[tuple[str, Callable[[dict[str, Any]], None], str]]:
+    """v4.13 C4's controls: the product's own `Conflict.paths` tampered; each must trip `trace` through the internal check."""
+
+    def tamper(change: Callable[[tuple[tuple[str, ...], ...]], tuple[tuple[str, ...], ...]]) -> Callable[[dict[str, Any]], None]:
+        def apply(observed: dict[str, Any]) -> None:
+            replay = observed["replay"]
+            conflicts = tuple(dataclasses.replace(c, paths=change(c.paths)) for c in replay.result.conflicts)
+            observed["replay"] = dataclasses.replace(replay, result=dataclasses.replace(replay.result, conflicts=conflicts))
+
+        return apply
+
+    def version(path: tuple[str, ...]) -> str:
+        return path[-1].rpartition(":")[2]
+
+    def off_graph(paths: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, ...], ...]:
+        other = next(p for p in paths if version(p) != version(paths[0]))  # another version's requester: no edge to this occurrence
+        return ((paths[0][0], other[-2], paths[0][-1]), *paths[1:])
+
+    def unreached(paths: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, ...], ...]:
+        return tuple(p for p in paths if version(p) != version(paths[-1]))
+
+    def requester_dropped(paths: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, ...], ...]:
+        shared = next(version(p) for p in paths if sum(version(q) == version(p) for q in paths) > 1)
+        drop = next(p for p in paths if version(p) == shared)
+        return tuple(p for p in paths if p is not drop)
+
+    return [
+        ("conflict-path-without-the-root", tamper(lambda paths: (paths[0][1:], *paths[1:])), "trace"),
+        ("conflict-path-off-the-graph", tamper(off_graph), "trace"),
+        ("conflict-version-unreached", tamper(unreached), "trace"),
+        ("conflict-requester-dropped-on-a-shared-version", tamper(requester_dropped), "trace"),
+    ]
+
+
+def _faulted6(
+    observed: Mapping[str, Any], tamper: Callable[[dict[str, Any]], None], case: Mapping[str, Any], refs: Any, sharing: Any
+) -> dict[str, Any]:
+    copied = dict(observed)
+    tamper(copied)
+    return project_case6(copied, case, coordinates_of=refs, sharing=sharing)
+
+
+# --- the opening disposition (design v4.14 W1, F1, F5, X3, X4) ----------------------------------------------------------------
+
+
+def waive_at_opening(case_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
+    """A record with `codec.WAIVED_AT_OPENING` taken out, before any reference is resolved or index decoded (X3). A waived
+    map's values are emptied and its keys kept: `suffixes_by_version{key}` stays scored against `versions` (F1)."""
+    out = copy.deepcopy(dict(record))
+    for leaf in sorted(codec.WAIVED_AT_OPENING):
+        owner, _, path = leaf.partition(":$.")
+        if owner != case_id:
+            continue
+        *parents, name = path.split(".")
+        holder: Any = out
+        for step in parents:
+            holder = holder.get(step) if isinstance(holder, dict) else None
+        if not isinstance(holder, dict):
+            continue
+        base = re.sub(r"(\{\}|\[\])+$", "", name)
+        if name.startswith(base + "{}") and isinstance(holder.get(base), dict):
+            holder[base] = {key: [] for key in holder[base]}
+        else:
+            holder.pop(base, None)
+    return out
+
+
+def score_opening(case_id: str, expected: Mapping[str, Any], actual: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Any]:
+    """The opening's score: the waived leaves leave both records first; case 6's verdict says its index was waived (X4)."""
+    scored = score_record(case_id, waive_at_opening(case_id, expected), waive_at_opening(case_id, actual), spec)
+    return {**scored, "index": "waived"} if any(k.startswith(f"{case_id}:") for k in codec.WAIVED_AT_OPENING) else scored
+
+
+def opening_controls(
+    observed: Mapping[str, Any], case: Mapping[str, Any], spec: Mapping[str, Any], refs: Any, sharing: Any
+) -> dict[str, str]:
+    """X3's two controls: a shape-valid record passes with an unresolvable reference, and fails when a version key is removed."""
+    out = {}
+    for label, mutated, wanted in (
+        ("unresolvable-reference-passes", _changed(case, ("unmanaged", "coordinates_ref"), "cases.no-such-case.coordinates"), "PASS"),
+        (
+            "version-key-removed-fails",
+            _changed(case, ("unmanaged", "suffixes_by_version"), lambda s: dict(sorted(s.items())[:-1])),
+            "FAIL",
+        ),
+    ):
+        opened = waive_at_opening("6", mutated)  # X3: waived before the projection resolves or decodes anything
+        scored = score_opening("6", opened, project_case6(observed, opened, coordinates_of=refs, sharing=sharing), spec)
+        ok = scored["status"] == wanted and scored.get("index") == "waived" and (wanted == "PASS" or "paths" in scored["gates"])
+        out[label] = "PASS" if ok else f"FAIL: {scored['status']} {scored['gates']}"
+    return out
+
+
+# --- case 6's UNRUN set (design v4.16 G2, G4, G5, G6, N2) ---------------------------------------------------------------------
+
+ENUM_PATHS: Final = ("$.coverage", "$.unmanaged.frontier[].reason", "$.unmanaged.scope_on_all_incoming_paths", "$.unmanaged.winner")
+
+
+def _values_at(record: Any, path: str) -> list[Any]:
+    found = [record]
+    for step in path.removeprefix("$.").split("."):
+        name, many = step.removesuffix("[]"), step.endswith("[]")
+        found = [v.get(name) for v in found if isinstance(v, dict) and name in v]
+        if many:
+            found = [item for v in found if isinstance(v, list) for item in v]
+    return found
+
+
+def d3_unrun(twin: Mapping[str, Any], repair: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The case 6 branches qualification cannot exercise: the listed D3 exceptions, plus each enum path whose case 6 mirrors
+    show exactly one word and that is not listed (derived). A derived path whose codec domain has one word is contract-fixed and
+    never UNRUN (G5). Each one-word path's word must resolve through the codec (G6), and the derived lists must equal the pinned
+    `d3-derived.json` (G4); either failure refuses."""
+    mirrors = [c for c in twin["cases"].values() if c.get("mirrors") == "6"]
+    listed = sorted({e["path"] for e in repair["d3_exceptions"]["exceptions"] if e["case"] == "6"})
+    derived: list[str] = []
+    contract_fixed: list[str] = []
+    for path in ENUM_PATHS:
+        words = {w for c in mirrors for w in _values_at(c, path)}
+        [domain] = re.findall(r"words:(\w+)", codec.RULES[f"6:{path}"].encoding)
+        if len(words) == 1:
+            [word_seen] = words
+            if not isinstance(word_seen, str) or codec.code_for(domain, word_seen) is None:
+                raise Refused(f"case 6 word outside the codec vocabulary at {path}")
+        if len(words) == 1 and path not in listed:
+            (contract_fixed if len(codec.WORDS[domain]) == 1 else derived).append(path)
+    if codec.disjoint():  # N4: each word names one code
+        raise Refused("a codec word names two codes")
+    pinned = repair["d3_derived"]
+    if pinned.get("case") != "6" or pinned.get("unrun") != derived or pinned.get("contract_fixed") != contract_fixed:
+        raise Refused("the derived D3 set differs from the pinned d3-derived.json")
+    return {"unrun": sorted({*listed, *derived}), "listed": listed, "derived": derived, "contract_fixed": contract_fixed}
+
+
 def _osv_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
     lo = case["live_observations"]
     slots = lo["batch"]["slot_statuses"]
@@ -2209,6 +2648,7 @@ def obligations(loaded: Loaded) -> dict[str, Any]:
     cases, specs = loaded.twin["cases"], (loaded.shapes or {}).get("cases", {})
     refs = {n: c["coordinates"] for n, c in cases.items() if isinstance(c.get("coordinates"), list)}
     out: dict[str, str] = {}
+    opening: dict[str, str] = {}
 
     def judge(label: str, gates: Iterable[str], kind: str, expected: Mapping[str, Any], produce: Callable[[], Mapping[str, Any]]) -> None:
         try:
@@ -2222,7 +2662,7 @@ def obligations(loaded: Loaded) -> dict[str, Any]:
 
     for name, case in sorted(cases.items()):
         kind = case.get("mirrors")
-        if kind not in ("4", "5", "7", "8") or name in HELD_MIRRORS or kind not in specs:
+        if kind not in ("4", "5", "6", "7", "8") or name in HELD_MIRRORS or kind not in specs:
             continue
         if kind in ("4", "5"):
             with mirror_session(loaded, mirror_controls(case)) as (session, _record):
@@ -2241,6 +2681,15 @@ def obligations(loaded: Loaded) -> dict[str, Any]:
                 notes = other if label == "note-reference-differs" else sharing
                 project = functools.partial(project_case5, replay, mutated, coordinates_of=refs, sharing=notes)
                 judge(f"{name}:{label}", {gate}, kind, mutated, project)
+        elif kind == "6":
+            sharing6 = sharing_notes(loaded, cases, name)
+            observed6 = case6_observations(loaded, case)
+            for label, mutated, gate in _conflict_rejections(case):
+                project6 = functools.partial(project_case6, observed6, mutated, coordinates_of=refs, sharing=sharing6)
+                judge(f"{name}:{label}", {gate}, kind, mutated, project6)
+            for label, tamper6, gate in _conflict_faults(case):
+                judge(f"{name}:{label}", {gate}, kind, case, functools.partial(_faulted6, observed6, tamper6, case, refs, sharing6))
+            opening.update({f"{name}:{k}": v for k, v in opening_controls(observed6, case, specs[kind], refs, sharing6).items()})
         elif kind == "7":
             for label, mutated, gate in _osv_rejections(case):
                 judge(f"{name}:{label}", {gate}, kind, mutated, functools.partial(_project7, loaded, mutated))
@@ -2267,10 +2716,16 @@ def obligations(loaded: Loaded) -> dict[str, Any]:
                 judge(f"case1:{label}", {gate}, "1", mutated, functools.partial(dict, record))
     if pinned is not None and "2" in specs:
         out.update(case2_rejections(loaded, pinned[1], pinned[2]))
-    return {"rejections": out, "held": dict(HELD_REJECTIONS), "all_rejected": bool(out) and all(v == "PASS" for v in out.values())}
+    return {
+        "rejections": out,
+        "held": dict(HELD_REJECTIONS),
+        "deviations": dict(NAMED_DEVIATIONS),
+        "all_rejected": bool(out) and all(v == "PASS" for v in out.values()),
+        "opening": opening,
+    }
 
 
-HELD_MIRRORS: Final = {"why-path-b": "replaced by the repair round's transitive-only conflict mirror (design v4.9 section 7)"}
+HELD_MIRRORS: Final[Mapping[str, str]] = {}  # why-path-b retired by twin v3 (round 152's repair bundle, approved 2026-12-09)
 HELD_RECORDS: Final = {  # the positive controls of cases 1 and 2: the Claude-side round pins their records (v4.9 section 8)
     "1": "the independent record for case 1, pinned by the Claude-side round (v4.9 section 8)",
     "2": "the independent records and four support controls for case 2, pinned by the Claude-side round (v4.9 section 8)",
@@ -2310,9 +2765,6 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
     mirror_of = {cid: str(c["mirrors"]) for cid, c in expected_cases.items() if c.get("mirrors")}
     fuzzed = fuzz(expected_cases, GRAPH_GATES, specs, mirror_of)
     codec_coverage = codec.coverage(loaded.shapes) if loaded.shapes else None
-    held.update(
-        {f"codec {leaf}": "case 6's unmanaged index waits on the repair rule (N5)" for leaf in (codec_coverage or {}).get("held", [])}
-    )
     predicates = input_only(loaded, repository)
     coverage = gate_coverage(
         results, expected_cases, fuzzed, loaded.custody, custody_rejections((repository / loaded.manifest["twin"]["path"]).read_bytes())
@@ -2347,6 +2799,8 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         and not (codec_coverage["missing"] or codec_coverage["extra"] or codec_coverage["bad"]),
         "j5_case5_shares_case4_input": predicates.get("j5", {}).get("shared") is True,
         "case6_host_equals_corpus_walk": predicates.get("case6_equivalence", {}).get("status") == "PASS",
+        "opening_controls": bool(obliged["opening"]) and all(v == "PASS" for v in obliged["opening"].values()),
+        "d3_unrun_pinned": bool(loaded.repair),  # Fable CP3 finding 4: an unpinned D3 set never passes
         "nothing_held": not held,
         "independent_records_match": pinned is not None and all(r["status"] == "PASS" for r in independent.values()),
     }
@@ -2360,6 +2814,7 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         "codec_coverage": codec_coverage,
         "obligations": obliged,
         "independent": independent,
+        "d3_unrun": d3_unrun(loaded.twin, loaded.repair) if loaded.repair else None,
         "held": dict(sorted(held.items())),
         "required": required,
         "passed": all(required.values()),

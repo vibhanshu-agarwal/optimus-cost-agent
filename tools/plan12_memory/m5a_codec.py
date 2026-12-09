@@ -41,9 +41,10 @@ def _r(cls: str, gate: str, source: str, encoding: str = "") -> Rule:
     return Rule(cls, gate, source, encoding)
 
 
-# Case 6's unmanaged index leaves wait for the repair round's reproducible convention (v4.9 section 3, K2/M3): until the operator
-# approves the repair bytes and the rule is frozen, rehearsal refuses on them (an expected refusal, v4.9 section 9 N5).
-HELD: Final = frozenset(
+# Case 6's unmanaged index leaves are waived at the opening (operator, 2026-12-09; design v4.14 W1, F5): shape-checked and listed,
+# never scored against the gold, and applied before any reference is resolved (X3). In rehearsal the mirror's own approved
+# convention scores `coordinates_ref`, `prefixes` and the `suffixes_by_version` values (v4.13 C3, v4.14 W2, F4).
+WAIVED_AT_OPENING: Final = frozenset(
     {
         "6:$.unmanaged.coordinates_ref",
         "6:$.unmanaged.incoming_path_encoding",
@@ -189,7 +190,9 @@ RULES: Final[Mapping[str, Rule]] = {
     # --- case 6: unmanaged version requests and the managed counterpart -------------------------------------------------------
     "6:$.coverage": _r("scored", "completeness", "incomplete whenever the stopped frontier is non-empty, with notes", "words:coverage"),
     "6:$.managed.conflict": _r("scored", "conflict", "a Conflict for the managed key"),
-    "6:$.managed.coordinates_ref": _r("reference", "reference", "cases.4.coordinates, equal to the managed replay's list"),
+    "6:$.managed.coordinates_ref": _r(
+        "reference", "reference", "cases.<id>.coordinates, equal to this replay's own list; anything else trips reference"
+    ),
     "6:$.managed.effective_version": _r("scored", "conflict", "the governed version of the managed key"),
     "6:$.managed.frontier[]": _r("scored", "frontier", "the managed replay's frontier", "'<subject>: <word>', words:frontier_reason"),
     "6:$.managed.key": _r("input", "conflict", "the case's managed key, cross-checked with the replay", "group:artifact"),
@@ -198,21 +201,25 @@ RULES: Final[Mapping[str, Rule]] = {
     "6:$.managed.note_subjects_ref": _r("reference", "notes", "cases.4.note_subjects on the same input identity"),
     "6:$.managed.representative_paths[][]": _r("scored", "paths", "paths to the managed key in the managed replay", _INDEX),
     "6:$.managed.root": _r("input", "coordinate", "the managed replay's root", "group:artifact:version"),
-    "6:$.unmanaged.coordinates_ref": _r("reference", "reference", "the repair round's reproducible index convention (HELD)"),
+    "6:$.unmanaged.coordinates_ref": _r(
+        "reference", "reference", "cases.<id>.coordinates equal to this replay's own list; decoded per v4.13 C3 (waived at the opening)"
+    ),
     "6:$.unmanaged.frontier[].candidates[]": _r("scored", "frontier", "the conflict's candidate versions", "group:artifact:version"),
     "6:$.unmanaged.frontier[].expand_candidates": _r("scored", "trace", "whether any candidate was expanded below the stop"),
     "6:$.unmanaged.frontier[].key": _r("scored", "frontier", "the conflict's key", "group:artifact"),
     "6:$.unmanaged.frontier[].reason": _r("scored", "frontier", "the stop's reason", "words:frontier_reason"),
-    "6:$.unmanaged.incoming_path_encoding": _r("descriptive", "paths", "the repair round's index convention (HELD)"),
+    "6:$.unmanaged.incoming_path_encoding": _r("descriptive", "paths", "the approved index convention's short form (v4.14 F4)"),
     "6:$.unmanaged.key": _r("input", "conflict", "the case's unmanaged key, cross-checked with the replay", "group:artifact"),
     "6:$.unmanaged.missing_required_bodies[]": _r("custody", "custody", "corpus bodies a required read lacked", "the exact URL"),
     "6:$.unmanaged.note_subject_encoding_ref": _NOTE_PROSE,
     "6:$.unmanaged.note_subjects{key}": _NOTE_KEY,
     "6:$.unmanaged.note_subjects{}": _NOTES,
-    "6:$.unmanaged.prefixes[][]": _r("scored", "paths", "incoming path prefixes, compared by version (HELD)", _INDEX),
+    "6:$.unmanaged.prefixes[][]": _r(
+        "scored", "paths", "incoming path prefixes, compared as decoded joined chains by version (v4.13 C3)", _INDEX
+    ),
     "6:$.unmanaged.request_basis.root": _r("input", "trace", "bound to the replay root", "group:artifact:version"),
-    "6:$.unmanaged.request_basis{}": _r(
-        "scored", "trace", "the requester's recorded request: requester coordinate to requested version", "group:artifact:version"
+    "6:$.unmanaged.request_basis{}": _r(  # v4.13 R2, C4: no public entry rule was approved; the internal check replaces it
+        "descriptive", "trace", "the requester's recorded request: shape-checked and listed, never scored", "group:artifact:version"
     ),
     "6:$.unmanaged.requests_reached_only_below_the_stop[]": _r(
         "scored", "trace", "requests the trace records at discovery below the stop, in any wave, cache hits included"
@@ -220,7 +227,9 @@ RULES: Final[Mapping[str, Rule]] = {
     "6:$.unmanaged.root": _r("input", "coordinate", "the unmanaged replay's root", "group:artifact:version"),
     "6:$.unmanaged.scope_on_all_incoming_paths": _r("scored", "paths", "the incoming paths' effective scope", "words:scope"),
     "6:$.unmanaged.suffixes_by_version{key}": _r("scored", "paths", "a requested version of the unmanaged key"),
-    "6:$.unmanaged.suffixes_by_version{}[][]": _r("scored", "paths", "path suffixes per version, compared by version (HELD)", _INDEX),
+    "6:$.unmanaged.suffixes_by_version{}[][]": _r(
+        "scored", "paths", "path suffixes per version, compared as decoded joined chains by version (v4.13 C3)", _INDEX
+    ),
     "6:$.unmanaged.uncaptured_bodies_at_intentional_stop[]": _r("custody", "custody", "the corpus omissions at the stop", "the exact URL"),
     "6:$.unmanaged.versions[]": _r("scored", "conflict", "the conflict's requested versions", "sorted version strings"),
     "6:$.unmanaged.winner": _r("scored", "conflict", "no winner is named for an unmanaged conflict", "words:winner"),
@@ -364,7 +373,7 @@ def leaves(spec: Mapping[str, Any], path: str = "$") -> Iterator[str]:
 
 def coverage(shapes: Mapping[str, Any]) -> dict[str, list[str]]:
     """The codec against the public case shapes: leaves with no rule, rules with no leaf, rules that break the class contract,
-    and HELD leaves. Rehearsal requires every list but `held` to be empty; `held` refuses until the repair rule is frozen."""
+    and the leaves waived at the opening. Rehearsal requires every list but `waived` to be empty (design v4.14 F5)."""
     wanted = {f"{case}:{leaf}" for case, spec in shapes["cases"].items() for leaf in leaves(spec)}
     bad = sorted(
         key
@@ -378,7 +387,7 @@ def coverage(shapes: Mapping[str, Any]) -> dict[str, list[str]]:
         "missing": sorted(wanted - set(RULES)),
         "extra": sorted(set(RULES) - wanted),
         "bad": bad,
-        "held": sorted(HELD & wanted),
+        "waived": sorted(WAIVED_AT_OPENING & wanted),
     }
 
 

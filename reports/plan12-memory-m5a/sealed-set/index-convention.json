@@ -1,0 +1,11 @@
+{
+ "case": "6",
+ "coordinates_ref": "A cases.<id>.coordinates reference to any graph case in the same record set; every index decodes through that list.",
+ "incoming_path_encoding": "requester splice",
+ "notes": "",
+ "order": "Compare index paths lexicographically as integer sequences. Write the prefix list and each suffix list in that order. Write version keys in code point order.",
+ "prefixes": "Write each distinct simple directed path from the root to a requester that declares a candidate of the stopped key. Encode each vertex by its index in the decoded coordinates. End at the requester.",
+ "schema": "plan12-memory-m5a.index-convention.v1",
+ "side": "unmanaged",
+ "suffixes_by_version": "For each incoming request edge, write the indices of the requester and its candidate occurrence, in edge direction. Use the candidate version from the decoded coordinate as the map key and deduplicate within each list. Join at the shared requester index and retain the join vertex once. A prefix must reach a requester with a suffix and a suffix must start at a requester with a prefix."
+}

@@ -8,6 +8,30 @@
   "sha256": "hex:086e5f9eec30fb7acc5c6a61f97720177d70857adaa2f609b8a9f387b5d8917d"
  },
  "controls": {
+  "cover-models-complete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-models-complete.json",
+   "sha256": "hex:94f515de23a0f80c35ebc05741c1841e08176e999bf62a767e195fb934b94ad5"
+  },
+  "cover-models-incomplete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-models-incomplete.json",
+   "sha256": "hex:063d52144339af11b715bd09f8d58cc8f1f00537fc7e666f34d9cd4d8c16cee2"
+  },
+  "cover-models-notes": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-models-notes.json",
+   "sha256": "hex:28a78102cd7f639dbcd528c90efbe18df781a5cc3cab978d3574cb208f4022d4"
+  },
+  "cover-reader-complete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-reader-complete.json",
+   "sha256": "hex:58a64b515eec67749c600196af1433981755c2f7b5940a47630a4edbec8d7366"
+  },
+  "cover-reader-incomplete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-reader-incomplete.json",
+   "sha256": "hex:fde66b0bb00d42e797f511097a9d1078eb917c84fe70678c3612d48e6c6192c4"
+  },
+  "cover-reader-notes": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-reader-notes.json",
+   "sha256": "hex:5c2dcf060996dca3a1d7f2bf786bf3ae65b044661e88389c4b4a2f27be92c971"
+  },
   "graph-models-a": {
    "kit_path": "round-150-p1217-task6/released/controls/graph-models-a.json",
    "sha256": "hex:218d545a2ac0f36fe198875e605ecbf0aa9770303c1a8652e4889daffac5121a"
@@ -60,18 +84,38 @@
    "kit_path": "round-150-p1217-task6/released/controls/reader-static-b.json",
    "sha256": "hex:9423749d606dc6e842f4c82b140a8d65fad3b9c01326a9b5c6e44004747d29f8"
   },
-  "why-models-b": {
-   "kit_path": "round-150-p1217-task6/released/controls/why-models-b.json",
-   "sha256": "hex:6168f76c525744cb19903ed540ddc7e3f6b9622b02365596aef54b2f7b0be81c"
+  "rehearsal-cut-models": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-cut-models.json",
+   "sha256": "hex:8b6b8f302d337320ad37bad26040201b67a20402248889be014c0e719d1cabe7"
   },
-  "why-reader-b": {
-   "kit_path": "round-150-p1217-task6/released/controls/why-reader-b.json",
-   "sha256": "hex:c490851095c2813bd67cdccd0baaa0899c9b4a12521301fe64e76be5e07908af"
+  "rehearsal-cut-reader": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-cut-reader.json",
+   "sha256": "hex:3585031ab166019f097417720d9639ae417363a090ce6ccc82ea7bacc1f6dc74"
+  },
+  "rehearsal-order-models": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-order-models.json",
+   "sha256": "hex:9124b0d6bd4b6881c4b8a0ffec8685f22450679c0ac4c316f6a34feb18dc24b3"
+  },
+  "rehearsal-order-overlay": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-order-overlay.json",
+   "sha256": "hex:8cc74006b1d79d87b79411f836b82f8ec5b1ec6841a6d8984c44453f4bdf5943"
+  },
+  "rehearsal-order-reader": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-order-reader.json",
+   "sha256": "hex:33f95d253e28533e3f415ccb0717031ced1749ca81d83f65fe800c3093a887e5"
   }
  },
  "corpus_index": {
   "path": "reports/plan12-memory-m5a/corpus-index.json",
   "sha256": "hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c"
+ },
+ "d3_derived": {
+  "path": "reports/plan12-memory-m5a/sealed-set/d3-derived.json",
+  "sha256": "hex:527d2837c2f3b2640a74f5f05aea7efc1fcc7c0b4f104196a6c6aa9b9c500308"
+ },
+ "d3_exceptions": {
+  "path": "reports/plan12-memory-m5a/sealed-set/d3-exceptions.json",
+  "sha256": "hex:999b0303d2bac6c3fb53da2cc4adb57abdbd74d0e88f5de0dc8a6ac0cb2ee60e"
  },
  "frontier_witness": {
   "path": "reports/plan12-memory-m5a/sealed-set/frontier-coverage.json",
@@ -115,10 +159,14 @@
    "sha256": "hex:f3af9e2b761d4c5a9ef9d59d31184187dfe93d2eebfa1e1c6b490185940ec9e7"
   }
  },
+ "index_convention": {
+  "path": "reports/plan12-memory-m5a/sealed-set/index-convention.json",
+  "sha256": "hex:bffc0383eeb1bcf0d761249b3f23d0c2e02d3ca1719c0f72112f653007c56d32"
+ },
  "schema": "plan12-memory-m5a.evaluation-manifest.v1",
  "shape_checker": "git:d2350d88b9c1b289ddde3e2cefee2ad94f823801",
  "twin": {
-  "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin-v2.json",
-  "sha256": "hex:961c8afea823c8901cd93df2971e539c4bf09739a06c20ae4c249dd150810ddd"
+  "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin-v3.json",
+  "sha256": "hex:52fae0d63e89ae4764245957d311ea6cdfd99bab57fae577362734731a862d10"
  }
 }

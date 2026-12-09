@@ -674,6 +674,8 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
         "input_only_predicates": True,
         "j5_case5_shares_case4_input": False,  # the stubbed input-only replay computes no J5
         "nothing_held": False,  # a held rejection keeps the rehearsal from passing
+        "opening_controls": False,  # no case 6 mirror: X3's controls never ran, and none-run never passes
+        "d3_unrun_pinned": False,  # this kit pins no repair set
         "section5_rejections": False,  # no pinned shapes: no mirror's rejections ran
         "twin_cases_match": True,
     }
@@ -1637,7 +1639,7 @@ def test_section_5_obligations_build_each_rejection_from_the_mirror_and_require_
         result = ev.obligations(world)
         assert set(result["rejections"]) == {f"{name}:{w}" for w in wanted} | _CASE1_REJECTIONS
         assert result["all_rejected"], result["rejections"]
-        assert result["held"] == {"7:14": ev.HELD_REJECTIONS["7:14"]}
+        assert result["held"] == {} and result["deviations"] == {"7:14": ev.NAMED_DEVIATIONS["7:14"]}
         worlds.append(world)
     monkeypatch.setattr(ev, "score_record", lambda *args: {"status": "PASS", "differs": [], "gates": []})
     for world in worlds:
@@ -1969,3 +1971,194 @@ def test_independent_records_wait_for_every_pinned_file_and_score_each_record(mo
         "2:outage": {"status": "PASS"},
         **{f"2:{k}": {"status": "FAIL"} for k in ("supported", "unsupported", "stale")},
     }
+
+
+# --- case 6 after the repair bundle (design v4.13 C3, C4; v4.14 W1, F1, F5, X3, X4; v4.16 G2, G4, G5, G6) ---------------------
+
+_A = "dev.test.alpha"
+_ROOT6 = f"{_A}.workspace:root:1.0.0"
+
+
+def _case6_world(tmp: Path) -> tuple[ev.Loaded, dict[str, Any], dict[str, list[str]]]:
+    """_conflict_world plus a managed key and a shared version: the root imports a BOM whose property governs m, declares m
+    without a version, and r asks for z:1 as p does. Returns the world, the case 6 mirror and the companion's coordinates."""
+    loaded = _conflict_world(tmp)
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": "2026-12-05T09:00:00.123456Z"}
+
+    def serve(gav: str, body: str) -> None:
+        g, a, v = gav.split(":")
+        url = f"{ev.CENTRAL}{g.replace('.', '/')}/{a}/{v}/{a}-{v}.pom"
+        data = f"<project><modelVersion>4.0.0</modelVersion><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>{body}</project>"
+        loaded.controls["models"]["payload"] += [
+            {**row, "url": url, "reply_body": data},
+            {**row, "url": url + ".sha1", "reply_body": hashlib.sha1(data.encode()).hexdigest()},
+        ]
+
+    serve(f"{_A}:bom:1", "<packaging>pom</packaging><properties><m.version>1</m.version></properties><dependencyManagement><dependencies>"
+          f"<dependency><groupId>{_A}</groupId><artifactId>m</artifactId><version>${{m.version}}</version></dependency></dependencies></dependencyManagement>")  # fmt: skip
+    serve(f"{_A}:m:1", "")
+    serve(
+        f"{_A}:r:1",
+        f"<dependencies><dependency><groupId>{_A}</groupId><artifactId>z</artifactId><version>1</version></dependency></dependencies>",
+    )
+    deps = "".join(
+        f"<dependency><groupId>{_A}</groupId><artifactId>{a}</artifactId>{f'<version>{v}</version>' if v else ''}</dependency>"
+        for a, v in (("m", ""), ("p", "1"), ("q", "1"), ("r", "1"))
+    )
+    root = (
+        f"<project><modelVersion>4.0.0</modelVersion><groupId>{_A}.workspace</groupId><artifactId>root</artifactId><version>1.0.0</version>"
+        f"<dependencyManagement><dependencies><dependency><groupId>{_A}</groupId><artifactId>bom</artifactId><version>1</version>"
+        f"<type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement><dependencies>{deps}</dependencies></project>"
+    )
+    loaded.controls["reader"]["payload"]["files"]["pom.xml"] = root
+    (tmp / "controls" / "models.json").write_text(json.dumps(loaded.controls["models"]), encoding="utf-8")
+    coordinates = [_ROOT6, *(f"{_A}:{a}:{v}" for a, v in (("m", 1), ("p", 1), ("q", 1), ("r", 1), ("z", 1), ("z", 2)))]
+    mirror = {
+        "mirrors": "6",
+        "inputs": {"controls": ["reader", "models"], "corpus": []},
+        "coverage": "incomplete",
+        "managed": {
+            "conflict": False,
+            "coordinates_ref": "cases.companion.coordinates",
+            "effective_version": "1",
+            "frontier": [f"{_A}:z: unresolved version requests"],
+            "key": f"{_A}:m",
+            "management_property": "m.version",
+            "management_source": f"{_A}:bom:1",
+            "note_subjects_ref": "cases.companion.note_subjects",
+            "representative_paths": [[0, 1]],
+            "root": _ROOT6,
+        },
+        "unmanaged": {
+            "coordinates_ref": "cases.companion.coordinates",
+            "frontier": [
+                {
+                    "candidates": [f"{_A}:z:1", f"{_A}:z:2"],
+                    "expand_candidates": False,
+                    "key": f"{_A}:z",
+                    "reason": "unresolved version requests",
+                }
+            ],
+            "incoming_path_encoding": "requester splice",
+            "key": f"{_A}:z",
+            "missing_required_bodies": [],
+            "note_subject_encoding_ref": "Index declaration notes by the POM coordinate that supplies them.",
+            "note_subjects": {},
+            "prefixes": [[0, 2], [0, 3], [0, 4]],
+            "request_basis": {"root": "hex:" + hashlib.sha256(root.encode()).hexdigest(), f"{_A}:p:1": "hex:" + "1" * 64},
+            "requests_reached_only_below_the_stop": [],
+            "root": _ROOT6,
+            "scope_on_all_incoming_paths": "compile",
+            "suffixes_by_version": {"1": [[2, 5], [4, 5]], "2": [[3, 6]]},
+            "uncaptured_bodies_at_intentional_stop": [],
+            "versions": ["1", "2"],
+            "winner": "unknown",
+        },
+    }
+    return loaded, mirror, {"companion": coordinates}
+
+
+def _case6_score(loaded: ev.Loaded, expected: dict[str, Any], refs: Any, observed: Any = None) -> dict[str, Any]:
+    observed = observed or ev.case6_observations(loaded, expected)
+    try:
+        actual = ev.project_case6(observed, expected, coordinates_of=refs, sharing={})
+    except ev.Unprojected:
+        return {"status": "FAIL", "gates": ["unprojected"]}
+    return ev.score_record("6", expected, actual, _shapes()["cases"]["6"])
+
+
+def test_case_6_projects_the_conflict_and_its_managed_counterpart_from_one_host_replay(tmp_path: Path) -> None:
+    loaded, mirror, refs = _case6_world(tmp_path)
+    observed = ev.case6_observations(loaded, mirror)
+    actual = ev.project_case6(observed, mirror, coordinates_of=refs, sharing={})
+    assert ev.score_record("6", mirror, actual, _shapes()["cases"]["6"]) == {"status": "PASS", "differs": [], "gates": []}
+    # the product's own convention encoding reproduces the record's indices: C3 passes on the product's side, not by echo
+    assert ev.splice_encoding(ev.graph_chains(observed["replay"].result, (_A, "z"), ["1", "2"]), refs["companion"]) == (
+        mirror["unmanaged"]["prefixes"],
+        mirror["unmanaged"]["suffixes_by_version"],
+    )
+    conflict = observed["replay"].result.conflicts[0]
+    assert ev.conflict_paths_hold(observed["replay"].result, conflict)
+
+
+def test_every_case_6_rejection_and_c4_fault_trips_its_own_gate(tmp_path: Path) -> None:
+    loaded, mirror, refs = _case6_world(tmp_path)
+    observed = ev.case6_observations(loaded, mirror)
+    rejections = ev._conflict_rejections(mirror)
+    assert len(rejections) == 22
+    for label, mutated, gate in rejections:
+        scored = _case6_score(loaded, mutated, refs, observed)
+        assert scored["status"] == "FAIL" and gate in scored["gates"], (label, scored)
+    for label, tamper, gate in ev._conflict_faults(mirror):
+        scored = ev.score_record("6", mirror, ev._faulted6(observed, tamper, mirror, refs, {}), _shapes()["cases"]["6"])
+        assert scored["status"] == "FAIL" and scored["gates"] == [gate], (label, scored)
+
+
+def test_a_record_that_lists_the_same_chains_in_another_order_still_passes(tmp_path: Path) -> None:
+    """C3: the comparison is over decoded joined chains. A record listing the same suffixes in another order passes."""
+    loaded, mirror, refs = _case6_world(tmp_path)
+    reordered = copy.deepcopy(mirror)
+    reordered["unmanaged"]["suffixes_by_version"]["1"].reverse()
+    reordered["unmanaged"]["prefixes"].reverse()
+    assert _case6_score(loaded, reordered, refs)["status"] == "PASS"
+
+
+def test_chains_on_graph_rejects_a_chain_off_the_graph_or_under_another_version(tmp_path: Path) -> None:
+    loaded, mirror, _refs = _case6_world(tmp_path)
+    result = ev.case6_observations(loaded, mirror)["replay"].result
+    good = {"1": {(_ROOT6, f"{_A}:p:1", f"{_A}:z:1")}}
+    assert ev.chains_on_graph(good, result, (_A, "z"))
+    assert not ev.chains_on_graph({"2": {(_ROOT6, f"{_A}:p:1", f"{_A}:z:2")}}, result, (_A, "z"))  # p asks for z:1 only
+    assert not ev.chains_on_graph({"2": good["1"]}, result, (_A, "z"))  # a chain under another version
+    assert not ev.chains_on_graph({"1": {(f"{_A}:p:1", f"{_A}:z:1")}}, result, (_A, "z"))  # not from the root
+
+
+def test_splice_chains_refuses_a_prefix_no_suffix_uses_and_a_repeated_suffix() -> None:
+    coords = ["r", "a", "b", "z:1"]
+    assert ev.splice_chains([[0, 1]], {"1": [[1, 3]]}, coords) == {"1": {("r", "a", "z:1")}}
+    assert ev.splice_chains([[0, 1], [0, 2]], {"1": [[1, 3]]}, coords) is None  # b requests nothing
+    assert ev.splice_chains([[0, 1]], {"1": [[1, 3], [1, 3]]}, coords) is None
+    assert ev.splice_chains([[0, 1]], {"1": [[2, 3]]}, coords) is None  # a suffix with no prefix
+    assert ev.splice_chains([[0, 1], [0, 1]], {"1": [[1, 3]]}, coords) is None
+
+
+def test_the_opening_waives_the_four_index_leaves_before_resolution_and_keeps_the_version_keys(tmp_path: Path) -> None:
+    loaded, mirror, refs = _case6_world(tmp_path)
+    waived = ev.waive_at_opening("6", mirror)["unmanaged"]
+    assert not {"coordinates_ref", "incoming_path_encoding", "prefixes"} & set(waived)
+    assert waived["suffixes_by_version"] == {"1": [], "2": []}
+    assert ev.waive_at_opening("4", mirror) == mirror
+    observed = ev.case6_observations(loaded, mirror)
+    assert ev.opening_controls(observed, mirror, _shapes()["cases"]["6"], refs, {}) == {
+        "unresolvable-reference-passes": "PASS",
+        "version-key-removed-fails": "PASS",
+    }
+    scored = ev.score_opening("6", mirror, ev.project_case6(observed, mirror, coordinates_of=refs, sharing={}), _shapes()["cases"]["6"])
+    assert scored["index"] == "waived" and scored["status"] == "PASS"
+
+
+def _d3(mirror: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    twin = {"cases": {"cut": mirror}}
+    repair = {
+        "d3_exceptions": {"exceptions": [{"case": "6", "path": "$.unmanaged.scope_on_all_incoming_paths", "branch": "second_word"}]},
+        "d3_derived": {"case": "6", "unrun": ["$.coverage", "$.unmanaged.frontier[].reason"], "contract_fixed": ["$.unmanaged.winner"]},
+    }
+    return twin, repair
+
+
+def test_the_unrun_set_is_the_listed_entries_plus_the_derived_one_word_paths_and_winner_is_contract_fixed(tmp_path: Path) -> None:
+    _loaded, mirror, _refs = _case6_world(tmp_path)
+    twin, repair = _d3(mirror)
+    found = ev.d3_unrun(twin, repair)
+    listed = {e["path"] for e in repair["d3_exceptions"]["exceptions"]}
+    derived_line = {*repair["d3_derived"]["unrun"], *repair["d3_derived"]["contract_fixed"]}  # the splitter's DERIVED line
+    assert set(found["unrun"]) | set(found["contract_fixed"]) | listed == derived_line | listed  # G2 with N2
+    assert found["derived"] == ["$.coverage", "$.unmanaged.frontier[].reason"]  # written out, not echoed from the pin
+    assert found["unrun"] == ["$.coverage", "$.unmanaged.frontier[].reason", "$.unmanaged.scope_on_all_incoming_paths"]
+    assert "$.unmanaged.winner" not in found["unrun"] and found["contract_fixed"] == ["$.unmanaged.winner"]
+    with pytest.raises(ev.Refused, match="pinned"):
+        ev.d3_unrun(twin, {**repair, "d3_derived": {**repair["d3_derived"], "unrun": ["$.coverage"]}})
+    off = copy.deepcopy(mirror)
+    off["unmanaged"]["frontier"][0]["reason"] = "stopped somehow"
+    with pytest.raises(ev.Refused, match="vocabulary"):  # G6
+        ev.d3_unrun(*_d3(off))

@@ -18,10 +18,11 @@ def _shapes() -> dict[str, Any]:
     return json.loads(SHAPES.read_text(encoding="utf-8"))
 
 
-def test_the_codec_covers_every_leaf_of_every_scored_case_and_holds_only_case_6s_unmanaged_index() -> None:
+def test_the_codec_covers_every_leaf_of_every_scored_case_and_waives_only_case_6s_unmanaged_index() -> None:
     found = codec.coverage(_shapes())
     assert found["missing"] == [] and found["extra"] == [] and found["bad"] == [], found
-    assert found["held"] == sorted(codec.HELD)  # refused by rehearsal until the repair rule is frozen (v4.9 section 9, N5)
+    assert found["waived"] == sorted(codec.WAIVED_AT_OPENING)  # waived at the opening only (design v4.14 W1, F5)
+    assert "held" not in found
     assert set(_shapes()["cases"]) == {"1", "2", "4", "5", "6", "7", "8"}
 
 
@@ -61,9 +62,27 @@ def test_word_sets_accept_spelling_variants_only_and_stay_disjoint(monkeypatch: 
     assert codec.disjoint() == ["coverage: 'Incomplete' in incomplete and partial"]
 
 
-def test_every_case_6_unmanaged_index_leaf_is_held_and_no_other() -> None:
-    assert all(key.startswith("6:$.unmanaged.") for key in codec.HELD)
-    assert codec.HELD <= set(codec.RULES)
+def test_the_waived_leaves_are_exactly_case_6s_unmanaged_index_and_keep_their_classes() -> None:
+    assert codec.WAIVED_AT_OPENING == {
+        "6:$.unmanaged.coordinates_ref",
+        "6:$.unmanaged.incoming_path_encoding",
+        "6:$.unmanaged.prefixes[][]",
+        "6:$.unmanaged.suffixes_by_version{}[][]",
+    }
+    assert {k: codec.RULES[k].cls for k in codec.WAIVED_AT_OPENING} == {  # F5: the existing classes stay
+        "6:$.unmanaged.coordinates_ref": "reference",
+        "6:$.unmanaged.incoming_path_encoding": "descriptive",
+        "6:$.unmanaged.prefixes[][]": "scored",
+        "6:$.unmanaged.suffixes_by_version{}[][]": "scored",
+    }
+    assert codec.RULES["6:$.unmanaged.suffixes_by_version{key}"].cls == "scored"  # F1: the version key set stays scored
+
+
+def test_request_basis_entries_are_descriptive_and_its_root_stays_an_input() -> None:
+    """v4.13 R2, C4: no public entry rule was approved, so the entries are listed, never scored; the root stays bound."""
+    assert codec.RULES["6:$.unmanaged.request_basis{}"].cls == "descriptive"
+    assert codec.RULES["6:$.unmanaged.request_basis.root"].cls == "input"
+    assert codec.RULES["6:$.unmanaged.request_basis.root"].gate == "trace"
 
 
 def test_the_note_rule_states_the_joined_form_the_evaluator_emits() -> None:

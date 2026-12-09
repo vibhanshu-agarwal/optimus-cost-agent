@@ -1,0 +1,12 @@
+{
+  "schema": "plan12-memory-m5a.d3-derived.v1",
+  "source": "split_repair.py DERIVED line on round 152 run 5 (design v4.16 G2, G4, G5, N2)",
+  "case": "6",
+  "unrun": [
+    "$.coverage",
+    "$.unmanaged.frontier[].reason"
+  ],
+  "contract_fixed": [
+    "$.unmanaged.winner"
+  ]
+}
