@@ -7,17 +7,32 @@ say "no private groups"; it stays the literal ``none`` in the projection that th
 
 Group matching is exact or by dot-descendant, and a private group always wins over a public one. A public group lets a
 lookup happen; it proves nothing about publication. The host owns the origin decision (listed group, verified Central
-bytes or a direct command); the Gateway repeats only the grammar, the private deny and the endpoint checks. Egress identities use Task 1's grammar (`context_engine.maven_model`),
-so the host and the Gateway refuse the same malformed coordinate.
+bytes or a direct command); the Gateway repeats only the grammar, the private deny and the endpoint checks. The group
+grammar is Task 1's (`context_engine.maven_model`), copied here because this package stays stdlib-only and may not import
+it; a parity test pins the copy, so the host and the Gateway refuse the same malformed group.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from context_engine.maven_model import CoordinateRejected, check_group
+# Copy of context_engine.maven_model's group grammar; tests/unit/security/test_dependency_launch.py pins the parity.
+_GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*")
+MAX_GROUP_BYTES = 120
+
+
+class CoordinateRejected(ValueError):
+    """A group fails the positive grammar."""
+
+
+def check_group(value: str) -> str:
+    if not isinstance(value, str) or not value.isascii() or len(value) > MAX_GROUP_BYTES or not _GROUP.fullmatch(value):
+        raise CoordinateRejected("group outside the coordinate grammar")
+    return value
+
 
 ENABLED = "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED"
 ALLOWED_HOSTS = "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS"

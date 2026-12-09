@@ -8257,6 +8257,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a_evaluate:independent_records:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: re-serializes a pinned section 8 control snapshot as ASCII JSON bytes so the product's own support loader parses it in memory; the input is a custody-checked pinned file and nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_independent_records_wait_for_every_pinned_file_and_score_each_record",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.dependency_routes:handle_dependency_request:logger_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: Plan 12.17 CP1 P6. One INFO line per refused dependency request with the fixed rule id, the HTTP status and the run's send count; the request body, coordinates and run id are never formatted into it.",

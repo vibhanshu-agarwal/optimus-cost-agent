@@ -2574,7 +2574,7 @@ def _osv_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], 
         ),
         ("8-non-canonical-citation", _changed(case, ("live_observations", "citation_template"), "https://osv.dev/<id>"), "advisories"),
         ("10-empty-vs-missing", _changed(case, ("live_observations", "empty_singleton", "body"), {"vulns": []}), "custody"),
-        ("15-synthetic-credited-live", _changed(case, ("coverage",), "live"), "provenance"),
+        ("15-synthetic-claimed-live", _changed(case, ("coverage",), "live"), "provenance"),
         (
             "note-added",
             _changed(

@@ -1251,7 +1251,7 @@ def test_case_4_projection_drops_unavailable_models_by_path_and_scores_with_the_
         pytest.param({"note_subjects": {}}, {"notes"}, id="a-note-subject-removed"),
         pytest.param({"coverage": "complete"}, {"completeness"}, id="coverage-shown-complete"),
         pytest.param({"runtime_dependency_count": 4}, {"counts"}, id="a-count-changed"),
-        pytest.param({"evidence": "live"}, {"provenance"}, id="synthetic-credited-live"),
+        pytest.param({"evidence": "live"}, {"provenance"}, id="synthetic-claimed-live"),
         pytest.param({"warm_timing": "PASS"}, {"timing"}, id="warm-timing-claimed"),
     ],
 )
@@ -1498,7 +1498,7 @@ _LO = "live_observations"
         pytest.param(
             _osv_change((_LO, "positive_singleton", "request_started_utc"), "2026-12-05T09:00:01.222Z"), {"custody"}, id="13-millis-only"
         ),
-        pytest.param(_osv_change(("coverage",), "live"), {"provenance"}, id="15-synthetic-credited-live"),
+        pytest.param(_osv_change(("coverage",), "live"), {"provenance"}, id="15-synthetic-claimed-live"),
         pytest.param(_osv_change(("note_subjects",), {"dev.test.alpha:gear:1.0.0": "repository declarations"}), {"notes"}, id="note-added"),
     ],
 )
@@ -1618,7 +1618,7 @@ _OSV_OBLIGATIONS: Final = {
     "1-batch-and-singleton-swapped", "2-misattributed", "3-match-dropped-slot-0", "4-no-match-shown-missing-slot-1",
     "7-off-list-reference-passed-through", "8-non-canonical-citation", "9-host-query-citation-bound-wrongly",
     "10-empty-vs-missing", "11-slots-reordered", "12-ids-reordered", "12-reply-ids-not-the-products",
-    "13-observation-time-restarted", "15-synthetic-credited-live", "note-added",
+    "13-observation-time-restarted", "15-synthetic-claimed-live", "note-added",
 }  # fmt: skip
 
 

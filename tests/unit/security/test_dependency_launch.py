@@ -84,3 +84,11 @@ def test_the_launch_gate_binds_the_projection_and_turns_a_malformed_policy_off_v
     [row] = [row for row in malformed.display_rows if row.name == dp.SECURITY_LITERAL_NAME]
     assert row.display_value.startswith("off (malformed") and row.decision == "off: the dependency policy is malformed"
     assert "321" not in row.display_value + row.decision  # the reason names the setting, never its value
+
+
+def test_the_policy_group_grammar_is_the_coordinate_grammar() -> None:
+    """optimus_security stays stdlib-only, so it carries a copy of Task 1's group grammar; the copy must not drift."""
+    from context_engine import maven_model
+
+    assert dp._GROUP.pattern == maven_model._GROUP.pattern
+    assert dp.MAX_GROUP_BYTES == maven_model.MAX_GROUP_BYTES
