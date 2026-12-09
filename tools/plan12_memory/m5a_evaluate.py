@@ -130,6 +130,7 @@ class Loaded:
     controls: Mapping[str, Mapping[str, Any]]
     kit: Path
     custody: Mapping[str, str]  # check -> "PASS" or the failing gate's reason
+    independent: Mapping[str, Any] = field(default_factory=dict)  # v4.9 section 8: the Claude-side records and controls
 
 
 def _pinned(repository: Path, entry: Mapping[str, Any], label: str, custody: dict[str, str]) -> Any:
@@ -178,6 +179,9 @@ def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
     if shapes is None and not manifest.get("case_shapes"):
         custody["case_shapes"] = "UNRUN: not pinned yet (Codex round 150)"
     controls = {name: _kit_control(kit, entry, f"control {name}", custody) for name, entry in sorted(manifest.get("controls", {}).items())}
+    independent = {
+        name: _kit_control(kit, entry, f"independent {name}", custody) for name, entry in sorted(manifest.get("independent", {}).items())
+    }
     if None in (contract, twin, witness, index):
         raise Refused("custody: " + json.dumps({k: v for k, v in custody.items() if v != "PASS"}, sort_keys=True))
     if (
@@ -191,7 +195,9 @@ def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
     custody["shape_checker"] = "PASS" if f"git:{blob}" == manifest["shape_checker"] else "substituted"
     custody.update(_corpus(index, kit))
     custody.update(_body_sets(index, witness, kit))
-    return Loaded(manifest, contract, twin, shapes, witness, index, {k: v for k, v in controls.items() if v is not None}, kit, custody)
+    kept = {k: v for k, v in controls.items() if v is not None}
+    pinned = {k: v for k, v in independent.items() if v is not None}
+    return Loaded(manifest, contract, twin, shapes, witness, index, kept, kit, custody, pinned)
 
 
 def _corpus(index: Mapping[str, Any], kit: Path) -> dict[str, str]:
@@ -1982,6 +1988,44 @@ def _case1_rejections(record: Mapping[str, Any]) -> list[tuple[str, dict[str, An
 CASE2_CONTROLS: Final = ("supported", "unsupported", "stale", "outage")
 
 
+INDEPENDENT_NAMES: Final = (
+    "record-1",
+    *(f"{kind}-2-{c}" for kind in ("record", "control") for c in ("supported", "unsupported", "stale", "outage")),
+)
+
+
+def independent_records(loaded: Loaded) -> tuple[Mapping[str, Any], dict[str, Any], dict[str, Any]] | None:
+    """The pinned Claude-side records and controls (v4.9 section 8), once every one is pinned and passes custody; else None.
+    A control is its snapshot rows, or the outage's reason string (the snapshot unavailable)."""
+    from context_engine.dependency_evidence import load_support
+
+    if set(loaded.independent) != set(INDEPENDENT_NAMES):
+        return None
+    controls: dict[str, Any] = {}
+    for kind in CASE2_CONTROLS:
+        doc = loaded.independent[f"control-2-{kind}"]
+        controls[kind] = doc["outage"] if set(doc) == {"outage"} else load_support(json.dumps(doc).encode("ascii"))
+    records = {kind: loaded.independent[f"record-2-{kind}"] for kind in CASE2_CONTROLS}
+    return loaded.independent["record-1"], records, controls
+
+
+def independent_scores(loaded: Loaded, pinned: tuple[Mapping[str, Any], dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
+    """The product's projections of cases 1 and 2 against the pinned independent records, one result per record."""
+    specs = (loaded.shapes or {})["cases"]
+    record1, records, controls = pinned
+    runs: list[tuple[str, str, Mapping[str, Any], Callable[[], Mapping[str, Any]]]] = [
+        ("1", "1", record1, functools.partial(replay_case1, loaded))
+    ]
+    runs += [(f"2:{kind}", "2", records[kind], functools.partial(replay_case2, loaded, controls[kind])) for kind in CASE2_CONTROLS]
+    out: dict[str, Any] = {}
+    for label, case_id, record, produce in runs:
+        try:
+            out[label] = score_record(case_id, record, produce(), specs[case_id])
+        except (Unprojected, Refused) as reason:
+            out[label] = {"status": "FAIL", "gates": ["unprojected"], "reason": str(reason)}
+    return out
+
+
 def case2_rejections(loaded: Loaded, records: Mapping[str, Mapping[str, Any]], controls: Mapping[str, Any]) -> dict[str, str]:
     """v4.9 section 5, case 2: each mutation of a control's independent record is scored against the product's projection under
     that control, and must FAIL under the classification gate. `records` and `controls` are keyed by CASE2_CONTROLS."""
@@ -2212,14 +2256,17 @@ def obligations(loaded: Loaded) -> dict[str, Any]:
             first = mirror_controls(case)[0]
             same = _changed(case, ("inputs", "controls"), [first, first])
             judge(f"{name}:both-labels-from-one-workspace", _REFUSED, kind, case, functools.partial(_project8, loaded, same, mode))
+    pinned = independent_records(loaded)
     if "1" in specs:  # until section 8 pins the independent record, the product's own projection is the reference
         try:
             record: Mapping[str, Any] = replay_case1(loaded)
         except (Unprojected, Refused) as reason:
             out["case1:projection"] = f"FAIL: {reason}"
         else:
-            for label, mutated, gate in _case1_rejections(record):
+            for label, mutated, gate in _case1_rejections(pinned[0] if pinned else record):
                 judge(f"case1:{label}", {gate}, "1", mutated, functools.partial(dict, record))
+    if pinned is not None and "2" in specs:
+        out.update(case2_rejections(loaded, pinned[1], pinned[2]))
     return {"rejections": out, "held": dict(HELD_REJECTIONS), "all_rejected": bool(out) and all(v == "PASS" for v in out.values())}
 
 
@@ -2272,7 +2319,19 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
     )
     obliged = obligations(loaded)
     held.update({f"rejection {k}": v for k, v in obliged["held"].items()})
-    held.update({f"record {k}": v for k, v in HELD_RECORDS.items()})
+    pinned = independent_records(loaded)
+    independent = independent_scores(loaded, pinned) if pinned is not None else {}
+    if pinned is None:
+        held.update({f"record {k}": v for k, v in HELD_RECORDS.items()})
+    elif all(r["status"] == "PASS" for r in independent.values()):
+        rejected = {gate for label, _mutated, gate in _case1_rejections(pinned[0]) if obliged["rejections"].get(f"case1:{label}") == "PASS"}
+        if any(k.startswith("case2:") for k in obliged["rejections"]) and all(
+            v == "PASS" for k, v in obliged["rejections"].items() if k.startswith("case2:")
+        ):
+            rejected.add("classification")
+        for gate in rejected:  # cases 1 and 2's gates: the independent records are their positive controls
+            if coverage.get(gate, {}).get("control", "").startswith("HELD"):
+                coverage[gate] = {"control": "PASS", "rejection": "PASS"}
     if "obligations" in coverage:
         coverage["obligations"]["rejection"] = "PASS" if obliged["all_rejected"] else "FAIL: a section 5 rejection was not rejected"
     required = {
@@ -2289,6 +2348,7 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         "j5_case5_shares_case4_input": predicates.get("j5", {}).get("shared") is True,
         "case6_host_equals_corpus_walk": predicates.get("case6_equivalence", {}).get("status") == "PASS",
         "nothing_held": not held,
+        "independent_records_match": pinned is not None and all(r["status"] == "PASS" for r in independent.values()),
     }
     return {
         "schema": REHEARSAL_SCHEMA,
@@ -2299,6 +2359,7 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         "gate_coverage": coverage,
         "codec_coverage": codec_coverage,
         "obligations": obliged,
+        "independent": independent,
         "held": dict(sorted(held.items())),
         "required": required,
         "passed": all(required.values()),

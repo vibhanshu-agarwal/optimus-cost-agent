@@ -670,6 +670,7 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
         "custody": True,
         "every_gate_controlled_and_rejected": False,  # the frontier and parser gates wait on the round-150 mirrors and shapes
         "fuzz_all_detected": True,
+        "independent_records_match": False,  # no section 8 records pinned in this kit
         "input_only_predicates": True,
         "j5_case5_shares_case4_input": False,  # the stubbed input-only replay computes no J5
         "nothing_held": False,  # a held rejection keeps the rehearsal from passing
@@ -1941,3 +1942,30 @@ def test_case_4_projection_refuses_other_reasons_cuts_and_an_unavailable_root() 
     )
     with pytest.raises(ev.Unprojected, match="unavailable root"):
         ev.project_case4(ev.GraphReplay(root_gone, (), {}, ()), "mechanism")
+
+
+def test_independent_records_wait_for_every_pinned_file_and_score_each_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Section 8: nothing scores until all nine files are pinned; then each record is scored against its own control."""
+    import types
+
+    doc = {"schema": "optimus.dependency.spring_support/1", "rows": []}
+    files: dict[str, Any] = {"record-1": {"r": 1}}
+    for kind in ev.CASE2_CONTROLS:
+        files[f"record-2-{kind}"] = {"r": kind}
+        files[f"control-2-{kind}"] = {"outage": "support_unreadable"} if kind == "outage" else doc
+    loaded = types.SimpleNamespace(
+        independent={k: v for k, v in files.items() if k != "control-2-stale"}, shapes={"cases": {"1": 1, "2": 2}}
+    )
+    assert ev.independent_records(loaded) is None  # type: ignore[arg-type]
+    loaded.independent = files
+    pinned = ev.independent_records(loaded)  # type: ignore[arg-type]
+    assert pinned is not None and pinned[0] == {"r": 1} and pinned[2]["outage"] == "support_unreadable" and pinned[2]["stale"] == ()
+    monkeypatch.setattr(ev, "replay_case1", lambda loaded: {"r": 1})
+    monkeypatch.setattr(ev, "replay_case2", lambda loaded, support: {"r": "outage" if support == "support_unreadable" else "x"})
+    monkeypatch.setattr(ev, "score_record", lambda case, rec, act, spec: {"status": "PASS" if rec == act else "FAIL"})
+    scores = ev.independent_scores(loaded, pinned)  # type: ignore[arg-type]
+    assert scores == {
+        "1": {"status": "PASS"},
+        "2:outage": {"status": "PASS"},
+        **{f"2:{k}": {"status": "FAIL"} for k in ("supported", "unsupported", "stale")},
+    }
