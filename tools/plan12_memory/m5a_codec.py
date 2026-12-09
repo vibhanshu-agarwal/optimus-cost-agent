@@ -52,7 +52,12 @@ HELD: Final = frozenset(
     }
 )
 
-_NOTES = _r("scored", "notes", "ClosureResult.notes and the selected model's notes, by subject", "words:note_kind")
+_NOTES = _r(
+    "scored",
+    "notes",
+    "ClosureResult.notes and the selected model's notes, by subject: every kind that applies to the subject",
+    "words:note_kind; a subject with several kinds: their words sorted and joined by '; '",
+)
 _NOTE_KEY = _r("scored", "notes", "the note's subject POM identity", "group:artifact:version")
 _NOTE_PROSE = _r("descriptive", "notes", "the note gate scores the subjects (v4.9 section 3)")
 _INDEX = "a zero-based index into the case's coordinate list"

@@ -64,3 +64,15 @@ def test_word_sets_accept_spelling_variants_only_and_stay_disjoint(monkeypatch: 
 def test_every_case_6_unmanaged_index_leaf_is_held_and_no_other() -> None:
     assert all(key.startswith("6:$.unmanaged.") for key in codec.HELD)
     assert codec.HELD <= set(codec.RULES)
+
+
+def test_the_note_rule_states_the_joined_form_the_evaluator_emits() -> None:
+    """Round 151: an independent writer read the note rule as one word per subject. The rule must state the evaluator's own
+    form for a subject with several kinds, so a record written from the codec alone matches it."""
+    from tools.plan12_memory import m5a_evaluate as ev
+
+    rule = codec.RULES["1:$.note_subjects{}"]
+    assert "sorted and joined by '; '" in rule.encoding
+    notes = ["non_explicit_profile:org.a:a:1:p", "declares_repositories:org.a:a:1"]
+    words = sorted(codec.word("note_kind", kind) for kind in ("non_explicit_profile", "declares_repositories"))
+    assert ev.note_words(notes) == {"org.a:a:1": "; ".join(words)}
