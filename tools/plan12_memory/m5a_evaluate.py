@@ -33,7 +33,7 @@ import json
 import re
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
@@ -463,12 +463,29 @@ def mirror_controls(case: Mapping[str, Any]) -> list[str]:
     return list(inputs["controls"])
 
 
+def _logged_transport(exchanges: Mapping[tuple[str, str, str], Any], log: list[tuple[str, str, str]]) -> Any:
+    """The fixture transport, recording each exchange key it is asked for before answering (or refusing) it."""
+    from optimus_gateway.dependency_fixture import FixtureTransport, _request_digest
+
+    @dataclass(frozen=True)
+    class Logged(FixtureTransport):
+        log: list[tuple[str, str, str]] = field(default_factory=list)
+
+        def exchange(self, destination: Any, *, deadline: float) -> Any:
+            self.log.append((destination.method, destination.url, _request_digest(destination.body)))
+            return super().exchange(destination, deadline=deadline)
+
+    return Logged(exchanges=exchanges, label="m5a synthetic controls", log=log)
+
+
 @contextlib.contextmanager
-def mirror_session(loaded: Loaded, controls: Sequence[str]) -> Iterator[tuple[Any, list[str]]]:
+def mirror_session(loaded: Loaded, controls: Sequence[str], *, direct: bool = False) -> Iterator[tuple[Any, dict[str, Any]]]:
     """The host's dependency service (the `/deps` path) over a fresh workspace holding the named `reader` controls' files and
     an in-process Gateway serving the named `transport` controls, each row with its own observed time (`load_control`, never
     `FixtureTransport.controls`). Yields the open session and the replay record: the synthetic groups the replay policy lists
-    and that policy's projection digest (the served attestation differs from the approved policy's)."""
+    and that policy's projection digest (the served attestation differs from the approved policy's), every control row by its
+    exchange key with its raw observed string and body (`rows`), and the keys the product's requests matched, in order
+    (`matched`). `direct` allows the strict command's one-use grants (case 7's singletons)."""
     import tempfile
     from datetime import date
 
@@ -478,7 +495,7 @@ def mirror_session(loaded: Loaded, controls: Sequence[str]) -> Iterator[tuple[An
     from optimus.guardrails.permissions import ExecutionMode
     from optimus_gateway import dependency_routes as dr
     from optimus_gateway.dependency_fetch import Reply
-    from optimus_gateway.dependency_fixture import FixtureTransport, _request_digest
+    from optimus_gateway.dependency_fixture import _request_digest
     from optimus_security.dependency_policy import parse_policy
     from tests.support.gateway_dependency_fixture import load_control
     from tools.plan12_memory import m5a_capacity as capacity
@@ -488,6 +505,7 @@ def mirror_session(loaded: Loaded, controls: Sequence[str]) -> Iterator[tuple[An
         raise Unprojected(f"a control that did not pass custody: {missing}")
     exchanges: dict[tuple[str, str, str], Any] = {}
     rows: list[Any] = []
+    raw_rows: dict[tuple[str, str, str], dict[str, Any]] = {}
     files: dict[str, str] = {}
     for name in controls:
         if loaded.controls[name]["kind"] == "reader":
@@ -500,17 +518,20 @@ def mirror_session(loaded: Loaded, controls: Sequence[str]) -> Iterator[tuple[An
         if named != name:
             raise Unprojected(f"control {name} names itself {named}")
         rows += parsed
-        for row in parsed:
+        for row, raw in zip(parsed, loaded.controls[name]["payload"], strict=True):
             body = None if row.request is None else json.dumps(row.request, sort_keys=True, separators=(",", ":")).encode("utf-8")
             key = (row.method, row.url, _request_digest(body))
             if key in exchanges:
                 raise Unprojected(f"two control rows answer one request: {row.method} {row.url}")
             exchanges[key] = Reply(row.status, row.reply, row.observed_ms)
+            raw_rows[key] = {"observed_utc": raw["observed_utc"], "body": raw["reply_body"], "request": row.request}
     groups = _central_groups(row.url for row in rows)
     captured = _central_groups(row["url"] for row in loaded.index["exchanges"] if isinstance(row, dict) and isinstance(row.get("url"), str))
     if set(groups) & set(captured):
         raise Unprojected(f"a synthetic group the corpus also serves: {sorted(set(groups) & set(captured))}")
     environ = dict(_APPROVED_POLICY)
+    if direct:
+        environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE"] = "true"
     if groups:
         environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(groups)
     support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
@@ -522,10 +543,17 @@ def mirror_session(loaded: Loaded, controls: Sequence[str]) -> Iterator[tuple[An
                 raise Unprojected(f"a reader file outside its workspace: {rel}")
             (workspace / path).parent.mkdir(parents=True, exist_ok=True)
             (workspace / path).write_bytes(text.encode("utf-8"))
-        transport = FixtureTransport(exchanges=exchanges, label="m5a synthetic controls")
+        matched: list[tuple[str, str, str]] = []
+        transport = _logged_transport(exchanges, matched)
         policy = parse_policy(environ)
-        record = {"synthetic_groups": groups, "policy_sha256": sha256(policy.projection().encode("utf-8"))}
-        with capacity._Replay(transport, policy).session() as (client, _scripts):
+        record = {
+            "synthetic_groups": groups,
+            "policy_sha256": sha256(policy.projection().encode("utf-8")),
+            "rows": raw_rows,
+            "matched": matched,
+        }
+        start = max((row.observed_ms for row in rows if row.observed_ms is not None), default=None)
+        with capacity._Replay(transport, policy, start_ms=start).session() as (client, _scripts):  # freshness as at capture
             service = DependencyService(
                 client=client,
                 policy=FilePolicy(workspace),
@@ -668,6 +696,190 @@ def project_case4(replay: GraphReplay, evidence: str) -> dict[str, Any]:
     }
 
 
+def project_case5(
+    replay: GraphReplay, expected: Mapping[str, Any], *, coordinates_of: Mapping[str, Sequence[str]], sharing: Any
+) -> dict[str, Any]:
+    """The product's why paths in case 5's frozen form (design v4.9 sections 3, 4 and 7). The graph is case 4's projection of
+    the same replay, so its cut, scope, frontier and coverage gates hold here too. The target key is the one the expected record
+    asks about (`multiple_path_target`, decoded on the product's coordinate list); everything else is recomputed. A reference
+    that is not `cases.<id>.coordinates` equal to that list, and a note gate that does not pass against `sharing` (the
+    `note_subjects` of a case on the same input identity), each leave a value that equals nothing (gates `reference`, `notes`)."""
+    from context_engine.dependency_evidence import _paths
+
+    graph = project_case4(replay, "mechanism")
+    coordinates = graph["coordinates"]
+    paths = expected.get("paths") if isinstance(expected.get("paths"), dict) else {}
+    [target] = decode_indices([paths.get("multiple_path_target")], coordinates)
+    key = tuple(target.split(":")[:2])
+    at = {text: i for i, text in enumerate(coordinates)}
+    occurrences = [i for i, text in enumerate(coordinates[1:], 1) if tuple(text.split(":")[:2]) == key]
+    if not occurrences:
+        raise Unprojected("a target that is the root")
+    targets = {node for node in replay.result.nodes if str(node) in at and node.key == key and str(node) != coordinates[0]}
+    found = [p for p in _paths(replay.result, targets) if all(str(e.target) in at for e in p)]
+    listed = sorted([at[str(p[0].source)], *(at[str(e.target)] for e in p)] for p in found)
+
+    def one(name: str, fits: Callable[[list[int]], bool]) -> list[int]:
+        """A listed path of that kind: the expected one if the product lists it, else the product's first (rule: "a listed path")."""
+        claimed = paths.get(name)
+        return claimed if claimed in listed and fits(claimed) else next((p for p in listed if fits(p)), [])
+
+    scopes = {p[-1].scope for p in found}
+    note_status = note_gate(product_notes(replay.result.notes), sharing=sharing)
+    return {
+        "coordinates_ref": expected.get("coordinates_ref")
+        if coordinates_reference(expected.get("coordinates_ref"), coordinates_of, coordinates) == "ok"
+        else _NO_WORD,
+        "coverage": graph["coverage"],
+        "frontier": graph["frontier"],
+        "identity_ambiguity_for_target": len(occurrences) > 1,
+        "note_subjects_ref": expected.get("note_subjects_ref") if note_status == "pass" else _NO_WORD,
+        "paths": {
+            "all_for_target": listed,
+            "direct": one("direct", lambda p: len(p) == 2),
+            "multi_hop": one("multi_hop", lambda p: len(p) > 2),
+            "multiple_path_target": min(occurrences),
+        },
+        "scope_on_all_listed_paths": codec.word("scope", scopes.pop()) if len(scopes) == 1 else _NO_WORD,
+    }
+
+
+def case7_observations(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
+    """Run a case 7 mirror: the host's advisories over its controls (the sorted batch, `/deps` path), then the positive and the
+    empty singleton the mirror names, each through a direct one-use `osv_query` grant (design v4.9 section 1)."""
+    from optimus_security.dependency_policy import ADVISORY_ROUTE
+
+    observations = case.get("live_observations") if isinstance(case.get("live_observations"), dict) else {}
+    singles: dict[str, Any] = {}
+    with mirror_session(loaded, mirror_controls(case), direct=True) as (session, record):
+        estimate = session.estimate(phase="explicit")
+        advisories = session.advisories(phase="explicit")
+        for kind, name in (("positive_singleton", "positive_coordinate"), ("empty_singleton", "empty_coordinate")):
+            parts = str(observations.get(name)).split(":")
+            if len(parts) != 3:
+                raise Unprojected(f"a {name} that is not group:artifact:version")
+            fields = {"identity": dict(zip(("group", "artifact", "version"), parts, strict=True))}
+            grant = session.run.grant_direct("osv_query", fields)
+            singles[kind] = session.run.call(ADVISORY_ROUTE, "osv_query", fields, phase="explicit", origin="direct", grant=grant)
+    return {"notes": estimate.closure.notes, "advisories": advisories, "singles": singles, "record": record}
+
+
+def project_case7(observed: Mapping[str, Any], expected: Mapping[str, Any], evidence: str) -> dict[str, Any]:
+    """Case 7 in its frozen form (design v4.9 sections 2 and 5). Slot statuses come from the host's advisory result in sent
+    order; IDs in response order from the positive singleton's route reply; custody values from the exact control row each
+    request matched (raw observed string, body digest), and only while the product reports that row's own time (a restarted
+    clock leaves a value that equals nothing); the two coordinates are fed, so a wrong one queries the wrong identity and
+    its IDs and custody differ; an off-list reference host is echoed only when the reply holds it and nothing the product
+    rendered does."""
+    from context_engine.dependency_evidence import OSV_QUERY, OSV_SITE
+
+    record, singles, advisories = observed["record"], observed["singles"], observed["advisories"]
+    rows: Mapping[tuple[str, str, str], Mapping[str, Any]] = record["rows"]
+    batch_keys = [k for k in record["matched"] if k[1].endswith("/v1/querybatch")]
+    query_keys = [k for k in record["matched"] if k[1].endswith("/v1/query")]
+    if len(batch_keys) != 1 or len(query_keys) != 2:
+        raise Unprojected("the advisory requests did not each run once")
+    claimed = expected.get("live_observations") if isinstance(expected.get("live_observations"), dict) else {}
+
+    def millis(raw: str) -> str:
+        return raw[:23] + "Z"
+
+    def custody(key: tuple[str, str, str], reported: Iterable[Any]) -> dict[str, Any]:
+        row = rows.get(key)
+        if row is None or millis(row["observed_utc"]) not in set(reported):
+            return {"request_started_utc": _NO_WORD, "response_sha256": _NO_WORD}
+        return {"request_started_utc": row["observed_utc"], "response_sha256": sha256(row["body"].encode("utf-8"))}
+
+    def names(key: tuple[str, str, str]) -> list[str]:
+        request = (rows.get(key) or {}).get("request") or {}
+        queries = request.get("queries", [request]) if isinstance(request, dict) else []
+        return [f"{q['package']['name']}:{q['version']}" for q in queries if isinstance(q, dict) and "package" in q]
+
+    def reply_order(key: tuple[str, str, str], reply: Mapping[str, Any]) -> Any:
+        """The matched reply body's IDs in its own order (the route sorts them), only when they are exactly the IDs the
+        product reported for that request."""
+        product = (reply.get("results") or [{}])[0].get("ids") if reply.get("status") == "observed" else None
+        raw = [v.get("id") for v in json.loads(rows[key]["body"]).get("vulns", []) if isinstance(v, dict)] if key in rows else []
+        return raw if isinstance(product, list) and sorted(raw) == sorted(product) and len(set(raw)) == len(raw) else _NO_WORD
+
+    [batch_key], (positive_key, empty_key) = batch_keys, query_keys
+    batch_times = [c.observed_utc for c in advisories.citations if c.source == OSV_QUERY]
+    statuses = [row.split(": ", 1)[1].split(" ")[0] for row in advisories.rows[1:] if ": " in row]  # "<identity>: <status> ..."
+    batch_body = json.loads(rows[batch_key]["body"]) if batch_key in rows else {}
+    sent = names(batch_key)
+    empty_at = sent.index(claimed["empty_coordinate"]) if claimed.get("empty_coordinate") in sent else None
+    positive = singles["positive_singleton"]
+    host = claimed.get("off_list_reference_example_host")
+    rendered = "\n".join([*advisories.rows, *(c.source for c in advisories.citations), canonical(singles).decode("utf-8")])
+    in_reply = any(isinstance(host, str) and host in rows[k]["body"] for k in (batch_key, positive_key, empty_key) if k in rows)
+    return {
+        "coverage": evidence,
+        "live_observations": {
+            "batch": {
+                "empty_slot": batch_body.get("results", [])[empty_at] if empty_at is not None else _NO_WORD,
+                **custody(batch_key, batch_times),
+                "slot_statuses": [codec.word("slot_status", s) for s in statuses if s != "not_queried"],
+            },
+            "citation_template": f"{OSV_SITE}/<id>",
+            "empty_coordinate": claimed.get("empty_coordinate"),  # fed; bound to its row by the exact request key
+            "empty_singleton": {
+                "body": json.loads(rows[empty_key]["body"]) if empty_key in rows else _NO_WORD,
+                **custody(empty_key, [singles["empty_singleton"].get("observed_utc")]),
+            },
+            "off_list_reference_example_host": host if in_reply and isinstance(host, str) and host not in rendered else _NO_WORD,
+            "positive_coordinate": claimed.get("positive_coordinate"),
+            "positive_ids_in_response_order": reply_order(positive_key, positive),
+            "positive_singleton": custody(positive_key, [positive.get("observed_utc")]),
+        },
+        "note_subjects": note_words(observed["notes"]),
+    }
+
+
+def note_words(notes: Iterable[str]) -> dict[str, str]:
+    """The product's notes in the frozen form: subject to its kinds' words, two kinds sorted and joined by `; `."""
+    return {
+        subject: "; ".join(sorted(codec.word("note_kind", code) for code in codes))
+        for subject, codes in sorted(product_notes(notes).items())
+    }
+
+
+_NATIVE_DEFERRED: Final = "deferred_to_m5a_2"  # contract synthetic_only_dispositions.8, in the contract's own mode word
+
+
+def case8_observations(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
+    """Run a case 8 mirror's two reader variants, each in its own session (one workspace per label). The native-shaped variant
+    is the reader control whose files strictly contain the static one's; any other pair is refused."""
+    controls = mirror_controls(case)
+    files = {name: loaded.controls[name]["payload"]["files"] for name in controls if name in loaded.controls}
+    pairs = [(s, n) for s in files for n in files if s != n and files[s].items() < files[n].items()]
+    if len(controls) != 2 or len(pairs) != 1:
+        raise Unprojected("a case 8 mirror without exactly one static and one native-shaped reader")
+    observed = {}
+    for variant, name in zip(("static", "native"), pairs[0], strict=True):
+        with mirror_session(loaded, [name]) as (session, _record):
+            estimate = session.estimate(phase="explicit")
+            observed[variant] = {"labels": session.conflicts(phase="explicit").labels, "notes": estimate.closure.notes}
+    return observed
+
+
+def project_case8(observed: Mapping[str, Any], mode: str) -> dict[str, Any]:
+    """Case 8 in its frozen form: the one label the host attaches to each variant's graph result (more or fewer equals
+    nothing); the notes, only while both variants give the same ones; the fixed contract values."""
+
+    def label(variant: str) -> Any:
+        labels = observed[variant]["labels"]
+        return labels[0] if len(labels) == 1 else _NO_WORD
+
+    same = sorted(observed["static"]["notes"]) == sorted(observed["native"]["notes"])
+    return {
+        "actual_native_comparison": _NATIVE_DEFERRED,
+        "note_subjects": note_words(observed["static"]["notes"]) if same else {_NO_WORD: _NO_WORD},
+        "static_reader_label": label("static"),
+        "status": mode,
+        "synthetic_native_shaped_reader_label": label("native"),
+    }
+
+
 def _branch_fits(value: Any, spec: Mapping[str, Any]) -> bool:
     kind = spec.get("type")
     return {
@@ -686,6 +898,10 @@ def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any]) -> Any:
     """A record in the codec's comparison form: descriptive leaves dropped, every word leaf replaced by its product code (a word
     in no set by a marker that equals nothing). Shape is checked elsewhere; a value that does not fit its spec is kept as is."""
     drop = object()
+
+    def _descriptive(path: str) -> bool:
+        rule = codec.RULES.get(f"{case_id}:{path}")
+        return rule is not None and rule.cls == "descriptive"
 
     def leaf(value: Any, path: str) -> Any:
         rule = codec.RULES[f"{case_id}:{path}"]
@@ -721,6 +937,8 @@ def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any]) -> Any:
                 if done is not drop:
                     out[key] = done
             return out
+        if kind in ("map", "array") and _descriptive(f"{path}{{}}" if kind == "map" else f"{path}[]"):
+            return drop  # descriptive items: the whole container, even when empty
         if kind == "map" and isinstance(value, dict):
             return {key: walk(item, sub["values"], f"{path}{{}}") for key, item in value.items()}
         if kind == "array" and isinstance(value, list):
@@ -740,12 +958,24 @@ def score_record(case_id: str, expected: Mapping[str, Any], actual: Mapping[str,
     e = _resolved(canonical_record(case_id, {k: v for k, v in expected.items() if k not in ADDED_TWIN_KEYS}, spec))
     a = _resolved(canonical_record(case_id, actual, spec))
     differs = sorted(name for name in set(e) | set(a) if canonical(e.get(name)) != canonical(a.get(name)))
-    gate_of: dict[str, set[str]] = {}
-    for key, rule in codec.RULES.items():
-        case, _, path = key.partition(":")
-        if case == case_id and (field := re.match(r"\$\.(\w+)", path)):
-            gate_of.setdefault(field.group(1), set()).add(rule.gate)
-    gates = sorted({gate for name in differs for gate in gate_of.get(name, {f"unmapped:{name}"})})
+    paths = [key.partition(":")[2] for key in codec.RULES if key.partition(":")[0] == case_id]
+
+    def under(path: str) -> list[str]:
+        return [p for p in paths if p == path or p.startswith(path) and p[len(path)] in ".[{|"]
+
+    def gates_at(path: str, ev: Any, av: Any) -> set[str]:
+        """Objects with rules below them are compared key by key, so each differing leaf trips its own gate."""
+        if isinstance(ev, dict) and isinstance(av, dict) and any(p.startswith(path + ".") for p in paths):
+            return {
+                gate
+                for key in set(ev) | set(av)
+                if canonical(ev.get(key)) != canonical(av.get(key))
+                for gate in gates_at(f"{path}.{key}", ev.get(key), av.get(key))
+            }
+        found = {codec.RULES[f"{case_id}:{p}"].gate for p in under(path)}
+        return found or {f"unmapped:{path}"}
+
+    gates = sorted({gate for name in differs for gate in gates_at(f"$.{name}", e.get(name), a.get(name))})
     return {"status": "PASS" if not differs else "FAIL", "differs": differs, "gates": gates}
 
 
@@ -834,6 +1064,34 @@ def input_identity(
             }
         )
     )
+
+
+def mirror_identity(loaded: Loaded, controls: Sequence[str]) -> str:
+    """A synthetic mirror's input identity: its reader controls' workspace files and its transport controls' Central model
+    bodies, keyed by URL. OSV rows are left out (section 3), so an overlay mirror shares its graph mirror's identity."""
+    workspace: dict[str, bytes] = {}
+    models: dict[str, str] = {}
+    for name in controls:
+        control = loaded.controls.get(name)
+        if control is None:
+            raise Unprojected(f"a control that did not pass custody: {name}")
+        if control["kind"] == "reader":
+            workspace.update({path: text.encode("utf-8") for path, text in control["payload"]["files"].items()})
+            continue
+        for row in control["payload"]:
+            if isinstance(row, dict) and str(row.get("url", "")).startswith(CENTRAL):
+                models[row["url"]] = sha256(str(row.get("reply_body")).encode("utf-8"))
+    return input_identity("workspace", workspace=workspace, models=models)
+
+
+def sharing_notes(loaded: Loaded, cases: Mapping[str, Mapping[str, Any]], name: str) -> Any:
+    """The `note_subjects` of another mirror on the same input identity (the note gate's reference), or None (`UNRUN`)."""
+    own = mirror_identity(loaded, mirror_controls(cases[name]))
+    for other, case in sorted(cases.items()):
+        if other != name and "note_subjects" in case and isinstance(case.get("inputs"), dict) and case["inputs"].get("controls"):
+            if not case["inputs"].get("corpus") and mirror_identity(loaded, case["inputs"]["controls"]) == own:
+                return case["note_subjects"]
+    return None
 
 
 # --- fuzz ---------------------------------------------------------------------------------------------------------------------

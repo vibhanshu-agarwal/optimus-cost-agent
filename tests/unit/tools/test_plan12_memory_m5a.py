@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
@@ -752,6 +752,35 @@ def test_a_mirror_replay_refuses_duplicate_rows_a_corpus_group_overlapping_reade
     assert ev.mirror_controls({"inputs": {"corpus": [], "controls": ["models"]}}) == ["models"]
 
 
+def test_a_mirror_identity_ignores_osv_rows_and_finds_the_note_reference_on_the_same_identity(tmp_path: Path) -> None:
+    """Design v4.9 section 3: an OSV overlay changes neither graph nor notes, so it shares its graph mirror's identity; a changed
+    workspace or model byte does not. No mirror on the same identity leaves the note gate UNRUN."""
+    loaded = _mirror_world(tmp_path)
+    osv_row = {"method": "POST", "url": "https://api.osv.dev/v1/querybatch", "request": {}, "status": 200, "reply_body": "{}"}
+    loaded.controls["overlay"] = {"kind": "transport", "payload": [osv_row]}
+    edited = copy.deepcopy(loaded.controls["models"])
+    edited["payload"][0]["reply_body"] += " "
+    loaded.controls["models2"] = edited
+    loaded.controls["reader2"] = {
+        "kind": "reader",
+        "payload": {"files": {"pom.xml": loaded.controls["reader"]["payload"]["files"]["pom.xml"] + " "}},
+    }
+    base = ev.mirror_identity(loaded, ["reader", "models"])
+    assert ev.mirror_identity(loaded, ["reader", "models", "overlay"]) == base
+    assert ev.mirror_identity(loaded, ["reader", "models2"]) != base and ev.mirror_identity(loaded, ["reader2", "models"]) != base
+
+    def mirror(*controls: str, notes: Any = None) -> dict[str, Any]:
+        return {"inputs": {"controls": list(controls), "corpus": []}, **({} if notes is None else {"note_subjects": notes})}
+
+    cases = {
+        "why": mirror("reader", "models"),
+        "osv": mirror("reader", "models", "overlay", notes={"s": "w"}),
+        "far": mirror("reader2", "models", notes={}),
+    }
+    assert ev.sharing_notes(loaded, cases, "why") == {"s": "w"}
+    assert ev.sharing_notes(loaded, {"why": cases["why"], "far": cases["far"]}, "why") is None
+
+
 def _summaries() -> dict[str, dict[str, Any]]:
     """Product-output summaries shaped like summarize(): case 4 complete enough, case 6 stopped at one two-version conflict."""
     web = {"runtime_dependencies": 39, "frontier": [], "conflicts": [], "stops": [], "notes": 3, "coverage": "incomplete",
@@ -1077,6 +1106,367 @@ def test_case_4_targeted_rejections_trip_their_own_gate(change: dict[str, Any], 
     actual = ev.project_case4(_graph_world(), "mechanism")
     scored = ev.score_record("4", {**actual, **change}, actual, _shapes()["cases"]["4"])
     assert scored["status"] == "FAIL" and set(scored["gates"]) == gates, scored
+
+
+def _why_world(*, extra_parent: bool = False, direct_scope: str = "runtime") -> ev.GraphReplay:
+    """graph-a's why shape: t -> g (runtime), t -> s (runtime), s -> g (declared compile, effective runtime); s declares a
+    repository. With `extra_parent`, t -> u -> g as well, a third path to the same occurrence."""
+    from context_engine.dependency import walk_maven_closure
+    from context_engine.maven_model import project_pom
+
+    def model(gav: str, deps: str = "", extra: str = "") -> bytes:
+        g, a, v = gav.split(":")
+        head = f"<project><modelVersion>4.0.0</modelVersion><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+        return (head + (f"<dependencies>{deps}</dependencies>" if deps else "") + extra + "</project>").encode()
+
+    def dep(gav: str, scope: str = "") -> str:
+        g, a, v = gav.split(":")
+        return (
+            f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+            + (f"<scope>{scope}</scope>" if scope else "")
+            + "</dependency>"
+        )
+
+    repos = "<repositories><repository><id>r</id><url>https://repo.example.invalid/</url></repository></repositories>"
+    models = {
+        "org.t:t:1": model(
+            "org.t:t:1", dep("org.g:g:1", direct_scope) + dep("org.s:s:1", "runtime") + (dep("org.u:u:1") if extra_parent else "")
+        ),
+        "org.s:s:1": model("org.s:s:1", dep("org.g:g:1"), repos),
+        "org.g:g:1": model("org.g:g:1"),
+        "org.u:u:1": model("org.u:u:1", dep("org.g:g:1")),
+    }
+    result = walk_maven_closure((parse_coordinate("org.t:t:1"),), lambda identity: project_pom(models[str(identity)]))
+    return ev.GraphReplay(result, (), {}, ())
+
+
+_WHY_COORDINATES: Final = ["org.t:t:1", "org.g:g:1", "org.s:s:1"]
+_WHY_NOTES: Final = {"org.s:s:1": "repository declarations"}
+
+
+def _why_mirror() -> dict[str, Any]:
+    return {
+        "coordinates_ref": "cases.graph-t.coordinates",
+        "coverage": "incomplete, with notes",
+        "frontier": [],
+        "identity_ambiguity_for_target": False,
+        "inputs": {"controls": ["why-reader-t", "why-models-t"], "corpus": []},
+        "mirrors": "5",
+        "note_subjects_ref": "The selected descriptor's model declares a repository",
+        "paths": {"all_for_target": [[0, 1], [0, 2, 1]], "direct": [0, 1], "multi_hop": [0, 2, 1], "multiple_path_target": 1},
+        "scope_on_all_listed_paths": "runtime",
+    }
+
+
+def _score5(mirror: dict[str, Any], *, refs: dict[str, list[str]] | None = None, sharing: Any = _WHY_NOTES) -> dict[str, Any]:
+    refs = {"graph-t": _WHY_COORDINATES} if refs is None else refs
+    actual = ev.project_case5(_why_world(), mirror, coordinates_of=refs, sharing=sharing)
+    return ev.score_record("5", mirror, actual, _shapes()["cases"]["5"])
+
+
+def test_case_5_projection_recomputes_every_path_from_the_product_and_passes_its_mirror() -> None:
+    """Design v4.9 sections 3 and 4: both paths to g, the effective scope on both (s -> g is declared compile, effective runtime,
+    as why-path-a pins), the lowest occurrence, no ambiguity; the references hold only by the equality and note-gate rules."""
+    actual = ev.project_case5(_why_world(), _why_mirror(), coordinates_of={"graph-t": _WHY_COORDINATES}, sharing=_WHY_NOTES)
+    assert actual["paths"] == _why_mirror()["paths"] and actual["scope_on_all_listed_paths"] == "runtime"
+    assert actual["identity_ambiguity_for_target"] is False and actual["coverage"] == "incomplete, with notes"
+    assert _score5(_why_mirror())["status"] == "PASS"
+    three = ev.project_case5(_why_world(extra_parent=True), _why_mirror(), coordinates_of={}, sharing=None)
+    assert three["paths"]["all_for_target"] == [[0, 1], [0, 2, 1], [0, 3, 1]] and three["paths"]["multi_hop"] == [0, 2, 1]
+    claimed = {**_why_mirror(), "paths": {**_why_mirror()["paths"], "multi_hop": [0, 3, 1]}}
+    assert ev.project_case5(_why_world(extra_parent=True), claimed, coordinates_of={}, sharing=None)["paths"]["multi_hop"] == [0, 3, 1]
+
+
+def _with_paths(**change: Any) -> dict[str, Any]:
+    return {**_why_mirror(), "paths": {**_why_mirror()["paths"], **change}}
+
+
+@pytest.mark.parametrize(
+    ("mirror", "refs", "sharing", "gates"),
+    [
+        pytest.param(_with_paths(all_for_target=[[0, 1], [0, 2, 2]]), None, _WHY_NOTES, {"paths"}, id="an-index-changed"),
+        pytest.param(_with_paths(all_for_target=[[0, 1]]), None, _WHY_NOTES, {"paths"}, id="a-path-dropped"),
+        pytest.param(_with_paths(multi_hop=[0, 1, 2]), None, _WHY_NOTES, {"paths"}, id="a-multi-hop-path-the-product-lacks"),
+        pytest.param({**_why_mirror(), "scope_on_all_listed_paths": "compile"}, None, _WHY_NOTES, {"paths"}, id="scope-flipped"),
+        pytest.param({**_why_mirror(), "identity_ambiguity_for_target": True}, None, _WHY_NOTES, {"paths"}, id="ambiguity-flipped"),
+        pytest.param(
+            {**_why_mirror(), "coordinates_ref": "Firgrove occurrence coordinates"}, None, _WHY_NOTES, {"reference"}, id="prose-ref"
+        ),
+        pytest.param(_why_mirror(), {"graph-t": list(reversed(_WHY_COORDINATES))}, _WHY_NOTES, {"reference"}, id="ref-list-differs"),
+        pytest.param(_why_mirror(), None, {}, {"notes"}, id="a-note-removed"),
+        pytest.param(_why_mirror(), None, None, {"notes"}, id="note-gate-unrun"),
+        pytest.param({**_why_mirror(), "coverage": "complete"}, None, _WHY_NOTES, {"completeness"}, id="coverage-complete"),
+    ],
+)
+def test_case_5_targeted_rejections_trip_their_own_gate(mirror: dict[str, Any], refs: Any, sharing: Any, gates: set[str]) -> None:
+    scored = _score5(mirror, refs=refs, sharing=sharing)
+    assert scored["status"] == "FAIL" and set(scored["gates"]) == gates, scored
+
+
+def test_case_5_paths_that_disagree_on_scope_give_no_scope_word() -> None:
+    """t -> g declared compile and s (runtime) -> g: the two listed paths end in compile and runtime edges, so no one word fits."""
+    actual = ev.project_case5(_why_world(direct_scope="compile"), _why_mirror(), coordinates_of={}, sharing=None)
+    assert actual["scope_on_all_listed_paths"] not in ("compile", "runtime")
+
+
+def test_case_5_refuses_an_out_of_bounds_or_root_target() -> None:
+    for bad in (9, 0, "1"):
+        with pytest.raises(ev.Unprojected):
+            ev.project_case5(_why_world(), _with_paths(multiple_path_target=bad), coordinates_of={}, sharing=None)
+
+
+_OSV_IDS: Final = ["GHSA-9wcf-9fm8-x8cw", "GHSA-2wcf-9fm8-x8cw"]  # reply order, not sorted order
+_OSV_HOST: Final = "bulletin.test.invalid"
+
+
+def _osv_world(tmp: Path) -> tuple[ev.Loaded, dict[str, Any]]:
+    """_mirror_world with a second component, spare, plus an OSV overlay: the sorted batch (gear with two IDs and an off-list
+    reference, spare empty), a positive singleton for gear and an empty one for spare, each row with its own microsecond time.
+    Returns the world and its case 7 mirror."""
+    loaded = _mirror_world(tmp)
+    spare = b"<project><modelVersion>4.0.0</modelVersion><groupId>dev.test.alpha</groupId><artifactId>spare</artifactId><version>1.0.0</version></project>"
+    url = f"{ev.CENTRAL}dev/test/alpha/spare/1.0.0/spare-1.0.0.pom"
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": "2026-12-05T09:00:00.123456Z"}
+    loaded.controls["models"]["payload"] += [
+        {**row, "url": url, "reply_body": spare.decode()},
+        {**row, "url": url + ".sha1", "reply_body": hashlib.sha1(spare).hexdigest()},
+    ]
+    (tmp / "controls" / "models.json").write_text(json.dumps(loaded.controls["models"]), encoding="utf-8")
+    files = loaded.controls["reader"]["payload"]["files"]
+    spare_dependency = "<dependency><groupId>dev.test.alpha</groupId><artifactId>spare</artifactId><version>1.0.0</version></dependency>"
+    files["pom.xml"] = files["pom.xml"].replace("</dependencies>", spare_dependency + "</dependencies>")
+
+    def package(name: str) -> dict[str, Any]:
+        return {"package": {"ecosystem": "Maven", "name": name}, "version": "1.0.0"}
+
+    vulns = {"vulns": [{"id": i, "references": [{"type": "WEB", "url": f"https://{_OSV_HOST}/x"}]} for i in _OSV_IDS]}
+    rows = [
+        (
+            "querybatch",
+            {"queries": [package("dev.test.alpha:gear"), package("dev.test.alpha:spare")]},
+            {"results": [vulns, {}]},
+            "2026-12-05T09:00:00.111111Z",
+        ),
+        ("query", package("dev.test.alpha:gear"), vulns, "2026-12-05T09:00:01.222222Z"),
+        ("query", package("dev.test.alpha:spare"), {}, "2026-12-05T09:00:02.333333Z"),
+    ]
+    payload = [
+        {"method": "POST", "url": f"https://api.osv.dev/v1/{path}", "request": request, "status": 200,
+         "observed_utc": when, "reply_body": json.dumps(reply)}
+        for path, request, reply, when in rows
+    ]  # fmt: skip
+    control = {"schema": ev.CONTROL_SCHEMA, "name": "overlay", "kind": "transport", "payload": payload}
+    (tmp / "controls" / "overlay.json").write_text(json.dumps(control), encoding="utf-8")
+    loaded.manifest["controls"]["overlay"] = {"kit_path": "controls/overlay.json"}
+    loaded.controls["overlay"] = control
+
+    def custody(i: int) -> dict[str, str]:
+        return {"request_started_utc": rows[i][3], "response_sha256": ev.sha256(payload[i]["reply_body"].encode())}
+
+    mirror = {
+        "coverage": "mechanism",
+        "inputs": {"controls": ["reader", "models", "overlay"], "corpus": []},
+        "mirrors": "7",
+        "live_observations": {
+            "batch": {"empty_slot": {}, **custody(0), "slot_statuses": ["matched", "no match"]},
+            "citation_template": "https://osv.dev/vulnerability/<id>",
+            "empty_coordinate": "dev.test.alpha:spare:1.0.0",
+            "empty_coordinate_origin": "any prose",
+            "empty_singleton": {"body": {}, **custody(2)},
+            "off_list_reference_example_host": _OSV_HOST,
+            "positive_coordinate": "dev.test.alpha:gear:1.0.0",
+            "positive_ids_in_response_order": list(_OSV_IDS),
+            "positive_singleton": custody(1),
+            "request_attribution": "any prose",
+        },
+        "note_scope": "any prose",
+        "note_subjects": {},
+        "remaining_controls": ["any prose"],
+    }
+    return loaded, mirror
+
+
+def _score7(loaded: ev.Loaded, mirror: dict[str, Any], tamper: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    observed = ev.case7_observations(loaded, mirror)
+    if tamper is not None:
+        tamper(observed)
+    return ev.score_record("7", mirror, ev.project_case7(observed, mirror, "mechanism"), _shapes()["cases"]["7"])
+
+
+def test_case_7_runs_the_sorted_batch_and_both_singletons_through_the_host_and_passes_its_mirror(tmp_path: Path) -> None:
+    """Design v4.9 sections 1 and 5: statuses from the host's advisory result, IDs in the singleton reply's order (not the
+    host's sorted order), custody from the exact matched rows with their raw microsecond times, the off-list host held back."""
+    loaded, mirror = _osv_world(tmp_path)
+    observed = ev.case7_observations(loaded, mirror)
+    actual = ev.project_case7(observed, mirror, "mechanism")
+    assert actual["live_observations"]["positive_ids_in_response_order"] == _OSV_IDS != sorted(_OSV_IDS)
+    batch = actual["live_observations"]["batch"]
+    assert batch["slot_statuses"] == ["matched", "no match"] and batch["empty_slot"] == {}
+    assert actual["live_observations"]["empty_singleton"]["request_started_utc"] == "2026-12-05T09:00:02.333333Z"
+    assert ev.score_record("7", mirror, actual, _shapes()["cases"]["7"])["status"] == "PASS"
+
+
+def _osv_change(path: tuple[str, ...], value: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    def change(mirror: dict[str, Any]) -> dict[str, Any]:
+        out = copy.deepcopy(mirror)
+        holder = out
+        for step in path[:-1]:
+            holder = holder[step]
+        holder[path[-1]] = value(holder[path[-1]]) if callable(value) else value
+        return out
+
+    return change
+
+
+def _swap_custody(mirror: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(mirror)
+    lo = out["live_observations"]
+    lo["batch"]["response_sha256"], lo["positive_singleton"]["response_sha256"] = (
+        lo["positive_singleton"]["response_sha256"],
+        lo["batch"]["response_sha256"],
+    )
+    return out
+
+
+_LO = "live_observations"
+
+
+@pytest.mark.parametrize(
+    ("change", "gates"),
+    [
+        pytest.param(_swap_custody, {"custody"}, id="1-batch-and-singleton-swapped"),
+        pytest.param(_osv_change((_LO, "positive_coordinate"), "dev.test.alpha:spare:1.0.0"), {"advisories"}, id="2-misattributed"),
+        pytest.param(_osv_change((_LO, "batch", "slot_statuses"), ["no match", "no match"]), {"advisories"}, id="3-match-dropped"),
+        pytest.param(_osv_change((_LO, "batch", "slot_statuses"), ["missing", "no match"]), {"advisories"}, id="4-word-in-no-set"),
+        pytest.param(_osv_change((_LO, "batch", "slot_statuses"), ["no match", "matched"]), {"advisories"}, id="11-slots-reordered"),
+        pytest.param(_osv_change((_LO, "empty_singleton", "body"), {"vulns": []}), {"custody"}, id="10-empty-vs-missing"),
+        pytest.param(_osv_change((_LO, "citation_template"), "https://osv.dev/<id>"), {"advisories"}, id="8-non-canonical-citation"),
+        pytest.param(_osv_change((_LO, "positive_ids_in_response_order"), sorted(_OSV_IDS)), {"advisories"}, id="12-ids-reordered"),
+        pytest.param(
+            _osv_change((_LO, "positive_singleton", "request_started_utc"), "2026-12-05T09:00:01.222Z"), {"custody"}, id="13-millis-only"
+        ),
+        pytest.param(_osv_change(("coverage",), "live"), {"provenance"}, id="15-synthetic-credited-live"),
+        pytest.param(_osv_change(("note_subjects",), {"dev.test.alpha:gear:1.0.0": "repository declarations"}), {"notes"}, id="note-added"),
+    ],
+)
+def test_case_7_targeted_rejections_of_the_mirror_trip_their_own_gate(tmp_path: Path, change: Any, gates: set[str]) -> None:
+    loaded, mirror = _osv_world(tmp_path)
+    actual = ev.project_case7(ev.case7_observations(loaded, mirror), mirror, "mechanism")
+    scored = ev.score_record("7", change(mirror), actual, _shapes()["cases"]["7"])
+    assert scored["status"] == "FAIL" and set(scored["gates"]) == gates, scored
+
+
+def _restart_clock(observed: dict[str, Any]) -> None:
+    for row in observed["record"]["rows"].values():
+        row["observed_utc"] = row["observed_utc"].replace("09:00:0", "09:30:0")  # the product reported other times than the rows
+
+
+def _render_host(observed: dict[str, Any]) -> None:
+    advisories = observed["advisories"]
+    observed["advisories"] = dataclasses.replace(advisories, rows=(*advisories.rows[:-1], advisories.rows[-1] + f" https://{_OSV_HOST}/x"))
+
+
+def _drop_an_id(observed: dict[str, Any]) -> None:
+    observed["singles"]["positive_singleton"]["results"][0]["ids"] = [_OSV_IDS[0]]
+
+
+def _rebind_query_citation(observed: dict[str, Any]) -> None:
+    from context_engine.dependency_evidence import OSV_QUERY
+
+    advisories = observed["advisories"]
+    citations = tuple(
+        dataclasses.replace(c, observed_utc="2026-12-05T08:00:00.000Z") if c.source == OSV_QUERY else c for c in advisories.citations
+    )
+    observed["advisories"] = dataclasses.replace(advisories, citations=citations)
+
+
+@pytest.mark.parametrize(
+    ("tamper", "gates"),
+    [
+        pytest.param(_restart_clock, {"custody"}, id="13-observation-time-restarted"),
+        pytest.param(_render_host, {"advisories"}, id="7-off-list-reference-passed-through"),
+        pytest.param(_rebind_query_citation, {"custody"}, id="9-host-query-citation-bound-wrongly"),
+        pytest.param(_drop_an_id, {"advisories"}, id="12-reply-ids-not-the-products"),
+    ],
+)
+def test_case_7_product_side_faults_trip_their_own_gate(tmp_path: Path, tamper: Any, gates: set[str]) -> None:
+    loaded, mirror = _osv_world(tmp_path)
+    scored = _score7(loaded, mirror, tamper)
+    assert scored["status"] == "FAIL" and set(scored["gates"]) == gates, scored
+
+
+def test_case_7_an_off_list_host_the_reply_does_not_hold_is_never_echoed(tmp_path: Path) -> None:
+    """The claim feeds the projection too, so only the reply check can refuse a host the reply never held."""
+    loaded, mirror = _osv_world(tmp_path)
+    claimed = _osv_change((_LO, "off_list_reference_example_host"), "other.invalid")(mirror)
+    actual = ev.project_case7(ev.case7_observations(loaded, claimed), claimed, "mechanism")
+    scored = ev.score_record("7", claimed, actual, _shapes()["cases"]["7"])
+    assert scored["status"] == "FAIL" and scored["gates"] == ["advisories"], scored
+
+
+_STATIC: Final = "static estimate from declared POMs, not a resolved build"
+
+
+def _label_world(tmp: Path) -> tuple[ev.Loaded, dict[str, Any]]:
+    """_mirror_world's reader as the static variant, and a native-shaped variant: the same files plus a dependency tree."""
+    loaded = _mirror_world(tmp)
+    files = loaded.controls["reader"]["payload"]["files"]
+    loaded.controls["native"] = {
+        "kind": "reader",
+        "payload": {"files": {**files, "dependency-tree.txt": "[INFO] dev.test.alpha.workspace:root:jar:1.0.0\n"}},
+    }
+    mirror = {
+        "actual_native_comparison": "deferred_to_m5a_2",
+        "inputs": {"controls": ["reader", "native"], "corpus": []},
+        "mirrors": "8",
+        "note_scope": "any prose",
+        "note_subjects": {},
+        "static_reader_label": _STATIC,
+        "status": "synthetic_only_label_handling",
+        "synthetic_native_shaped_reader_label": _STATIC,
+    }
+    return loaded, mirror
+
+
+def test_case_8_runs_each_reader_variant_in_its_own_session_and_passes_its_mirror(tmp_path: Path) -> None:
+    loaded, mirror = _label_world(tmp_path)
+    observed = ev.case8_observations(loaded, mirror)
+    assert observed["static"]["labels"] == observed["native"]["labels"] == (_STATIC,)
+    actual = ev.project_case8(observed, "synthetic_only_label_handling")
+    assert ev.score_record("8", mirror, actual, _shapes()["cases"]["8"])["status"] == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("change", "tamper", "gates"),
+    [
+        pytest.param({"static_reader_label": "resolved build"}, None, {"labels"}, id="resolved-wording-on-static-evidence"),
+        pytest.param({"synthetic_native_shaped_reader_label": "resolved build"}, None, {"labels"}, id="native-label-changed"),
+        pytest.param({"actual_native_comparison": "compared"}, None, {"labels"}, id="native-comparison-claimed"),
+        pytest.param({"status": "live_backed_offline_replay"}, None, {"labels"}, id="status-changed"),
+        pytest.param({"note_subjects": {"dev.test.alpha:gear:1.0.0": "repository declarations"}}, None, {"notes"}, id="note-added"),
+        pytest.param({}, lambda o: o["native"].update(labels=(_STATIC, "resolved build")), {"labels"}, id="product-adds-a-label"),
+        pytest.param(
+            {}, lambda o: o["native"].update(notes=("declares_repositories:dev.test.alpha:gear:1.0.0",)), {"notes"}, id="variants-differ"
+        ),
+    ],
+)
+def test_case_8_targeted_rejections_trip_their_own_gate(tmp_path: Path, change: dict[str, Any], tamper: Any, gates: set[str]) -> None:
+    loaded, mirror = _label_world(tmp_path)
+    observed = ev.case8_observations(loaded, mirror)
+    if tamper is not None:
+        tamper(observed)
+    scored = ev.score_record(
+        "8", {**mirror, **change}, ev.project_case8(observed, "synthetic_only_label_handling"), _shapes()["cases"]["8"]
+    )
+    assert scored["status"] == "FAIL" and set(scored["gates"]) == gates, scored
+
+
+def test_case_8_refuses_a_mirror_without_one_static_and_one_native_reader(tmp_path: Path) -> None:
+    loaded, mirror = _label_world(tmp_path)
+    loaded.controls["twin"] = loaded.controls["reader"]
+    for controls in (["reader", "twin"], ["reader"], ["reader", "native", "twin"]):
+        with pytest.raises(ev.Unprojected, match="exactly one static"):
+            ev.case8_observations(loaded, {**mirror, "inputs": {"controls": controls, "corpus": []}})
 
 
 def test_case_4_projection_refuses_other_reasons_cuts_and_an_unavailable_root() -> None:

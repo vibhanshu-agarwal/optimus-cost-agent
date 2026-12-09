@@ -84,8 +84,10 @@ _BOOT = "4.1.3"
 class _Replay:
     """One in-process Gateway over the corpus, fresh state per run."""
 
-    def __init__(self, transport: FixtureTransport, policy: Any = _POLICY) -> None:
-        self.transport, self.policy = transport, policy
+    def __init__(self, transport: FixtureTransport, policy: Any = _POLICY, *, start_ms: int | None = None) -> None:
+        """`start_ms` starts the Gateway's clock at that instant, advancing in real time from the session's start (Task 6: a
+        replay judges freshness as at capture, so the evaluation's own delay never makes a reply stale)."""
+        self.transport, self.policy, self.start_ms = transport, policy, start_ms
         identity = gi.compose_identity(
             provider="openrouter",
             base_url="http://127.0.0.1:9/api/v1",
@@ -115,11 +117,16 @@ class _Replay:
         """The Gateway served on loopback with fresh run state and an empty cache, and a client bound to it (Task 6 reuses this)."""
         scripts = InMemoryRunScripts()
         assert self.config.dependency_attestation is not None
+        offset = 0 if self.start_ms is None else self.start_ms - int(time.time() * 1000)
+
+        def wall_ms() -> int:
+            return int(time.time() * 1000) + offset
+
         routes = dr.DependencyRoutes(
             policy=self.policy,
             attestation=self.config.dependency_attestation,
-            state=DependencyRunState(client=scripts),
-            cache=DependencyCache(client=InMemoryCacheClient()),
+            state=DependencyRunState(client=scripts, wall_ms=wall_ms),
+            cache=DependencyCache(client=InMemoryCacheClient(), wall_ms=wall_ms),
             transport=self.transport,
             fence=ReplayFence(),
         )
@@ -136,6 +143,7 @@ class _Replay:
                         gateway_identity=routes.attestation.digest,
                     ),
                     guard=PreToolGuard.for_workspace(workspace_root=".", allowed_network_hosts=(), public_metadata_enabled=True),
+                    wall_ms=wall_ms,  # the client's deadlines on the same clock as the Gateway's
                 ),
                 scripts,
             )
