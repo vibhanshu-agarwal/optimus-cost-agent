@@ -2203,7 +2203,7 @@ def replay_twin_case(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
 
 _REFUSED: Final = frozenset({"unprojected", "refused"})
 HELD_REJECTIONS: Final[Mapping[str, str]] = {}
-NAMED_DEVIATIONS: Final = {  # accepted at CP3 (Fable 5.2 finding 6): reported, never held
+NAMED_DEVIATIONS: Final = {  # accepted at CP3 (Fable 5.2 finding 6; Neon concurred): reported, never held
     "7:14": "graph and advisory counts tied: no case 7 field carries a count to tie",
 }
 
@@ -2360,12 +2360,16 @@ def _conflict_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, A
     out = [
         ("index-out-of-bounds", _changed(case, ("unmanaged", "prefixes", 0), lambda p: [*p[:-1], 10**6]), "paths"),
         ("index-not-an-integer", _changed(case, ("unmanaged", "prefixes", 0), lambda p: [*p[:-1], str(p[-1])]), "paths"),
-        ("prefix-not-from-the-root", _changed(case, ("unmanaged", "prefixes", 0), lambda p: p[1:]), "paths"),
+        (  # two nodes long, so only the root test can reject it (Neon CP3 finding 2)
+            "prefix-not-from-the-root",
+            _changed(case, ("unmanaged", "prefixes", 0), lambda p: [u["prefixes"][-1][-1], p[-1]]),
+            "paths",
+        ),
         ("chain-moved-to-another-version", _changed(case, ("unmanaged", "suffixes_by_version"), moved), "paths"),
         ("requester-dropped-on-a-shared-version", _changed(case, ("unmanaged", "suffixes_by_version", shared), sbv[shared][1:]), "paths"),
         ("version-key-missing", _changed(case, ("unmanaged", "suffixes_by_version"), {v: sbv[v] for v in versions[:-1]}), "paths"),
         ("version-key-extra", _changed(case, ("unmanaged", "suffixes_by_version"), {**sbv, "0.0.0-x": []}), "paths"),
-        (  # pairing intact (the requester has a prefix), so only the edge check can reject it (Fable CP3 finding 1)
+        (  # pairing intact, so it reaches chains_on_graph; the set comparison rejects it too (that check is tested directly)
             "edge-the-graph-lacks",
             _changed(case, ("unmanaged", "suffixes_by_version", last), [*sbv[last], [sbv[first][0][0], sbv[last][0][1]]]),
             "paths",
@@ -2418,8 +2422,9 @@ def _conflict_faults(case: Mapping[str, Any]) -> list[tuple[str, Callable[[dict[
         return path[-1].rpartition(":")[2]
 
     def off_graph(paths: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, ...], ...]:
-        other = next(p for p in paths if version(p) != version(paths[0]))  # another version's requester: no edge to this occurrence
-        return ((paths[0][0], other[-2], paths[0][-1]), *paths[1:])
+        other = next(p for p in paths if version(p) != version(paths[0]))
+        # an interior hop the graph lacks (another requester into this one), the last hop kept: only the edge test rejects it
+        return ((paths[0][0], other[-2], *paths[0][-2:]), *paths[1:])
 
     def unreached(paths: tuple[tuple[str, ...], ...]) -> tuple[tuple[str, ...], ...]:
         return tuple(p for p in paths if version(p) != version(paths[-1]))
@@ -2476,6 +2481,13 @@ def score_opening(case_id: str, expected: Mapping[str, Any], actual: Mapping[str
     return {**scored, "index": "waived"} if any(k.startswith(f"{case_id}:") for k in codec.WAIVED_AT_OPENING) else scored
 
 
+def open_case6(observed: Mapping[str, Any], record: Mapping[str, Any], spec: Mapping[str, Any], refs: Any, sharing: Any) -> dict[str, Any]:
+    """The opening's one entry for case 6 (X3): the waivers first, then the projection, then the score. The waived index
+    leaves never reach reference resolution or decoding."""
+    opened = waive_at_opening("6", record)
+    return score_opening("6", opened, project_case6(observed, opened, coordinates_of=refs, sharing=sharing), spec)
+
+
 def opening_controls(
     observed: Mapping[str, Any], case: Mapping[str, Any], spec: Mapping[str, Any], refs: Any, sharing: Any
 ) -> dict[str, str]:
@@ -2489,8 +2501,7 @@ def opening_controls(
             "FAIL",
         ),
     ):
-        opened = waive_at_opening("6", mutated)  # X3: waived before the projection resolves or decodes anything
-        scored = score_opening("6", opened, project_case6(observed, opened, coordinates_of=refs, sharing=sharing), spec)
+        scored = open_case6(observed, mutated, spec, refs, sharing)
         ok = scored["status"] == wanted and scored.get("index") == "waived" and (wanted == "PASS" or "paths" in scored["gates"])
         out[label] = "PASS" if ok else f"FAIL: {scored['status']} {scored['gates']}"
     return out

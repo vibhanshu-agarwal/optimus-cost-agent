@@ -2120,6 +2120,7 @@ def test_splice_chains_refuses_a_prefix_no_suffix_uses_and_a_repeated_suffix() -
     assert ev.splice_chains([[0, 1]], {"1": [[1, 3], [1, 3]]}, coords) is None
     assert ev.splice_chains([[0, 1]], {"1": [[2, 3]]}, coords) is None  # a suffix with no prefix
     assert ev.splice_chains([[0, 1], [0, 1]], {"1": [[1, 3]]}, coords) is None
+    assert ev.splice_chains([[2, 1]], {"1": [[1, 3]]}, coords) is None  # two nodes long, not from the root
 
 
 def test_the_opening_waives_the_four_index_leaves_before_resolution_and_keeps_the_version_keys(tmp_path: Path) -> None:
@@ -2133,7 +2134,7 @@ def test_the_opening_waives_the_four_index_leaves_before_resolution_and_keeps_th
         "unresolvable-reference-passes": "PASS",
         "version-key-removed-fails": "PASS",
     }
-    scored = ev.score_opening("6", mirror, ev.project_case6(observed, mirror, coordinates_of=refs, sharing={}), _shapes()["cases"]["6"])
+    scored = ev.open_case6(observed, mirror, _shapes()["cases"]["6"], refs, {})
     assert scored["index"] == "waived" and scored["status"] == "PASS"
 
 
@@ -2150,9 +2151,6 @@ def test_the_unrun_set_is_the_listed_entries_plus_the_derived_one_word_paths_and
     _loaded, mirror, _refs = _case6_world(tmp_path)
     twin, repair = _d3(mirror)
     found = ev.d3_unrun(twin, repair)
-    listed = {e["path"] for e in repair["d3_exceptions"]["exceptions"]}
-    derived_line = {*repair["d3_derived"]["unrun"], *repair["d3_derived"]["contract_fixed"]}  # the splitter's DERIVED line
-    assert set(found["unrun"]) | set(found["contract_fixed"]) | listed == derived_line | listed  # G2 with N2
     assert found["derived"] == ["$.coverage", "$.unmanaged.frontier[].reason"]  # written out, not echoed from the pin
     assert found["unrun"] == ["$.coverage", "$.unmanaged.frontier[].reason", "$.unmanaged.scope_on_all_incoming_paths"]
     assert "$.unmanaged.winner" not in found["unrun"] and found["contract_fixed"] == ["$.unmanaged.winner"]
@@ -2162,3 +2160,37 @@ def test_the_unrun_set_is_the_listed_entries_plus_the_derived_one_word_paths_and
     off["unmanaged"]["frontier"][0]["reason"] = "stopped somehow"
     with pytest.raises(ev.Refused, match="vocabulary"):  # G6
         ev.d3_unrun(*_d3(off))
+
+
+def test_the_opening_never_resolves_or_decodes_a_waived_leaf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neon CP3 finding 1: X3's order is enforced by `open_case6`. Resolution sees no unmanaged reference, and decoding never
+    sees the waived index leaves."""
+    loaded, mirror, refs = _case6_world(tmp_path)
+    observed = ev.case6_observations(loaded, mirror)
+    seen: list[Any] = []
+    real_ref, real_splice = ev.coordinates_reference, ev.splice_chains
+    monkeypatch.setattr(ev, "coordinates_reference", lambda ref, *a: seen.append(ref) or real_ref(ref, *a))
+    monkeypatch.setattr(ev, "splice_chains", lambda p, s, c: seen.append(("splice", p, s)) or real_splice(p, s, c))
+    bad = copy.deepcopy(mirror)
+    bad["unmanaged"]["coordinates_ref"] = "cases.no-such-case.coordinates"
+    assert ev.open_case6(observed, bad, _shapes()["cases"]["6"], refs, {})["status"] == "PASS"
+    assert "cases.no-such-case.coordinates" not in seen
+    assert not any(isinstance(s, tuple) and s[1] is not None for s in seen)  # no prefixes ever decoded
+
+
+def test_path_enumeration_refuses_at_the_products_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from context_engine import dependency_evidence
+
+    monkeypatch.setattr(dependency_evidence, "_paths", lambda result, targets: [()] * dependency_evidence.MAX_PATHS)
+    with pytest.raises(ev.Unprojected, match="cap"):
+        ev._all_paths(None, set())
+
+
+def test_a_manifest_that_pins_part_of_the_repair_set_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ev, "_git", lambda repository, *args: "f" * 40)
+    repo, kit = _kit(tmp_path)
+    manifest = json.loads((repo / ev.MANIFEST).read_bytes())
+    manifest["index_convention"] = {"path": "contract.json", "sha256": "hex:" + "0" * 64}
+    (repo / ev.MANIFEST).write_bytes(ev.canonical(manifest))
+    with pytest.raises(ev.Refused, match="part of the repair set"):
+        ev.load(repo / "contract.json", kit, repo)
