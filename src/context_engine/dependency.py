@@ -400,10 +400,15 @@ def walk_maven_closure(
 class ClosureSession:
     """Repeated walks over a growing set of verified models. Each walk reuses the models and effective views already
     computed: only successes are kept, and a verified model never changes, so a later walk sees exactly what a fresh
-    one would. A read the reader cannot serve yet stops that branch, as in a single walk."""
+    one would. A read the reader cannot serve yet stops that branch, as in a single walk.
 
-    def __init__(self, read_model: ModelReader) -> None:
+    `retry` names the reasons a later walk retries (a read queued for the next wave). Once one stops a model at some
+    depth, the walk reads nothing deeper: a version below the pending model may conflict with one below a sibling, and
+    reading it first would send the conflict's own subject. A walk with nothing pending is unchanged."""
+
+    def __init__(self, read_model: ModelReader, *, retry: frozenset[str] = frozenset()) -> None:
         self._walker = _Walker(read_model)
+        self._retry = retry
 
     def named(self, identity: Coordinate) -> tuple[frozenset[Coordinate], bool]:
         """The exact identities ``identity``'s own effective view names: its parents and imported BOMs, its managed
@@ -505,7 +510,7 @@ class ClosureSession:
         notes: list[str] = []
         pruned: dict[Coordinate, None] = {}
         for root in roots:
-            part = _walk_root(walker, root, active_profiles)
+            part = _walk_root(walker, root, active_profiles, self._retry)
             nodes.update(dict.fromkeys(part.nodes))
             edges.update(dict.fromkeys(part.edges))
             conflicts += part.conflicts
@@ -524,7 +529,7 @@ class ClosureSession:
         )
 
 
-def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str]) -> ClosureResult:
+def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str], retry: frozenset[str] = frozenset()) -> ClosureResult:
     frontier: list[FrontierStop] = []
     notes: list[str] = []
     try:
@@ -538,10 +543,14 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
     skipped: dict[Coordinate, tuple[Coordinate, ...]] = {}
     queue: deque[tuple[Coordinate, str, frozenset[Exclusion], tuple[Coordinate, ...]]] = deque([(root, "compile", frozenset(), (root,))])
     expanded: set[Coordinate] = set()
+    horizon: tuple[int, str] | None = None  # (depth, reason) of the first retried stop: nothing deeper is read now
     while queue:
         identity, scope, excluded, path = queue.popleft()
         if identity in expanded:
             continue  # nearest path first: a later path changes neither its children nor its exclusions
+        if horizon is not None and len(path) > horizon[0]:
+            frontier.append(FrontierStop(horizon[1], str(identity), _names(path)))  # breadth first: all deeper
+            continue
         expanded.add(identity)
         is_root = len(path) == 1
         if not is_root and len(wanted.get(identity.key, {})) > 1:
@@ -551,6 +560,8 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
             effective = root_effective if is_root else walker.effective(identity)
         except _Stop as stop:
             frontier.append(FrontierStop(stop.reason, stop.subject, _names(path)))
+            if stop.reason in retry and horizon is None:
+                horizon = (len(path), stop.reason)
             continue
         notes += effective.notes
         for dependency in effective.dependencies:
@@ -558,6 +569,8 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
                 resolved_edge = _resolve_edge(walker, effective, dependency, governors, scope, is_root=is_root)
             except _Stop as stop:
                 frontier.append(FrontierStop(stop.reason, stop.subject, _names(path)))
+                if stop.reason in retry and horizon is None:
+                    horizon = (len(path), stop.reason)
                 continue
             if resolved_edge is None:
                 continue

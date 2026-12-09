@@ -664,6 +664,7 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
     assert ev.main(args) == 1, "the case shapes are not pinned yet, so the rehearsal must not pass"
     report = json.loads((tmp_path / "out.json").read_bytes())
     assert report["required"] == {
+        "case6_host_equals_corpus_walk": False,  # the stubbed input-only replay runs no host path
         "case_shapes_pinned": False,
         "codec_covers_shapes": False,  # no pinned shapes: nothing to cover
         "custody": True,
@@ -742,6 +743,142 @@ def test_a_mirror_replays_its_controls_through_the_host_service_with_its_own_gro
     assert sorted(map(str, closure.nodes)) == ["dev.test.alpha.workspace:root:1.0.0", "dev.test.alpha:gear:1.0.0"]
     assert not closure.frontier
     assert record["synthetic_groups"] == ["dev.test.alpha"] and record["policy_sha256"].startswith("hex:")
+
+
+def _conflict_world(tmp: Path) -> ev.Loaded:
+    """Case 6's shape on the host path: the root declares p and q; p asks for z:1 and q for z:2, both unmanaged, so z stops
+    as a conflict and nothing below it (z:1 asks for w:1) may be read in any wave. q has a parent, so z:2 is known a wave
+    after z:1 (the starter's slf4j skew): the client's admission walk then asks for z:1, the host's wave loop must not."""
+    loaded = _mirror_world(tmp)
+
+    def model(gav: str, deps: str = "", parent: str = "") -> bytes:
+        g, a, v = gav.split(":")
+        body = f"<groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version>"
+        if parent:
+            pg, pa, pv = parent.split(":")
+            body = f"<parent><groupId>{pg}</groupId><artifactId>{pa}</artifactId><version>{pv}</version></parent>{body}"
+        return f"<project><modelVersion>4.0.0</modelVersion>{body}<dependencies>{deps}</dependencies></project>".encode()
+
+    def dep(gav: str) -> str:
+        g, a, v = gav.split(":")
+        return f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version></dependency>"
+
+    poms = {
+        "dev.test.alpha:p:1": model("dev.test.alpha:p:1", dep("dev.test.alpha:z:1")),
+        "dev.test.alpha:q:1": model("dev.test.alpha:q:1", dep("dev.test.alpha:z:2"), parent="dev.test.alpha:qp:1"),
+        "dev.test.alpha:qp:1": model("dev.test.alpha:qp:1"),
+        "dev.test.alpha:z:1": model("dev.test.alpha:z:1", dep("dev.test.alpha:w:1")),
+        "dev.test.alpha:z:2": model("dev.test.alpha:z:2"),
+        "dev.test.alpha:w:1": model("dev.test.alpha:w:1"),
+    }
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": "2026-12-05T09:00:00.123456Z"}
+    for gav, data in poms.items():
+        g, a, v = gav.split(":")
+        url = f"{ev.CENTRAL}{g.replace('.', '/')}/{a}/{v}/{a}-{v}.pom"
+        loaded.controls["models"]["payload"] += [
+            {**row, "url": url, "reply_body": data.decode()},
+            {**row, "url": url + ".sha1", "reply_body": hashlib.sha1(data).hexdigest()},
+        ]
+    root = model("dev.test.alpha.workspace:root:1.0.0", dep("dev.test.alpha:p:1") + dep("dev.test.alpha:q:1"))
+    loaded.controls["reader"]["payload"]["files"]["pom.xml"] = root.decode()
+    (tmp / "controls" / "models.json").write_text(json.dumps(loaded.controls["models"]), encoding="utf-8")
+    return loaded
+
+
+def _through_cut(loaded: ev.Loaded) -> tuple[bool, list[dict[str, Any]], list[Any]]:
+    with ev.mirror_session(loaded, ["reader", "models"]) as (session, record), ev.traced_reads() as trace:
+        replay = ev.host_replay(session)
+    summary = ev.summarize(replay)
+    assert {s for r, s in summary["frontier"] if r == "unmanaged_conflict"} == {"dev.test.alpha:z:1", "dev.test.alpha:z:2"}
+    return ev.case6_predicates(summary, {"conflicts": [], "scope_invariant": []})["through_cut"], trace, record["matched"]
+
+
+def _inject(monkeypatch: pytest.MonkeyPatch, *, cached: bool) -> None:
+    """Q3'' (test scope only): at the host walker's discovery point, once p:1 is asked for, also ask for z:1, a stopped
+    subject: queued (not yet read, so the next wave sends it) or as a cache hit (seeded into the walker cache first)."""
+    from context_engine import dependency as dep
+    from context_engine.maven_model import parse_coordinate, project_pom
+
+    original = dep._Walker.model
+    target = parse_coordinate("dev.test.alpha:z:1")
+
+    def model(self: Any, identity: Any) -> Any:
+        found = original(self, identity)
+        if str(identity) == "dev.test.alpha:p:1" and getattr(self.read, "__qualname__", "") == ev.HOST_READER:
+            if cached:
+                self.cache.setdefault(
+                    target,
+                    project_pom(b"<project><groupId>dev.test.alpha</groupId><artifactId>z</artifactId><version>1</version></project>"),
+                )
+            try:
+                type(self).model(self, target)
+            except dep._Stop:
+                pass  # queued: the host's reader stops it now and sends it with the next wave
+        return found
+
+    monkeypatch.setattr(dep._Walker, "model", model)
+
+
+def test_q3_the_host_wave_loop_reads_nothing_through_the_cut_and_the_trace_sees_every_host_read(tmp_path: Path) -> None:
+    clean, trace, matched = _through_cut(_conflict_world(tmp_path))
+    assert clean, "the clean run reads no stopped subject in any wave"
+    assert max(entry["walk"] for entry in trace) >= 2 and any(entry["cached"] for entry in trace)
+    assert not any("/z/" in url or "/w/" in url for _method, url, _digest in matched)
+
+
+def _corpus_root_world(tmp: Path, *, served: bytes, sidecar: bytes | None) -> ev.Loaded:
+    url = f"{ev.CENTRAL}org/example/starter/1/starter-1.pom"
+    rows = []
+    for name, data, at in (("pom", served, url), ("sha1", sidecar, url + ".sha1")):
+        if data is None:
+            continue
+        (tmp / name).write_bytes(data)
+        rows.append({"method": "GET", "url": at, "body_path": name, "body_sha256": ev.sha256(data)})
+    return ev.Loaded({}, {}, {}, None, {}, {"exchanges": rows}, {}, tmp, {})
+
+
+def test_q3_the_corpus_root_is_placed_only_when_its_sidecar_and_identity_hold(tmp_path: Path) -> None:
+    good = b"<project><groupId>org.example</groupId><artifactId>starter</artifactId><version>1</version></project>"
+    other = b"<project><groupId>org.example</groupId><artifactId>other</artifactId><version>1</version></project>"
+    cases = (
+        ("a", good, None, "not in the corpus"),
+        ("b", good, hashlib.sha1(other).hexdigest().encode(), "does not match its captured .sha1"),
+        ("c", other, hashlib.sha1(other).hexdigest().encode(), "names another identity"),
+    )
+    for name, served, sidecar, refusal in cases:
+        (tmp_path / name).mkdir()
+        loaded = _corpus_root_world(tmp_path / name, served=served, sidecar=sidecar)
+        with pytest.raises(ev.Refused, match=refusal), ev.corpus_session(loaded, "org.example:starter:1"):
+            pass
+
+
+def test_q3_the_host_walk_must_equal_the_corpus_walk_on_nodes_edges_and_frontier() -> None:
+    from types import SimpleNamespace
+
+    def replay(nodes: tuple[str, ...], edges: tuple[tuple[str, str, str], ...], frontier: tuple[tuple[str, str], ...]) -> Any:
+        result = SimpleNamespace(
+            nodes=nodes,
+            edges=[SimpleNamespace(source=s, target=t, scope=c) for s, t, c in edges],
+            frontier=[SimpleNamespace(reason=r, subject=s) for r, s in frontier],
+        )
+        return ev.GraphReplay(result, (), {}, (), ())
+
+    base = replay(("r", "a"), (("r", "a", "compile"),), ())
+    assert ev.case6_equivalence(base, replay(("a", "r"), (("r", "a", "compile"),), ())) == {"status": "PASS", "differs": []}
+    assert ev.case6_equivalence(base, replay(("r", "a"), (("r", "a", "runtime"),), ()))["differs"] == ["edges"]
+    assert ev.case6_equivalence(base, replay(("r",), (), (("x", "a"),)))["differs"] == ["edges", "frontier", "nodes"]
+
+
+@pytest.mark.parametrize("cached", [False, True], ids=["queued", "cache-hit"])
+def test_q3_an_injected_read_through_the_cut_is_rejected_by_the_trace_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool
+) -> None:
+    _inject(monkeypatch, cached=cached)
+    clean, trace, matched = _through_cut(_conflict_world(tmp_path))
+    assert not clean, "a read of a stopped subject, in any wave, fails through_cut"
+    hits = [entry for entry in trace if entry["identity"] == "dev.test.alpha:z:1"]
+    assert hits and all(entry["cached"] is cached for entry in hits[:1])
+    assert any(url.endswith("/z-1.pom") for _method, url, _digest in matched) is not cached  # queued: the next wave sends it
 
 
 def test_a_mirror_replay_refuses_duplicate_rows_a_corpus_group_overlapping_readers_and_mixed_inputs(tmp_path: Path) -> None:

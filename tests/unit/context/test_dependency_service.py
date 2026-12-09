@@ -294,6 +294,38 @@ def test_the_estimate_reads_public_models_in_waves_and_never_sends_a_workspace_o
     assert "dep org.x:t:1 [test] declared" in inventory and STATIC_LABEL in inventory
 
 
+SKEW = {
+    "org.x:p:1": pom("org.x:p:1", deps=dep("org.x:z:1")),
+    "org.x:qp:1": pom("org.x:qp:1", packaging="pom"),
+    "org.x:q:1": pom("org.x:q:1", parent="org.x:qp:1", deps=dep("org.x:z:2")),
+    "org.x:z:1": pom("org.x:z:1"),
+    "org.x:z:2": pom("org.x:z:2"),
+}
+
+
+def test_a_wave_reads_nothing_deeper_than_a_model_still_pending(tmp_path: Path) -> None:
+    """Plan 12.17 Task 6 Q3: q's parent arrives a wave after p, so z:2 (below q) is unknown when z:1 (below p, the same
+    depth) is first dequeued. A wave must not read z:1 then: once both versions are known they conflict, and the stop's own
+    subject would have been sent. The final walk, with nothing pending, is unchanged."""
+    rows = controls() + [
+        r
+        for gav, data in SKEW.items()
+        for r in (("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data)))
+    ]
+    online = world(rows)
+    skew = next(online)
+    try:
+        files = {"pom.xml": pom("com.acme:skew:1", deps=dep("org.x:p:1") + dep("org.x:q:1"))}
+        estimate = skew.session(workspace(tmp_path, files)).estimate(phase="explicit")
+        stops = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}  # type: ignore[union-attr]
+        assert {("unmanaged_conflict", "org.x:z:1"), ("unmanaged_conflict", "org.x:z:2")} <= stops
+        sent = " ".join(skew.sent())
+        assert "org/x/qp/1/qp-1.pom" in sent
+        assert "org/x/z/" not in sent, "a conflicting version was read before its sibling could be known"
+    finally:
+        online.close()
+
+
 def test_an_unproven_identity_is_asked_again_and_bytes_of_another_identity_are_refused(online: World, tmp_path: Path) -> None:
     files = {"pom.xml": pom("com.acme:app:1", deps=dep("org.y:named:1") + dep("org.x:a:1") + dep("org.x:liar:1"))}
     estimate = online.session(workspace(tmp_path, files)).estimate(phase="explicit")

@@ -488,19 +488,11 @@ def mirror_session(loaded: Loaded, controls: Sequence[str], *, direct: bool = Fa
     and that policy's projection digest (the served attestation differs from the approved policy's), every control row by its
     exchange key with its raw observed string and body (`rows`), and the keys the product's requests matched, in order
     (`matched`). `direct` allows the strict command's one-use grants (case 7's singletons)."""
-    import tempfile
-    from datetime import date
 
-    from context_engine.dependency_evidence import load_support
-    from optimus.context.dependency_service import DependencyService, DependencySession
-    from optimus.guardrails.file_policy import FilePolicy
-    from optimus.guardrails.permissions import ExecutionMode
-    from optimus_gateway import dependency_routes as dr
     from optimus_gateway.dependency_fetch import Reply
     from optimus_gateway.dependency_fixture import _request_digest
     from optimus_security.dependency_policy import parse_policy
     from tests.support.gateway_dependency_fixture import load_control
-    from tools.plan12_memory import m5a_capacity as capacity
 
     missing = [name for name in controls if name not in loaded.controls]
     if missing:
@@ -536,36 +528,160 @@ def mirror_session(loaded: Loaded, controls: Sequence[str], *, direct: bool = Fa
         environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE"] = "true"
     if groups:
         environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(groups)
+    matched: list[tuple[str, str, str]] = []
+    policy = parse_policy(environ)
+    record = {
+        "synthetic_groups": groups,
+        "policy_sha256": sha256(policy.projection().encode("utf-8")),
+        "rows": raw_rows,
+        "matched": matched,
+    }
+    start = max((row.observed_ms for row in rows if row.observed_ms is not None), default=None)
+    encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
+    with _host_session(loaded, encoded, _logged_transport(exchanges, matched), policy, start, "m5a-evaluate-mirror") as session:
+        yield session, record
+
+
+@contextlib.contextmanager
+def _host_session(loaded: Loaded, files: Mapping[str, bytes], transport: Any, policy: Any, start: int | None, name: str) -> Iterator[Any]:
+    """The host's dependency service (the `/deps` path) over a fresh workspace holding `files`, with an in-process Gateway on
+    `transport` whose clock starts at `start` (the latest capture) and advances in real time, so freshness is judged as at
+    capture."""
+    import tempfile
+    from datetime import date
+
+    from context_engine.dependency_evidence import load_support
+    from optimus.context.dependency_service import DependencyService, DependencySession
+    from optimus.guardrails.file_policy import FilePolicy
+    from optimus.guardrails.permissions import ExecutionMode
+    from optimus_gateway import dependency_routes as dr
+    from tools.plan12_memory import m5a_capacity as capacity
+
     support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
     with tempfile.TemporaryDirectory() as tmp:
         workspace = Path(tmp)
-        for rel, text in sorted(files.items()):
+        for rel, data in sorted(files.items()):
             path = Path(rel)
             if path.is_absolute() or ".." in path.parts:
                 raise Unprojected(f"a reader file outside its workspace: {rel}")
             (workspace / path).parent.mkdir(parents=True, exist_ok=True)
-            (workspace / path).write_bytes(text.encode("utf-8"))
-        matched: list[tuple[str, str, str]] = []
-        transport = _logged_transport(exchanges, matched)
-        policy = parse_policy(environ)
-        record = {
-            "synthetic_groups": groups,
-            "policy_sha256": sha256(policy.projection().encode("utf-8")),
-            "rows": raw_rows,
-            "matched": matched,
-        }
-        start = max((row.observed_ms for row in rows if row.observed_ms is not None), default=None)
-        with capacity._Replay(transport, policy, start_ms=start).session() as (client, _scripts):  # freshness as at capture
+            (workspace / path).write_bytes(data)
+        with capacity._Replay(transport, policy, start_ms=start).session() as (client, _scripts):
             service = DependencyService(
                 client=client,
                 policy=FilePolicy(workspace),
                 support=support,
                 today=lambda: date.fromisoformat(loaded.contract["evaluation_date_utc"]),
             )
-            session = service.start(session_id="m5a-evaluate-mirror", mode=ExecutionMode.AGENT)
+            session = service.start(session_id=name, mode=ExecutionMode.AGENT)
             if not isinstance(session, DependencySession):
                 raise Unprojected(f"the dependency service did not open: {session}")
-            yield session, record
+            yield session
+
+
+@contextlib.contextmanager
+def corpus_session(loaded: Loaded, root_text: str) -> Iterator[tuple[Any, dict[str, Any]]]:
+    """Q3' (design v4.11, v4.12 section 3): the host path over the pinned corpus, with the root's captured Central POM placed
+    as the workspace `pom.xml` (no wrapper: it would change the root, the depths and the governance). Before it is placed, its
+    captured `.sha1` sidecar must match the body and its own identity must be the named root; else Refused."""
+    from context_engine.maven_model import parse_coordinate, project_pom
+    from optimus_gateway.dependency_fixture import FixtureTransport
+    from optimus_security.dependency_policy import parse_policy
+
+    root = parse_coordinate(root_text)
+    rows = {row["url"]: row for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_path")}
+    body = _corpus_body(loaded, rows.get(_pom_url(root)))
+    sidecar = _corpus_body(loaded, rows.get(_pom_url(root) + ".sha1"))
+    if body is None or sidecar is None:
+        raise Refused("the root's POM or its .sha1 sidecar is not in the corpus")
+    if sidecar.decode("ascii", "replace").split()[:1] != [hashlib.sha1(body).hexdigest()]:  # noqa: S324 (Central's own checksum)
+        raise Refused("the root's POM does not match its captured .sha1 sidecar")
+    model = project_pom(body)
+    group = model.group or (model.parent.group if model.parent else None)
+    version = model.version or (model.parent.version if model.parent else None)
+    if (group, model.artifact, version) != (root.group, root.artifact, root.version):
+        raise Refused("the root's POM names another identity")
+    exchanges = FixtureTransport.from_corpus(loaded.kit / "seal" / "corpus-index.json", loaded.kit).exchanges
+    matched: list[tuple[str, str, str]] = []
+    start = max((reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None), default=None)
+    record = {"root_pom_sha256": sha256(body), "matched": matched}
+    policy = parse_policy(dict(_APPROVED_POLICY))
+    with _host_session(loaded, {"pom.xml": body}, _logged_transport(exchanges, matched), policy, start, "m5a-evaluate-corpus") as session:
+        yield session, record
+
+
+HOST_READER: Final = "DependencySession._walk.<locals>.read"  # the wave loop's reader (dependency_service.py)
+
+
+@contextlib.contextmanager
+def traced_reads() -> Iterator[list[dict[str, Any]]]:
+    """Every identity the walker asks for, in every walk (wave) of the host's loop, cache hits included: the walker's
+    discovery point (`_Walker.model`) is wrapped before its cache is consulted. Each entry carries the walk number, whether it
+    was a cache hit, and its lineage (the models whose effective form was being built when it was asked). Only the host wave
+    loop's own walker counts (`HOST_READER`): the client's admission walk, nested inside it, reads no network. The wrap is
+    scoped to the block and restored after: no product seam."""
+    from context_engine import dependency as dep
+
+    trace: list[dict[str, Any]] = []
+    walks = [0]
+    lineage: list[str] = []
+    model, effective, walk = dep._Walker.model, dep._Walker.effective, dep.ClosureSession.walk
+
+    def host(walker: Any) -> bool:
+        return getattr(walker.read, "__qualname__", "") == HOST_READER
+
+    def traced_model(self: Any, identity: Any) -> Any:
+        if not host(self):
+            return model(self, identity)
+        trace.append({"walk": walks[0], "identity": str(identity), "cached": identity in self.cache, "lineage": list(lineage)})
+        return model(self, identity)
+
+    def traced_effective(self: Any, identity: Any, *args: Any, **kwargs: Any) -> Any:
+        if not host(self):
+            return effective(self, identity, *args, **kwargs)
+        lineage.append(str(identity))
+        try:
+            return effective(self, identity, *args, **kwargs)
+        finally:
+            lineage.pop()
+
+    def traced_walk(self: Any, *args: Any, **kwargs: Any) -> Any:
+        walks[0] += host(self._walker)
+        return walk(self, *args, **kwargs)
+
+    dep._Walker.model, dep._Walker.effective, dep.ClosureSession.walk = traced_model, traced_effective, traced_walk  # type: ignore[method-assign]
+    try:
+        yield trace
+    finally:
+        dep._Walker.model, dep._Walker.effective, dep.ClosureSession.walk = model, effective, walk  # type: ignore[method-assign]
+
+
+def host_replay(session: Any) -> GraphReplay:
+    """The session's explicit estimate (the `/deps` path and its wave loop), traced, as a GraphReplay whose reads are every
+    identity the walker asked for."""
+    with traced_reads() as trace:
+        estimate = session.estimate(phase="explicit")
+    if not hasattr(estimate, "closure"):
+        raise Unprojected("the host refused the estimate")
+    replay = replay_estimate(estimate)
+    return dataclasses.replace(replay, reads=tuple(entry["identity"] for entry in trace))
+
+
+def walk_view(replay: GraphReplay) -> dict[str, Any]:
+    result = replay.result
+    return {
+        "nodes": sorted(map(str, result.nodes)),
+        "edges": sorted([str(e.source), str(e.target), e.scope] for e in result.edges),
+        "frontier": sorted([stop.reason, stop.subject] for stop in result.frontier),
+    }
+
+
+def case6_equivalence(host: GraphReplay, corpus_walk: GraphReplay) -> dict[str, Any]:
+    """Q3': for the same root the host's wave loop and `replay_root` must agree on nodes, edges and frontier. A difference
+    holds qualification until its rule is written and reviewed."""
+    h, w = walk_view(host), walk_view(corpus_walk)
+    differs = sorted(part for part in h if h[part] != w[part])
+    return {"status": "PASS" if not differs else "FAIL", "differs": differs}
 
 
 # --- comparison ---------------------------------------------------------------------------------------------------------------
@@ -1425,12 +1541,17 @@ def input_only(loaded: Loaded, repository: Path) -> dict[str, Any]:
     """Replay each gold case's public input and judge its input-only predicates. The report keeps a digest of each summary and
     case 7's envelope provenance (live credit for the observed reply bytes under their recorded request identities)."""
     roots = _gold_input_roots(loaded.contract, loaded.index)
-    summaries = {case: summarize(replay_root(loaded, root)) for case, root in sorted(roots.items())}
+    walks = {case: replay_root(loaded, root) for case, root in sorted(roots.items())}
+    with corpus_session(loaded, roots["6"]) as (session, _record):  # Q3: live case 6 on the host's own wave loop
+        host = host_replay(session)
+    summaries = {case: summarize(replay) for case, replay in walks.items()}
+    summaries["6"] = summarize(host)
     requests = osv_requests(loaded, repository)
     summaries["7"] = replay_osv(loaded, requests)
     judged = judge_predicates(summaries, loaded.contract["note_rule"]["expected_result"])
     return {
         "j5": gold_note_sharing(loaded, roots["4"]),
+        "case6_equivalence": case6_equivalence(host, walks["6"]),
         "inputs": {**roots, "7": sorted(OSV_KINDS)},
         "summary_sha256": {case: sha256(canonical(s)) for case, s in sorted(summaries.items())},
         "case7_provenance": {kind: {**entry["provenance"], "credit": "live"} for kind, entry in requests.items()},
@@ -1853,6 +1974,7 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
         "codec_covers_shapes": codec_coverage is not None
         and not (codec_coverage["missing"] or codec_coverage["extra"] or codec_coverage["bad"]),
         "j5_case5_shares_case4_input": predicates.get("j5", {}).get("shared") is True,
+        "case6_host_equals_corpus_walk": predicates.get("case6_equivalence", {}).get("status") == "PASS",
         "nothing_held": not held,
     }
     return {

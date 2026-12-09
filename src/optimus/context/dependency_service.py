@@ -316,7 +316,7 @@ class DependencySession:
             pending[identity] = origin
             raise ModelUnavailable(_PENDING)
 
-        session = ClosureSession(read)
+        session = ClosureSession(read, retry=frozenset({_PENDING}))
         result = session.walk((root,), active_profiles=profiles)
         for _ in range(MAX_WAVES):
             if not pending:
@@ -324,7 +324,7 @@ class DependencySession:
             wave = dict(pending)
             pending.clear()
             learned = self._fetch_wave(wave, phase)
-            session = ClosureSession(read)  # stops are not cached by the walker, but a fresh session keeps the walk exact
+            session = ClosureSession(read, retry=frozenset({_PENDING}))  # a fresh session keeps the walk exact
             result = session.walk((root,), active_profiles=profiles)
             if not learned and not pending:
                 break
