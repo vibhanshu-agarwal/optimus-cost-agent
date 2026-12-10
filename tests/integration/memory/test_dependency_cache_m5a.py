@@ -19,6 +19,7 @@ from optimus_gateway import dependency_routes as dr
 from optimus_gateway.dependency_cache import PREFIX, DependencyCache
 from optimus_gateway.dependency_fixture import FixtureTransport
 from optimus_gateway.dependency_state import DependencyRunState, ReplayFence
+from optimus_gateway.tool_state import RedisGatewayToolStateStore
 from tests.unit.optimus_gateway.test_dependency_routes import BOOT, CONTROLS, NOW_MS, POLICY, Rig, _config, _Counting, _serve
 
 pytestmark = [pytest.mark.requires_plan12_m5a_redis]
@@ -132,10 +133,8 @@ def test_a_poisoned_cached_pom_is_a_miss_refetched_and_repaired(client, gateways
 
 
 def test_an_unreachable_tool_state_redis_fails_closed_with_no_send() -> None:
-    import redis
-
     clock = [NOW_MS]
-    dead = redis.Redis(host="127.0.0.1", port=1, socket_timeout=1, socket_connect_timeout=1, decode_responses=True)
+    dead = RedisGatewayToolStateStore.from_url("redis://127.0.0.1:1/0").redis_client  # as the Gateway builds it
     config = _config()
     assert config.dependency_attestation is not None
     transport = _Counting(FixtureTransport.controls(CONTROLS, label="test controls"))
