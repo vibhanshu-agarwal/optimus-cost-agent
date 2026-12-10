@@ -1418,9 +1418,10 @@ def _branch_fits(value: Any, spec: Mapping[str, Any]) -> bool:
     }.get(kind, True)
 
 
-def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any]) -> Any:
+def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any], *, misses: list[str] | None = None) -> Any:
     """A record in the codec's comparison form: descriptive leaves dropped, every word leaf replaced by its product code (a word
-    in no set by a marker that equals nothing). Shape is checked elsewhere; a value that does not fit its spec is kept as is."""
+    in no set by a marker that equals nothing). Shape is checked elsewhere; a value that does not fit its spec is kept as is.
+    `misses`, if given, receives the codec rule path of each word that fell out (the approved diagnosis: never a value)."""
     drop = object()
 
     def _descriptive(path: str) -> bool:
@@ -1428,6 +1429,12 @@ def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any]) -> Any:
         return rule is not None and rule.cls == "descriptive"
 
     def leaf(value: Any, path: str) -> Any:
+        done = _leaf(value, path)
+        if misses is not None and value != _NO_WORD and (done == _NO_WORD or (isinstance(done, list) and _NO_WORD in done)):
+            misses.append(path)
+        return done
+
+    def _leaf(value: Any, path: str) -> Any:
         rule = codec.RULES[f"{case_id}:{path}"]
         if rule.cls == "descriptive":
             return drop

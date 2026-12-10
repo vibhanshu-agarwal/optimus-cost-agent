@@ -97,3 +97,26 @@ def test_the_note_rule_states_the_joined_form_the_evaluator_emits() -> None:
     notes = ["non_explicit_profile:org.a:a:1:p", "declares_repositories:org.a:a:1"]
     words = sorted(codec.word("note_kind", kind) for kind in ("non_explicit_profile", "declares_repositories"))
     assert ev.note_words(notes) == {"org.a:a:1": "; ".join(words)}
+
+
+def test_canonical_record_names_each_word_that_falls_out_by_its_codec_rule_path() -> None:
+    """The one approved gold-side diagnosis (operator 2026-12-10) reports a word outside its set only by the public codec rule
+    path: never the value, never an index or map key."""
+    spec = {
+        "type": "object",
+        "required": {
+            "coverage": {"type": "string"},
+            "compatibility": {"type": "string"},
+            "current_support": {"type": "string"},
+        },
+    }
+    from tools.plan12_memory import m5a_evaluate as ev
+
+    good = codec.word("coverage", "complete")
+    record = {"coverage": good, "compatibility": "not-a-word", "current_support": "also-not"}
+    misses: list[str] = []
+    ev.canonical_record("1", record, spec, misses=misses)
+    assert sorted(misses) == ["$.compatibility", "$.current_support"]
+    clean: list[str] = []
+    ev.canonical_record("1", {**record, "compatibility": None, "current_support": None}, spec, misses=clean)
+    assert clean == []
