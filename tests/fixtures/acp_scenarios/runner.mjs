@@ -1,7 +1,10 @@
 // Drives one ACP scenario against an agent through the independent acpx runtime (#748) and records what happened.
 // acpx owns the protocol: this file builds and parses no JSON-RPC. It answers a turn's permission requests in order from
 // the step's "answers" (a request beyond them is denied), changes modes and config options, cancels at a named point
-// ("on_permission": while a request is pending; "in_model_call": while the stub holds this step's delayed reply), and
+// ("on_permission": while a request is pending; "in_model_call": while the stub holds this step's delayed reply;
+// "in_dependency_read": while the fixture Gateway holds a dependency request), answers a permission late on request
+// ("answer_after_run_deadline", Plan 12.17 A2), writes files into the workspace before answering ("write_before_answer",
+// Plan 12.17 A2: a bound input changes while permission is pending), and
 // records acpx's events and every workspace file (outside .git and .optimus) after each step. Expectations live in the
 // scenario file and are checked by the pytest suite (tests/e2e/acp/test_acpx_runtime_scenarios.py), not here.
 // Usage: node runner.mjs <scenario.json> <workspace> <agent-launcher> <out-dir>
@@ -9,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { lateWindow } from "./late_release.mjs";
 
 const packageRoot = path.join(import.meta.dirname, "node_modules", "acpx");
 const { createAcpRuntime, createAgentRegistry, createFileSessionStore } = await import(pathToFileURL(path.join(packageRoot, "dist", "runtime.js")).href);
@@ -52,6 +56,20 @@ const runtime = createAcpRuntime({
 const stubLog = path.join(outDir, "stub-requests.ndjson");
 const parse = (line) => { try { return JSON.parse(line); } catch { return null; } }; // the stub may be mid-write
 const stubRows = () => (fs.existsSync(stubLog) ? fs.readFileSync(stubLog, "utf8").split("\n").map(parse).filter(Boolean) : []);
+// Plan 12.17 Task 6: the fixture Gateway's record (tests/support/gateway_dependency_fixture.py) and Optimus's own debug trace
+const rowsOf = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").map(parse).filter(Boolean) : []);
+const fixtureRows = () => rowsOf(path.join(outDir, "fixture-gateway.ndjson"));
+const traceRows = () => rowsOf(path.join(outDir, "debug-acp.ndjson"));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A2 by a real wait: wait for the window lateWindow (late_release.mjs) computes, then answer; outside it answer nothing
+async function lateRelease(step, startedMs, signal) {
+  const facts = lateWindow(traceRows(), startedMs, step.answer_after_run_deadline);
+  if (facts.error) return facts;
+  while (Date.now() < facts.release_ms && !signal.aborted) await sleep(Math.min(1000, facts.release_ms - Date.now()));
+  if (signal.aborted) return { ...facts, error: "the request was withdrawn before the release" };
+  return { ...facts, answered_at_ms: Date.now() };
+}
 
 // The reply an "in_model_call" step cancels in: this step's expected call whose scripted reply has a delay, at its position
 // in the script (counted over every earlier expected call of the same kind and case).
@@ -78,6 +96,8 @@ async function promptStep(handle, step, stepIndex) {
   const answers = [...(step.answers ?? [])];
   let turn;
   let cancelError = null;
+  let late = null; // "answer_after_run_deadline": the release facts, or why nothing was answered
+  let wrote = null; // "write_before_answer": the paths written, once, when the first request arrived
   const cancelTurn = () => turn.cancel({ reason: "scenario cancel" }).catch((error) => { cancelError = String(error?.stack ?? error); });
   const onPermissionRequest = async (request, { signal }) => {
     const answer = step.cancel === "on_permission" ? "cancel-turn" : answers.shift() ?? null;
@@ -93,7 +113,15 @@ async function promptStep(handle, step, stepIndex) {
       await aborted;
       return undefined;
     }
+    if (step.write_before_answer !== undefined && wrote === null) {
+      wrote = Object.keys(step.write_before_answer).sort();
+      for (const rel of wrote) fs.writeFileSync(path.join(workspace, ...rel.split("/")), step.write_before_answer[rel], "utf8");
+    }
     if (answer === null) return undefined;
+    if (step.answer_after_run_deadline !== undefined && late === null) {
+      late = await lateRelease(step, started, signal);
+      if (late.error) return undefined; // never approved outside the window
+    }
     // "kind:<kind>" answers with the request's option of that kind (its id carries a fresh nonce); none such is denied
     const chosen = answer.startsWith("kind:") ? request.raw.options.find((option) => option.kind === answer.slice(5))?.optionId : answer;
     return chosen === undefined ? undefined : { outcome: "selected", optionId: chosen };
@@ -112,6 +140,14 @@ async function promptStep(handle, step, stepIndex) {
     else if (rows.some((row) => row.event && same(row))) cancelError = "the held reply was settled before the cancel"; // the suite re-checks this from the write window
     else await cancelTurn();
   })();
+  // "in_dependency_read": cancel once the fixture Gateway holds the scenario's designated dependency request
+  const heldCount = () => fixtureRows().filter((row) => row.event === "held").length;
+  const heldBefore = heldCount();
+  const readCanceller = step.cancel !== "in_dependency_read" ? null : (async () => {
+    while (!ended && heldCount() === heldBefore) await sleep(50);
+    if (heldCount() === heldBefore) cancelError = "the turn ended before the fixture Gateway held its request";
+    else await cancelTurn();
+  })();
   const text = [];
   const usage = [];
   for await (const event of turn.events) {
@@ -121,12 +157,13 @@ async function promptStep(handle, step, stepIndex) {
   const result = await turn.result;
   ended = true;
   await canceller;
+  await readCanceller;
   const joined = text.join("");
   for (const [name, pattern] of Object.entries(step.capture ?? {})) {
     const match = joined.match(new RegExp(pattern));
     if (match) captured[name] = match[1];
   }
-  return { permissions, text: joined, usage, result, cancelError, seconds: (Date.now() - started) / 1000, captured: { ...captured } };
+  return { permissions, text: joined, usage, result, cancelError, late, wrote, seconds: (Date.now() - started) / 1000, captured: { ...captured } };
 }
 
 let handle;

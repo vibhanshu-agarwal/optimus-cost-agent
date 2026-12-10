@@ -1,0 +1,99 @@
+{
+  "approved_plan_and_adr": {
+    "adr_056": {
+      "path": "docs/decisions/ADR-056-memory-m5a-split-and-dependency-policy.md",
+      "sha256": "hex:31d978691e9033d802de3219413fba41cb195e07f8bc2c731fff9fc36d25295a",
+      "verified_at_head": true
+    },
+    "filing_pr": "#838",
+    "merge": "git:1c29aac8ec802f47ca0d95c1cdc6a8d65f57d782",
+    "plan": {
+      "path": "docs/superpowers/plans/archive/2026-12-04-plan-12-17-memory-dependency-intelligence-implementation.md",
+      "sha256_at_approval": "hex:ee45b75c3026aacfdb1391e2e009fa89f85d0e61f6e0f3e81e814f5bc9fb7b0c",
+      "sha256_at_head": "hex:ee45b75c3026aacfdb1391e2e009fa89f85d0e61f6e0f3e81e814f5bc9fb7b0c",
+      "successor": {
+        "path": "docs/superpowers/plans/2026-12-04-plan-12-17-memory-dependency-intelligence-implementation_v2.md",
+        "sha256": "hex:6162f2ad12c49d7080dd73b9496e1a3e067b8a2cbb7e09394233f6b7eb969f9f",
+        "status": "operator approval owed at CP1 (AGENTS.md Plan Fidelity)"
+      },
+      "verified_at_head": true
+    }
+  },
+  "capture_receipt": {
+    "bound_source_head": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676",
+    "copied": true,
+    "kit_file": "live/receipts/capture-1.json",
+    "kit_sha256": "hex:413c2ffec9a8794bc4334c5e4f061c16474a765f861f9572ee51d5fb3a1b3013",
+    "probe_sha256": "hex:c56c294371f6f82a9856dbc97405a3655c96764a8540e62986ecb72722b91fc9",
+    "receipt_id": "p1217-capture-1",
+    "redaction": "the one absolute kit prefix in the output field is replaced by '<kit>/' and line ends are LF; every other byte is the kit receipt's",
+    "released_utc": "2026-12-04T18:56:08Z",
+    "repo_file": "reports/plan12-memory-m5a/receipts/capture-1.json",
+    "repo_sha256": "hex:ddf41a2663be8cca7bde04ecfcb42a416fe7f421d3a8f827bb5766431d83deb9"
+  },
+  "corpus_manifest": {
+    "bound_to": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676",
+    "committed_in": "git:e61c460",
+    "path": "reports/plan12-memory-m5a/corpus-index.json",
+    "sha256": "hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c"
+  },
+  "evaluation_contract": {
+    "capture_source_head": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676",
+    "committed_in": "git:e61c460",
+    "note": "The plan calls this evaluation-contract.json; the approved artifact is the case contract (status approved).",
+    "path": "reports/plan12-memory-m5a/sealed-set/case-contract.json",
+    "plan_commit": "git:f277166a2c0497c8c56a2157c5fa5cf30d94c0e4",
+    "sha256": "hex:086e5f9eec30fb7acc5c6a61f97720177d70857adaa2f609b8a9f387b5d8917d"
+  },
+  "gold_commitment": {
+    "field": "gold_sha256",
+    "gold_opened": false,
+    "quoted_from": "reports/plan12-memory-m5a/sealed-set/case-contract.json",
+    "value": "hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b"
+  },
+  "initializr_probe": {
+    "copied_byte_for_byte_from": "kit live/probe-1/initializr-probe.json",
+    "matches_case_contract_probe_record_sha256": true,
+    "path": "reports/plan12-memory-m5a/initializr-probe.json",
+    "sha256": "hex:c56c294371f6f82a9856dbc97405a3655c96764a8540e62986ecb72722b91fc9"
+  },
+  "prerequisites": {
+    "bound_to": "git:59a8f4e28445c63272ffb71769aee7bcc7d0cdd6",
+    "path": "reports/plan12-memory-m5a/prerequisites.json",
+    "sha256": "hex:f0410c73b2a75f3533a8a3045734654a46c5e5ab0fb27d5c686ece9fa182285e"
+  },
+  "probe_receipt": {
+    "bound_source_head": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676",
+    "copied": true,
+    "kit_file": "live/receipts/probe-1.json",
+    "kit_sha256": "hex:964642e3f5d43630d30ff47e62f99935c736b8a8e5a4725f12a9122adfe8031f",
+    "receipt_id": "p1217-probe-1",
+    "redaction": "the one absolute kit prefix in the output field is replaced by '<kit>/' and line ends are LF; every other byte is the kit receipt's",
+    "released_utc": "2026-12-04T18:55:29Z",
+    "repo_file": "reports/plan12-memory-m5a/receipts/probe-1.json",
+    "repo_sha256": "hex:181dbc6d5e7a4754814d36bc5b7664d1e92e994333a8925cb7e057dbefe710c0"
+  },
+  "rehearsal": {
+    "files_changed_note": "Names come from hash comparison with e61c528 blobs (af329044, a9c54c6d, d657e9e5). The rehearsal's source was uncommitted, so no commit exists to diff against. Also changed in e61c528 beyond those three: tests, probe-contract.json, helper_launches.json, logging-surface audit and exception-site disposition. After e61c528 the probe changed again in f277166 (now 09884cb5).",
+    "files_changed_to_e61c528": [
+      "src/context_engine/dependency.py",
+      "src/context_engine/maven_model.py",
+      "tools/plan12_memory/m5a_probe.py"
+    ],
+    "kit_record": "rehearsal-1/probe/initializr-probe.json and rehearsal-1/capture/capture.json",
+    "predates_e61c528": true,
+    "ran_at_utc": "2026-12-04T17:39Z",
+    "ran_on_head": "git:1c29aac8ec802f47ca0d95c1cdc6a8d65f57d782",
+    "released_source_rehearsal": "UNRUN",
+    "source_files_in_record": {
+      "src/context_engine/dependency.py": "hex:f1b637ebceff35edcb1db3f9d3f8f63a2d1085675d112743094777f53694a9e8",
+      "src/context_engine/maven_model.py": "hex:82fc7342eda1aa6720878fd167b04afffde55e0d0243218364d100fc2cf71fe5",
+      "tools/plan12_memory/m5a_probe.py": "hex:4d6541c2a479ceb96e554bb3ac8cc32c2db637c0b3582be86f92b4713082d5dc"
+    }
+  },
+  "twin_identity": {
+    "committed_in": "git:e61c460",
+    "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin.json",
+    "sha256": "hex:be7c95e031976d847ccb63c6043f8433d9937153c8f6a11985cc432da4fa4574"
+  }
+}

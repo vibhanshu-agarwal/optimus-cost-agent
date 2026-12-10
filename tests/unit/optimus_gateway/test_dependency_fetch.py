@@ -1,0 +1,322 @@
+"""Plan 12.17 Task 2, controls E1 and K1: the dependency routes' fixed-destination fetcher."""
+
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from optimus_gateway import dependency_fetch as df
+from optimus_security.dependency_policy import CLOSED_HOSTS
+
+ALLOWED = frozenset({"repo1.maven.org", "api.osv.dev"})
+
+
+def _get(host: str = "repo1.maven.org", path: str = "/maven2/a/b/1/b-1.pom", limit: int = df.MAX_DOCUMENT_BYTES) -> df.Destination:
+    return df.destination(method="GET", host=host, path=path, allowed_hosts=ALLOWED, accept="application/xml", limit=limit)
+
+
+@pytest.mark.parametrize(
+    ("host", "path"),
+    [
+        ("repo1.maven.org.evil.test", "/maven2/x"),  # a lookalike of an allowed host
+        ("central.sonatype.com", "/x"),  # a citation host is never a destination
+        ("start.spring.io", "/x"),  # closed, but not in this launch's subset
+        ("evil.test", "/x"),
+        ("repo1.maven.org", "x"),
+        ("repo1.maven.org", "//evil.test/x"),
+        ("repo1.maven.org", "/maven2/../etc"),
+        ("repo1.maven.org", "/maven2/./x"),
+        ("repo1.maven.org", "/maven2/x?redirect=https://evil.test"),
+        ("repo1.maven.org", "/maven2/x#f"),
+        ("repo1.maven.org", "/maven2/%2e%2e/x"),
+        ("repo1.maven.org", "/maven2/x@evil.test"),
+        ("repo1.maven.org", "/maven2/x\\y"),
+    ],
+)
+def test_only_a_closed_configured_host_and_a_plain_path_make_a_destination(host: str, path: str) -> None:
+    with pytest.raises(df.FetchStop, match="destination_refused"):
+        _get(host, path)
+
+
+def test_a_destination_refuses_an_odd_limit_or_method_and_body_mismatch() -> None:
+    with pytest.raises(df.FetchStop):
+        _get(limit=10)
+    with pytest.raises(df.FetchStop):
+        df.destination(
+            method="POST", host="api.osv.dev", path="/v1/querybatch", allowed_hosts=ALLOWED, accept="*/*", limit=df.MAX_DOCUMENT_BYTES
+        )
+    with pytest.raises(df.FetchStop):
+        df.destination(
+            method="PUT", host="api.osv.dev", path="/v1/x", allowed_hosts=ALLOWED, accept="*/*", limit=df.MAX_DOCUMENT_BYTES, body=b"{}"
+        )
+
+
+class _Script:
+    """A transport that replays a script of replies or stops and records every exchange."""
+
+    def __init__(self, *steps: df.Reply | df.FetchStop) -> None:
+        self.steps = list(steps)
+        self.calls = 0
+
+    def exchange(self, destination: df.Destination, *, deadline: float) -> df.Reply:
+        self.calls += 1
+        step = self.steps.pop(0)
+        if isinstance(step, df.FetchStop):
+            raise step
+        return step
+
+
+def test_every_attempt_is_reserved_before_it_starts_and_a_denial_is_not_retried() -> None:
+    order: list[str] = []
+    transport = _Script(df.FetchStop("deadline", transient=True), df.Reply(200, b"ok"))
+
+    class _Counting:
+        def exchange(self, destination: df.Destination, *, deadline: float) -> df.Reply:
+            order.append("send")
+            return transport.exchange(destination, deadline=deadline)
+
+    def reserve() -> None:
+        order.append("reserve")
+
+    assert df.fetch(_Counting(), _get(), deadline=time.monotonic() + 10, reserve=reserve).body == b"ok"
+    assert order == ["reserve", "send", "reserve", "send"]
+
+    class Denied(Exception):
+        pass
+
+    def deny() -> None:
+        raise Denied
+
+    untouched = _Script(df.Reply(200, b"never"))
+    with pytest.raises(Denied):
+        df.fetch(untouched, _get(), deadline=time.monotonic() + 10, reserve=deny)
+    assert untouched.calls == 0
+
+
+def test_transient_failures_429_and_5xx_retry_at_most_three_times() -> None:
+    transport = _Script(df.Reply(503, b""), df.Reply(429, b""), df.Reply(500, b"last"))
+    reply = df.fetch(transport, _get(), deadline=time.monotonic() + 10, reserve=lambda: None)
+    assert (reply.status, transport.calls) == (500, 3)
+
+    transport = _Script(*(df.FetchStop("transport_OSError", transient=True),) * 3)
+    with pytest.raises(df.FetchStop, match="transport_OSError"):
+        df.fetch(transport, _get(), deadline=time.monotonic() + 10, reserve=lambda: None)
+    assert transport.calls == 3
+
+
+def test_a_denial_status_or_an_integrity_stop_is_never_retried() -> None:
+    transport = _Script(df.Reply(404, b""), df.Reply(200, b""))
+    assert df.fetch(transport, _get(), deadline=time.monotonic() + 10, reserve=lambda: None).status == 404
+    assert transport.calls == 1
+    transport = _Script(df.FetchStop("reply_too_large"), df.Reply(200, b""))
+    with pytest.raises(df.FetchStop, match="reply_too_large"):
+        df.fetch(transport, _get(), deadline=time.monotonic() + 10, reserve=lambda: None)
+    assert transport.calls == 1
+
+
+def test_a_past_deadline_starts_nothing() -> None:
+    transport = _Script(df.Reply(200, b""))
+    reserved: list[int] = []
+    with pytest.raises(df.FetchStop, match="deadline"):
+        df.fetch(transport, _get(), deadline=time.monotonic() - 1, reserve=lambda: reserved.append(1))
+    assert (transport.calls, reserved) == (0, [])
+
+
+class _Handler(BaseHTTPRequestHandler):
+    hits: list[tuple[str, str]] = []
+    mode = "ok"
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+    def do_GET(self) -> None:
+        type(self).hits.append((self.headers.get("Host", ""), self.path))
+        if self.mode == "redirect":
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:1/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif self.mode == "big":
+            body = b"x" * (df.MAX_SIDECAR_BYTES + 1)
+            self.send_response(200)
+            self.end_headers()  # no Content-Length: the bound must hold while streaming
+            self.wfile.write(body)
+        elif self.mode == "short":
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"cut")
+        elif self.mode == "drip_head":
+            for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"y" * 40:  # each receive returns quickly; the head never ends
+                self.wfile.write(bytes([byte]))
+                self.wfile.flush()
+                time.sleep(0.05)
+        elif self.mode == "drip":
+            self.send_response(200)
+            self.send_header("Content-Length", "50")
+            self.end_headers()
+            for _ in range(50):
+                self.wfile.write(b"x")
+                self.wfile.flush()
+                time.sleep(0.1)
+        else:
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_Handler]]:
+    class Handler(_Handler):
+        hits: list[tuple[str, str]] = []
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_address[1]
+    asked: list[str] = []
+
+    def connect(host: str, timeout: float) -> socket.socket:
+        asked.append(host)
+        return socket.create_connection(("127.0.0.1", port), timeout=timeout)
+
+    monkeypatch.setattr(df, "_connect", connect)
+    monkeypatch.setattr(df, "_TLS", False)
+    Handler.asked = asked  # type: ignore[attr-defined]
+    try:
+        yield Handler
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_the_transport_connects_only_to_the_destination_host_and_ignores_proxy_settings(server, monkeypatch) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    reply = df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 5)
+    assert (reply.status, reply.body) == (200, b"ok")
+    assert server.asked == ["repo1.maven.org"]
+
+
+def test_a_redirect_is_a_status_and_is_never_followed(server) -> None:
+    server.mode = "redirect"
+    reply = df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 5)
+    assert reply.status == 302
+    assert len(server.hits) == 1 and server.asked == ["repo1.maven.org"]
+
+
+def test_a_streamed_reply_over_its_limit_stops(server) -> None:
+    server.mode = "big"
+    with pytest.raises(df.FetchStop, match="reply_too_large"):
+        df.HttpsTransport().exchange(_get(path="/maven2/a/b/1/b-1.pom.sha1", limit=df.MAX_SIDECAR_BYTES), deadline=time.monotonic() + 5)
+
+
+def test_a_cut_body_is_never_a_reply(server) -> None:
+    server.mode = "short"
+    with pytest.raises(df.FetchStop) as stopped:
+        df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 5)
+    assert stopped.value.reason in {"reply_incomplete", "transport_IncompleteRead"}
+
+
+def test_a_drip_stops_at_the_deadline(server) -> None:
+    server.mode = "drip"
+    started = time.monotonic()
+    with pytest.raises(df.FetchStop, match="deadline"):
+        df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 0.6)
+    assert time.monotonic() - started < 2.0
+
+
+def test_a_dripped_reply_head_stops_at_the_deadline(server) -> None:
+    server.mode = "drip_head"
+    started = time.monotonic()
+    with pytest.raises(df.FetchStop, match="deadline"):
+        df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 0.6)
+    assert time.monotonic() - started < 1.5  # the head alone would take about 2.8 s
+
+
+def test_central_paths_and_sidecars() -> None:
+    assert df.central_path("org.springframework.boot", "spring-boot", "4.1.3", "spring-boot-4.1.3.pom") == (
+        "/maven2/org/springframework/boot/spring-boot/4.1.3/spring-boot-4.1.3.pom"
+    )
+    assert df.central_path("g.h", "a", None, "maven-metadata.xml") == "/maven2/g/h/a/maven-metadata.xml"
+    digest = "a" * 40
+    assert df.sha1_sidecar(f"{digest}\n".encode()) == digest
+    assert df.sha1_sidecar(f"{digest.upper()}  spring-boot.pom\n".encode()) == digest
+    for bad in (b"", b"zz", b"a" * 39, b"a" * 41, "é".encode()):
+        assert df.sha1_sidecar(bad) is None
+
+
+@pytest.mark.parametrize("host", ["spring.io", "docs.spring.io"])
+def test_a_probe_only_host_is_never_a_destination_even_when_configured(host: str) -> None:
+    with pytest.raises(df.FetchStop, match="destination_refused"):
+        df.destination(method="GET", host=host, path="/x", allowed_hosts=CLOSED_HOSTS, accept="*/*", limit=df.MAX_DOCUMENT_BYTES)
+
+
+def test_name_resolution_and_every_address_attempt_stay_inside_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP1 re-review 2: a stalled resolver ends at the deadline; a refused address leaves the rest of it to the next."""
+    release = threading.Event()
+
+    def stalled(*args: object, **kwargs: object) -> list[object]:
+        release.wait(5)
+        raise OSError("late")
+
+    monkeypatch.setattr(df.socket, "getaddrinfo", stalled)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        df._connect("repo1.maven.org", 0.3)
+    assert time.monotonic() - started < 1.0
+    release.set()
+    closed = socket.create_server(("127.0.0.1", 0))
+    dead = closed.getsockname()[1]
+    closed.close()
+    live = socket.create_server(("127.0.0.1", 0))
+    port = live.getsockname()[1]
+    infos = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", dead)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+    ]
+    monkeypatch.setattr(df.socket, "getaddrinfo", lambda *args, **kwargs: infos)
+    try:
+        sock = df._connect("repo1.maven.org", 8.0)  # Windows takes about 2 s to report a refused connection
+        assert sock.getpeername()[1] == port
+        sock.close()
+    finally:
+        live.close()
+
+
+def test_each_address_gets_its_share_and_the_attempt_ends_with_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable: consecutive connect timeouts cannot exceed the attempt, and a blackholed first address cannot starve the next."""
+    infos = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.2", 443)),
+    ]
+    monkeypatch.setattr(df.socket, "getaddrinfo", lambda *args, **kwargs: infos)
+    clock = [100.0]
+    monkeypatch.setattr(df.time, "monotonic", lambda: clock[0])
+    timeouts: list[float] = []
+
+    class Blackhole:
+        def __init__(self, *args: object) -> None:
+            self._timeout = 0.0
+
+        def settimeout(self, timeout: float) -> None:
+            self._timeout = timeout
+
+        def connect(self, address: object) -> None:
+            timeouts.append(self._timeout)
+            clock[0] += self._timeout  # each attempt waits out its own timeout
+            raise TimeoutError
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(df.socket, "socket", Blackhole)
+    with pytest.raises(TimeoutError):
+        df._connect("repo1.maven.org", 4.0)
+    assert timeouts == [2.0, 2.0] and clock[0] == 104.0

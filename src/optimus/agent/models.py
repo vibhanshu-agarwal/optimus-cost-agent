@@ -29,6 +29,10 @@ class AgentApproval(BaseModel):
     approved: bool = False
     approval_id: str | None = None
     plan_hash: str | None = None
+    # Plan 12.17 Task 4: the binding the host held for the permission call: the stored record's era and, when dependency
+    # evidence was bound, the receipt id. The client's response never chooses these.
+    record_version: int | None = None
+    dependency_receipt_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def require_bound_approval(self) -> "AgentApproval":
@@ -213,6 +217,10 @@ class AgentRunResult(BaseModel):
     stop_reason: str | None = None
     edit_failure_code: str | None = None  # the closed EDIT_* code of an EDIT_NOT_APPLICABLE run (#407)
     candidate_plan_text: str | None = None
+    # Plan 12.17 Task 4: the plan's final context digest, record era and receipt id, for the host's permission binding; RAM only
+    context_digest: str | None = Field(default=None, exclude=True)
+    record_version: int | None = Field(default=None, exclude=True)
+    dependency_receipt_id: str | None = Field(default=None, exclude=True)
     history_dropped: int = 0  # #555: how many references only earlier messages made this turn left out (session/prompt's notice)
 
 

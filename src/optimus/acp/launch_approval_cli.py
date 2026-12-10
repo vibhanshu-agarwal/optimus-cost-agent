@@ -102,6 +102,7 @@ from optimus_model_policy.stage_c import (
 )
 from optimus_model_policy.test_profiles import TEST_PROFILE_NAMES
 from optimus_security.accounting_config import SECURITY_LITERAL_NAME as ACCOUNTING_LITERAL_NAME
+from optimus_security.dependency_attestation import manifest_literal as dependency_manifest_literal
 from optimus_security.launch_manifest import build_gateway_child_manifest, serialize_gateway_child_manifest
 from optimus_security.memory_index_config import SECURITY_LITERAL_NAME as MEMORY_INDEX_LITERAL_NAME
 from optimus_security.memory_store_config import SECURITY_LITERAL_NAME as MEMORY_STORE_LITERAL_NAME
@@ -1316,6 +1317,8 @@ def _cmd_run_gateway(
         accounting=accounting,
         memory_index=memory_index,
         memory_store=memory_store,
+        # Plan 12.17 Task 2: an enabled Gateway refuses to start unless the launch signed its dependency policy.
+        dependency_policy=dependency_manifest_literal(tool_environ, hmac_key_source.hmac_key),
     )
     serialized_manifest = serialize_gateway_child_manifest(manifest)
 

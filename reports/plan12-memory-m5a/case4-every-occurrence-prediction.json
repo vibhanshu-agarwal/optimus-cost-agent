@@ -1,0 +1,549 @@
+{
+ "case4": {
+  "coordinates": [
+   "com.example:web-fixture:0.0.1-SNAPSHOT",
+   "ch.qos.logback:logback-classic:1.5.38",
+   "ch.qos.logback:logback-core:1.5.38",
+   "com.fasterxml.jackson.core:jackson-annotations:2.21",
+   "commons-logging:commons-logging:1.3.6",
+   "io.micrometer:micrometer-commons:1.17.3",
+   "io.micrometer:micrometer-observation:1.17.3",
+   "jakarta.annotation:jakarta.annotation-api:3.0.0",
+   "org.apache.logging.log4j:log4j-api:2.25.5",
+   "org.apache.logging.log4j:log4j-to-slf4j:2.25.5",
+   "org.apache.tomcat.embed:tomcat-embed-core:11.0.27",
+   "org.apache.tomcat.embed:tomcat-embed-el:11.0.27",
+   "org.apache.tomcat.embed:tomcat-embed-websocket:11.0.27",
+   "org.jspecify:jspecify:1.0.1",
+   "org.slf4j:jul-to-slf4j:2.0.20",
+   "org.slf4j:slf4j-api:2.0.20",
+   "org.springframework.boot:spring-boot-autoconfigure:4.1.3",
+   "org.springframework.boot:spring-boot-http-converter:4.1.3",
+   "org.springframework.boot:spring-boot-jackson:4.1.3",
+   "org.springframework.boot:spring-boot-servlet:4.1.3",
+   "org.springframework.boot:spring-boot-starter-jackson:4.1.3",
+   "org.springframework.boot:spring-boot-starter-logging:4.1.3",
+   "org.springframework.boot:spring-boot-starter-tomcat-runtime:4.1.3",
+   "org.springframework.boot:spring-boot-starter-tomcat:4.1.3",
+   "org.springframework.boot:spring-boot-starter-webmvc:4.1.3",
+   "org.springframework.boot:spring-boot-starter:4.1.3",
+   "org.springframework.boot:spring-boot-tomcat:4.1.3",
+   "org.springframework.boot:spring-boot-web-server:4.1.3",
+   "org.springframework.boot:spring-boot-webmvc:4.1.3",
+   "org.springframework.boot:spring-boot:4.1.3",
+   "org.springframework:spring-aop:7.0.11",
+   "org.springframework:spring-beans:7.0.11",
+   "org.springframework:spring-context:7.0.11",
+   "org.springframework:spring-core:7.0.11",
+   "org.springframework:spring-expression:7.0.11",
+   "org.springframework:spring-web:7.0.11",
+   "org.springframework:spring-webmvc:7.0.11",
+   "org.yaml:snakeyaml:2.6",
+   "tools.jackson.core:jackson-core:3.1.8",
+   "tools.jackson.core:jackson-databind:3.1.8"
+  ],
+  "coverage": "incomplete, with notes",
+  "edge_count": 73,
+  "edges": [
+   [
+    0,
+    24,
+    "compile"
+   ],
+   [
+    1,
+    2,
+    "compile"
+   ],
+   [
+    1,
+    15,
+    "compile"
+   ],
+   [
+    5,
+    13,
+    "compile"
+   ],
+   [
+    6,
+    5,
+    "compile"
+   ],
+   [
+    6,
+    13,
+    "compile"
+   ],
+   [
+    9,
+    8,
+    "compile"
+   ],
+   [
+    9,
+    15,
+    "compile"
+   ],
+   [
+    12,
+    10,
+    "compile"
+   ],
+   [
+    14,
+    15,
+    "compile"
+   ],
+   [
+    16,
+    29,
+    "compile"
+   ],
+   [
+    17,
+    29,
+    "compile"
+   ],
+   [
+    17,
+    35,
+    "compile"
+   ],
+   [
+    18,
+    29,
+    "compile"
+   ],
+   [
+    18,
+    39,
+    "compile"
+   ],
+   [
+    19,
+    29,
+    "compile"
+   ],
+   [
+    19,
+    35,
+    "compile"
+   ],
+   [
+    20,
+    18,
+    "compile"
+   ],
+   [
+    20,
+    25,
+    "compile"
+   ],
+   [
+    21,
+    1,
+    "compile"
+   ],
+   [
+    21,
+    9,
+    "compile"
+   ],
+   [
+    21,
+    14,
+    "compile"
+   ],
+   [
+    22,
+    7,
+    "compile"
+   ],
+   [
+    22,
+    10,
+    "compile"
+   ],
+   [
+    22,
+    11,
+    "compile"
+   ],
+   [
+    22,
+    12,
+    "compile"
+   ],
+   [
+    22,
+    26,
+    "compile"
+   ],
+   [
+    22,
+    27,
+    "compile"
+   ],
+   [
+    23,
+    22,
+    "compile"
+   ],
+   [
+    23,
+    25,
+    "compile"
+   ],
+   [
+    23,
+    26,
+    "compile"
+   ],
+   [
+    24,
+    17,
+    "compile"
+   ],
+   [
+    24,
+    20,
+    "compile"
+   ],
+   [
+    24,
+    23,
+    "compile"
+   ],
+   [
+    24,
+    25,
+    "compile"
+   ],
+   [
+    24,
+    28,
+    "compile"
+   ],
+   [
+    25,
+    7,
+    "compile"
+   ],
+   [
+    25,
+    16,
+    "compile"
+   ],
+   [
+    25,
+    21,
+    "compile"
+   ],
+   [
+    25,
+    37,
+    "compile"
+   ],
+   [
+    26,
+    7,
+    "runtime"
+   ],
+   [
+    26,
+    10,
+    "compile"
+   ],
+   [
+    26,
+    27,
+    "compile"
+   ],
+   [
+    27,
+    29,
+    "compile"
+   ],
+   [
+    27,
+    35,
+    "compile"
+   ],
+   [
+    28,
+    17,
+    "runtime"
+   ],
+   [
+    28,
+    19,
+    "compile"
+   ],
+   [
+    28,
+    35,
+    "compile"
+   ],
+   [
+    28,
+    36,
+    "compile"
+   ],
+   [
+    29,
+    32,
+    "compile"
+   ],
+   [
+    29,
+    33,
+    "compile"
+   ],
+   [
+    30,
+    31,
+    "compile"
+   ],
+   [
+    30,
+    33,
+    "compile"
+   ],
+   [
+    31,
+    33,
+    "compile"
+   ],
+   [
+    32,
+    6,
+    "compile"
+   ],
+   [
+    32,
+    30,
+    "compile"
+   ],
+   [
+    32,
+    31,
+    "compile"
+   ],
+   [
+    32,
+    33,
+    "compile"
+   ],
+   [
+    32,
+    34,
+    "compile"
+   ],
+   [
+    33,
+    4,
+    "compile"
+   ],
+   [
+    33,
+    13,
+    "compile"
+   ],
+   [
+    34,
+    33,
+    "compile"
+   ],
+   [
+    35,
+    6,
+    "compile"
+   ],
+   [
+    35,
+    31,
+    "compile"
+   ],
+   [
+    35,
+    33,
+    "compile"
+   ],
+   [
+    36,
+    30,
+    "compile"
+   ],
+   [
+    36,
+    31,
+    "compile"
+   ],
+   [
+    36,
+    32,
+    "compile"
+   ],
+   [
+    36,
+    33,
+    "compile"
+   ],
+   [
+    36,
+    34,
+    "compile"
+   ],
+   [
+    36,
+    35,
+    "compile"
+   ],
+   [
+    39,
+    3,
+    "compile"
+   ],
+   [
+    39,
+    38,
+    "compile"
+   ]
+  ],
+  "evidence": "live",
+  "frontier": [],
+  "note_subjects": {
+   "ch.qos.logback:logback-parent:1.5.38": "non-explicit profile declarations",
+   "com.fasterxml.jackson.core:jackson-annotations:2.21": "repository declarations",
+   "com.fasterxml.jackson:jackson-bom:2.19.1": "repository declarations",
+   "com.fasterxml.jackson:jackson-bom:2.21.8": "repository declarations",
+   "com.fasterxml.jackson:jackson-parent:2.19.2": "repository declarations",
+   "com.fasterxml.jackson:jackson-parent:2.21": "repository declarations",
+   "com.fasterxml:oss-parent:68": "non-explicit profile declarations",
+   "com.fasterxml:oss-parent:75": "non-explicit profile declarations",
+   "com.fasterxml:oss-parent:79": "non-explicit profile declarations",
+   "com.google.protobuf:protobuf-bom:4.36.2": "non-explicit profile declarations",
+   "io.prometheus:client_java_parent:1.7.0": "non-explicit profile declarations",
+   "io.prometheus:parent:0.16.0": "non-explicit profile declarations",
+   "io.zipkin.brave:brave-bom:6.3.1": "non-explicit profile declarations",
+   "io.zipkin.reporter2:zipkin-reporter-bom:3.5.3": "non-explicit profile declarations",
+   "jakarta.platform:jakartaee-api-parent:9.1.0": "non-explicit profile declarations",
+   "org.apache.artemis:artemis-project:2.53.0": "non-explicit profile declarations",
+   "org.apache.commons:commons-parent:97": "non-explicit profile declarations",
+   "org.apache.logging.log4j:log4j-to-slf4j:2.25.5": "non-explicit profile declarations",
+   "org.apache.logging.log4j:log4j:2.25.5": "non-explicit profile declarations",
+   "org.apache:apache:35": "non-explicit profile declarations",
+   "org.apache:apache:37": "non-explicit profile declarations",
+   "org.eclipse.ee4j:project:1.0.7": "non-explicit profile declarations",
+   "org.eclipse.ee4j:project:1.0.9": "non-explicit profile declarations",
+   "org.eclipse.ee4j:project:2.0.5": "non-explicit profile declarations",
+   "org.glassfish.jersey:jersey-bom:4.0.3": "non-explicit profile declarations",
+   "org.infinispan:infinispan-bom:16.1.4": "non-explicit profile declarations",
+   "org.jetbrains.kotlin:kotlin-bom:2.3.21": "non-explicit profile declarations",
+   "org.slf4j:slf4j-bom:2.0.20": "non-explicit profile declarations",
+   "org.slf4j:slf4j-parent:2.0.20": "non-explicit profile declarations",
+   "org.sonatype.oss:oss-parent:7": "non-explicit profile declarations; repository declarations",
+   "org.springframework.boot:spring-boot-starter-parent:4.1.3": "non-explicit profile declarations",
+   "org.yaml:snakeyaml:2.6": "non-explicit profile declarations",
+   "tools.jackson.core:jackson-core:3.1.8": "non-explicit profile declarations; repository declarations",
+   "tools.jackson.core:jackson-databind:3.1.8": "non-explicit profile declarations; repository declarations",
+   "tools.jackson:jackson-bom:3.1.8": "repository declarations"
+  },
+  "root": "com.example:web-fixture:0.0.1-SNAPSHOT",
+  "runtime_dependency_count": 39,
+  "runtime_scope_on_compile_edges": [
+   [
+    5,
+    13
+   ],
+   [
+    6,
+    5
+   ],
+   [
+    6,
+    13
+   ],
+   [
+    17,
+    29
+   ],
+   [
+    17,
+    35
+   ],
+   [
+    29,
+    32
+   ],
+   [
+    29,
+    33
+   ],
+   [
+    30,
+    31
+   ],
+   [
+    30,
+    33
+   ],
+   [
+    31,
+    33
+   ],
+   [
+    32,
+    6
+   ],
+   [
+    32,
+    30
+   ],
+   [
+    32,
+    31
+   ],
+   [
+    32,
+    33
+   ],
+   [
+    32,
+    34
+   ],
+   [
+    33,
+    4
+   ],
+   [
+    33,
+    13
+   ],
+   [
+    34,
+    33
+   ],
+   [
+    35,
+    6
+   ],
+   [
+    35,
+    31
+   ],
+   [
+    35,
+    33
+   ]
+  ],
+  "warm_timing": "UNRUN"
+ },
+ "public_inputs": {
+  "head": "git:4bb7827",
+  "observed": "hex:030244d8b049a54c64dc9fe0bd8219b7c634b169181c12ab728a7ea96771a394"
+ },
+ "rule": "the product's own walk (`_walk_root`), changed in one respect. Every occurrence of a node is expanded along its own\npath, with that path's exclusions and scope, instead of only the nearest occurrence; a node already on the path is not\nre-entered (cycle guard). Edges are the union over occurrences of (source, target, declared scope); runtime pairs are the\nedges declared compile whose effective scope is runtime on at least one occurrence; edge_count is the number of edges.",
+ "schema": "plan12-memory-m5a.case4-every-occurrence-record.v1"
+}

@@ -219,6 +219,26 @@ def test_the_runner_hands_the_packers_budget_to_the_memory_turn(tmp_path):
 
 def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, tmp_path):
     """Codex CP1 round 122 finding 7: through MemoryTurn.assemble itself, not only its helpers."""
+    seen = _assembled(monkeypatch, tmp_path, None)
+    # Plan 12.14 Task 3: a summary target still reaches the pack when a caller names one; Plan 12.15: the legacy floor does too.
+    assert seen == {"budget": 32_768, "target": 13_107, "overview": "big.py", "legacy": 16_384}
+
+
+def test_the_automatic_dependency_section_is_charged_once_against_the_pack(monkeypatch, tmp_path):
+    """Plan 12.17 Task 4: the section is fitted within the pack allowance and its tokens come off every limit the pack gets."""
+    asked: list[int] = []
+
+    class _Section:
+        def fit_section(self, estimate, allowance):
+            asked.append(allowance)
+            return 2_000
+
+    seen = _assembled(monkeypatch, tmp_path, _Section())
+    assert asked == [32_768]
+    assert seen == {"budget": 30_768, "target": 11_107, "overview": "big.py", "legacy": 14_384}
+
+
+def _assembled(monkeypatch, tmp_path, dependencies):
     import contextlib
 
     from context_engine.retrieval import Retrieval
@@ -243,6 +263,7 @@ def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, t
         },
     )()
     turn._scope = None  # noqa: SLF001
+    turn.dependencies = dependencies  # Plan 12.17 Task 4
     turn._capture_buffers = lambda _r: None  # noqa: SLF001
 
     def retrieve(text, required, estimate, budget, task, target=None, overview_path=None, legacy=None):
@@ -264,8 +285,7 @@ def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, t
         )
         == "today"
     )
-    # Plan 12.14 Task 3: a summary target still reaches the pack when a caller names one; Plan 12.15: the legacy floor does too.
-    assert seen == {"budget": 32_768, "target": 13_107, "overview": "big.py", "legacy": 16_384}
+    return seen
 
 
 def test_the_model_aware_ceiling_holds_for_the_whole_pack_including_its_joiners():

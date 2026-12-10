@@ -1,0 +1,90 @@
+{
+  "controls": {
+    "A2_latch_and_receipt": [
+      "tests/unit/context/test_dependency_turn.py::test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline",
+      "tests/unit/context/test_dependency_turn.py::test_the_latch_holds_when_the_receipt_cannot_be_produced (unrecordable and unserializable blocks)",
+      "tests/unit/context/test_dependency_turn.py::test_nothing_sent_leaves_the_turn_unbound",
+      "tests/unit/context/test_dependency_turn.py::test_identical_results_from_different_inputs_are_two_receipt_entries (Codex CP2 1 and 7: identity covers the inputs; scope and profiles)",
+      "tests/unit/acp/test_dependency_acp.py::test_identical_results_from_two_modules_bind_both_modules_inputs (Codex CP2 1, real adapter)",
+      "tests/unit/agent/test_dependency_approval.py::test_a_receipt_that_could_not_be_produced_stops_application (Agent: refused before any permission call, CP2 Fable 3)",
+      "tests/unit/context/test_dependency_turn.py::test_two_scans_that_disagree_on_a_file_bind_a_value_no_read_matches (Codex CP2 second re-review 2)"
+    ],
+    "A2_offline_verifier": [
+      "tests/unit/agent/test_dependency_approval.py::test_an_unchanged_plan_applies_after_the_run_ended_with_no_gateway_call",
+      "tests/unit/agent/test_dependency_approval.py::test_a_late_deps_result_is_bound_and_a_change_to_its_input_while_permission_is_pending_refuses",
+      "tests/unit/agent/test_dependency_approval.py::test_a_change_to_an_input_no_bound_result_read_never_refuses",
+      "tests/unit/context/test_dependency_turn.py::test_an_unusable_module_pom_is_bound_by_its_content_so_an_unchanged_workspace_verifies (CP2 Fable 2)",
+      "tests/unit/context/test_dependency_turn.py::test_each_source_is_limited_from_its_own_observation_and_stale_or_undated_evidence_has_no_limit (unreadable time expires; only an immutable release POM is undated)",
+      "tests/unit/context/test_dependency_turn.py::test_an_all_clear_advisory_answer_is_cited_with_its_time_so_it_expires (CP2 Fable 1)",
+      "tests/unit/acp/test_dependency_acp.py::test_a_build_file_change_while_permission_is_pending_refuses (shown, end_turn)",
+      "tests/unit/acp/test_dependency_acp.py::test_a_stored_record_stripped_of_its_version_and_dependency_fields_refuses",
+      "tests/unit/context/test_dependency_turn.py::test_an_input_no_dispatched_block_read_never_refuses (an omitted section's input)",
+      "tests/unit/context/test_dependency_turn.py::test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_planning",
+      "tests/unit/context/test_dependency_turn.py::test_a_damaged_receipt_needs_fresh_planning",
+      "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_without_a_verifier_never_applies",
+      "tests/unit/agent/test_dependency_approval.py::test_the_bound_inputs_are_checked_again_at_mutation_admission",
+      "tests/unit/agent/test_dependency_approval.py::test_a_stored_record_whose_plan_text_is_not_the_approved_text_never_applies (Codex CP2 4)",
+      "tests/unit/agent/test_dependency_approval.py::test_a_lookup_plan_is_refused_when_a_workspace_name_file_changes (Fable review of 4a3a9bb, 2: the name inventory's reads are bound)"
+    ],
+    "A2_permission_binding": [
+      "tests/unit/acp/test_dependency_permission_binding.py::test_the_approved_request_carries_the_binding_held_for_the_permission_call (client response fields ignored)",
+      "tests/unit/acp/test_dependency_permission_binding.py::test_an_unbound_version_4_plan_is_approved_with_its_version_and_no_receipt",
+      "tests/unit/acp/test_dependency_permission_binding.py::test_a_plan_with_no_record_version_is_approved_as_before",
+      "tests/unit/agent/test_dependency_approval.py::test_an_approval_that_does_not_carry_the_held_binding_stops",
+      "tests/unit/agent/test_dependency_approval.py::test_the_pre_planning_digest_never_matches_a_bound_plan",
+      "tests/unit/acp/test_dependency_permission_binding.py::test_a_binding_held_for_another_run_approves_nothing (Codex CP2 4; the session case and a cancelled approval fact, CP2 Fable 2)"
+    ],
+    "A2_versioned_record": [
+      "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest (survives the Redis mapping)",
+      "tests/unit/agent/test_dependency_approval.py::test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies",
+      "tests/unit/agent/test_dependency_approval.py::test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_reads_as_version_0 (a non-ASCII digit, Codex CP2 7; an overlong number, CP2 Fable 5)",
+      "tests/unit/agent/test_dependency_approval.py::test_a_damaged_stored_record_stops_application",
+      "tests/unit/agent/test_dependency_approval.py::test_a_legacy_plan_still_applies",
+      "tests/unit/agent/test_dependency_approval.py::test_the_golden_harness_carries_the_plan_era_so_a_stripped_record_never_reads_as_legacy (Codex CP2 3)"
+    ],
+    "honest_limits": [
+      "A stored record stripped of its version and both dependency fields reads as a legacy record; the ACP approval binding (record_version 4) still refuses it (proven through the real adapter), but an approval without a binding cannot tell it from a genuine legacy plan.",
+      "A stale citation carries no validity limit (it is already marked stale and the notice says so).",
+      "Bound without a receipt keeps the pre-receipt digest; application refuses on the missing receipt, not the digest."
+    ],
+    "lookup_name_protection": [
+      "tests/unit/context/test_dependency_service.py::test_a_standalone_lookup_never_sends_a_local_only_artifact_name (Codex CP2 2; an unusable workspace file stops the lookup, an absent one does not; every module's local parents, CP2 Fable 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_graph_walk_never_sends_another_modules_local_parent (Codex CP2 re-review 2: an estimate first, zero sends)",
+      "tests/unit/context/test_dependency_service.py::test_a_module_pom_that_exists_but_cannot_be_read_sends_nothing (Fable review of 4a3a9bb, 1 and 5: both paths, the file named)",
+      "tests/unit/context/test_dependency_service.py::test_the_reader_says_missing_only_for_an_absent_path (Fable review of 4a3a9bb, 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_path_the_platform_will_not_describe_is_never_absent (Codex CP2 second re-review 1: only a confirmed not-found is missing)",
+      "tests/unit/context/test_dependency_service.py::test_a_name_that_becomes_local_during_the_turn_is_never_sent (Codex CP2 second re-review 2: the names are read again before every non-direct egress; a direct /deps grant still goes out, Fable review of 1f45a35, 4)",
+      "tests/unit/context/test_dependency_service.py::test_a_workspace_change_after_the_estimate_stops_every_later_egress (Codex CP2 second re-review 2)",
+      "tests/unit/context/test_dependency_service.py::test_a_workspace_change_during_the_walk_stops_the_next_wave (Codex CP2 second re-review 2)",
+      "tests/unit/context/test_dependency_service.py::test_a_request_queued_behind_a_full_wave_checks_the_names_when_it_leaves (Codex CP2 third re-review 1: the check runs after the wait for a slot, just before transport)",
+      "tests/unit/context/test_dependency_service.py::test_a_name_scan_spends_the_phase_allowance_and_stops_when_it_is_spent (Codex CP2 third re-review 2: a scan cut short caches nothing and sends nothing; an explicit scan spends the explicit allowance)",
+      "tests/unit/context/test_dependency_service.py::test_an_estimate_cut_short_by_the_automatic_deadline_is_charged_and_not_kept (Fable review of d7d4e83, 2 and 4: the module selection is charged; a refusal for time is not kept for the explicit phase)",
+      "tests/unit/context/test_dependency_service.py::test_the_closure_parse_starts_only_inside_the_allowance (Fable review of d7d4e83, 3)",
+      "tests/unit/context/test_dependency_service.py::test_a_cancel_while_the_names_are_checked_stops_the_request (Fable review of d7d4e83, 1: cancel is tested after the check, zero sends)",
+      "tests/unit/context/test_dependency_service.py::test_a_workspace_change_while_the_transport_is_fetched_stops_the_request (Codex CP2 fourth re-review 1: nothing that can wait follows the last checks)",
+      "tests/unit/context/test_dependency_service.py::test_a_cancel_while_the_transport_is_fetched_stops_the_request (Codex CP2 fourth re-review 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_direct_request_past_its_deadline_after_the_transport_wait_never_leaves (Codex CP2 fourth re-review 1)",
+      "tests/unit/context/test_dependency_service.py::test_the_run_setup_fits_the_automatic_five_seconds (Codex CP2 fourth re-review 2: attestation and open share one deadline)",
+      "tests/unit/context/test_dependency_service.py::test_an_estimate_stops_between_descriptor_parses_when_its_time_is_spent (Codex CP2 fourth re-review 3)",
+      "tests/unit/context/test_dependency_service.py::test_a_first_estimate_stops_between_registration_parses_when_its_time_is_spent (Fable review of 7d00004, 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_diff_on_a_kept_estimate_parses_nothing_and_stops_when_the_allowance_is_spent (Codex CP2 fifth re-review 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_candidate_read_out_of_time_leaves_a_partial_diff_and_the_next_diff_starts_nothing (Fable review of 5f2fae7, 2 and 3)",
+      "tests/unit/context/test_dependency_service.py::test_an_estimate_whose_last_parse_spends_the_allowance_starts_no_walk (Fable review of 5f2fae7, 1)",
+      "tests/unit/context/test_dependency_client.py::test_overlapping_explicit_reads_spend_the_allowance_once (nested and overlapping explicit work spends the allowance once; Codex CP2 sixth re-review 1)",
+      "tests/unit/context/test_dependency_service.py::test_a_selection_that_saw_another_workspace_than_the_names_is_refused (Codex CP2 second re-review 2; stopped for the rest of the turn, Fable review of 1f45a35, 4)",
+      "tests/unit/context/test_dependency_service.py::test_a_locked_pom_on_a_long_windows_path_is_never_absent (Fable review of 1f45a35, 1: Windows only, a real lock over 260 characters)",
+      "tests/unit/context/test_dependency_service.py::test_a_module_folder_that_cannot_be_searched_is_never_absent (Fable review of 1f45a35, 3: POSIX only, a real chmod 0 folder; Windows checked by hand with an icacls deny rule)",
+      "tests/unit/acp/test_dependency_acp.py::test_a_lookup_as_the_first_tool_request_never_sends_a_local_only_name (Codex CP2 2, real adapter)"
+    ],
+    "not_covered_here": [
+      "acpx approval through a real ACP client (Task 7)",
+      "Redis store boundary under the released container (Task 7)"
+    ]
+  },
+  "plan": "12.17",
+  "revert_checks": "124 of 125 caught; the miss is an equivalent mutant (revert-checks-13.log, revert-checks-13b.log, revert-checks-14.log, revert-checks-15.log, revert-checks-notes.md)",
+  "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
+  "source": "git:36ba50b9fed7b1087a3e4c2cfed4e80277d927d1",
+  "task": 4,
+  "tests": "7869 passed, 51 skipped on 36ba50b (task4-suite-36ba50b.log)"
+}

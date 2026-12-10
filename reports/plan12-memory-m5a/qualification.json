@@ -1,0 +1,303 @@
+{
+ "candidate": {
+  "delta_since_task7": [
+   "docs/README.md",
+   "docs/decisions/ADR-059-m5a-gold-re-seal-as-a-recorded-plan-deviation.md",
+   "docs/decisions/README.md",
+   "reports/plan12-memory-m5a/deps-command.json",
+   "reports/plan12-memory-m5a/gold-diagnosis-rules.md",
+   "reports/plan12-memory-m5a/gold-preflight-pf2.json",
+   "reports/plan12-memory-m5a/managed-key-table.json",
+   "reports/plan12-memory-m5a/reseal-run-a2.json",
+   "reports/plan12-memory-m5a/reseal-run-b.json",
+   "reports/plan12-memory-m5a/revert-checks.json",
+   "reports/plan12-memory-m5a/sealed-set/case-contract.json",
+   "tests/fixtures/plan12_memory_m5a/evaluation-manifest.json",
+   "tests/unit/tools/test_acp_memory_slot.py",
+   "tests/unit/tools/test_plan12_memory_m5a.py",
+   "tests/unit/tools/test_plan12_memory_m5a_codec.py",
+   "tools/plan12_memory/m5a_codec.py",
+   "tools/plan12_memory/m5a_evaluate.py"
+  ],
+  "heads": {
+   "acpx": {
+    "ancestor": true,
+    "head": "git:23d9632713b1c1ddeb755485bf8717b6d7e17e2b",
+    "product_identical": true
+   },
+   "capacity": {
+    "ancestor": true,
+    "head": "git:8e3f66b7c6683979afb87b4da2630c03c27f6899",
+    "product_identical": true
+   },
+   "records": {
+    "ancestor": true,
+    "head": "git:7b2ed162519597c27bffbf78f955eabeabb884bc",
+    "product_identical": true
+   }
+  },
+  "passed": true
+ },
+ "case7_rehearsal": {
+  "clean": "PASS",
+  "rejected": {
+   "1-batch-and-singleton-swapped": true,
+   "10-empty-vs-missing": true,
+   "11-slots-reordered": true,
+   "12-ids-reordered": true,
+   "2-misattributed": true,
+   "3-match-dropped-slot-0": true,
+   "4-no-match-shown-missing-slot-1": true,
+   "8-non-canonical-citation": true
+  }
+ },
+ "case_ids": {
+  "case3_present": true,
+  "case_extra": false,
+  "case_missing": []
+ },
+ "cases": {
+  "1": {
+   "gates": [
+    "completeness",
+    "mapping",
+    "notes"
+   ],
+   "status": "FAIL",
+   "waived": [
+    "1:$.compatibility"
+   ]
+  },
+  "2": {
+   "gates": [
+    "classification",
+    "completeness",
+    "notes"
+   ],
+   "status": "FAIL"
+  },
+  "3": {
+   "reason": "M5a-2",
+   "status": "DEFERRED"
+  },
+  "4": {
+   "gates": [
+    "completeness",
+    "counts",
+    "edges",
+    "notes",
+    "provenance"
+   ],
+   "status": "FAIL",
+   "waived": [
+    "4:$.warm_timing"
+   ]
+  },
+  "5": {
+   "gates": [
+    "completeness",
+    "notes",
+    "paths"
+   ],
+   "status": "FAIL"
+  },
+  "6": {
+   "entries_waived": [
+    "6:$.unmanaged.note_subjects{}"
+   ],
+   "gates": [
+    "completeness",
+    "notes",
+    "trace"
+   ],
+   "index": "waived",
+   "status": "FAIL",
+   "waived": [
+    "6:$.unmanaged.coordinates_ref",
+    "6:$.unmanaged.incoming_path_encoding",
+    "6:$.unmanaged.prefixes[][]",
+    "6:$.unmanaged.suffixes_by_version{}[][]"
+   ]
+  },
+  "7": {
+   "gates": [
+    "advisories",
+    "provenance"
+   ],
+   "status": "FAIL",
+   "waived": [
+    "7:$.note_subjects{key}",
+    "7:$.note_subjects{}"
+   ]
+  },
+  "8": {
+   "gates": [
+    "labels"
+   ],
+   "status": "FAIL",
+   "waived": [
+    "8:$.note_subjects{key}",
+    "8:$.note_subjects{}"
+   ]
+  }
+ },
+ "custody": {
+  "case_shapes": "PASS",
+  "codec": "PASS",
+  "contract": "PASS",
+  "control cover-models-complete": "PASS",
+  "control cover-models-incomplete": "PASS",
+  "control cover-models-notes": "PASS",
+  "control cover-reader-complete": "PASS",
+  "control cover-reader-incomplete": "PASS",
+  "control cover-reader-notes": "PASS",
+  "control graph-models-a": "PASS",
+  "control graph-models-b": "PASS",
+  "control graph-models-c": "PASS",
+  "control graph-reader-a": "PASS",
+  "control graph-reader-b": "PASS",
+  "control graph-reader-c": "PASS",
+  "control osv-overlay-a": "PASS",
+  "control osv-overlay-b": "PASS",
+  "control osv-reader-b": "PASS",
+  "control reader-native-a": "PASS",
+  "control reader-native-b": "PASS",
+  "control reader-static-a": "PASS",
+  "control reader-static-b": "PASS",
+  "control rehearsal-cut-models": "PASS",
+  "control rehearsal-cut-reader": "PASS",
+  "control rehearsal-order-models": "PASS",
+  "control rehearsal-order-overlay": "PASS",
+  "control rehearsal-order-reader": "PASS",
+  "corpus_bodies": "PASS",
+  "corpus_index": "PASS",
+  "corpus_rows": "PASS",
+  "d3_derived": "PASS",
+  "d3_exceptions": "PASS",
+  "frontier_witness": "PASS",
+  "independent control-2-outage": "PASS",
+  "independent control-2-stale": "PASS",
+  "independent control-2-supported": "PASS",
+  "independent control-2-unsupported": "PASS",
+  "independent record-1": "PASS",
+  "independent record-2-outage": "PASS",
+  "independent record-2-stale": "PASS",
+  "independent record-2-supported": "PASS",
+  "independent record-2-unsupported": "PASS",
+  "index_convention": "PASS",
+  "shape_checker": "PASS",
+  "twin": "PASS",
+  "witness 4 inputs": "PASS",
+  "witness 5 inputs": "PASS",
+  "witness 6 inputs": "PASS"
+ },
+ "envelope": "PASS",
+ "gold_opened": true,
+ "head": "git:4b971dea550dbfd281042003a7a214605bcd19a1",
+ "passed": false,
+ "phase": "qualification",
+ "preflight": {
+  "checks": {
+   "candidate": true,
+   "case_shapes": true,
+   "codec": true,
+   "gold": true,
+   "lines": true,
+   "managed_table": true,
+   "pinned": true,
+   "shape_checker": true
+  },
+  "status": "PASS"
+ },
+ "rehearsal": {
+  "d3_unrun": {
+   "branches": {
+    "$.managed.conflict": "true",
+    "$.managed.frontier": "empty",
+    "$.unmanaged.frontier[].expand_candidates": "true",
+    "$.unmanaged.missing_required_bodies[]": "populated",
+    "$.unmanaged.note_subjects": "empty",
+    "$.unmanaged.requests_reached_only_below_the_stop[]": "populated",
+    "$.unmanaged.scope_on_all_incoming_paths": "second_word",
+    "$.unmanaged.uncaptured_bodies_at_intentional_stop": "empty"
+   },
+   "contract_fixed": [
+    "$.unmanaged.winner"
+   ],
+   "derived": [
+    "$.coverage",
+    "$.unmanaged.frontier[].reason"
+   ],
+   "listed": [
+    "$.managed.conflict",
+    "$.managed.frontier",
+    "$.unmanaged.frontier[].expand_candidates",
+    "$.unmanaged.missing_required_bodies[]",
+    "$.unmanaged.note_subjects",
+    "$.unmanaged.requests_reached_only_below_the_stop[]",
+    "$.unmanaged.scope_on_all_incoming_paths",
+    "$.unmanaged.uncaptured_bodies_at_intentional_stop"
+   ],
+   "unrun": [
+    "$.coverage",
+    "$.managed.conflict",
+    "$.managed.frontier",
+    "$.unmanaged.frontier[].expand_candidates",
+    "$.unmanaged.frontier[].reason",
+    "$.unmanaged.missing_required_bodies[]",
+    "$.unmanaged.note_subjects",
+    "$.unmanaged.requests_reached_only_below_the_stop[]",
+    "$.unmanaged.scope_on_all_incoming_paths",
+    "$.unmanaged.uncaptured_bodies_at_intentional_stop"
+   ]
+  },
+  "required": {
+   "case6_host_equals_corpus_walk": true,
+   "case_shapes_pinned": true,
+   "codec_covers_shapes": true,
+   "custody": true,
+   "d3_unrun_pinned": true,
+   "every_gate_controlled_and_rejected": true,
+   "fuzz_all_detected": true,
+   "independent_records_match": true,
+   "input_only_predicates": true,
+   "j5_case5_shares_case4_input": true,
+   "nothing_held": true,
+   "opening_controls": true,
+   "section5_rejections": true,
+   "twin_cases_match": true
+  },
+  "sha256": "hex:36c273d3c0b67e88b6573fd48d0021d1e4242ed7ea28898c0b56e7073b2a643e"
+ },
+ "schema": "plan12-memory-m5a.qualification.v1",
+ "tested_source": {
+  "environment": "hex:429ac4cc1112c24d43287252953a5eed1339cb06f5b8442ae602055ef724d1cb",
+  "objects": {
+   "pyproject.toml": "git:4ef2db8e8d6e7bfb2cd12e34c47162ce7feb88b2",
+   "reports/plan12-memory-m5a/capacity.json": "git:86dfa8c4fc6b3bfcfa4419015e86b98b5d1717c7",
+   "reports/plan12-memory-m5a/corpus-index.json": "git:c8f9560769e37b443519b8b4d82294e8731b2c9a",
+   "reports/plan12-memory-m5a/sealed-set": "git:e788481aa1e2ec2782f4aabd604b6377815d00d9",
+   "src": "git:3768a6d282e2e3aafe49a73cde340c9f2b4b9ee8",
+   "tests/fixtures/plan12_memory_m5a": "git:817299189d110d980562938d1b216041ab46d2a7",
+   "tests/support/__init__.py": "git:7d75414dd5c5c601da6649ccffd46f93f273098a",
+   "tests/support/gateway_dependency_fixture.py": "git:0da25ad131961087a108bf796a8ab34b55cfeb07",
+   "tools/plan12_memory": "git:1ebeb8a6a4f2f108771483cbd1f4c7831887ccb0",
+   "uv.lock": "git:004c0e150d1356e307cd9ba12dec5449c16aa93e"
+  },
+  "platform": "win32",
+  "python": "3.14.4"
+ },
+ "timing": {
+  "checks": {
+   "corpus": true,
+   "input": true,
+   "receipt_pinned": true,
+   "same_walk": true,
+   "source_unchanged": true,
+   "warm_within_5s": true
+  },
+  "path": "Gateway routes over loopback (Task 7), not the host path",
+  "status": "PASS"
+ },
+ "tree": "git:63dc5ab325909a05406250d10abaad40348a0c7e"
+}

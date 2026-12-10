@@ -151,7 +151,7 @@ from optimus.agent.planning_loop import (
     PlanningEscalationCallback,
     PlanningProgressEvent,
 )
-from optimus.context import context_why, memory_serving
+from optimus.context import context_why, deps_command, memory_serving
 from optimus.context.adapter import ApprovalFact, approval_fact_from_permission
 from optimus.context.assembly import AttachedTurn, ContextAttachment, records_selection_text
 from optimus.context.memory_backups import Scheduler as BackupScheduler
@@ -550,6 +550,10 @@ class AcpPromptTurn:
     attached: AttachedTurn | None = None
     served_memory: Any = None  # Plan 12.11 Task 4: the memory this turn was served (`memory_serving.ServedSet`)
     brief: str | None = None  # the welcome-back brief this turn showed; its every planning and answer request carries it
+    # Plan 12.17 Task 4: an indexed Chat or Agent turn's dependency evidence, and the binding the host holds for its permission call:
+    # (final context digest, receipt id, plan hash, record version, run id, session id). The client's response never chooses it.
+    dependencies: Any = None
+    permission_binding: tuple[str | None, str | None, str | None, int | None, str, str | None] | None = None
     # Codex CP3 ruling R4: the turn's request binder for the trusted planning/answer route, captured
     # before any await. None while no route policy is configured (registry enforcement inactive).
     route_binder: TurnRouteBinder | None = None
@@ -940,8 +944,14 @@ class AcpDuplexAdapter:
         session_retention_policy: SessionRetentionPolicy = DEFAULT_SESSION_RETENTION_POLICY,
         usage_reports: SavingsReports | None = None,
         borrowed_gateway_check: Callable[[], bool] | None = None,
+        dependency_service: Any | None = None,
+        dependency_off_reason: str | None = None,
     ) -> None:
         self._borrowed_gateway_check = borrowed_gateway_check
+        # Plan 12.17 Task 4: the launch's DependencyService; None (surface off) gives no dependency section, DEPS: grammar or receipt
+        self._dependency_service = dependency_service
+        # Plan 12.17 Task 5: why the launch left it off (`/deps` answers with it); None when bound or never configured
+        self._dependency_off_reason = dependency_off_reason
         # Plan 12.9 (ADR-034, D1): the `/savings` source; None leaves the command unadvertised and `/savings` an ordinary prompt.
         self._usage_reports = usage_reports
         self._report_cancels: dict[str, asyncio.Event] = {}  # a report in progress, by session: it holds the prompt slot
@@ -1639,6 +1649,39 @@ class AcpDuplexAdapter:
             request, session_id, compute, ownership_slot, "the explanation could not be delivered", cancelled=cancelled
         )
 
+    @observe_operation
+    async def _handle_deps(
+        self,
+        request: dict[str, Any],
+        session_id: str,
+        command: deps_command.DepsCommand | str,
+        mode: ExecutionMode,
+        ownership_slot: ResponseOwnershipSlot | None,
+        *,
+        cancelled: bool = False,
+    ) -> ResponseEnvelope:
+        """Plan 12.17 `/deps`: one dependency operation on its own host-issued run, answered locally like `/savings`. It enters no
+        conversation, uses no index or model, and leaves the session's `/why` snapshot as it was. A cancel cancels the run."""
+
+        async def compute(wait: _LocalWait) -> _LocalAnswer | None:
+            if isinstance(command, str):
+                text = command
+            else:
+                run = deps_command.DepsRun(self._dependency_service, session_id=session_id, mode=mode, command=command)
+                work = asyncio.create_task(asyncio.to_thread(run.execute))
+                try:
+                    if not await wait(work, deps_command.WAIT_SECONDS):
+                        return None
+                    text = work.result() if work.done() else "`/deps` took too long and was stopped."
+                finally:
+                    if not (work.done() and not work.cancelled()):  # cancelled, timed out or torn down: stop the run itself
+                        run.cancel()
+            return [build_agent_message_chunk_notification(session_id=session_id, text=text)], lambda: None
+
+        return await self._answer_locally(
+            request, session_id, compute, ownership_slot, "the dependency answer could not be delivered", cancelled=cancelled
+        )
+
     async def _ask_once(self, params: dict[str, Any], option: str, wait: _LocalWait) -> bool | None:
         """One host-generated `session/request_permission`: True only for its own response choosing `option`; False for cancel,
         another option, an error or expiry; None when the command itself was cancelled."""
@@ -1828,11 +1871,13 @@ class AcpDuplexAdapter:
             )
 
     def _available_commands(self) -> list[dict[str, Any]]:
-        """The host's own commands: `/why` always (Plan 12.13), `/savings` with durable capture (Plan 12.9), the memory commands
-        with a memory store (Plan 12.11), each independently of the others."""
+        """The host's own commands: `/why` always (Plan 12.13), `/deps` with the dependency service (Plan 12.17), `/savings` with
+        durable capture (Plan 12.9), the memory commands with a memory store (Plan 12.11), each independently of the others."""
         commands: list[dict[str, Any]] = [
             {"name": context_why.COMMAND, "description": context_why.DESCRIPTION, "input": {"hint": context_why.HINT}}
         ]
+        if self._dependency_service is not None:
+            commands.append({"name": deps_command.COMMAND, "description": deps_command.DESCRIPTION, "input": {"hint": deps_command.HINT}})
         if self._usage_reports is not None:
             commands.append({"name": SAVINGS_COMMAND, "description": SAVINGS_DESCRIPTION, "input": {"hint": SAVINGS_HINT}})
         if self._memory_extractor_factory is not None:
@@ -2236,6 +2281,11 @@ class AcpDuplexAdapter:
         why = context_why.parse(task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt))
         if why is not None:  # Plan 12.13: answered from RAM, before admission, classification or any model call
             return await self._handle_why(request, session_id, why, ownership_slot, cancelled=cancelled)
+        deps = deps_command.parse(task, attachments=len(prompt) != 1 or not _is_text_block(prompt[0]))
+        if deps is not None:  # Plan 12.17: the strict `/deps` command, also before admission; it uses no model, index or plan
+            if self._dependency_service is None:
+                deps = deps_command.unavailable(self._dependency_off_reason)
+            return await self._handle_deps(request, session_id, deps, session.execution_mode, ownership_slot, cancelled=cancelled)
         if self._usage_reports is not None:
             command = parse_savings_command(
                 task, attachments=any(not (isinstance(block, dict) and block.get("type") == "text") for block in prompt)
@@ -2556,6 +2606,9 @@ class AcpDuplexAdapter:
                     if block:
                         planning_fields["memory_context"] = block
                         planning_fields["context_digest"] = memory_serving.bind_digest(admitted.digest, block)
+                if turn.dependencies is not None:
+                    # Plan 12.17 Task 4: the automatic phase, for an explicit dependency question only (bounded by its own deadline)
+                    await asyncio.to_thread(turn.dependencies.prepare, admitted.current_prompt)
             if self._max_planning_turns is not None:
                 planning_fields["max_planning_turns"] = self._max_planning_turns
             planning_request = AgentRunRequest(**planning_fields)
@@ -2613,9 +2666,12 @@ class AcpDuplexAdapter:
                 progress.cancel()
                 raise
             finally:
+                if turn.dependencies is not None:
+                    turn.dependencies.cancel()  # planning is over: no dependency operation starts after this
                 await progress.settle()
             turn.result_stop = planning_result.stop_reason
             await self._emit_history_notice(session, turn, planning_result)
+            await self._emit_dependency_notice(turn, planning_result)
             self._apply_turn_cost(
                 session,
                 turn,
@@ -2745,17 +2801,24 @@ class AcpDuplexAdapter:
                 hypothesis_id="GAP1",
             )
             # endregion
+            binding = turn.permission_binding
+            # Plan 12.17 (Codex CP2 4): a binding held for another run or session approves nothing; the plan is rejected unapplied
+            foreign = (
+                binding is not None
+                and binding[3] is not None
+                and (binding[4], binding[5]) != (planning_request.run_id, planning_request.session_id)
+            )
             if attached_turn is not None:
-                # The host's exact decision for this artifact, decided as the application below is.
+                # The host's exact decision for this artifact, decided as the application below is (a foreign binding cancels).
                 session.context_approvals[turn_seq] = (
                     approval_fact_from_permission(
                         turn_seq=turn_seq,
                         artifact_hash=planning_result.plan_hash,
                         permission_result=permission_result,
-                        halted=turn.turn_control.halt_requested(),
+                        halted=turn.turn_control.halt_requested() or foreign,
                     ),
                 )
-            if turn.turn_control.halt_requested() or not _permission_approved(permission_result):
+            if turn.turn_control.halt_requested() or not _permission_approved(permission_result) or foreign:
                 await self._commit_turn(
                     conversation=conversation,
                     turn=turn,
@@ -2769,15 +2832,31 @@ class AcpDuplexAdapter:
                     ownership_slot,
                 )
 
-            approved_request = planning_request.model_copy(
-                update={
-                    "approval": AgentApproval(
-                        approved=True,
-                        approval_id=new_approval_id(),
-                        plan_hash=planning_result.plan_hash or "",
-                    )
-                }
-            )
+            if binding is not None and binding[3] is not None:
+                # Plan 12.17 Task 4: the binding the host held for the permission call, never the pre-planning digest, with its own
+                # plan hash (Codex CP2 4)
+                approved_request = planning_request.model_copy(
+                    update={
+                        "context_digest": binding[0],
+                        "approval": AgentApproval(
+                            approved=True,
+                            approval_id=new_approval_id(),
+                            plan_hash=binding[2] or "",
+                            record_version=binding[3],
+                            dependency_receipt_id=binding[1],
+                        ),
+                    }
+                )
+            else:
+                approved_request = planning_request.model_copy(
+                    update={
+                        "approval": AgentApproval(
+                            approved=True,
+                            approval_id=new_approval_id(),
+                            plan_hash=planning_result.plan_hash or "",
+                        )
+                    }
+                )
             turn.approved_plan = (
                 planning_result.plan_hash,
                 approved_request.approval.approval_id or "",
@@ -2896,6 +2975,7 @@ class AcpDuplexAdapter:
                 manifest=getattr(memory, "manifest", None),
                 served=turn.served_memory or memory_serving.EMPTY,
                 memory_read=turn.memory_read or ("not read" if session.memory_commands is not None else None),
+                dependencies=None if turn.dependencies is None else turn.dependencies.why_facts(),
             )
         except Exception:  # noqa: BLE001 - an explanation never changes how a turn ends; a stale one must not stand in for it
             _LOG.warning("context explanation not recorded for this turn")
@@ -3178,6 +3258,9 @@ class AcpDuplexAdapter:
             return
         prepared, status = probe.result()
         attached_turn.memory = prepared
+        if self._dependency_service is not None and turn.execution_mode in (ExecutionMode.CHAT, ExecutionMode.AGENT):
+            # Plan 12.17 Task 4: indexed Chat and Agent only; Plan mode denies the surface, an unindexed turn never gets here
+            turn.dependencies = prepared.dependencies = self._dependency_service.turn(session_id=turn.session_id, mode=turn.execution_mode)
         prepared.on_tool = self._index_tool_cards(turn.session_id, asyncio.get_running_loop())
         if self._client_reads_files:
             prepared.read_buffer = self._buffer_reader(turn.session_id, asyncio.get_running_loop(), turn.turn_control.halt_requested)
@@ -3379,6 +3462,28 @@ class AcpDuplexAdapter:
         except Exception:  # noqa: BLE001 - informational: an undelivered sentence is told on a later turn
             return
         session.history_told = True
+
+    async def _emit_dependency_notice(self, turn: AcpPromptTurn, result: AgentRunResult) -> None:
+        """Plan 12.17 Task 4: an Agent plan made on dependency evidence is followed by the host's fixed labels, observation dates and
+        advisory coverage, whatever its prose says. Chat carries the same lines in its answer."""
+        if (
+            turn.dependencies is None
+            or turn.execution_mode is not ExecutionMode.AGENT
+            or result.status not in (AgentRunStatus.AWAITING_APPROVAL, AgentRunStatus.COMPLETED)
+            or turn.turn_control.transport_abandoned()
+        ):
+            return
+        lines = turn.dependencies.notices()
+        if not lines:
+            return
+        try:
+            await self._outbound.notify(
+                "session/update",
+                build_agent_message_chunk_notification(session_id=turn.session_id, text="\n".join(lines)),
+                require_flushed=True,
+            )
+        except Exception:  # noqa: BLE001 - informational: /why keeps what was sent
+            return
 
     async def _emit_auto_notice(self, turn: AcpPromptTurn, decision: AutoDecision) -> bool:
         """The turn's one Auto line (Plan 12.4 Task 5): live-only, never stored in the canonical history. True only once
@@ -4039,6 +4144,15 @@ class AcpDuplexAdapter:
     async def _request_permission(self, *, turn: AcpPromptTurn, result: AgentRunResult) -> dict[str, Any]:
         tool_call_id = new_tool_call_id()
         turn.permission_tool_call_id = tool_call_id
+        # Plan 12.17 Task 4: held before the request goes out, from the plan's own result
+        turn.permission_binding = (
+            result.context_digest,
+            result.dependency_receipt_id,
+            result.plan_hash,
+            result.record_version,
+            result.run_id,
+            result.session_id,
+        )
         params = build_request_permission_params(
             session_id=turn.session_id,
             tool_call_id=tool_call_id,
@@ -4551,8 +4665,10 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
         text = result.output_text
         at = text.rfind(WRITE_LINE_ENDINGS_MIXED_LEAD)
         return f"{shown(text[:at])}{text[at:]}" if at > 0 else shown(text)
-    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", PLAN_STORE_UNAVAILABLE):
-        return result.output_text  # the replan instruction; it no longer reaches the person as a plan entry (#570)
+    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED", PLAN_STORE_UNAVAILABLE):
+        # the replan instruction; it no longer reaches the person as a plan entry (#570). Plan 12.17 Task 4: with the reason the
+        # dependency evidence no longer holds.
+        return result.output_text
     if result.stop_reason in _VISIBLE_WORKSPACE_CONTEXT_FAILURES:
         # The reference and the workspace file names it lists can be Markdown (#688); the rest of the line is fixed text,
         # which escaping leaves rendering as before.
@@ -4722,6 +4838,10 @@ def _permission_approved(permission_result: dict[str, Any]) -> bool:
     return outcome.get("optionId") == "approve"
 
 
+def _is_text_block(block: Any) -> bool:
+    return isinstance(block, dict) and block.get("type") == "text"
+
+
 def _text_from_content_blocks(blocks: list[Any]) -> str:
     texts = [
         block["text"] for block in blocks if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
@@ -4783,7 +4903,7 @@ def _stop_reason(result: AgentRunResult) -> str:
     if result.stop_reason in _PLANNING_TERMINAL_STOP_REASONS or result.stop_reason in TEST_STOP_REASONS.values():
         return "end_turn"
     if (
-        result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", PLAN_STORE_UNAVAILABLE, WRITE_LINE_ENDINGS_MIXED)
+        result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED", PLAN_STORE_UNAVAILABLE, WRITE_LINE_ENDINGS_MIXED)
         or result.stop_reason in _UNAPPLIED_PLAN_STOP_REASONS
     ):
         return "end_turn"

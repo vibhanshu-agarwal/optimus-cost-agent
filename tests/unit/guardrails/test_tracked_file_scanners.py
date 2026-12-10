@@ -199,6 +199,12 @@ ALLOWED_NON_REPOSITORY_WALKERS: dict[str, str] = {
     "tools/testing/test_main5_runner.py:test_scoped_plugin_review_target_appearing_at_publication_is_preserved:glob:.shutdown-probe-*.tmp": "Checks generated staging files in this test's tmp_path collector attempt after a competing target prevents publication.",
     "tools/plan12_memory/m1_scale.py:count_corpus:walk:<none>": "Counts the corpus root the manually run measurement tool was given, its own copy under its work folder, not repository truth.",
     "tools/plan12_memory/m1_scale.py:edit_target:rglob:<dynamic>": "Lists files of one kind in the measurement tool's own corpus copy under its work folder, then asks the product's file policy which one it admits.",
+    "tools/plan12_memory/m5a_capacity.py:run:walk:<dynamic>": "Not a filesystem walk: `ClosureSession.walk` resolves a Maven dependency closure over POM models already in memory.",
+    "tools/plan12_memory/m5a_evaluate.py:replay_root:walk:<dynamic>": "Not a filesystem walk: `ClosureSession.walk` resolves a Maven dependency closure over the evaluator's digest-checked corpus models in memory.",
+    "tools/plan12_memory/m5a_capacity.py:warm:walk:<dynamic>": "Not a filesystem walk: `ClosureSession.walk` resolves the warm gate's Maven dependency closure over POM models already in memory.",
+    "tests/unit/tools/test_plan12_memory_m5a.py:test_qualification_writes_the_opening_record_before_reading_and_never_records_a_gold_value:glob:gold-opening-*.json": "Lists the opening records this test's own qualification wrote, or must not have written, in its tmp_path kit's seal folder.",
+    "tests/unit/tools/test_plan12_memory_m5a.py:test_qualification_refuses_before_the_opening_and_leaves_the_gold_unopened:glob:gold-opening-*.json": "Lists the opening records this test's own qualification wrote, or must not have written, in its tmp_path kit's seal folder.",
+    "tests/unit/tools/test_plan12_memory_m5a.py:test_the_retired_gold_and_any_other_gold_path_are_refused_before_the_opening:glob:gold-opening-*.json": "Lists the opening records this test's own qualification wrote, or must not have written, in its tmp_path kit's seal folder.",
 }
 
 

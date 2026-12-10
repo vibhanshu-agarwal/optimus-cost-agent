@@ -46,6 +46,8 @@ REJECTED_PATHS = (
     "/v1/tools/web/extract",
     "/v1/tools/package/lookup",
     "/v1/tools/security/advisory",
+    "/v1/tools/dependency/maven",  # Plan 12.17: uncomposed dependency routes are a bounded 404 like any other
+    "/v1/tools/dependency/advisory",
     "/v1/unknown",
 )
 # Opaque, invalid JSON and invalid UTF-8: the rejection path must discard without parsing.

@@ -1,0 +1,73 @@
+{
+  "name": "memory_m5a_late",
+  "about": "Plan 12.17 Task 7, A2 by a real wait (operator, 7 Dec: 'Real wait'), on the memory_m5a dependency slot. An Agent turn dispatches a scripted DEPS: why under its signed one-hour run deadline and binds its EDIT plan to that evidence; the runner answers the permission five seconds after the signed run deadline, and only while the stored plan and its evidence are still valid (late_release.mjs), so the unchanged plan applies with no Gateway call in the window (the fixture Gateway records no exchange between the deadline and the answer). About 61 minutes; zero paid.",
+  "needs": [
+    "context_index",
+    "dependency_fixture"
+  ],
+  "timeoutMs": 3900000,
+  "fixture": {
+    "controls": [
+      "graph-models-a",
+      "osv-overlay-b"
+    ],
+    "unmatched": 0
+  },
+  "stub": {
+    "L1-a": {
+      "systemone": [
+        {
+          "tier": "easy"
+        }
+      ],
+      "chat": [
+        {
+          "content": "DEPS: why dev.firgrove.sample:needle"
+        },
+        {
+          "content": "OBSERVE: read pom.xml before editing it\nREAD: pom.xml#bytes=0:784"
+        },
+        {
+          "content": "EDIT pom.xml\n<<<<<<< OLD\n<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>guide</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>spindle</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>track</artifactId><version>73.9.41</version></dependency></dependencies><profiles><profile><id>declared-lab-profile</id></profile></profiles></project>\n======= NEW\n<!-- needle reaches this module through spindle -->\n<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>guide</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>spindle</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>track</artifactId><version>73.9.41</version></dependency></dependencies><profiles><profile><id>declared-lab-profile</id></profile></profiles></project>\n>>>>>>> END\n"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "id": "late-apply",
+      "prompt": "[s:L1-a] Note in pom.xml how needle reaches this module.",
+      "answers": [
+        "approve"
+      ],
+      "answer_after_run_deadline": 5,
+      "expect": {
+        "calls": [
+          "systemone L1-a",
+          "chat L1-a",
+          "chat L1-a",
+          "chat L1-a",
+          "answer"
+        ],
+        "stop": [
+          "end_turn",
+          "completed"
+        ],
+        "usage": "reported",
+        "files": {
+          "pom.xml": "<!-- needle reaches this module through spindle -->\n<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>guide</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>spindle</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>track</artifactId><version>73.9.41</version></dependency></dependencies><profiles><profile><id>declared-lab-profile</id></profile></profiles></project>"
+        },
+        "trace": [
+          {
+            "message": "dependency.run_opened",
+            "data": {}
+          },
+          {
+            "message": "dependency.plan_bound",
+            "data": {}
+          }
+        ]
+      }
+    }
+  ]
+}

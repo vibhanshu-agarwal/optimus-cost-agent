@@ -79,6 +79,7 @@ from optimus.acp.trusted_paths import (
 )
 from optimus.agent.defaults import AgentModelError, auto_requested, resolve_agent_model
 from optimus.config.gateway import GATEWAY_IDENTITY_ENVIRON
+from optimus.context.dependency_client import launch_binding
 from optimus.gateway.client import DEFAULT_GATEWAY_TIMEOUT_SECONDS, validate_gateway_timeout_seconds
 from optimus.mcp.client_disposition import ClientMcpRuntime
 from optimus.mcp.client_supervisor import MCPSupervisorState
@@ -87,6 +88,7 @@ from optimus_model_policy import RegistryError, binding
 from optimus_model_policy.binding import APPROVAL_LITERAL_NAME, COMPOSITION_LITERAL_NAME, BindingError
 from optimus_model_policy.test_profiles import TEST_PROFILE_NAMES
 from optimus_security.accounting_config import SECURITY_LITERAL_NAME as ACCOUNTING_LITERAL_NAME
+from optimus_security.dependency_attestation import LaunchBinding
 from optimus_security.memory_index_config import SECURITY_LITERAL_NAME as MEMORY_INDEX_LITERAL_NAME
 from optimus_security.memory_store_config import SECURITY_LITERAL_NAME as MEMORY_STORE_LITERAL_NAME
 
@@ -120,6 +122,7 @@ class _BuildServerKwargs(TypedDict):
     memory_store: NotRequired[Path]
     memory_notice: NotRequired[str]
     borrowed_gateway_check: NotRequired[Callable[[], bool]]
+    dependency_binding: NotRequired[LaunchBinding | str]
 
 
 def _print_log(message: str) -> None:
@@ -1232,6 +1235,14 @@ def main(argv: list[str] | None = None) -> int:
                     build_server_kwargs["memory_notice"] = memory_notices[-1]
                 if borrowed_gateway_check is not None:
                     build_server_kwargs["borrowed_gateway_check"] = borrowed_gateway_check
+                # Plan 12.17 Task 2 (F6/F7): the dependency surface is bound in-process to the Gateway this launch
+                # composed and the policy it approved; anything else keeps it off with zero requests.
+                build_server_kwargs["dependency_binding"] = launch_binding(
+                    expected_identity=None if expected_identity is None else expected_identity.digest,
+                    tool_environ=candidate.gateway_tool_environ,
+                    hmac_key=store.hmac_key,
+                    ephemeral_hmac=build_server_kwargs["ephemeral_hmac"],
+                )
                 server = build_configured_server(**build_server_kwargs)
                 configured_server = server
             except StartupConfigurationError as exc:

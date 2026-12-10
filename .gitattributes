@@ -47,3 +47,6 @@ docs/superpowers/plans/archive/2026-11-03-plan-11-32-work-status-bugs.md -text w
 # Plan 11.33 preserves the exact approved v3 bytes, including CRLF, like Plan 11.32.
 docs/superpowers/plans/2026-11-17-plan-11-33-search-independent-metadata-implementation.md -text whitespace=cr-at-eol
 docs/superpowers/plans/archive/2026-11-17-plan-11-33-search-independent-metadata-implementation.md -text whitespace=cr-at-eol
+
+# Plan 12.17: the operator-approved repair bytes are pinned by digest; this one was released with CRLF line ends.
+reports/plan12-memory-m5a/sealed-set/d3-derived.json -text

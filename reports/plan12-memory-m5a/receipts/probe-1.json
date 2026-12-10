@@ -1,0 +1,26 @@
+{
+  "contract_sha256": "hex:6d13bad870bb61823e6e5986190186a4012da52c0d35136a72b94e1f2fee82e4",
+  "hosts": [
+    "api.osv.dev",
+    "docs.spring.io",
+    "repo1.maven.org",
+    "spring.io",
+    "start.spring.io"
+  ],
+  "max_seconds": 90.0,
+  "max_sends": 16,
+  "min_interval_seconds": 0.0,
+  "output": "<kit>/live/probe-1",
+  "phase": "probe",
+  "receipt_id": "p1217-probe-1",
+  "release_quote": "Start + release both (Recommended)",
+  "released_by": "operator (chat, Plan 12.17 Task 1 start)",
+  "released_utc": "2026-12-04T18:55:29Z",
+  "schema": "plan12-memory-m5a.release-receipt.v1",
+  "source_files": {
+    "src/context_engine/dependency.py": "hex:af32904406a871d6d096424ca81c8efc3b96117d5da5380ac58897b481dab293",
+    "src/context_engine/maven_model.py": "hex:a9c54c6dee196ca765139ecb6f3a5cc027473f249c2d492f535c48894573c311",
+    "tools/plan12_memory/m5a_probe.py": "hex:d657e9e50622168516276f69b85bcc55e7168155e07b92c05137ce9fb81c8dc4"
+  },
+  "source_head": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676"
+}

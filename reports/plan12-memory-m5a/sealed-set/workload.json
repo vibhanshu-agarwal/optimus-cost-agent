@@ -1,0 +1,60 @@
+{
+  "body_count": {
+    "indexed_total": 513,
+    "unique_by_sha256": 509
+  },
+  "body_size_bytes": {
+    "central_capture": 2984118,
+    "indexed_total": 3254111,
+    "probe": 269993,
+    "unique_by_sha256": 3240411
+  },
+  "case_evidence": {
+    "deferred": [
+      "3"
+    ],
+    "live_backed_static_replay": [
+      "4",
+      "5",
+      "6"
+    ],
+    "partly_live_backed": {
+      "1": "Mapping and publication are captured. Official support remains unqualified.",
+      "7": "Positive and empty response envelopes are captured. The empty request identity is synthetic. Transitive attribution, denial and continuation require controlled evidence."
+    },
+    "proposed_synthetic_only_pending_approval": [
+      "2"
+    ],
+    "synthetic_only_by_plan_pending_contract_approval": [
+      "8"
+    ]
+  },
+  "cp1_sizing": {
+    "cap_rule": "Apply the ceiling of 1.25 times the measured cold count, capped at 320 charged operations and 800 physical sends per run. Partial traces are lower bounds.",
+    "fixture_census": "The crawl contains 249 exact-model POM and sidecar pairs across the captured roots. CP1 needs complete cold-runtime fixture measurements for charged operations and physical sends in each qualified mode.",
+    "measured_cold_runtime_counts": null,
+    "measured_warm_runtime_seconds": null,
+    "runtime_limits": {
+      "automatic_seconds": 5,
+      "concurrent_fetches": 8,
+      "explicit_aggregate_seconds": 30,
+      "host_operations": 10,
+      "osv_batch_identities": 24
+    }
+  },
+  "exchanges": {
+    "central_capture": 498,
+    "probe": 15,
+    "total": 513
+  },
+  "model_count": {
+    "central_capture_sidecar_rows": 249,
+    "generated_workspace_poms": 2,
+    "pinned_central_roots": 7,
+    "probe_pom_rows_also_in_capture": 2,
+    "probe_sidecar_rows_also_in_capture": 2,
+    "unique_central_pom_models": 249,
+    "unique_models_including_workspace": 251
+  },
+  "schema": "plan12-memory-m5a.workload.v1"
+}

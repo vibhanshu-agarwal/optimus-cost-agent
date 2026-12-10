@@ -26,6 +26,8 @@ from optimus_model_policy.stage_c import StageCGuard, StageCLedgerError, compose
 from optimus_model_policy.test_profiles import TEST_PROFILE_NAMES, compose_test_profile_snapshot
 from optimus_security.accounting_config import REFERENCES_NAME, AccountingConfigError, accounting_literal
 from optimus_security.accounting_config import read_with_references as read_accounting_config
+from optimus_security.dependency_attestation import ServedAttestation, policy_fingerprint
+from optimus_security.dependency_policy import PolicyOff
 from optimus_security.gateway_identity import (
     COMPOSITION_AUTO,
     COMPOSITION_STANDARD,
@@ -228,6 +230,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         hmac_key = read_manifest_hmac_key(_keyring_module)
+        # Plan 12.17: an enabled dependency policy in this environment must be the one the launch signed (by keyed
+        # fingerprint); one the launch did not sign, or a signed one this environment does not enable, refuses to start.
+        policy = config.dependency_policy
+        dependency_bound = None if isinstance(policy, PolicyOff) else policy_fingerprint(policy.projection(), hmac_key)
         verify_gateway_child_manifest(
             args.manifest,
             hmac_key=hmac_key,
@@ -242,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             accounting=accounting_bound,
             memory_index=memory_bound,
             memory_store=store_bound,
+            dependency_policy=dependency_bound,
         )
     except LaunchManifestError as exc:
         repair = f": {exc.detail}" if exc.code == "MANIFEST_KEY_INVALID" else ""  # the fixed, value-free repair text
@@ -274,6 +281,16 @@ def main(argv: list[str] | None = None) -> int:
             proof_key(hmac_key),
         ),
     )
+    # Plan 12.17: the versioned identity answer, with this process's incarnation, drawn once here. Always composed, so a new
+    # Gateway answers the versioned challenge; with the policy off it attests the fingerprint of `off` and serves no route.
+    served_identity = config.local_identity
+    if served_identity is not None:
+        config = replace(
+            config,
+            dependency_attestation=ServedAttestation.compose(
+                digest=served_identity.identity.digest, projection=config.dependency_policy.projection(), hmac_key=hmac_key
+            ),
+        )
 
     if registry is not None:
         config = replace(

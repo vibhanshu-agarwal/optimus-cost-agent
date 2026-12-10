@@ -1028,9 +1028,10 @@ def test_a_chat_retry_after_a_grown_send_keeps_the_grown_rows(tmp_path, monkeypa
     """Fable review of the CP3 fix: once a Chat request carried the grown pack (which holds every legacy block), a later round's retry
     sends the legacy pack but leaves /why and lineage with the grown rows, the files this turn did send."""
     from optimus.agent import runner as runner_module
-    from optimus.agent.index_turn import IndexRound
+    from optimus.agent.index_turn import IndexBlock, IndexRound
 
-    monkeypatch.setattr(runner_module, "run_index_tools", lambda *a, **k: IndexRound(envelope="INDEX-EVIDENCE\n", calls=(), novel=True))
+    ran = IndexRound(blocks=(IndexBlock("INDEX-EVIDENCE\n"),), calls=(), novel=True)
+    monkeypatch.setattr(runner_module, "run_index_tools", lambda *a, **k: ran)
     memory = _GrownMemory()
     packer = _GrownFitsUntilEvidence("HISTORY-VIEW", memory)
     gateway = _ScriptedGateway("LIST .", "done")

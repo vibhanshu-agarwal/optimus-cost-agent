@@ -48,7 +48,7 @@ RESERVED_PORTS = frozenset({8765})  # the default Gateway port: a slot never sha
 SLOT_INDEXES = range(1, 8)
 # Plan 12.16 Task 5: what a slot serves beyond the plain launch (tests/support/acp_memory_slot.py adds both). A scenario's
 # "needs" must equal a slot's features for the run to take that slot, so plain scenarios never meet a memory store or ledger.
-FEATURES = frozenset({"memory_store", "usage_ledger"})
+FEATURES = frozenset({"context_index", "dependency_fixture", "memory_store", "usage_ledger"})
 REDIS_CONTAINER = "optimus-redis"
 REDIS_PORT = 6379
 REDIS_DATABASES = range(1, 16)  # never 0, the database every other launch uses
@@ -103,11 +103,17 @@ class Slot:
     seed_commit: str
     redis_db: int
     features: tuple[str, ...] = ()
+    extra_seed: tuple[tuple[str, str], ...] = ()  # Plan 12.17 Task 7: files add-dependency --reader committed into the seed
 
     def __post_init__(self) -> None:
         _validate(self.root, self.gateway_port, self.stub_port, self.redis_db)
         if not set(self.features) <= FEATURES:
             raise SlotError(f"slot features {list(self.features)} are not among {sorted(FEATURES)}")
+
+    @property
+    def seed_files(self) -> dict[str, str]:
+        """The workspace at its seed commit: the prepared files and any a dependency slot's reader added."""
+        return {**SEED_FILES, **dict(self.extra_seed)}
 
     @property
     def workspace(self) -> Path:
@@ -135,6 +141,7 @@ class Slot:
             seed_commit=str(data["seed_commit"]),
             redis_db=data["redis_db"],
             features=tuple(sorted(data.get("features", []))),
+            extra_seed=tuple(sorted(data.get("seed_files", {}).items())),
         )
         if not re.fullmatch(r"[0-9a-f]{40}", slot.seed_commit):
             raise SlotError("slot.json seed_commit is not a full commit id")

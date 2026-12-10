@@ -1,0 +1,134 @@
+{
+  "container": {
+    "binding": "127.0.0.1:16417 -> 6379",
+    "image": "redis@sha256:298e5b3bc566bade82f46ad5511777a4a07a294097ce16ada2f6a42be5239df5",
+    "image_source": "src/optimus/context/memory_store_defaults.json (already present locally; nothing pulled)",
+    "name": "p1217-task7-redis",
+    "never": "the shared test Redis, the index or memory Redis, or the product store",
+    "removed": "docker rm -f after redis-run-3; no dangling volume created on 2026-12-10",
+    "server": "8.10.1"
+  },
+  "controls": {
+    "K1": [
+      "tests/integration/optimus_gateway/test_dependency_redis.py::test_the_cache_pointer_never_moves_and_a_poisoned_value_is_a_miss",
+      "tests/integration/optimus_gateway/test_dependency_redis.py::test_an_observation_expires_at_its_ceiling_from_when_it_was_observed",
+      "tests/integration/memory/test_dependency_cache_m5a.py::test_a_cached_pom_is_reused_uncharged_by_a_restarted_gateway",
+      "tests/integration/memory/test_dependency_cache_m5a.py::test_a_poisoned_cached_pom_is_a_miss_refetched_and_repaired"
+    ],
+    "R1": [
+      "tests/integration/optimus_gateway/test_dependency_redis.py: open, caps, incarnation, deadlines, cancel, damaged markers (4), last-unit race, unreachable Redis, request deadline beyond run deadline",
+      "tests/integration/memory/test_dependency_cache_m5a.py::test_a_counter_deleted_mid_run_denies_with_no_send_and_is_never_recreated (through the routes, counted transport)",
+      "tests/integration/memory/test_dependency_cache_m5a.py::test_an_unreachable_tool_state_redis_fails_closed_with_no_send (the Gateway's own client constructor)"
+    ]
+  },
+  "evidence_location": "kit round-153-p1217-task7 (logs and context records, hashed above)",
+  "plan": "12.17",
+  "release": "CP1 operator decision 2026-12-06 ('Accept all four'): isolated Redis container released for Task 7, own port, removed after (#836 issuecomment-7451166708)",
+  "runs": [
+    {
+      "context": {
+        "command": "P1217_DEPENDENCY_REDIS_URL=redis://127.0.0.1:16417/0 pytest --no-cov -p no:cacheprovider -m requires_plan12_m5a_redis tests/integration/memory/test_dependency_cache_m5a.py tests/integration/optimus_gateway/test_dependency_redis.py -rA -q",
+        "head_after": "git:17b25f160733c1dc22cbacac6b856e75c9046f3c",
+        "head_before": "git:17b25f160733c1dc22cbacac6b856e75c9046f3c",
+        "redis_image": "redis@sha256:298e5b3bc566bade82f46ad5511777a4a07a294097ce16ada2f6a42be5239df5 container=p1217-task7-redis port=127.0.0.1:16417",
+        "started": "2026-12-10T05:47:16Z",
+        "status_after": "0",
+        "status_before": "0"
+      },
+      "context_sha256": "hex:44aa495b2587645a78f928725a50b4b53ddb006680e5b7e18cc0c56b2eb3ea2b",
+      "label": "redis-run-1",
+      "log_sha256": "hex:cec63b138c6169d73c1e4b9acc6303e5029442a68027dffa636fa2eb743547e5",
+      "note": "FAILED: the unreachable case's stand-in client was a plain redis.Redis(...), which redis-py 8 gives a ten-attempt default retry (about 25 s on Windows), so the route answered after the rig's 5 s read timeout. Not a product defect: the Gateway builds its client with RedisGatewayToolStateStore.from_url, which has no retry. Fixed in 3ada388 (the test uses that constructor; a unit test pins the no-retry property).",
+      "results": [
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_cached_pom_is_reused_uncharged_by_a_restarted_gateway PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_counter_deleted_mid_run_denies_with_no_send_and_is_never_recreated PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_poisoned_cached_pom_is_a_miss_refetched_and_repaired PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_an_unreachable_tool_state_redis_fails_closed_with_no_send FAILED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[delete_counter] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[delete_marker] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[leading_zero] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[negative] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_an_observation_expires_at_its_ceiling_from_when_it_was_observed PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_at_the_last_unit_only_one_reservation_wins PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_caps_incarnation_deadlines_and_cancel PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_open_creates_the_whole_marker_once_with_a_bounded_lifetime PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_the_cache_pointer_never_moves_and_a_poisoned_value_is_a_miss PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_unreachable_redis_fails_closed PASSED"
+      ],
+      "summary": "1 failed, 14 passed in 16.90s"
+    },
+    {
+      "context": {
+        "command": "P1217_DEPENDENCY_REDIS_URL=redis://127.0.0.1:16417/0 pytest --no-cov -p no:cacheprovider -m requires_plan12_m5a_redis tests/integration/memory/test_dependency_cache_m5a.py tests/integration/optimus_gateway/test_dependency_redis.py -rA -q",
+        "head_after": "git:17b25f160733c1dc22cbacac6b856e75c9046f3c",
+        "head_before": "git:17b25f160733c1dc22cbacac6b856e75c9046f3c",
+        "redis_image": "redis@sha256:298e5b3bc566bade82f46ad5511777a4a07a294097ce16ada2f6a42be5239df5 container=p1217-task7-redis port=127.0.0.1:16417",
+        "started": "2026-12-10T05:50:35Z",
+        "status_after": " M tests/integration/memory/test_dependency_cache_m5a.py; M tests/unit/optimus_gateway/test_tool_state.py;",
+        "status_before": " M tests/integration/memory/test_dependency_cache_m5a.py; M tests/unit/optimus_gateway/test_tool_state.py;",
+        "tested_diff_sha256": "hex:065a2fd9e48ec257f6e7e717305c4a12d457897d76afcc411b704a77a3750b52"
+      },
+      "context_sha256": "hex:9d96b341810eeac95495be0bb0975abe709d29e4b7cbab1699c772d5f76aff44",
+      "label": "redis-run-2",
+      "log_sha256": "hex:862ad37b4055f1d7b66c4d027ddae5f8176a280d6cc136635212c5923fe54cc8",
+      "note": "PROVISIONAL: uncommitted tree on 17b25f1 with the 3ada388 change; bound to tested_diff_sha256 in its context record.",
+      "results": [
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_cached_pom_is_reused_uncharged_by_a_restarted_gateway PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_counter_deleted_mid_run_denies_with_no_send_and_is_never_recreated PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_poisoned_cached_pom_is_a_miss_refetched_and_repaired PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_an_unreachable_tool_state_redis_fails_closed_with_no_send PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[delete_counter] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[delete_marker] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[leading_zero] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[negative] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_an_observation_expires_at_its_ceiling_from_when_it_was_observed PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_at_the_last_unit_only_one_reservation_wins PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_caps_incarnation_deadlines_and_cancel PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_open_creates_the_whole_marker_once_with_a_bounded_lifetime PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_the_cache_pointer_never_moves_and_a_poisoned_value_is_a_miss PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_unreachable_redis_fails_closed PASSED"
+      ],
+      "summary": "15 passed in 13.89s"
+    },
+    {
+      "context": {
+        "command": "P1217_DEPENDENCY_REDIS_URL=redis://127.0.0.1:16417/0 pytest --no-cov -p no:cacheprovider -m requires_plan12_m5a_redis tests/integration/memory/test_dependency_cache_m5a.py tests/integration/optimus_gateway/test_dependency_redis.py -rA -q",
+        "head_after": "git:3ada388089191c5fe133984d8457d9300440e948",
+        "head_before": "git:3ada388089191c5fe133984d8457d9300440e948",
+        "platform": "Windows-11-10.0.26300-SP0 3.14.4 redis-py 8.0.1",
+        "redis_image": "redis@sha256:298e5b3bc566bade82f46ad5511777a4a07a294097ce16ada2f6a42be5239df5 container=p1217-task7-redis port=127.0.0.1:16417 server=v=8.10.1",
+        "started": "2026-12-10T05:51:27Z",
+        "status_after": "0",
+        "status_before": "0"
+      },
+      "context_sha256": "hex:6bbbadacbdf8412cb542fd35893793858ff9635b51ec43eb5ba229f8c3ae7e64",
+      "label": "redis-run-3",
+      "log_sha256": "hex:9515119db9cff6df11238d4b0a1c81afc8fa913ca8882469fef92b0968967865",
+      "note": "ACCEPTANCE: clean tree, exact commit 3ada388, HEAD and status unchanged before and after.",
+      "results": [
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_cached_pom_is_reused_uncharged_by_a_restarted_gateway PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_counter_deleted_mid_run_denies_with_no_send_and_is_never_recreated PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_a_poisoned_cached_pom_is_a_miss_refetched_and_repaired PASSED",
+        "tests/integration/memory/test_dependency_cache_m5a.py::test_an_unreachable_tool_state_redis_fails_closed_with_no_send PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[delete_counter] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[delete_marker] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[leading_zero] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_damaged_marker_is_a_denial_and_is_never_recreated[negative] PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_an_observation_expires_at_its_ceiling_from_when_it_was_observed PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_at_the_last_unit_only_one_reservation_wins PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_caps_incarnation_deadlines_and_cancel PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_open_creates_the_whole_marker_once_with_a_bounded_lifetime PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_the_cache_pointer_never_moves_and_a_poisoned_value_is_a_miss PASSED",
+        "tests/integration/optimus_gateway/test_dependency_redis.py::test_unreachable_redis_fails_closed PASSED"
+      ],
+      "summary": "15 passed in 16.01s"
+    }
+  ],
+  "schema": "plan12-memory-m5a.redis-boundary.v1",
+  "supersedes_unrun": "cache-controls.json K1_cache entries recorded UNRUN for requires_plan12_m5a_redis",
+  "task": 7,
+  "verdict": "PASS on 3ada388 (redis-run-3: 15 passed, 0 skipped); redis-run-1 FAILED and is retained"
+}

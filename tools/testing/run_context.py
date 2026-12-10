@@ -58,6 +58,7 @@ EXCLUDED_BY_DEFAULT = (
     "requires_plan12_index_redis",
     "requires_plan12_memory_redis",
     "requires_plan12_m6_stores",
+    "requires_plan12_m5a_redis",
 )
 APPROVED_DEFAULT_MARKER_EXPRESSION = " and ".join(f"not {name}" for name in EXCLUDED_BY_DEFAULT)
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]

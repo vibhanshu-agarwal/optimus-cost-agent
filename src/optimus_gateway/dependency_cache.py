@@ -1,0 +1,138 @@
+"""The shared public dependency cache, ``odeps:v1:`` on tool-state Redis (Plan 12.17 Task 2; control K1).
+
+Immutable facts are Central POMs whose bytes matched Central's ``.sha1`` sidecar. They are stored by content
+(``odeps:v1:pom:<sha256>``, no expiry) behind an identity pointer (``odeps:v1:ptr:central:<g>:<a>:<v>``) set only if absent,
+so a pointer never moves: a different verified body for the same identity is recorded under ``odeps:v1:quarantine:`` and
+the original stays served. Content is written before its pointer, and a hit is re-hashed against its key before use, so
+a poisoned or damaged value is a miss, never a fact.
+
+Refreshable facts (publication lists, Initializr replies, OSV answers) are keyed by kind and the SHA-256 of the exact
+query, keep the time they were actually observed, and expire at their ceiling measured from that time: a hit or a
+replay never restarts freshness. Only complete, successful observations are recorded; a failure is never a negative
+entry. Indexed and unindexed paths read the same records. The ``oidx:`` and ``omem:`` namespaces are untouched.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import threading
+import time
+from collections.abc import Callable
+from typing import Any, Protocol
+
+from optimus_gateway.tool_state import _fail_closed
+
+PREFIX = "odeps:v1:"
+CEILINGS_MS = {"publication": 24 * 3_600_000, "spring": 24 * 3_600_000, "osv": 6 * 3_600_000}
+QUARANTINE_MS = 24 * 3_600_000
+
+
+class _CacheClient(Protocol):
+    def get(self, name: str, /) -> Any: ...
+    def set(self, name: str, value: str, /, *, nx: bool = False, px: int | None = None) -> Any: ...
+
+
+def _text(value: Any) -> str | None:
+    if value is None:
+        return None
+    return value.decode("ascii") if isinstance(value, bytes) else str(value)
+
+
+class DependencyCache:
+    def __init__(self, *, client: _CacheClient, wall_ms: Callable[[], int] = lambda: int(time.time() * 1000)) -> None:
+        self._client = client
+        self._wall_ms = wall_ms
+
+    @staticmethod
+    def _pointer(group: str, artifact: str, version: str) -> str:
+        return f"{PREFIX}ptr:central:{group}:{artifact}:{version}"
+
+    def immutable_pom(self, group: str, artifact: str, version: str) -> bytes | None:
+        """The verified bytes for this identity, or None. A value that does not hash to its key is a miss."""
+        with _fail_closed():
+            digest = _text(self._client.get(self._pointer(group, artifact, version)))
+            stored = None if digest is None else _text(self._client.get(f"{PREFIX}pom:{digest}"))
+        if digest is None or stored is None:
+            return None
+        try:
+            data = base64.b64decode(stored, validate=True)
+        except binascii.Error, ValueError:
+            return None
+        return data if hashlib.sha256(data).hexdigest() == digest else None
+
+    def fill_pom(self, group: str, artifact: str, version: str, data: bytes) -> str:
+        """Record checksum-verified bytes. Returns ``filled``, ``present`` (same body) or ``quarantined`` (a different body)."""
+        digest = hashlib.sha256(data).hexdigest()
+        pointer = self._pointer(group, artifact, version)
+        content = f"{PREFIX}pom:{digest}"
+        with _fail_closed():
+            if not self._client.set(content, base64.b64encode(data).decode("ascii"), nx=True) and not self._intact(content, digest):
+                self._client.set(content, base64.b64encode(data).decode("ascii"))
+            if self._client.set(pointer, digest, nx=True):
+                return "filled"
+            current = _text(self._client.get(pointer))
+            if current == digest:
+                return "present"
+            self._client.set(f"{PREFIX}quarantine:central:{group}:{artifact}:{version}:{digest}", "1", px=QUARANTINE_MS)
+        return "quarantined"
+
+    def _intact(self, content: str, digest: str) -> bool:
+        stored = _text(self._client.get(content))
+        try:
+            return stored is not None and hashlib.sha256(base64.b64decode(stored, validate=True)).hexdigest() == digest
+        except binascii.Error, ValueError:
+            return False
+
+    @staticmethod
+    def _observation_key(kind: str, query: bytes) -> str:
+        if kind not in CEILINGS_MS:
+            raise ValueError("unknown observation kind")
+        return f"{PREFIX}obs:{kind}:{hashlib.sha256(query).hexdigest()}"
+
+    def observation(self, kind: str, query: bytes) -> tuple[int, bytes] | None:
+        """``(observed_ms, body)`` while still within its ceiling, or None."""
+        with _fail_closed():
+            stored = _text(self._client.get(self._observation_key(kind, query)))
+        if stored is None:
+            return None
+        try:
+            record = json.loads(stored)
+            observed, body = record["observed_ms"], base64.b64decode(record["body"], validate=True)
+        except ValueError, KeyError, TypeError, binascii.Error:
+            return None
+        if not isinstance(observed, int) or isinstance(observed, bool) or self._wall_ms() - observed >= CEILINGS_MS[kind]:
+            return None
+        return observed, body
+
+    def record_observation(self, kind: str, query: bytes, body: bytes, observed_ms: int) -> None:
+        """Record a complete observation, expiring at its ceiling from when it was observed (nothing if already stale)."""
+        remaining = CEILINGS_MS[kind] - (self._wall_ms() - observed_ms)
+        if remaining <= 0:
+            return
+        value = json.dumps({"observed_ms": observed_ms, "body": base64.b64encode(body).decode("ascii")}, separators=(",", ":"))
+        with _fail_closed():
+            self._client.set(self._observation_key(kind, query), value, px=remaining)
+
+
+class InMemoryCacheClient:
+    """Unit-test double for the two Redis commands the cache uses. Never a live backend."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.expiry_ms: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def get(self, name: str, /) -> str | None:
+        return self.values.get(name)
+
+    def set(self, name: str, value: str, /, *, nx: bool = False, px: int | None = None) -> bool:
+        with self._lock:
+            if nx and name in self.values:
+                return False
+            self.values[name] = value
+            if px is not None:
+                self.expiry_ms[name] = px
+            return True

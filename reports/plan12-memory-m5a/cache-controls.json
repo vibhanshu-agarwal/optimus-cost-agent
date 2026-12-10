@@ -1,0 +1,93 @@
+{
+  "controls": {
+    "K1_cache": [
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_verified_model_is_fetched_once_then_served_from_cache_uncharged",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_cache_only_needs_a_valid_run_and_never_sends",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_unverified_bodies_are_unknown_and_never_cached",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_osv_replies_keep_only_validated_ids_and_continuations",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_publication_list_is_recorded_only_when_it_is_metadata_for_that_artifact",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_stored_body_that_no_longer_hashes_to_its_key_is_replaced_on_the_next_fill",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_spring_reply_of_the_wrong_shape_is_unknown_and_never_cached",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_osv_batch_with_an_invalid_slot_is_answered_but_never_cached",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_osv_error_object_is_not_the_empty_slot_and_is_never_cached (an error object, an empty token and a null token; batch and singleton)",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_replayed_fact_keeps_its_capture_time_and_expires_from_it (and is marked stale past its ceiling)",
+      "tests/integration/optimus_gateway/test_dependency_redis.py::test_the_cache_pointer_never_moves_and_a_poisoned_value_is_a_miss UNRUN: requires_plan12_m5a_redis needs an operator container release (P1217_DEPENDENCY_REDIS_URL)",
+      "tests/integration/optimus_gateway/test_dependency_redis.py::test_an_observation_expires_at_its_ceiling_from_when_it_was_observed UNRUN: requires_plan12_m5a_redis needs an operator container release (P1217_DEPENDENCY_REDIS_URL)"
+    ],
+    "K1_fixture_transport": [
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_the_fixture_refuses_unmatched_requests_without_any_network",
+      "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_ordinary_entrypoint_never_selects_the_fixture_transport"
+    ]
+  },
+  "revert_checks": {
+    "caught": [
+      "dependency_client._guarded call removed",
+      "dependency_client phase-deadline check removed",
+      "launch_gate dependency literal removed",
+      "savings_report single Content-Length rule removed",
+      "CP1 P1 cancel takes a fetch slot",
+      "CP1 P2 explicit allowance charged per call instead of by union",
+      "CP1 P3 origin admission removed",
+      "late result after cancel used",
+      "gateway_post per-call deadline ignored",
+      "CP1 P5 publication validation replaced by any body",
+      "CP1 P6 sends dropped from a refusal",
+      "CP1 P6 sends dropped from a run denial",
+      "CP1 P7 probe-only hosts accepted as destinations",
+      "CP1 P8 RedisError not mapped to 503",
+      "CP1 P11 damaged cached body not replaced",
+      "Codex CP1-1 verified_central admits any model (exact target removed)",
+      "Codex CP1-1 direct grant reusable",
+      "Codex CP1-1 direct grant not bound to its action and selector",
+      "Codex CP1-1 host grammar of the version removed",
+      "Codex CP1-1 OSV identity admitted without closure provenance",
+      "Codex CP1-2 deadline beyond the run accepted (in-memory script double)",
+      "Codex CP1-2 watchdog never cuts the socket",
+      "Codex CP1-3 replayed fact stamped with replay time",
+      "Codex CP1-3 Initializr capabilities shape unchecked",
+      "Codex CP1-3 Initializr Boot version unchecked",
+      "Codex CP1-3 OSV reply with an invalid slot cached",
+      "Codex CP1-6 malformed policy refuses the launch",
+      "Fable CP1-fixes 1 verified_central without a verified public model naming the identity",
+      "Fable CP1-fixes 1 OSV identity without a verified public model naming it",
+      "Fable CP1-fixes 1 workspace identities not excluded",
+      "Fable CP1-fixes 3 malformed policy reported as disabled",
+      "Fable CP1-fixes 5 stale flag removed",
+      "Fable CP1-fixes 6 cache switch dropped from the direct-grant selector",
+      "Codex re-review 1 workspace module admitted to an automatic OSV batch",
+      "Codex re-review 1 workspace module fetched as a listed model",
+      "Codex re-review 1 pinned public root refused as a listed lookup",
+      "Codex re-review 8 caller mapping signed instead of the snapshot",
+      "Codex re-review 9 Initializr Boot version without a host origin",
+      "Codex re-review 9 Gateway Boot private deny removed",
+      "Codex re-review 3 OSV error object treated as the empty slot",
+      "Codex re-review 2 name resolution unbounded",
+      "Fable re-review-fixes 1 publication of a workspace module admitted",
+      "Fable re-review-fixes 2 local Boot module version sent to Initializr",
+      "Fable re-review-fixes 4 first address takes the whole connect time",
+      "Fable re-review-fixes 6 NaN accepted by the snapshot",
+      "Fable re-review-fixes 6 recursion error escapes the fixed code",
+      "Fable re-review-fixes 6 shallow snapshot",
+      "Fable re-review-fixes 7 Spring direct grant not checked",
+      "Codex re-review 2 finding 10 another version of a local-only artifact sent as a listed model",
+      "Codex re-review 2 finding 10 model_origin offers an origin for another version of a local-only artifact",
+      "Codex re-review 2 finding 10 another version of a local-only artifact admitted to OSV",
+      "Codex re-review 2 finding 10 public bytes naming the artifact do not free it",
+      "Codex re-review 2 finding 11 local Boot version admitted under verified_central",
+      "Codex re-review 2 finding 12 empty OSV page token treated as the empty slot",
+      "Codex re-review 2 finding 12 null OSV page token treated as the empty slot"
+    ],
+    "found_redundant_and_removed": [
+      "dependency_client first cancelled check (the post-slot check covers it)"
+    ],
+    "not_revert_checked": [
+      "the per-run wall-clock anchor: undoing it changes the signed time by real elapsed milliseconds only, which no unit test can tell apart from jitter; the Gateway's deadline_beyond_run refusal (checked) is what holds the bound",
+      "the Lua deadline_beyond_run line: the unit tests run the in-memory double; its real-script test (test_a_request_deadline_beyond_the_run_deadline_is_refused_by_the_script) is written but UNRUN until the operator releases a Redis container",
+      "the gateway_post log and proof-header redaction asserts: test-only checks of existing behaviour, no product line to undo",
+      "the public walk's verified-only reader: a ClosureSession over all models gives the same names unless a verified public model inherits from a workspace model, which Maven Central publication rules out"
+    ]
+  },
+  "schema": "plan12-memory-m5a.cache-controls.v1",
+  "source": "git:65b04a0faf79ea20b75e328998331c47f9b5d4e5",
+  "test_run": "uv run --no-sync pytest --no-cov (the mapped CP1 files: dependency security, permission, client, routes, fetch, request-body rejection, capacity rule, context_engine, plus the logging-surface and exception-site inventories): 976 passed, 10 real-Redis tests skipped (no container released) at 65b04a0, Windows; 51 of 51 revert checks caught"
+}

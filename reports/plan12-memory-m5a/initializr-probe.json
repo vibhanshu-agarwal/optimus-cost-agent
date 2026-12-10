@@ -1,0 +1,421 @@
+{
+  "aborted": null,
+  "boot": "4.1.3",
+  "checks": {
+    "central": {
+      "boms_and_sidecars": {
+        "result": "PASS",
+        "value": {
+          "cloud_bom": "org.springframework.cloud:spring-cloud-dependencies:2025.1.5",
+          "cloud_starters": {
+            "org.springframework.cloud:spring-cloud-starter-config": "5.0.7"
+          },
+          "config_bom": "org.springframework.cloud:spring-cloud-config-dependencies:5.0.7"
+        }
+      },
+      "publication_list": {
+        "result": "PASS",
+        "value": {
+          "train_published": "2025.1.5"
+        }
+      }
+    },
+    "initializr": {
+      "capabilities": {
+        "result": "PASS",
+        "value": {
+          "boot": "4.1.3",
+          "java_offered": [
+            "27",
+            "25",
+            "21",
+            "17"
+          ],
+          "offered_boot": [
+            "4.2.1-SNAPSHOT",
+            "4.2.0",
+            "4.1.4-SNAPSHOT",
+            "4.1.3",
+            "4.0.11-SNAPSHOT",
+            "4.0.10"
+          ],
+          "rule": "newest-stable-patch-on-line"
+        }
+      },
+      "cloud_descriptor": {
+        "result": "PASS",
+        "value": {
+          "artifact": "cloud-fixture",
+          "body_sha256": "hex:b12b26a81e29a116147ffd16838fe3541e742b14114790c04fa525c61d52374b",
+          "starters": [
+            "org.springframework.boot:spring-boot-starter-webmvc",
+            "org.springframework.cloud:spring-cloud-starter-config"
+          ]
+        }
+      },
+      "dependency_metadata": {
+        "result": "PASS",
+        "value": {
+          "capability_rows": {
+            "cloud-config-client": {
+              "artifactId": "spring-cloud-starter-config",
+              "bom": "spring-cloud",
+              "groupId": "org.springframework.cloud",
+              "scope": "compile"
+            },
+            "web": {
+              "artifactId": "spring-boot-starter-webmvc",
+              "bom": null,
+              "groupId": "org.springframework.boot",
+              "scope": "compile"
+            }
+          },
+          "cloud_train": "2025.1.5"
+        }
+      },
+      "unknown_selector": {
+        "result": "PASS",
+        "value": {
+          "status": 400
+        }
+      },
+      "web_descriptor": {
+        "result": "PASS",
+        "value": {
+          "artifact": "web-fixture",
+          "body_sha256": "hex:4835aa771165e972780f9464156003476900cdf33a4f1da640a50f65dc2e6fe1",
+          "starters": [
+            "org.springframework.boot:spring-boot-starter-webmvc"
+          ]
+        }
+      }
+    },
+    "osv": {
+      "batch": {
+        "result": "PASS",
+        "value": {
+          "empty_slot": {},
+          "positive_ids": [
+            "GHSA-3pxv-7cmr-fjr4",
+            "GHSA-6hg6-v5c8-fphq",
+            "GHSA-7rjr-3q55-vv33",
+            "GHSA-8489-44mv-ggj8",
+            "GHSA-h383-gmxw-35v2",
+            "GHSA-jfh8-c2jp-5v3q",
+            "GHSA-p6xc-xr62-6r2g",
+            "GHSA-vc5p-v9hr-52mj"
+          ]
+        }
+      },
+      "single_empty": {
+        "result": "PASS",
+        "value": {
+          "empty": true
+        }
+      },
+      "single_positive": {
+        "result": "PASS",
+        "value": {
+          "ids": [
+            "GHSA-3pxv-7cmr-fjr4",
+            "GHSA-6hg6-v5c8-fphq",
+            "GHSA-7rjr-3q55-vv33",
+            "GHSA-8489-44mv-ggj8",
+            "GHSA-h383-gmxw-35v2",
+            "GHSA-jfh8-c2jp-5v3q",
+            "GHSA-p6xc-xr62-6r2g",
+            "GHSA-vc5p-v9hr-52mj"
+          ]
+        }
+      }
+    },
+    "spring": {
+      "boot_requirements_page": {
+        "result": "PASS",
+        "value": {
+          "needles_present": [
+            "Java 17"
+          ],
+          "observation": "needles present only; no support fact is inferred",
+          "url": "https://docs.spring.io/spring-boot/system-requirements.html"
+        }
+      },
+      "cloud_support_page": {
+        "result": "FAIL",
+        "why": "ValueError: status 308; needles present [] of ['2025.1', '4.1']"
+      }
+    }
+  },
+  "cloud_train": "2025.1.5",
+  "contract_sha256": "hex:6d13bad870bb61823e6e5986190186a4012da52c0d35136a72b94e1f2fee82e4",
+  "exchanges": [
+    {
+      "accept": "application/vnd.initializr.v2.2+json",
+      "body_sha256": "hex:0dbee73ed285962fbadf673d8d1a0b9dff9362a377d21e63a3620c5d92dbc7a1",
+      "bytes": 77421,
+      "content_type": "application/vnd.initializr.v2.2+json",
+      "method": "GET",
+      "n": 1,
+      "outcome": "reply",
+      "purpose": "initializr capabilities",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:35.405405Z",
+      "status": 200,
+      "url": "https://start.spring.io/"
+    },
+    {
+      "accept": "application/vnd.initializr.v2.2+json",
+      "body_sha256": "hex:279539aca429ceaa008b2ed6e10991728fe056cb9923e81f206bd4c524f77099",
+      "bytes": 27115,
+      "content_type": "application/vnd.initializr.v2.2+json",
+      "method": "GET",
+      "n": 2,
+      "outcome": "reply",
+      "purpose": "initializr dependency metadata",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:36.496174Z",
+      "status": 200,
+      "url": "https://start.spring.io/dependencies?bootVersion=4.1.3"
+    },
+    {
+      "accept": "application/xml",
+      "body_sha256": "hex:4835aa771165e972780f9464156003476900cdf33a4f1da640a50f65dc2e6fe1",
+      "bytes": 1373,
+      "content_type": "application/octet-stream",
+      "method": "GET",
+      "n": 3,
+      "outcome": "reply",
+      "purpose": "descriptor web-fixture",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:38.070695Z",
+      "status": 200,
+      "url": "https://start.spring.io/pom.xml?type=maven-project&language=java&bootVersion=4.1.3&javaVersion=17&groupId=com.example&artifactId=web-fixture&name=web-fixture&packageName=com.example.fixture&packaging=jar&dependencies=web"
+    },
+    {
+      "accept": "application/xml",
+      "body_sha256": "hex:b12b26a81e29a116147ffd16838fe3541e742b14114790c04fa525c61d52374b",
+      "bytes": 1883,
+      "content_type": "application/octet-stream",
+      "method": "GET",
+      "n": 4,
+      "outcome": "reply",
+      "purpose": "descriptor cloud-fixture",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:38.466927Z",
+      "status": 200,
+      "url": "https://start.spring.io/pom.xml?type=maven-project&language=java&bootVersion=4.1.3&javaVersion=17&groupId=com.example&artifactId=cloud-fixture&name=cloud-fixture&packageName=com.example.fixture&packaging=jar&dependencies=web%2Ccloud-config-client"
+    },
+    {
+      "accept": "application/json",
+      "body_sha256": "hex:63701032479cfb65eb1b975600bcbc56e07620a8e0c7962f8b5475a8b224eb02",
+      "bytes": 172,
+      "content_type": "application/json",
+      "method": "GET",
+      "n": 5,
+      "outcome": "reply",
+      "purpose": "unknown selector",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:38.864261Z",
+      "status": 400,
+      "url": "https://start.spring.io/pom.xml?type=maven-project&language=java&bootVersion=4.1.3&javaVersion=17&groupId=com.example&artifactId=unknown-fixture&name=unknown-fixture&packageName=com.example.fixture&packaging=jar&dependencies=m5a-unknown-capability"
+    },
+    {
+      "accept": "application/xml",
+      "body_sha256": "hex:c54e067b6920e562286a4d5bb59a041e9bc74fd8e7c1a53d7866bf8066510595",
+      "bytes": 9380,
+      "content_type": "text/xml",
+      "method": "GET",
+      "n": 6,
+      "outcome": "reply",
+      "purpose": "cloud bom pom",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:40.068938Z",
+      "status": 200,
+      "url": "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-dependencies/2025.1.5/spring-cloud-dependencies-2025.1.5.pom"
+    },
+    {
+      "accept": "text/plain",
+      "body_sha256": "hex:0a88af3bbf1353d41e9ebb6cf30c28d1f3eacb69c65a5afb0031cd769a4b129b",
+      "bytes": 40,
+      "content_type": "text/plain",
+      "method": "GET",
+      "n": 7,
+      "outcome": "reply",
+      "purpose": "cloud bom sha1 sidecar",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:40.329541Z",
+      "status": 200,
+      "url": "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-dependencies/2025.1.5/spring-cloud-dependencies-2025.1.5.pom.sha1"
+    },
+    {
+      "accept": "application/xml",
+      "body_sha256": "hex:060b009eda0485d1443dcf89ff8e32a3190dce738ed51c5b3571b670776984c5",
+      "bytes": 4240,
+      "content_type": "text/xml",
+      "method": "GET",
+      "n": 8,
+      "outcome": "reply",
+      "purpose": "config bom pom",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:40.419457Z",
+      "status": 200,
+      "url": "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-config-dependencies/5.0.7/spring-cloud-config-dependencies-5.0.7.pom"
+    },
+    {
+      "accept": "text/plain",
+      "body_sha256": "hex:0accc62c067baade5ea1c522c9ca5337cfe60c067b36a42be6991b5c26665eeb",
+      "bytes": 40,
+      "content_type": "text/plain",
+      "method": "GET",
+      "n": 9,
+      "outcome": "reply",
+      "purpose": "config bom sha1 sidecar",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:40.478317Z",
+      "status": 200,
+      "url": "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-config-dependencies/5.0.7/spring-cloud-config-dependencies-5.0.7.pom.sha1"
+    },
+    {
+      "accept": "application/xml",
+      "body_sha256": "hex:fda89060a8bf29f9db221c8247916d0e9b311a6c3ea99568e88ff0504d07a4cc",
+      "bytes": 4258,
+      "content_type": "text/xml",
+      "method": "GET",
+      "n": 10,
+      "outcome": "reply",
+      "purpose": "central publication list",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:40.548180Z",
+      "status": 200,
+      "url": "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml"
+    },
+    {
+      "accept": "text/html",
+      "body_sha256": "hex:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "content_type": "",
+      "location": "/projects/spring-cloud/",
+      "method": "GET",
+      "n": 11,
+      "outcome": "reply",
+      "purpose": "spring cloud support",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:40.772453Z",
+      "status": 308,
+      "url": "https://spring.io/projects/spring-cloud"
+    },
+    {
+      "accept": "text/html",
+      "body_sha256": "hex:7f9bf806c2bb67448eae5cb021d7b5aa142fd5c1e5e77544c07ea13a42ea9c5b",
+      "bytes": 87088,
+      "content_type": "text/html",
+      "method": "GET",
+      "n": 12,
+      "outcome": "reply",
+      "purpose": "boot requirements",
+      "request_sha256": null,
+      "started_utc": "2026-12-04T18:55:40.898835Z",
+      "status": 200,
+      "url": "https://docs.spring.io/spring-boot/system-requirements.html"
+    },
+    {
+      "accept": "application/json",
+      "body_sha256": "hex:a09358b7ae13371d7c7a3e833af3eba22d1c51cf28f83339c63258e399cfebf9",
+      "bytes": 588,
+      "content_type": "application/json",
+      "method": "POST",
+      "n": 13,
+      "outcome": "reply",
+      "purpose": "osv batch",
+      "request_sha256": "hex:8320af61106c55c9cf8bf31508b884591ddb2e39fb6dffb506e1aaea311d5b2a",
+      "started_utc": "2026-12-04T18:55:41.282625Z",
+      "status": 200,
+      "url": "https://api.osv.dev/v1/querybatch"
+    },
+    {
+      "accept": "application/json",
+      "body_sha256": "hex:3910184858686c2e4673f17be8f92bbf52bb4a8bdf39e401fd91c51b9b860971",
+      "bytes": 56393,
+      "content_type": "application/json",
+      "method": "POST",
+      "n": 14,
+      "outcome": "reply",
+      "purpose": "osv single True",
+      "request_sha256": "hex:41b4c45e9f05b90bc513a19bc5c84642413162e994a198d11d04b06eb0e24af7",
+      "started_utc": "2026-12-04T18:55:41.960830Z",
+      "status": 200,
+      "url": "https://api.osv.dev/v1/query"
+    },
+    {
+      "accept": "application/json",
+      "body_sha256": "hex:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "bytes": 2,
+      "content_type": "application/json",
+      "method": "POST",
+      "n": 15,
+      "outcome": "reply",
+      "purpose": "osv single False",
+      "request_sha256": "hex:6ed66dc87ad1481bbcbba5de7bb38d332700952194adf81716497e174df61345",
+      "started_utc": "2026-12-04T18:55:42.701205Z",
+      "status": 200,
+      "url": "https://api.osv.dev/v1/query"
+    }
+  ],
+  "facts": {
+    "cloud_descriptor": {
+      "artifact": "cloud-fixture",
+      "body_sha256": "hex:b12b26a81e29a116147ffd16838fe3541e742b14114790c04fa525c61d52374b",
+      "starters": [
+        "org.springframework.boot:spring-boot-starter-webmvc",
+        "org.springframework.cloud:spring-cloud-starter-config"
+      ]
+    },
+    "pinned_roots": [
+      "org.springframework.boot:spring-boot-starter-parent:4.1.3",
+      "org.springframework.boot:spring-boot-dependencies:4.1.3",
+      "org.springframework.boot:spring-boot-starter-web:4.1.3",
+      "org.springframework.boot:spring-boot-starter-webmvc:4.1.3",
+      "org.springframework.cloud:spring-cloud-dependencies:2025.1.5",
+      "org.springframework.cloud:spring-cloud-starter-config:5.0.7",
+      "org.apache.logging.log4j:log4j-core:2.14.1"
+    ],
+    "web_descriptor": {
+      "artifact": "web-fixture",
+      "body_sha256": "hex:4835aa771165e972780f9464156003476900cdf33a4f1da640a50f65dc2e6fe1",
+      "starters": [
+        "org.springframework.boot:spring-boot-starter-webmvc"
+      ]
+    }
+  },
+  "finished_utc": "2026-12-04T18:55:43.192570Z",
+  "mode": "live",
+  "receipt_id": "p1217-probe-1",
+  "schema": "plan12-memory-m5a.initializr-probe.v1",
+  "sends": 15,
+  "source_after": {
+    "dirty": false,
+    "files": {
+      "src/context_engine/dependency.py": "hex:af32904406a871d6d096424ca81c8efc3b96117d5da5380ac58897b481dab293",
+      "src/context_engine/maven_model.py": "hex:a9c54c6dee196ca765139ecb6f3a5cc027473f249c2d492f535c48894573c311",
+      "tools/plan12_memory/m5a_probe.py": "hex:d657e9e50622168516276f69b85bcc55e7168155e07b92c05137ce9fb81c8dc4"
+    },
+    "head": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676"
+  },
+  "source_before": {
+    "dirty": false,
+    "files": {
+      "src/context_engine/dependency.py": "hex:af32904406a871d6d096424ca81c8efc3b96117d5da5380ac58897b481dab293",
+      "src/context_engine/maven_model.py": "hex:a9c54c6dee196ca765139ecb6f3a5cc027473f249c2d492f535c48894573c311",
+      "tools/plan12_memory/m5a_probe.py": "hex:d657e9e50622168516276f69b85bcc55e7168155e07b92c05137ce9fb81c8dc4"
+    },
+    "head": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676"
+  },
+  "source_stable": true,
+  "started_utc": "2026-12-04T18:55:35.405335Z",
+  "verdicts": {
+    "central": "PASS",
+    "initializr": "PASS",
+    "osv": "PASS",
+    "spring": "UNKNOWN"
+  }
+}

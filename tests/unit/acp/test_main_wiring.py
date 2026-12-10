@@ -899,7 +899,7 @@ def test_anthropic_provider_selection_fails_before_agent_or_gateway_start(monkey
         return None
 
     def fake_build_configured_server(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
     ):
         agent_environ_seen.update(environ)
 
@@ -942,7 +942,7 @@ def test_openrouter_provider_key_reaches_gateway_child_but_not_agent_settings(mo
         return None
 
     def fake_build_configured_server(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
     ):
         agent_environ_seen.update(environ)
 
@@ -1336,7 +1336,7 @@ def test_no_gated_helper_reads_os_environ_after_capture(monkeypatch, tmp_path) -
         return result
 
     def fake_build_configured_server(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
     ):
         agent_environ_seen.update(environ)
 
@@ -1517,7 +1517,9 @@ def test_main_omits_gateway_timeout_override_when_flag_absent(monkeypatch, tmp_p
     _authorize(monkeypatch, tmp_path, env)
     captured_kwargs: dict[str, object] = {}
 
-    def capturing_build(*, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None):
+    def capturing_build(
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
+    ):
         captured_kwargs.update({"environ": environ, "workspace_root": workspace_root, "model": model})
 
         class FakeServer:
@@ -1618,7 +1620,9 @@ def test_serve_with_phoenix_passes_otlp_endpoint_only_to_gateway(monkeypatch, tm
         gateway_kwargs.update(kwargs)
         return None
 
-    def fake_server(*, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None):
+    def fake_server(
+        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
+    ):
         agent_environ_seen.update(environ)
 
         class FakeServer:
@@ -2629,7 +2633,9 @@ def test_main_supplies_a_captured_system_view_and_not_the_agent_environ(monkeypa
         "ephemeral_hmac",
         "durable_capture",
         "memory_notice",
+        "dependency_binding",
     }, sorted(captured)
+    assert captured["dependency_binding"] == "dependency.disabled"  # no dependency policy in this environment
     view = captured["system_environ"]
     assert view.get("PATH") == "/captured/bin", "must derive from the snapshot, not from agent_environ or os.environ"
     assert view.get("PATHEXT") == ".EXE"

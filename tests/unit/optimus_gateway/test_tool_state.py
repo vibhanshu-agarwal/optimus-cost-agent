@@ -157,3 +157,20 @@ def test_redis_store_from_url_builds_a_direct_client_without_agent_side_wrapper(
     assert isinstance(store, RedisGatewayToolStateStore)
     assert isinstance(store.redis_client, redis.Redis)
     assert store.redis_client.connection_pool.connection_kwargs["decode_responses"] is True
+
+
+def test_the_tool_state_client_never_repeats_a_command_after_a_failure():
+    """Plan 12.17 Task 7: a client built by from_url sends each command once, so a reservation script or INCR whose reply was
+    lost is never charged twice, and an unreachable Redis fails within one socket timeout. A plain redis.Redis(...) gets
+    redis-py's default retry (about 9 s here; a 25 s stall in a first R1 run on Windows); from_url must not."""
+    import socket
+    import time
+
+    with socket.socket() as probe:  # a loopback port nothing listens on
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    store = RedisGatewayToolStateStore.from_url(f"redis://127.0.0.1:{port}/0", socket_connect_timeout=0.5, socket_timeout=0.5)
+    started = time.monotonic()
+    with pytest.raises((redis.exceptions.ConnectionError, redis.exceptions.TimeoutError)):  # Windows: a refused port times out
+        store.redis_client.ping()
+    assert time.monotonic() - started < 3

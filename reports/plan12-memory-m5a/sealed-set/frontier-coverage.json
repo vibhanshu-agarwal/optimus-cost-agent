@@ -1,0 +1,69 @@
+{
+  "body_set_hash_encoding": "SHA-256 of unique bare lowercase SHA-256 body digests sorted lexicographically, one per line, UTF-8 with LF including the final LF. Include each required descriptor and POM and each required Central POM's sidecar. Individual POM witness digests locate their URL and sidecar through the corpus index.",
+  "cases": {
+    "4": {
+      "expected_coverage_label": "incomplete, with notes",
+      "input_witness_sha256": {
+        "boot_management_pom": "hex:c2c8bccdf047702931d9efd52f3f3983ff356afa8a37a30b72858cd6731bbfa0",
+        "boot_management_sidecar": "hex:854492bd0ea755f6644ba54ca98c29f6de78bb92bf02cd3ad9daa93b2865ce06",
+        "boot_parent_pom": "hex:d4d8c70b46e8e831ecd8110d8534955a06269bec49d60d4152b997f4d87fac3a",
+        "boot_parent_sidecar": "hex:ba00262ef1a75cec5f71f728b170e033e67ef0ac4a38d4873c54133e7cc10c69",
+        "entry_pom": "hex:73b93c151bdf3727fc2d17774fd4c2b71463c028ed773515d57118c1da05106b",
+        "entry_sidecar": "hex:bdfa87bcd58d51795eccebe7f2dca76013aaf14c9b8eb965ab7a13da9fa34a81",
+        "generated_descriptor": "hex:4835aa771165e972780f9464156003476900cdf33a4f1da640a50f65dc2e6fe1"
+      },
+      "meets_minimum_24_runtime_dependencies": true,
+      "missing_required_bodies": [],
+      "required_body_set_sha256": "hex:25aef42e9491138605013bafdda578f63c4de5f6627f45b7fe8a0addf745d1b2",
+      "runtime_frontier_empty": true,
+      "status": "static_frontier_covered",
+      "warm_timing": "UNRUN"
+    },
+    "5": {
+      "direct_multi_hop_and_multiple_path_witnesses_present": true,
+      "input_witness_sha256": [
+        "hex:4835aa771165e972780f9464156003476900cdf33a4f1da640a50f65dc2e6fe1",
+        "hex:d4d8c70b46e8e831ecd8110d8534955a06269bec49d60d4152b997f4d87fac3a",
+        "hex:c2c8bccdf047702931d9efd52f3f3983ff356afa8a37a30b72858cd6731bbfa0",
+        "hex:73b93c151bdf3727fc2d17774fd4c2b71463c028ed773515d57118c1da05106b",
+        "hex:959bd2f4df608a625ebc49ab256482f9ff8ca99862eef79b10d579d9c26fe949",
+        "hex:da2e554186d94c0d241ef603d054556355b47bbebb71a03d8fada78b5f3998bf",
+        "hex:46a5cc61650e408e450ea31349df4b51c53d1fa0980467072858d633b6ff5c64"
+      ],
+      "missing_required_bodies": [],
+      "required_body_set_ref": "4",
+      "status": "path_witnesses_covered"
+    },
+    "6": {
+      "input_witness_sha256": [
+        "hex:00faeca1c624b9773a71b0fcff8fbd195e5101a4782aab085d74a6fb469881bd",
+        "hex:2bce3a61a6449adb9a0722e1c0c1e391533880ba02916d3df83208999aea6c66",
+        "hex:351a3d34f0886942268efcf291708c48dfadce7f2643837efdb4a6954d4e6c62",
+        "hex:358993fd27f5f972517baabaa29d527c286b9dd71eba426d20536f9501957412",
+        "hex:3baf24b64811bfc634adf68b1872166f4a696d04ad48e380a7a7e0a8c9818d5a",
+        "hex:46a5cc61650e408e450ea31349df4b51c53d1fa0980467072858d633b6ff5c64",
+        "hex:4835aa771165e972780f9464156003476900cdf33a4f1da640a50f65dc2e6fe1",
+        "hex:63313f843b669c60255e66f2c52a9c1d3af3787009d9f389159e35a691b63857",
+        "hex:73b93c151bdf3727fc2d17774fd4c2b71463c028ed773515d57118c1da05106b",
+        "hex:959bd2f4df608a625ebc49ab256482f9ff8ca99862eef79b10d579d9c26fe949",
+        "hex:9bd18149b58303b4d843059d5b135b3b56fa0dd1c27a9db8898d4609cd338a27",
+        "hex:c2c8bccdf047702931d9efd52f3f3983ff356afa8a37a30b72858cd6731bbfa0",
+        "hex:d4d8c70b46e8e831ecd8110d8534955a06269bec49d60d4152b997f4d87fac3a",
+        "hex:d931cf99cfd3554d322809df03c43ef897082cd480d6ff91b44d8f067ca324c8",
+        "hex:da2e554186d94c0d241ef603d054556355b47bbebb71a03d8fada78b5f3998bf"
+      ],
+      "managed_required_body_set_ref": "4",
+      "missing_required_bodies": [],
+      "status": "conflict_and_managed_witnesses_covered",
+      "stopped_frontier_custody": "The corpus omits one candidate POM and its SHA-1 sidecar at the deliberate stop. Both exact URLs are recorded in the sealed case. The declaring POMs establish the requests before the stop, so neither omitted body is required.",
+      "unmanaged_required_body_set_sha256": "hex:ed9702e53f505f572ef4f7d2ba4e787b539a5f79faefd56a84ea44768aaf97a9"
+    }
+  },
+  "maven_semantics": [
+    "A compile declaration below a runtime occurrence has runtime scope on that path. Paths through other occurrences can retain compile scope for the same source and target.",
+    "Maven 3 can mediate version disagreements and activate profiles from build context. The explicit static contract leaves unmanaged winners unknown and profile effects unapplied. The graph expectations cover that static subset.",
+    "The operator's repository and profile notes make the result incomplete even when the supported runtime frontier is empty. Implicit profile activation and repository selection were not needed to derive the admitted static classpath."
+  ],
+  "method": "Independent read-only derivation from indexed raw bodies. Central POMs were paired with their captured SHA-1 sidecars. No network, native Maven run, or product walker was used. The capture record was used only as an opaque digest.",
+  "schema": "plan12-memory-m5a.frontier-coverage.v1"
+}

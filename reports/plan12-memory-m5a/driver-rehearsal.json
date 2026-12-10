@@ -1,0 +1,100 @@
+{
+  "accepted": "reh-task7-3",
+  "command": "uv run --no-sync python -m tools.plan12_memory.m5a_evaluate --phase rehearsal --contract <sealed-contract> --kit <kit> --output <fresh-output>",
+  "later_heads": "Commits after 4d26219 change the acpx suite, the slot setup and tools/plan12_memory/m5a_capacity.py (the warm pass; the evaluator's session() is unchanged); the evaluator and capacity tests pass on 8e3f66b. Task 8 qualifies the final candidate.",
+  "opens": "the actual corpus and the public rehearsal twin only; never the gold",
+  "plan": "12.17",
+  "released_source_probe": {
+    "closes": "CP1's UNRUN released-source rehearsal",
+    "command": "python -m tools.plan12_memory.m5a_probe --phase rehearsal --contract tests/fixtures/plan12_memory_m5a/probe-contract.json --output <kit>/released-source-rehearsal-35ca66d",
+    "result": "capture PASS (20 sends) and probe PASS on all four hosts (15 sends), offline on the merge 35ca66d"
+  },
+  "runs": [
+    {
+      "head_after": "git:3ada388089191c5fe133984d8457d9300440e948",
+      "head_before": "git:eb50711f28f2eccb1a30a587ba139959257d8c24",
+      "head_sha256": "hex:5438987fd830c71f326540452bd92e5a0331f6e07ea31b3dfc8a09d3dd8f2dd1",
+      "label": "reh-task7-1",
+      "log_sha256": "hex:41a0e63c63433c7b514b166a7b6258cdb8634c3fcb4decd3b31fe0cbd82ee0e9",
+      "note": "Provisional: passed on eb50711, but HEAD moved to 3ada388 during the run (test-only commits), so it binds no exact source.",
+      "output_digest": "hex:8a65e50b2aa1a03369dc0e39c60ee38c6f65875755c91ef51f67cb6faa3031d6",
+      "passed": true,
+      "required": {
+        "case6_host_equals_corpus_walk": true,
+        "case_shapes_pinned": true,
+        "codec_covers_shapes": true,
+        "custody": true,
+        "d3_unrun_pinned": true,
+        "every_gate_controlled_and_rejected": true,
+        "fuzz_all_detected": true,
+        "independent_records_match": true,
+        "input_only_predicates": true,
+        "j5_case5_shares_case4_input": true,
+        "nothing_held": true,
+        "opening_controls": true,
+        "section5_rejections": true,
+        "twin_cases_match": true
+      },
+      "status_after": "unrecorded",
+      "status_before": "unrecorded"
+    },
+    {
+      "head_after": "git:14a66d2c9e498d5c0b3b91ec17609772457114b5",
+      "head_before": "git:14a66d2c9e498d5c0b3b91ec17609772457114b5",
+      "head_sha256": "hex:c5500f2c08b719632543af2833743dcab371a08af439ba6972acdd2dec143e88",
+      "label": "reh-task7-2",
+      "log_sha256": "hex:766394c6fa22198a758a2e3fa3b4ba7bb6dd573e3197cb70b8c2f44f538cbc8c",
+      "note": "FAILED at caps 293/522: the twin cover cases stopped on dependency.gateway:sends_cap (twin_cases_match, section5_rejections, every_gate_controlled_and_rejected).",
+      "output_digest": "hex:3c2fd096bdaab7b8f3d2aa21eeb4634d1c7a536e1830b1762c583a63969f2843",
+      "passed": false,
+      "required": {
+        "case6_host_equals_corpus_walk": true,
+        "case_shapes_pinned": true,
+        "codec_covers_shapes": true,
+        "custody": true,
+        "d3_unrun_pinned": true,
+        "every_gate_controlled_and_rejected": false,
+        "fuzz_all_detected": true,
+        "independent_records_match": true,
+        "input_only_predicates": true,
+        "j5_case5_shares_case4_input": true,
+        "nothing_held": true,
+        "opening_controls": true,
+        "section5_rejections": false,
+        "twin_cases_match": false
+      },
+      "status_after": "0",
+      "status_before": "0"
+    },
+    {
+      "head_after": "git:4d26219cfeb26cdfb4ce31f69ee81b030259c7cb",
+      "head_before": "git:4d26219cfeb26cdfb4ce31f69ee81b030259c7cb",
+      "head_sha256": "hex:34c38b16faedfcb8fc808afc62efaf2c774bf524bd7f2c49f081a190c71c6dc9",
+      "label": "reh-task7-3",
+      "log_sha256": "hex:9d2b202998f540b914539e427ca7a5fd3c503cdf0932508f7008e46d202536a6",
+      "note": "Accepted: passed on 4d26219 at the operator's caps 320/800, HEAD and status unchanged before and after.",
+      "output_digest": "hex:8a65e50b2aa1a03369dc0e39c60ee38c6f65875755c91ef51f67cb6faa3031d6",
+      "passed": true,
+      "required": {
+        "case6_host_equals_corpus_walk": true,
+        "case_shapes_pinned": true,
+        "codec_covers_shapes": true,
+        "custody": true,
+        "d3_unrun_pinned": true,
+        "every_gate_controlled_and_rejected": true,
+        "fuzz_all_detected": true,
+        "independent_records_match": true,
+        "input_only_predicates": true,
+        "j5_case5_shares_case4_input": true,
+        "nothing_held": true,
+        "opening_controls": true,
+        "section5_rejections": true,
+        "twin_cases_match": true
+      },
+      "status_after": "0",
+      "status_before": "0"
+    }
+  ],
+  "schema": "plan12-memory-m5a.driver-rehearsal.v1",
+  "task": "7: rehearsal after merging main, before releases"
+}

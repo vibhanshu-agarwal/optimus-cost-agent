@@ -1,0 +1,53 @@
+{
+ "exceptions": [
+  {
+   "branch": "true",
+   "case": "6",
+   "path": "$.managed.conflict",
+   "reason": "one fixture shows one value"
+  },
+  {
+   "branch": "empty",
+   "case": "6",
+   "path": "$.managed.frontier",
+   "reason": "one fixture is either empty or populated here"
+  },
+  {
+   "branch": "true",
+   "case": "6",
+   "path": "$.unmanaged.frontier[].expand_candidates",
+   "reason": "one fixture shows one value"
+  },
+  {
+   "branch": "populated",
+   "case": "6",
+   "path": "$.unmanaged.missing_required_bodies[]",
+   "reason": "the intentional stop leaves this part empty"
+  },
+  {
+   "branch": "empty",
+   "case": "6",
+   "path": "$.unmanaged.note_subjects",
+   "reason": "one fixture is either empty or populated here"
+  },
+  {
+   "branch": "populated",
+   "case": "6",
+   "path": "$.unmanaged.requests_reached_only_below_the_stop[]",
+   "reason": "the intentional stop leaves this part empty"
+  },
+  {
+   "branch": "second_word",
+   "case": "6",
+   "path": "$.unmanaged.scope_on_all_incoming_paths",
+   "reason": "one fixture shows one value"
+  },
+  {
+   "branch": "empty",
+   "case": "6",
+   "path": "$.unmanaged.uncaptured_bodies_at_intentional_stop",
+   "reason": "the intentional stop leaves this part populated"
+  }
+ ],
+ "schema": "plan12-memory-m5a.d3-exceptions.v1"
+}

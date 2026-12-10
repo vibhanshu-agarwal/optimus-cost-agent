@@ -1212,6 +1212,15 @@
    "keyring": {
     "verdict": "non_python"
    }
+  },
+  "tests/unit/tools/test_gateway_dependency_fixture.py::test_the_gateway_entrypoint_never_imports_the_fixture_transport#1": {
+   "mechanism": "python:inline_script",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "Plan 12.17 K1: imports the Gateway entrypoint module only (main is never called) and prints whether the fixture transport module was loaded; it serves nothing, writes nothing and never asks for the real known folders.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
   }
  },
  "keyring_verdicts": {
@@ -1233,7 +1242,8 @@
   },
   "sites": {
    "tests/unit/acp/test_main5_guard.py::test_snapshot_has_stable_bytes_across_powershell_processes#1": "powershell runs tools/testing/main5_snapshot.ps1, which lists files under redirected folders and starts no Python.",
-   "tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_bash_guarded_probe#1": "A MAIN-5 runner plant: _main5_runner_probe skips it in an ordinary run; its program is python -c pass."
+   "tests/unit/acp/test_stdio_ndjson.py::test_main5_runner_bash_guarded_probe#1": "A MAIN-5 runner plant: _main5_runner_probe skips it in an ordinary run; its program is python -c pass.",
+   "tests/unit/tools/test_acp_late_release.py::_window#1": "node evaluates tests/fixtures/acp_scenarios/late_release.mjs, a pure function over the JSON rows it is given; it runs no Python."
   }
  }
 }

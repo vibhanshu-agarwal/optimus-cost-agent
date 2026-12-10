@@ -1,0 +1,61 @@
+{
+  "controls": {
+    "A1_automatic_section": [
+      "tests/unit/context/test_dependency_turn.py::test_the_automatic_section_fits_its_caps_once_and_a_tight_allowance_leaves_it_out (8 KiB, 2,048 tokens, allowance; rendered once; measured and charged with its frame, Codex CP2 8)",
+      "tests/unit/context/test_context_budget.py::test_the_automatic_dependency_section_is_charged_once_against_the_pack (budget, target and legacy all lose the charge)",
+      "tests/unit/agent/test_dependency_approval.py::test_a_dispatched_automatic_section_is_bound_too (section reaches the planner request and its receipt)"
+    ],
+    "A1_deps_grammar_and_parser": [
+      "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest (grammar in the first request, result in the next)",
+      "tests/unit/agent/test_dependency_approval.py::test_without_the_surface_neither_prompt_offers_deps",
+      "tests/unit/agent/test_dependency_approval.py::test_a_deps_line_over_its_byte_limit_is_not_a_tool_request (512 bytes; the whole reply stops being a request)",
+      "tests/unit/context/test_dependency_turn.py::test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing (operation, arity, flags, selector, coordinate and version grammar)",
+      "tests/unit/context/test_dependency_turn.py::test_after_cancel_no_operation_starts",
+      "tests/unit/context/test_dependency_turn.py::test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing (CP2 Fable 4; a fault while the run starts, Codex CP2 8)"
+    ],
+    "A1_intent_gate": [
+      "tests/unit/context/test_dependency_turn.py::test_only_an_explicit_dependency_question_asks_for_metadata (dependency injection alone is not intent; 'artifacts' and 'starters' only beside a library or Spring word, Codex CP2 8)",
+      "tests/unit/context/test_dependency_turn.py::test_a_question_without_dependency_intent_opens_no_run_and_sends_nothing",
+      "tests/unit/agent/test_dependency_approval.py::test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies (zero Gateway sends)"
+    ],
+    "A1_structural_retention": [
+      "tests/unit/context/test_memory_tools_and_turns.py::test_evidence_keeps_the_newest_whole_blocks (typed evidence kept or evicted with its block)"
+    ],
+    "D1_trace_and_telemetry": [
+      "tests/unit/agent/test_dependency_approval.py::test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest (index_deps card; summary DEPS <op> <coordinate>: ok)",
+      "src/optimus/agent/index_turn.py _parameters: a DEPS argument takes the digest-and-length branch (no argument text in telemetry)",
+      "tests/unit/context/test_dependency_turn.py::test_why_shows_what_dependency_evidence_was_sent_and_left_out_body_free (/why: operation, digest prefix, rows; no coordinate or body)"
+    ],
+    "O1_labels_and_coverage": [
+      "tests/unit/context/test_dependency_turn.py::test_notices_carry_the_fixed_labels_dates_and_coverage_of_what_was_sent (only sent blocks; each current source with its observation time; the coverage notice)",
+      "tests/unit/agent/test_dependency_approval.py::test_chat_shows_the_host_notices_whatever_the_answer_says",
+      "tests/unit/context/test_dependency_turn.py::test_an_agent_plan_on_dependency_evidence_is_followed_by_the_host_notice (Agent awaiting approval or completed only)",
+      "tests/unit/acp/test_dependency_acp.py::test_the_host_notice_follows_the_plan_and_a_dependency_question_gets_the_automatic_section (real AcpDuplexAdapter)"
+    ],
+    "honest_limits": [
+      "Each name check reads every workspace POM through the file policy again (Fable review of 1f45a35, 2): measured at about 35 ms for a workspace under 20 POMs and 0.44 s at the 256-module limit, on a host under full-suite load; a turn with 30 to 100 checks at the limit spends 13 to 44 s. No cheaper sound check was found: stat signatures bypass the file policy and miss an edit that keeps size and time. Each scan is charged to its phase (the automatic five seconds, the explicit thirty) and stops reading when that allowance is spent (Codex CP2 third re-review 2)."
+    ],
+    "not_covered_here": [
+      "acpx scripted turns through a real ACP client (Task 7); the ACP tests above drive the real adapter over the in-process JSON-RPC channel",
+      "the /deps command and its grants (Task 5)"
+    ],
+    "ordinary_acp_wiring": [
+      "tests/unit/acp/test_dependency_acp.py::test_an_unchanged_workspace_applies_the_bound_plan_through_ordinary_acp (adapter attaches the turn; /why facts in the same session)",
+      "tests/unit/acp/test_dependency_acp.py::test_the_host_notice_follows_the_plan_and_a_dependency_question_gets_the_automatic_section"
+    ],
+    "task3_code_changed_at_cp2": [
+      "tests/unit/context_engine/test_dependency_evidence.py::test_cloud_advice_needs_the_java_baseline_and_current_evidence (Codex CP2 5: Java gate, stale train row, stale Initializr, current fallback)",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_a_current_support_claim_expires_at_its_stated_end (Codex CP2 5)",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_a_stale_or_undated_answer_is_never_current_coverage (Codex CP2 6)",
+      "tests/unit/context/test_dependency_service.py::test_a_stale_or_undated_osv_answer_is_never_current_coverage (Codex CP2 6: the Gateway's stale flag and a missing time reach the coverage and notice)",
+      "tests/unit/context/test_dependency_service.py::test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom (CP2 Fable 7: the service-side stale checks; a current Initializr map with a stale list is never recommended, Codex CP2 re-review 5; an undated list, Fable review of 4a3a9bb, 3)",
+      "tests/unit/context_engine/test_dependency_evidence.py::test_one_source_cited_twice_keeps_its_earliest_stated_end (CP2 Fable 3)"
+    ]
+  },
+  "plan": "12.17",
+  "revert_checks": "124 of 125 caught; the miss is an equivalent mutant (revert-checks-13.log, revert-checks-13b.log, revert-checks-14.log, revert-checks-15.log, revert-checks-notes.md)",
+  "schema": "optimus.plan12_memory.m5a.task4_evidence/1",
+  "source": "git:36ba50b9fed7b1087a3e4c2cfed4e80277d927d1",
+  "task": 4,
+  "tests": "7869 passed, 51 skipped on 36ba50b (task4-suite-36ba50b.log)"
+}

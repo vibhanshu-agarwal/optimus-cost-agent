@@ -1,0 +1,185 @@
+{
+ "capacity": {
+  "path": "reports/plan12-memory-m5a/capacity.json",
+  "sha256": "hex:be683c89ba09ba13ed42c9dd0904e4d6c876e79c6ecfbaf52968d216b732f507"
+ },
+ "case_shapes": {
+  "path": "reports/plan12-memory-m5a/sealed-set/case-shapes.json",
+  "sha256": "hex:3e0b89fab8b7d50722449ef925f99a954eccaebc0bc3fd43704ab407f6aea50a"
+ },
+ "codec": "git:39d4792c3f3e5c697a213f86035fb58e2aeb21d1",
+ "contract": {
+  "path": "reports/plan12-memory-m5a/sealed-set/case-contract.json",
+  "sha256": "hex:7674e1006e126c754afc764ad044deef0015e3c08f33bdc4c13111826b80775d"
+ },
+ "controls": {
+  "cover-models-complete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-models-complete.json",
+   "sha256": "hex:94f515de23a0f80c35ebc05741c1841e08176e999bf62a767e195fb934b94ad5"
+  },
+  "cover-models-incomplete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-models-incomplete.json",
+   "sha256": "hex:063d52144339af11b715bd09f8d58cc8f1f00537fc7e666f34d9cd4d8c16cee2"
+  },
+  "cover-models-notes": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-models-notes.json",
+   "sha256": "hex:28a78102cd7f639dbcd528c90efbe18df781a5cc3cab978d3574cb208f4022d4"
+  },
+  "cover-reader-complete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-reader-complete.json",
+   "sha256": "hex:58a64b515eec67749c600196af1433981755c2f7b5940a47630a4edbec8d7366"
+  },
+  "cover-reader-incomplete": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-reader-incomplete.json",
+   "sha256": "hex:fde66b0bb00d42e797f511097a9d1078eb917c84fe70678c3612d48e6c6192c4"
+  },
+  "cover-reader-notes": {
+   "kit_path": "round-152-p1217-repair/released/controls/cover-reader-notes.json",
+   "sha256": "hex:5c2dcf060996dca3a1d7f2bf786bf3ae65b044661e88389c4b4a2f27be92c971"
+  },
+  "graph-models-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-models-a.json",
+   "sha256": "hex:218d545a2ac0f36fe198875e605ecbf0aa9770303c1a8652e4889daffac5121a"
+  },
+  "graph-models-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-models-b.json",
+   "sha256": "hex:a23c2a843f9e55fc63492aea522e52d7e92e1e935da2e7e44fa3dbe14306c28c"
+  },
+  "graph-models-c": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-models-c.json",
+   "sha256": "hex:10b2d091eed145c833b65be544641ed5de8af59160dcae87c9f18a013e661f6f"
+  },
+  "graph-reader-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-reader-a.json",
+   "sha256": "hex:f1b3fa56b0e0e9fb9759fcb23d691e300b01e26e79efba2f9f27b40484576fcd"
+  },
+  "graph-reader-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-reader-b.json",
+   "sha256": "hex:82bb25c8fec2435abd64a1fff3d1beb38d8594d9085f5e756fdd4c593b6e9eaf"
+  },
+  "graph-reader-c": {
+   "kit_path": "round-150-p1217-task6/released/controls/graph-reader-c.json",
+   "sha256": "hex:d3d262c65248dfd798809469ccb500d23d3a1cde2c3a181d2b285ef632bacb4e"
+  },
+  "osv-overlay-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/osv-overlay-a.json",
+   "sha256": "hex:d2d5fabdd02957dbf3c2266a0feed47593644b25b9eb85bc27a6ea9cafbb752e"
+  },
+  "osv-overlay-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/osv-overlay-b.json",
+   "sha256": "hex:5af497e4e3f5a35ee854fa17aeeec15c237044c5bf2c7c3dc6e2d911bfe429b7"
+  },
+  "osv-reader-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/osv-reader-b.json",
+   "sha256": "hex:bd5164c2354294143892b59469ffb9f48d4941db57059bc4282df355ab8900a9"
+  },
+  "reader-native-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-native-a.json",
+   "sha256": "hex:719096aecec4301277b94ab116a1f64d86d3ded876cbea564848e6caf2b6c8d7"
+  },
+  "reader-native-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-native-b.json",
+   "sha256": "hex:b6b21e76aba8e6536087121cf60d7dd067c117ff1cca0039348cc27b13557f11"
+  },
+  "reader-static-a": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-static-a.json",
+   "sha256": "hex:905467222364f58fc430297c8526cab9e0547fafc2d4a8e8f3c6689003d9f38c"
+  },
+  "reader-static-b": {
+   "kit_path": "round-150-p1217-task6/released/controls/reader-static-b.json",
+   "sha256": "hex:9423749d606dc6e842f4c82b140a8d65fad3b9c01326a9b5c6e44004747d29f8"
+  },
+  "rehearsal-cut-models": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-cut-models.json",
+   "sha256": "hex:8b6b8f302d337320ad37bad26040201b67a20402248889be014c0e719d1cabe7"
+  },
+  "rehearsal-cut-reader": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-cut-reader.json",
+   "sha256": "hex:3585031ab166019f097417720d9639ae417363a090ce6ccc82ea7bacc1f6dc74"
+  },
+  "rehearsal-order-models": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-order-models.json",
+   "sha256": "hex:9124b0d6bd4b6881c4b8a0ffec8685f22450679c0ac4c316f6a34feb18dc24b3"
+  },
+  "rehearsal-order-overlay": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-order-overlay.json",
+   "sha256": "hex:8cc74006b1d79d87b79411f836b82f8ec5b1ec6841a6d8984c44453f4bdf5943"
+  },
+  "rehearsal-order-reader": {
+   "kit_path": "round-152-p1217-repair/released/controls/rehearsal-order-reader.json",
+   "sha256": "hex:33f95d253e28533e3f415ccb0717031ced1749ca81d83f65fe800c3093a887e5"
+  }
+ },
+ "corpus_index": {
+  "path": "reports/plan12-memory-m5a/corpus-index.json",
+  "sha256": "hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c"
+ },
+ "d3_derived": {
+  "path": "reports/plan12-memory-m5a/sealed-set/d3-derived.json",
+  "sha256": "hex:527d2837c2f3b2640a74f5f05aea7efc1fcc7c0b4f104196a6c6aa9b9c500308"
+ },
+ "d3_exceptions": {
+  "path": "reports/plan12-memory-m5a/sealed-set/d3-exceptions.json",
+  "sha256": "hex:999b0303d2bac6c3fb53da2cc4adb57abdbd74d0e88f5de0dc8a6ac0cb2ee60e"
+ },
+ "frontier_witness": {
+  "path": "reports/plan12-memory-m5a/sealed-set/frontier-coverage.json",
+  "sha256": "hex:af74165e85c2abd4dee948a58a2486f52039078013acb06e42fd125914cc8d42"
+ },
+ "gold": {
+  "kit_path": "reseal/sealed/gold.json",
+  "sha256": "hex:e33492c5e49e3ffbe4f0c7d89eef0ed56b408dc889c315ac33800bec8d376083"
+ },
+ "independent": {
+  "control-2-outage": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-outage.json",
+   "sha256": "hex:fd2d234c283cccdbb5bfd1b20cdc9e7eefacaf81b946ecb89f903ae22d70c7f9"
+  },
+  "control-2-stale": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-stale.json",
+   "sha256": "hex:b96cbbe69b14e1fcc8df2347935296b95c0968e6c2192657d651a9f6decaafd3"
+  },
+  "control-2-supported": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-supported.json",
+   "sha256": "hex:e620bf0666fd32c10fbb3a353e6c07457a920f0e8aec09631649a62689618c52"
+  },
+  "control-2-unsupported": {
+   "kit_path": "round-151-p1217-records/pinned/control-2-unsupported.json",
+   "sha256": "hex:5265d41808f1a856027e48c3cf86f3dd9c0d59bb186d768859d8f2836815650e"
+  },
+  "record-1": {
+   "kit_path": "round-151-p1217-records/pinned/record-1.json",
+   "sha256": "hex:f93096975bfa40bf2c453ccdeaaf27e59dafa167448e422c5bbf13660edb0bd6"
+  },
+  "record-2-outage": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-outage.json",
+   "sha256": "hex:12c8b3c8a854b6bc2131f995a9c345766f0c1c3ba45e9cdd4a97c441064f98c8"
+  },
+  "record-2-stale": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-stale.json",
+   "sha256": "hex:59eb2dedc42b3f4325fb872fc5f0a0ac81aa3242176f38a3afcea4d7ad48c12b"
+  },
+  "record-2-supported": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-supported.json",
+   "sha256": "hex:8fbbbba1d0e9738d4a0c1018353f21ea09d0cfee2be2319671dd2caa9d8e2111"
+  },
+  "record-2-unsupported": {
+   "kit_path": "round-151-p1217-records/pinned/record-2-unsupported.json",
+   "sha256": "hex:f3af9e2b761d4c5a9ef9d59d31184187dfe93d2eebfa1e1c6b490185940ec9e7"
+  }
+ },
+ "index_convention": {
+  "path": "reports/plan12-memory-m5a/sealed-set/index-convention.json",
+  "sha256": "hex:bffc0383eeb1bcf0d761249b3f23d0c2e02d3ca1719c0f72112f653007c56d32"
+ },
+ "preflight": {
+  "path": "reports/plan12-memory-m5a/gold-preflight-pf2.json",
+  "sha256": "hex:eea154e565a409bbb220128988b6f19e216b0cbecc5919f395b729020e37674c"
+ },
+ "schema": "plan12-memory-m5a.evaluation-manifest.v1",
+ "shape_checker": "git:d2350d88b9c1b289ddde3e2cefee2ad94f823801",
+ "twin": {
+  "path": "reports/plan12-memory-m5a/sealed-set/rehearsal-twin-v3.json",
+  "sha256": "hex:52fae0d63e89ae4764245957d311ea6cdfd99bab57fae577362734731a862d10"
+ }
+}

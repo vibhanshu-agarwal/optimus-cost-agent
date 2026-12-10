@@ -1,0 +1,698 @@
+"""The host's dependency service: one module's static Maven estimate and the eight `deps.*` operations (Plan 12.17
+Task 3; controls M1, D1, O1; ADR-056 C3 and C4).
+
+The service owns the I/O the Context Engine leaves out. It reads the workspace's POMs through the file policy (the
+INDEX purpose, its 1 MiB bound, ignore, secret and alias checks and the identity recheck), selects one module, and walks
+its runtime classpath with Task 1's walker through the production reader: workspace descriptors are read locally and
+never looked up; a reactor sibling is a frontier stop; every other model is one ``model`` action on this run, asked with
+the origin `DependencyRun.model_origin` gives at that moment. ``None`` is never cached: the walk is repeated in waves, so
+an identity public bytes name later is asked again, and each wave's reads go out together under the run's eight
+concurrent slots. A refused, failed or cut read stays a frontier stop with its fixed reason.
+
+Results are `OperationResult`s with their sources and observation times; the estimate is never called resolved.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import os
+import threading
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
+from importlib import resources
+from typing import Any
+
+from context_engine.dependency import ClosureResult, ClosureSession, FrontierStop, Inventory, ModelUnavailable
+from context_engine.dependency_evidence import (
+    BOOT_GROUP,
+    CLOUD_BOM,
+    CLOUD_GROUP,
+    AdvisoryCoverage,
+    AdvisoryOutcome,
+    Baseline,
+    Citation,
+    EvidenceInvalid,
+    Observed,
+    OperationResult,
+    Publication,
+    SupportRow,
+    advise_cloud,
+    advisories_result,
+    baseline,
+    central_citation,
+    conflicts_result,
+    diff_result,
+    facts_result,
+    failed,
+    inventory_result,
+    load_support,
+    lookup_result,
+    official_trains,
+    outcome_from_slot,
+    parse_boot_dependencies,
+    parse_publication,
+    stability,
+    why_result,
+)
+from context_engine.maven_model import (
+    Coordinate,
+    CoordinateRejected,
+    Dependency,
+    PomModel,
+    PomRejected,
+    check_version,
+    coordinate,
+    project_pom,
+)
+from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module, workspace_names
+from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
+from optimus.context.dependency_turn import DependencyTurn, receipt_id, verify_receipt
+from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
+from optimus.guardrails.permissions import ExecutionMode
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE
+
+MAX_WAVES = 64
+OSV_BATCH = 24
+NOT_LOOKED_UP = "dependency.not_looked_up"
+REACTOR = "reactor_module"
+_PENDING = "dependency.pending"
+
+
+def workspace_reader(policy: FilePolicy) -> Callable[[str], bytes]:
+    """The engine's workspace reader over the file policy: allowed bytes, or the policy's own reason."""
+
+    def read(path: str) -> bytes:
+        decision, data = policy.read(path, purpose=FilePurpose.INDEX)
+        if not decision.allowed or data is None:
+            if decision.reason != "excluded.not_found":
+                raise WorkspaceUnavailable(decision.reason)
+            # the policy also says "not found" when a file that exists could not be opened (a lock, a permission error):
+            # only an absent path is "missing", which can hold no name (CP2 Fable review of 4a3a9bb, 1)
+            raise WorkspaceUnavailable("missing" if _absent(reachable_path(policy.root / path)) else "unreadable")
+        return data
+
+    return read
+
+
+def _absent(path: str | os.PathLike[str]) -> bool:
+    """True only when the platform confirms nothing is there. `os.path.lexists` also says False when a folder on the way
+    cannot be searched, so it cannot prove absence (Codex CP2 second re-review 1)."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError, NotADirectoryError:
+        return True
+    except OSError:
+        return False  # denied or otherwise unknown: something may be there
+    return False
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """One module's static estimate and the exact inputs it used, for evidence and the approval receipt."""
+
+    selection: WorkspaceSelection
+    inventory: Inventory | FrontierStop
+    closure: ClosureResult
+    models: Mapping[Coordinate, str]  # every model read: its content sha256, or "local:<sha256>" for a workspace descriptor
+    profiles: frozenset[str]
+    local: Mapping[Coordinate, PomModel]  # the selected descriptors, parsed once inside the allowance (reused by `diff`)
+
+    @property
+    def root(self) -> Coordinate:
+        assert self.selection.module is not None
+        return self.selection.module.identity
+
+
+@dataclass
+class _Reads:
+    """What this session's reader has learned: verified models and definitive failures. Never an unasked-for None."""
+
+    verified: dict[Coordinate, tuple[PomModel, str, str]] = field(default_factory=dict)  # model, sha256, source
+    failed: dict[Coordinate, str] = field(default_factory=dict)
+
+
+def packaged_support() -> tuple[SupportRow, ...] | str:
+    """The packaged official Spring support snapshot, loaded strictly; a damaged one is its stable reason, and advice says so."""
+    try:
+        data = resources.files("optimus_gateway").joinpath("dependency_sources/spring_support.json").read_bytes()
+        return load_support(data)
+    except EvidenceInvalid as error:
+        return error.reason
+    except OSError:
+        return "support_snapshot_missing"
+
+
+class DependencyService:
+    """One launch's service: built beside the authenticated client and the workspace's file policy."""
+
+    def __init__(
+        self,
+        *,
+        client: DependencyClient,
+        policy: FilePolicy,
+        support: tuple[SupportRow, ...] | str,
+        today: Callable[[], date],
+        now: Callable[[], datetime] = lambda: datetime.now(tz=UTC),
+    ) -> None:
+        self._client, self._policy, self._support, self._today, self._now = client, policy, support, today, now
+
+    def start(
+        self,
+        *,
+        session_id: str | None,
+        mode: ExecutionMode,
+        outer_deadline: float | None = None,
+        stop_requested: Callable[[], bool] | None = None,
+    ) -> DependencySession | str:
+        """Open one run (a turn or a `/deps` command), or the fixed reason the surface is off; nothing is sent then."""
+        try:
+            run = self._client.open_run(session_id=session_id, mode=mode, outer_deadline=outer_deadline, stop_requested=stop_requested)
+        except DependencyStop as stop:
+            return stop.reason
+        return DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
+
+    def clock(self) -> float:
+        """The monotonic clock run deadlines use: a `/deps` command fixes its deadline on it before it is queued."""
+        return self._client.clock()
+
+    @property
+    def policy_digest(self) -> str:
+        """The launch's normalized dependency policy, as a receipt binds it: a changed policy means fresh planning."""
+        policy = self._client.policy
+        projection = policy.projection() if policy is not None else "off"
+        return hashlib.sha256(projection.encode("utf-8")).hexdigest()
+
+    def turn(self, *, session_id: str | None, mode: ExecutionMode) -> DependencyTurn:
+        """One indexed turn's dependency evidence; its run opens only when the turn needs one (Task 4)."""
+        return DependencyTurn(start=lambda: self.start(session_id=session_id, mode=mode), policy_digest=self.policy_digest, now=self._now)
+
+    def verify(self, receipt: str) -> str | None:
+        """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2)."""
+        reason = verify_receipt(receipt, read=workspace_reader(self._policy), policy_digest=self.policy_digest, now=self._now())
+        from optimus.acp.debug_trace import acp_debug_log  # for the agent-run suite's A2 evidence (Plan 12.17 Task 6)
+
+        acp_debug_log(
+            location="dependency_service.py:verify",
+            message="dependency.receipt_checked",
+            hypothesis_id="P1217",
+            data=lambda: {"receipt_id": receipt_id(receipt), "reason": reason},
+        )
+        return reason
+
+
+class DependencySession:
+    """One run's operations. Estimates are kept per module selector and profile set for the run's lifetime."""
+
+    def __init__(
+        self,
+        run: DependencyRun,
+        read_file: Callable[[str], bytes],
+        support: tuple[SupportRow, ...] | str,
+        today: date,
+        client: DependencyClient | None = None,
+    ) -> None:
+        self.run, self._read_file, self._support, self._today = run, read_file, support, today
+        self._public_groups = client.policy.publicly_listed if client is not None and client.policy is not None else (lambda group: False)
+        self._reads = _Reads()
+        self._estimates: dict[tuple[str | None, frozenset[str]], Estimate | OperationResult] = {}
+        self._registered: set[Coordinate] = set()
+        self._names: str | None = None  # whether every local module name is registered: "ok", or why it could not be
+        self._name_stops: tuple[tuple[str, str], ...] = ()  # the files the name inventory could not use
+        # every workspace file the name inventory read: content sha256 or "reason:<code>", bound into every block (Task 4, A2)
+        self.name_reads: Mapping[str, str] = {}
+        # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
+        self._scan_lock = threading.Lock()
+        self._scans_started = 0
+        self._scan_finished = 0
+        self._scan_reason: str | None = None
+        # every module selection's file reads, by selector, for the approval receipt (Task 4); kept even when nothing is selected
+        self.selection_reads: dict[str | None, Mapping[str, str]] = {}
+
+    # --- the estimate -----------------------------------------------------------------------------------------------
+
+    def estimate(self, selector: str | None = None, *, phase: Phase, profiles: frozenset[str] = frozenset()) -> Estimate | OperationResult:
+        key = (selector, profiles)
+        if key in self._estimates:
+            return self._estimates[key]
+        estimate = self._estimate(selector, phase, profiles)
+        if not (isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"):
+            self._estimates[key] = estimate  # a phase that ran out of time leaves a later phase its own attempt (Fable 4)
+        return estimate
+
+    def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
+        try:
+            with self.run.charged(phase) as check:  # the selection reads as many files as a name scan (Fable 2)
+
+                def read(path: str) -> bytes:
+                    check()
+                    return self._read_file(path)
+
+                selection = select_module(read, selector)
+        except DependencyStop as stop:
+            return failed("inventory", stop.reason)
+        self.selection_reads[selector] = selection.reads
+        if (reason := self._names_now(phase)) is None and _conflicting(selection.reads, self.name_reads):
+            reason = self._names = "dependency.workspace_changed"  # the selection saw another workspace than the names did
+        if selection.status != "selected" or selection.module is None:
+            return failed(
+                "inventory", selection.reason or "module_unavailable", options=selection.options if selection.status == "ambiguous" else ()
+            )
+        root = selection.module.identity
+        if reason is not None:
+            # another module's local parent may hold a local-only name (Codex CP2 re-review 2); the files are named
+            return replace(failed("inventory", reason), frontier=tuple(f"workspace {path}: {why}" for path, why in self._name_stops))
+        try:
+            with self.run.charged(phase) as check:  # the selected descriptors are parsed again: each parse is timed
+                if root not in self._registered:
+                    self.run.register_closure((root,), dict(selection.descriptors), check=check)
+                    self._registered.add(root)
+                local = {}
+                for identity, data in selection.descriptors.items():
+                    check()
+                    local[identity] = project_pom(data)
+                check()  # the walk is charged as `diff`'s is: none left, none started (Fable review of 5f2fae7, 1)
+                session, closure = self._walk(root, local, selection.reactor, phase, profiles)
+                inventory = session.inventory(root, active_profiles=profiles)
+        except DependencyStop as stop:
+            return failed("inventory", stop.reason)
+        models = {
+            identity: f"local:{hashlib.sha256(selection.descriptors[identity]).hexdigest()}"
+            for identity in local
+            if identity not in selection.reactor
+        }
+        models.update({identity: self._reads.verified[identity][1] for identity in closure.models_read if identity in self._reads.verified})
+        return Estimate(selection, inventory, closure, models, profiles, local)
+
+    def _walk(
+        self,
+        root: Coordinate,
+        local: Mapping[Coordinate, PomModel],
+        reactor: frozenset[Coordinate],
+        phase: Phase,
+        profiles: frozenset[str],
+        override: PomModel | None = None,
+    ) -> tuple[ClosureSession, ClosureResult]:
+        """Walk in waves until no new model can be asked for; each wave's reads go out together."""
+        pending: dict[Coordinate, str] = {}
+
+        def read(identity: Coordinate) -> PomModel:
+            if identity == root and override is not None:
+                return override
+            if identity in reactor:
+                raise ModelUnavailable(REACTOR)
+            if identity in local:
+                return local[identity]
+            if identity in self._reads.verified:
+                return self._reads.verified[identity][0]
+            if identity in self._reads.failed:
+                raise ModelUnavailable(self._reads.failed[identity])
+            origin = self.run.model_origin(_fields(identity))
+            if origin is None:
+                raise ModelUnavailable(NOT_LOOKED_UP)  # asked again on the next wave, never cached
+            pending[identity] = origin
+            raise ModelUnavailable(_PENDING)
+
+        session = ClosureSession(read, retry=frozenset({_PENDING}))
+        result = session.walk((root,), active_profiles=profiles)
+        for _ in range(MAX_WAVES):
+            if not pending:
+                break
+            wave = dict(pending)
+            pending.clear()
+            learned = self._fetch_wave(wave, phase)
+            session = ClosureSession(read, retry=frozenset({_PENDING}))  # a fresh session keeps the walk exact
+            result = session.walk((root,), active_profiles=profiles)
+            if not learned and not pending:
+                break
+        return session, _without_pending(result)
+
+    def _fetch_wave(self, wave: Mapping[Coordinate, str], phase: Phase) -> bool:
+        names = self._names_now(phase) if self._names is None else None  # the first scan registers names before admission
+
+        def ready() -> None:
+            self._check_names(phase)
+
+        def one(item: tuple[Coordinate, str]) -> tuple[Coordinate, tuple[PomModel, str, str] | str]:
+            identity, origin = item
+            if names is not None:
+                return identity, names
+            try:
+                # each request checks the names once it holds a slot, so one queued behind the others never uses an old scan
+                reply = self.run.call(MAVEN_ROUTE, "model", _fields(identity), phase=phase, origin=origin, ready=ready)  # type: ignore[arg-type]
+            except DependencyStop as stop:
+                return identity, stop.reason
+            return identity, _verified_model(identity, reply)
+
+        learned = False
+        with ThreadPoolExecutor(max_workers=CONCURRENT_REQUESTS) as pool:
+            for identity, outcome in pool.map(one, sorted(wave.items())):
+                if isinstance(outcome, str):
+                    self._reads.failed[identity] = outcome
+                else:
+                    self._reads.verified[identity] = outcome
+                    learned = True
+        return learned
+
+    # --- the eight operations ---------------------------------------------------------------------------------------
+
+    def inventory(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return estimate
+        if isinstance(estimate.inventory, FrontierStop):
+            return failed("inventory", estimate.inventory.reason)
+        assert estimate.selection.module is not None
+        return _with_stops(inventory_result(estimate.inventory, estimate.selection.module.selector), estimate.selection)
+
+    def why(self, group: str, artifact: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="why")
+        return why_result(estimate.closure, group, artifact)
+
+    def conflicts(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="conflicts")
+        return conflicts_result(estimate.closure)
+
+    def diff(self, group: str, artifact: str, version: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        """The estimate with ``group:artifact`` managed at ``version`` in the selected module, against the current one."""
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="diff")
+        try:
+            check_version(version)
+            coordinate(group, artifact, version)
+        except CoordinateRejected:
+            return failed("diff", "change_outside_the_coordinate_grammar")
+        root, local = estimate.root, estimate.local  # parsed by the estimate: nothing is parsed again here
+        model = local[root]
+        change = Dependency(group, artifact, version, "jar", None, None, None, (), False)
+        candidate = replace(model, dependency_management=(*model.dependency_management, change))  # last entry wins in a model
+        try:
+            with self.run.charged(phase):  # the candidate walk spends the allowance; none left, none started (Codex CP2 5th 1)
+                _, after = self._walk(root, local, estimate.selection.reactor, phase, estimate.profiles, override=candidate)
+        except DependencyStop as stop:
+            return failed("diff", stop.reason)
+        return diff_result(estimate.closure, after, f"manage {group}:{artifact} at {version} in {root}")
+
+    def compatibility(
+        self, selector: str | None = None, *, phase: Phase, boot: str | None = None, starters: tuple[str, ...] = ()
+    ) -> OperationResult:
+        return self._advice("compatibility", selector, phase, boot, starters, False, False)
+
+    def advice(
+        self,
+        selector: str | None = None,
+        *,
+        phase: Phase,
+        boot: str | None = None,
+        starters: tuple[str, ...] = (),
+        allow_prerelease: bool = False,
+        allow_unsupported: bool = False,
+    ) -> OperationResult:
+        return self._advice("advice", selector, phase, boot, starters, allow_prerelease, allow_unsupported)
+
+    def _advice(
+        self,
+        operation: Any,
+        selector: str | None,
+        phase: Phase,
+        boot: str | None,
+        starters: tuple[str, ...],
+        prerelease: bool,
+        unsupported: bool,
+    ) -> OperationResult:
+        if isinstance(self._support, str):
+            support: tuple[SupportRow, ...] = ()
+        else:
+            support = self._support
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation=operation)
+        if isinstance(estimate.inventory, FrontierStop):
+            return failed(operation, estimate.inventory.reason)
+        base = baseline(estimate.inventory)
+        if boot is not None and boot != base.boot:
+            try:
+                base = Baseline(base.java, base.java_property, check_version(boot), None, base.cloud, alternate=True)
+            except CoordinateRejected:
+                return failed(operation, "boot_outside_the_coordinate_grammar")
+        initializr = self._spring(base.boot, phase) if base.boot else Observed("not_looked_up", reason="no_boot_baseline")
+        publication = self._cloud_publication(phase, initializr, base.boot, support)
+        result = advise_cloud(
+            base,
+            starters=starters,
+            initializr=initializr,
+            publication=publication,
+            rows=support,
+            today=self._today,
+            allow_prerelease=prerelease,
+            allow_unsupported=unsupported,
+        )
+        out = facts_result(operation, result)
+        if isinstance(self._support, str):
+            out = replace(out, frontier=(*out.frontier, f"support snapshot unavailable ({self._support})"))
+        return out
+
+    def advisories(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
+        """OSV coverage for the estimate's runtime components: admitted identities, sorted, in batches of 24; every other
+        component is counted as not queried, so the coverage gap stays visible."""
+        estimate = self.estimate(selector, phase=phase)
+        if isinstance(estimate, OperationResult):
+            return replace(estimate, operation="advisories")
+        workspace = set(estimate.selection.descriptors)
+        components = [node for node in estimate.closure.nodes if node not in workspace]
+        items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
+        admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
+        outcomes: list[AdvisoryOutcome] = []
+        # sorted, so the batch request is the same for any closure order (Plan 12.17 Task 6 P2)
+        queue = sorted(
+            (n for n in components if (n.group, n.artifact, n.version) in admitted), key=lambda n: (n.group, n.artifact, n.version)
+        )
+        outcomes += [
+            AdvisoryOutcome(str(n), "not_queried", reason=NOT_LOOKED_UP)
+            for n in components
+            if (n.group, n.artifact, n.version) not in admitted
+        ]
+        for start in range(0, len(queue), OSV_BATCH):
+            batch = queue[start : start + OSV_BATCH]
+            fields = {"identities": [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in batch]}
+            try:
+                self._register_first(phase)
+                reply = self.run.call(ADVISORY_ROUTE, "osv_batch", fields, phase=phase, ready=lambda: self._check_names(phase))
+            except DependencyStop as stop:
+                outcomes += [AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in batch]
+                continue
+            slots = reply.get("results") if reply.get("status") == "observed" else None
+            if not isinstance(slots, list) or len(slots) != len(batch):
+                reason = str(reply.get("reason") or "osv_reply_malformed")
+                outcomes += [AdvisoryOutcome(str(n), "failed", reason=reason) for n in batch]
+                continue
+            observed = reply.get("observed_utc") if isinstance(reply.get("observed_utc"), str) else None
+            stale = reply.get("stale") is True  # a replay past its ceiling: never current coverage (Codex CP2 6)
+            outcomes += [
+                outcome_from_slot(str(n), slot, observed_utc=observed, empty_qualified=True, stale=stale)
+                for n, slot in zip(batch, slots, strict=True)
+            ]
+        return advisories_result(AdvisoryCoverage(tuple(outcomes)))
+
+    def lookup(
+        self, group: str, artifact: str, *, phase: Phase, grant: str | None = None, allow_prerelease: bool = False
+    ) -> OperationResult:
+        """A publication list: ``listed`` for a public group, or a direct grant from the strict `/deps` command. A listed lookup
+        first checks every local module name (`_publication`), so a local-only artifact name never reaches Central (Codex CP2 2)."""
+        observed = self._publication(group, artifact, phase, grant)
+        return lookup_result((group, artifact), observed, allow_prerelease=allow_prerelease)
+
+    def _register_first(self, phase: Phase) -> None:
+        """Before admission: the first scan registers every local module name, so the client's own origin rule refuses a
+        local one. Later scans run in each request's ``ready``, just before transport."""
+        if self._names is None:
+            self._check_names(phase)
+
+    def _check_names(self, phase: Phase) -> None:
+        """Just before any non-direct egress (the request's ``ready``): the workspace names are still known and unchanged,
+        or nothing is sent."""
+        if (reason := self._names_now(phase)) is not None:
+            raise DependencyStop(reason)
+
+    def _names_now(self, phase: Phase) -> str | None:
+        """`_register_names` as of now, safe on the wave's worker threads. A check reuses a scan that began after it was
+        asked, so a burst of requests costs at most two scans (Codex CP2 third re-review 1)."""
+        asked = self._scans_started
+        with self._scan_lock:
+            if self._scan_finished <= asked:  # no scan began after this check was asked: run one
+                self._scans_started += 1
+                number = self._scans_started
+                self._scan_reason = self._register_names(phase)
+                self._scan_finished = number
+            return self._scan_reason
+
+    def _register_names(self, phase: Phase) -> str | None:
+        """Register the workspace's local descriptors with the run, without fetching a graph. None while every local module name
+        is known and the workspace still reads as it did; otherwise the reason, and nothing is looked up. A changed workspace
+        is a stop for the rest of the session: a name that became local would otherwise be sent (Codex CP2 second re-review 2).
+        Each scan spends ``phase``'s allowance and stops reading when it is spent (Codex CP2 third re-review 2); a scan cut
+        short caches nothing, and its caller sends nothing."""
+        if self._names not in (None, "ok"):
+            return self._names
+        try:
+            with self.run.charged(phase) as check:
+
+                def read(path: str) -> bytes:
+                    check()
+                    return self._read_file(path)
+
+                if self._names == "ok":
+                    if workspace_names(read)[3] != self.name_reads:
+                        self._names = "dependency.workspace_changed"
+                else:
+                    descriptors, stops, root, self.name_reads = workspace_names(read)
+                    self._name_stops = tuple(stop for stop in stops if stop[1] != "missing")
+                    if root == "root_missing":
+                        self._names = "ok"  # no workspace POM: no local name to protect
+                    elif any(reason != "missing" for _, reason in stops):
+                        # a file that could not be used may hold a local-only name; a declared module with no POM holds none
+                        self._names = "dependency.workspace_names_unknown"
+                    else:
+                        self.run.register_closure((), descriptors, check=check)  # each parse inside the allowance too
+                        self._names = "ok"
+        except DependencyStop as stop:
+            if stop.reason == "dependency.deadline":
+                return stop.reason  # the phase's time ran out: nothing is cached, nothing is sent
+            self._names = stop.reason
+        return None if self._names == "ok" else self._names
+
+    # --- refreshable facts ------------------------------------------------------------------------------------------
+
+    def _publication(self, group: str, artifact: str, phase: Phase, grant: str | None = None) -> Observed:
+        fields = {"group": group, "artifact": artifact}
+        origin = "direct" if grant is not None else "listed"
+        ready = None if grant is not None else (lambda: self._check_names(phase))  # a direct grant names its own coordinate
+        try:
+            if grant is None:
+                self._register_first(phase)
+            reply = self.run.call(MAVEN_ROUTE, "publication", fields, phase=phase, origin=origin, grant=grant, ready=ready)  # type: ignore[arg-type]
+        except DependencyStop as stop:
+            return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
+        return _observed(reply)
+
+    def _spring(self, boot: str, phase: Phase) -> Observed:
+        origin = "listed" if self._public_groups(BOOT_GROUP) else "verified_central"
+
+        def ready() -> None:
+            self._check_names(phase)
+
+        try:
+            self._register_first(phase)
+            reply = self.run.call(MAVEN_ROUTE, "spring", {"boot_version": boot}, phase=phase, origin=origin, ready=ready)  # type: ignore[arg-type]
+        except DependencyStop as stop:
+            return Observed("not_looked_up" if stop.reason == "dependency.origin_unknown" else "unknown", reason=stop.reason)
+        replies = reply.get("replies")
+        dependencies = replies.get("dependencies") if isinstance(replies, dict) else None
+        return _observed(dependencies if isinstance(dependencies, dict) else {})
+
+    def _cloud_publication(self, phase: Phase, initializr: Observed, boot: str | None, support: tuple[SupportRow, ...]) -> Publication:
+        """The Cloud BOM's publication list and whether exact release POMs verify: the version Initializr maps, or, when
+        Initializr gives none, the newest stable listed version of each official train for the Boot line (the fallback)."""
+        listing = self._publication(CLOUD_GROUP, CLOUD_BOM, phase)
+        verified: dict[str, Citation] = {}
+        wanted = _mapped_cloud(initializr, boot) or _fallback_versions(listing, support, boot, self._today)
+        for version in wanted:
+            identity = coordinate(CLOUD_GROUP, CLOUD_BOM, version)
+            if identity not in self._reads.verified and identity not in self._reads.failed:
+                origin = self.run.model_origin(_fields(identity))
+                if origin is not None:
+                    self._fetch_wave({identity: origin}, phase)
+            if identity in self._reads.verified:
+                verified[version] = central_citation(identity, "")
+        return Publication(listing, verified)
+
+
+def _mapped_cloud(initializr: Observed, boot: str | None) -> tuple[str, ...]:
+    if boot is None or initializr.status != "observed" or initializr.body is None or not initializr.current:
+        return ()
+    try:
+        mapping = parse_boot_dependencies(initializr.body, boot)
+    except EvidenceInvalid:
+        return ()
+    bom = mapping.boms.get("spring-cloud")
+    return (bom.version,) if bom is not None else ()
+
+
+def _fallback_versions(listing: Observed, support: tuple[SupportRow, ...], boot: str | None, today: date) -> tuple[str, ...]:
+    """Without a current Initializr mapping: the newest stable listed version of each still-current official train."""
+    if boot is None or listing.status != "observed" or listing.body is None or not listing.current:
+        return ()
+    try:
+        versions = parse_publication(listing.body, CLOUD_GROUP, CLOUD_BOM)
+    except EvidenceInvalid:
+        return ()
+    trains = official_trains(support, boot, today)
+    newest = {}
+    for version in versions:  # newest first
+        train = next((t for t in trains if version.startswith(t + ".")), None)
+        if train is not None and train not in newest and stability(version) == "stable":
+            newest[train] = version
+    return tuple(newest.values())
+
+
+def _fields(identity: Coordinate) -> dict[str, Any]:
+    return {"group": identity.group, "artifact": identity.artifact, "version": identity.version, "cache_only": False}
+
+
+def _verified_model(identity: Coordinate, reply: Mapping[str, Any]) -> tuple[PomModel, str, str] | str:
+    """A verified reply's model, after the host checks that its bytes are exactly the identity asked for."""
+    if reply.get("status") != "verified" or not isinstance(reply.get("body_b64"), str):
+        reason = reply.get("reason") if isinstance(reply.get("reason"), str) else reply.get("status")
+        return f"dependency.{reply.get('status')}" + (f":{reason}" if reason and reason != reply.get("status") else "")
+    try:
+        data = base64.b64decode(reply["body_b64"], validate=True)
+        model = project_pom(data)
+    except binascii.Error, PomRejected, ValueError:
+        return "dependency.reply_unusable"
+    group = model.group or (model.parent.group if model.parent else None)
+    version = model.version or (model.parent.version if model.parent else None)
+    sha256 = hashlib.sha256(data).hexdigest()
+    if (group, model.artifact, version) != (identity.group, identity.artifact, identity.version) or reply.get("sha256") != sha256:
+        return "dependency.reply_unusable"
+    return model, sha256, str(reply.get("source"))
+
+
+def _observed(reply: Mapping[str, Any]) -> Observed:
+    if reply.get("status") != "observed" or not isinstance(reply.get("body_b64"), str):
+        reason = reply.get("reason") if isinstance(reply.get("reason"), str) else "not_observed"
+        return Observed("unknown", reason=reason)
+    try:
+        body = base64.b64decode(reply["body_b64"], validate=True)
+    except binascii.Error, ValueError:
+        return Observed("unknown", reason="reply_unusable")
+    observed = reply.get("observed_utc") if isinstance(reply.get("observed_utc"), str) else None
+    return Observed("observed", observed, body, stale=reply.get("stale") is True)
+
+
+def _without_pending(result: ClosureResult) -> ClosureResult:
+    """A wave limit leaves pending reads: they are reported as not looked up, never as a hidden internal state."""
+    frontier = tuple(replace(stop, reason=NOT_LOOKED_UP) if stop.reason == _PENDING else stop for stop in result.frontier)
+    return replace(result, frontier=tuple(dict.fromkeys(frontier)))
+
+
+def _conflicting(first: Mapping[str, str], second: Mapping[str, str]) -> bool:
+    """Two reads of the same workspace file that disagree: the two scans saw different workspaces."""
+    return any(path in second and second[path] != value for path, value in first.items())
+
+
+def _with_stops(result: OperationResult, selection: WorkspaceSelection) -> OperationResult:
+    stops = tuple(f"workspace {path}: {reason}" for path, reason in selection.stops)
+    if not stops:
+        return result
+    return replace(result, status="partial", frontier=(*result.frontier, *stops))
+
+
+__all__ = ["DependencyService", "DependencySession", "Estimate", "workspace_reader"]

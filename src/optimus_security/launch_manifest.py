@@ -51,6 +51,9 @@ MANIFEST_ACCOUNTING_VERSION_OFFSET = 3
 MANIFEST_MEMORY_INDEX_VERSION_OFFSET = 6
 # Plan 12.11 (ADR-042): a manifest that also binds the memory store's literal is its version plus 12, the same way.
 MANIFEST_MEMORY_STORE_VERSION_OFFSET = 12
+# Plan 12.17: a manifest that also binds the dependency policy's keyed fingerprint (never the policy itself: this travels
+# on the command line) is its version plus 24, the same way. Subset sums of 3, 6, 12 and 24 stay distinct.
+MANIFEST_DEPENDENCY_POLICY_VERSION_OFFSET = 24
 MANIFEST_MAX_AGE_SECONDS = 60
 
 # Plan 9.96, Task 5 Batch 3 (review finding): the SINGLE shared source for
@@ -126,6 +129,7 @@ class GatewayChildManifest:
     accounting: str | None = None
     memory_index: str | None = None
     memory_store: str | None = None
+    dependency_policy: str | None = None
 
 
 def _schema_version(
@@ -134,10 +138,12 @@ def _schema_version(
     accounting: str | None = None,
     memory_index: str | None = None,
     memory_store: str | None = None,
+    dependency_policy: str | None = None,
 ) -> int:
     offset = 0 if accounting is None else MANIFEST_ACCOUNTING_VERSION_OFFSET
     offset += 0 if memory_index is None else MANIFEST_MEMORY_INDEX_VERSION_OFFSET
     offset += 0 if memory_store is None else MANIFEST_MEMORY_STORE_VERSION_OFFSET
+    offset += 0 if dependency_policy is None else MANIFEST_DEPENDENCY_POLICY_VERSION_OFFSET
     if stage_c_envelope is not None:
         return MANIFEST_STAGE_C_SCHEMA_VERSION + offset
     return (MANIFEST_SCHEMA_VERSION if model_registry is None else MANIFEST_REGISTRY_SCHEMA_VERSION) + offset
@@ -219,6 +225,7 @@ def _canonical_fields(
     accounting: str | None = None,
     memory_index: str | None = None,
     memory_store: str | None = None,
+    dependency_policy: str | None = None,
 ) -> dict[str, Any]:
     """Canonical field mapping used for BOTH signing and serialization.
 
@@ -255,6 +262,8 @@ def _canonical_fields(
         fields["memory_index"] = memory_index
     if memory_store is not None:
         fields["memory_store"] = memory_store
+    if dependency_policy is not None:
+        fields["dependency_policy"] = dependency_policy
     return fields
 
 
@@ -281,6 +290,7 @@ def build_gateway_child_manifest(
     accounting: str | None = None,
     memory_index: str | None = None,
     memory_store: str | None = None,
+    dependency_policy: str | None = None,
 ) -> GatewayChildManifest:
     """Build a signed manifest. issued_at/expires_at are exactly
     MANIFEST_MAX_AGE_SECONDS apart. ``model_registry`` is the trusted registry's approval literal
@@ -299,7 +309,7 @@ def build_gateway_child_manifest(
     shared_fp = _fingerprint_credential(shared_secret, field_name="shared_secret", hmac_key=hmac_key)
     base_url_fp = _fingerprint_base_url(base_url, hmac_key=hmac_key)
 
-    schema_version = _schema_version(model_registry, stage_c_envelope, accounting, memory_index, memory_store)
+    schema_version = _schema_version(model_registry, stage_c_envelope, accounting, memory_index, memory_store, dependency_policy)
     fields = _canonical_fields(
         schema_version=schema_version,
         policy_version=policy_version,
@@ -319,6 +329,7 @@ def build_gateway_child_manifest(
         accounting=accounting,
         memory_index=memory_index,
         memory_store=memory_store,
+        dependency_policy=dependency_policy,
     )
     signature = _compute_signature(fields, hmac_key=hmac_key)
 
@@ -342,6 +353,7 @@ def build_gateway_child_manifest(
         accounting=accounting,
         memory_index=memory_index,
         memory_store=memory_store,
+        dependency_policy=dependency_policy,
     )
 
 
@@ -373,6 +385,8 @@ def serialize_gateway_child_manifest(manifest: GatewayChildManifest) -> str:
         data["memory_index"] = manifest.memory_index
     if manifest.memory_store is not None:
         data["memory_store"] = manifest.memory_store
+    if manifest.dependency_policy is not None:
+        data["dependency_policy"] = manifest.dependency_policy
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
@@ -391,6 +405,7 @@ def verify_gateway_child_manifest(
     accounting: str | None = None,
     memory_index: str | None = None,
     memory_store: str | None = None,
+    dependency_policy: str | None = None,
 ) -> GatewayChildManifest:
     """Verify a serialized manifest against the Gateway's actual construction
     inputs. Rejects missing, expired, mismatched, or invalid manifests.
@@ -418,6 +433,8 @@ def verify_gateway_child_manifest(
     ``accounting`` is the accounting literal this Gateway composed itself from its accounting root and the configuration
     it found there (Plan 12.8), or None without one; the manifest must bind exactly that value too. ``memory_index`` is
     the same for the context index (Plan 12.10), and ``memory_store`` for the memory store (Plan 12.11).
+    ``dependency_policy`` is the keyed fingerprint of the dependency policy this Gateway parsed from its own environment
+    (Plan 12.17), or None when that policy is off; the manifest must bind exactly that value too.
     """
     try:
         data = json.loads(serialized)
@@ -444,6 +461,7 @@ def verify_gateway_child_manifest(
             accounting=data.get("accounting"),
             memory_index=data.get("memory_index"),
             memory_store=data.get("memory_store"),
+            dependency_policy=data.get("dependency_policy"),
         )
         signature = data["signature"]
     except (KeyError, TypeError, AttributeError) as exc:
@@ -472,8 +490,11 @@ def verify_gateway_child_manifest(
     signed_memory_store = fields.get("memory_store")
     if signed_memory_store is not None and not isinstance(signed_memory_store, str):
         raise LaunchManifestError(code="MANIFEST_CORRUPT", detail="memory_store must be a string")
+    signed_dependency_policy = fields.get("dependency_policy")
+    if signed_dependency_policy is not None and not isinstance(signed_dependency_policy, str):
+        raise LaunchManifestError(code="MANIFEST_CORRUPT", detail="dependency_policy must be a string")
     if fields["schema_version"] != _schema_version(
-        signed_registry, signed_envelope, signed_accounting, signed_memory_index, signed_memory_store
+        signed_registry, signed_envelope, signed_accounting, signed_memory_index, signed_memory_store, signed_dependency_policy
     ):
         raise LaunchManifestError(code="MANIFEST_CORRUPT", detail="schema version and signed literals disagree")
 
@@ -537,6 +558,9 @@ def verify_gateway_child_manifest(
     if signed_memory_store != memory_store:
         raise LaunchManifestError(code="MANIFEST_MEMORY_STORE_MISMATCH")
 
+    if signed_dependency_policy != dependency_policy:
+        raise LaunchManifestError(code="MANIFEST_DEPENDENCY_POLICY_MISMATCH")
+
     return GatewayChildManifest(
         schema_version=data["schema_version"],
         policy_version=data["policy_version"],
@@ -557,4 +581,5 @@ def verify_gateway_child_manifest(
         accounting=signed_accounting,
         memory_index=signed_memory_index,
         memory_store=signed_memory_store,
+        dependency_policy=signed_dependency_policy,
     )

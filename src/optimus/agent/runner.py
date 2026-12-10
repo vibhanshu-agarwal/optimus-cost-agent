@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import subprocess
 import time
@@ -25,7 +26,16 @@ from optimus.agent.directives import (
     parse_index_tool_reply,
 )
 from optimus.agent.edits import EditNotApplicable, apply_edit_blocks, edit_failure_text
-from optimus.agent.index_turn import LIMIT_NOTICE, LIMIT_OBSERVATION, MAX_INDEX_ROUNDS, keep_newest, run_index_tools
+from optimus.agent.index_turn import (
+    LIMIT_NOTICE,
+    LIMIT_OBSERVATION,
+    MAX_INDEX_ROUNDS,
+    IndexBlock,
+    dependency_evidence,
+    keep_newest,
+    render_blocks,
+    run_index_tools,
+)
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
     PLAN_STORE_UNAVAILABLE,
@@ -34,6 +44,7 @@ from optimus.agent.models import (
     TEST_GUARD_REFUSED,
     TEST_STOP_REASONS,
     WRITE_GUARD_REFUSED,
+    AgentApproval,
     AgentRunRequest,
     AgentRunResult,
     AgentRunStatus,
@@ -43,6 +54,8 @@ from optimus.agent.models import (
 from optimus.agent.operation_control import TurnOperationControl
 from optimus.agent.prompts import build_agent_planner_input, build_indexed_chat_input, indexed_chat_prefix
 from optimus.agent.state_store import (
+    DEPENDENCY_RECEIPT_RECORD_VERSION,
+    NO_DEPENDENCY_RECEIPT,
     QUOTED_PATHS_RECORD_VERSION,
     AgentPlanRecord,
     AgentStateStore,
@@ -123,6 +136,7 @@ def _chat_builder(
                 advisory=True,
                 memory_context=request.memory_context,
             )
+        dependencies = getattr(memory, "dependencies", None)  # Plan 12.17 Task 4: the turn's dependency evidence, when it has any
         return build_indexed_chat_input(
             request.task,
             workspace_context=files,
@@ -132,6 +146,8 @@ def _chat_builder(
             tools_enabled=tools_open,
             limit_observation="" if tools_open else LIMIT_OBSERVATION,
             memory_context=request.memory_context,
+            dependency_context="" if dependencies is None else dependencies.section_text,
+            deps_enabled=dependencies is not None,
         )
 
     return build
@@ -457,6 +473,7 @@ class AgentRunner:
         planning_progress_observer: PlanningProgressObserver | None = None,
         provider_attempt_observer: ProviderAttemptObserver | None = None,
         test_deadline_seconds: float = DEFAULT_TEST_DEADLINE_SECONDS,
+        dependency_verifier: Callable[[str], str | None] | None = None,
     ) -> None:
         self._gateway_client = gateway_client
         self._model = model
@@ -470,6 +487,8 @@ class AgentRunner:
         self._planning_progress_observer = planning_progress_observer
         self._provider_attempt_observer = provider_attempt_observer
         self._test_deadline_seconds = test_deadline_seconds
+        # Plan 12.17 Task 4: the offline check of a stored plan's dependency receipt (no Gateway call); None refuses a bound plan
+        self._dependency_verifier = dependency_verifier
         self._transition_validator = TransitionValidator()
 
     @property
@@ -911,6 +930,7 @@ class AgentRunner:
             candidate_plan_text=planning_result.plan_text,
             operation_control=operation_control,
             edit_evidence_sha256s=planning_result.evidence_sha256s,
+            dependencies=getattr(getattr(context_packer, "memory", None), "dependencies", None),
         )
 
     def _finish_agent_planning(
@@ -932,6 +952,7 @@ class AgentRunner:
         candidate_plan_text: str | None = None,
         operation_control: TurnOperationControl | None = None,
         edit_evidence_sha256s: Mapping[str, str] | None = None,
+        dependencies: Any = None,
     ) -> AgentRunResult:
         if request.execution_mode is ExecutionMode.AGENT:
             try:
@@ -1030,6 +1051,13 @@ class AgentRunner:
             )
 
         if not request.approval.approved or request.approval.plan_hash != plan_hash:
+            # Plan 12.17 Task 4: the plan binds the dependency evidence actually sent to the model, by receipt and final digest
+            bound, receipt, receipt_id, final_digest = (
+                dependencies.seal(request.context_digest) if dependencies is not None else (False, None, None, request.context_digest)
+            )
+            if request.execution_mode is ExecutionMode.AGENT and bound and receipt is None:
+                # CP2 (Fable 3): the plan was made on dependency evidence it cannot show, so it is not offered for approval
+                return self._dependency_evidence_result(request, "dependency.receipt_missing", total_cost_usd=total_cost_usd)
             if request.execution_mode is ExecutionMode.AGENT:
                 from optimus.acp.lifecycle import DirectiveKind
 
@@ -1049,10 +1077,14 @@ class AgentRunner:
                     cost_usd=total_cost_usd,
                     created_at_ms=created_at_ms,
                     expires_at_ms=created_at_ms + 3_600_000,
-                    context_digest=request.context_digest,
-                    record_version=QUOTED_PATHS_RECORD_VERSION,
+                    context_digest=final_digest,
+                    record_version=DEPENDENCY_RECEIPT_RECORD_VERSION,
                     cost_complete=cost_complete,
+                    dependency_bound=bound,
+                    dependency_receipt=receipt if bound else NO_DEPENDENCY_RECEIPT,
                 )
+                if bound and receipt is not None and dependencies is not None:
+                    dependencies.trace_plan_bound(plan_hash=plan_hash, receipt=receipt, expires_at_ms=record.expires_at_ms)
                 op_id = f"persist:{plan_hash}"
                 if operation_control is not None:
                     operation_control.register_operations([(DirectiveKind.PLAN_PERSISTENCE, op_id)])
@@ -1078,6 +1110,12 @@ class AgentRunner:
                 cost_complete=cost_complete,
                 unknown_cost_attempt_count=unknown_cost_attempt_count,
                 candidate_plan_text=candidate_plan_text,
+            ).model_copy(
+                update={
+                    "context_digest": final_digest,
+                    "record_version": DEPENDENCY_RECEIPT_RECORD_VERSION,
+                    "dependency_receipt_id": receipt_id,
+                }
             )
 
         context = self._transition(context, AgentState.AWAITING_APPROVAL)
@@ -1427,6 +1465,9 @@ class AgentRunner:
 
         if not _record_matches_request(record, request):
             return self._missing_plan_result(request)
+        refused = self._dependency_refusal(record, request.approval)
+        if refused is not None:
+            return self._dependency_evidence_result(request, refused)
         result = self._apply_stored_plan(
             request=request, record=record, context=context, toolbox=toolbox, operation_control=operation_control
         )
@@ -1487,6 +1528,9 @@ class AgentRunner:
             guard=self._guard,
             shell_runner=self._shell_runner,
         )
+        if record.dependency_bound and (refused := self._dependency_refusal(record, request.approval)) is not None:
+            # Plan 12.17 Task 4: the bound dependency inputs are checked again at mutation admission
+            return self._dependency_evidence_result(request, refused, tool_calls=tuple(tool_calls))
         write_calls = self._execute_write_directives(
             record.plan_text, workspace_root=request.workspace_root, toolbox=approved_toolbox, gate=gate
         )
@@ -1623,6 +1667,56 @@ class AgentRunner:
             plan_hash=plan_hash,
             stop_reason=code,
             **cost,
+        )
+
+    def _dependency_refusal(self, record: AgentPlanRecord, approval: AgentApproval) -> str | None:
+        """Plan 12.17 Task 4: None when the stored plan may be applied as far as dependency evidence goes, else the stable reason.
+        A record or approval of the dependency era must agree on version 4, an explicit flag and its receipt; a bound receipt must be
+        the one the host held for the permission call and still verify offline. A genuine legacy record keeps its existing checks."""
+        record_era = record.record_version in {0, DEPENDENCY_RECEIPT_RECORD_VERSION} or any(
+            value is not None for value in (record.dependency_bound, record.dependency_receipt)
+        )
+        approval_era = approval.record_version is not None or approval.dependency_receipt_id is not None
+        if not record_era and not approval_era:
+            return None
+        if record.record_version != DEPENDENCY_RECEIPT_RECORD_VERSION or approval.record_version not in {
+            None,
+            DEPENDENCY_RECEIPT_RECORD_VERSION,
+        }:
+            return "dependency.record_version"
+        if record.dependency_bound is None:
+            return "dependency.flag_missing"
+        if not record.dependency_bound:
+            if record.dependency_receipt != NO_DEPENDENCY_RECEIPT:
+                return "dependency.receipt_invalid"
+            return None if approval.dependency_receipt_id is None else "dependency.receipt_mismatch"
+        if not record.dependency_receipt or record.dependency_receipt == NO_DEPENDENCY_RECEIPT:
+            return "dependency.receipt_missing"
+        if approval.dependency_receipt_id != hashlib.sha256(record.dependency_receipt.encode("utf-8")).hexdigest():
+            return "dependency.receipt_mismatch"
+        if self._dependency_verifier is None:
+            return "dependency.verifier_unavailable"
+        return self._dependency_verifier(record.dependency_receipt)
+
+    def _dependency_evidence_result(
+        self,
+        request: AgentRunRequest,
+        reason: str,
+        *,
+        tool_calls: tuple[AgentToolCall, ...] = (),
+        total_cost_usd: Decimal = Decimal("0"),
+    ) -> AgentRunResult:
+        return self._build_result(
+            request=request,
+            status=AgentRunStatus.FAILED,
+            final_state="FAILED",
+            output_text=(
+                "The dependency evidence this plan was made on no longer holds "
+                f"({reason}), so nothing was changed. Plan again to use current evidence."
+            ),
+            tool_calls=tool_calls,
+            total_cost_usd=total_cost_usd,
+            stop_reason="DEPENDENCY_EVIDENCE_CHANGED",
         )
 
     def _missing_plan_result(self, request: AgentRunRequest) -> AgentRunResult:
@@ -2133,7 +2227,9 @@ class AgentRunner:
             )
         repo_map = "" if memory is None else memory.repo_map()
         calls: list[AgentToolCall] = []
+        index_blocks: tuple[IndexBlock, ...] = ()
         index_results = ""
+        dependencies = getattr(memory, "dependencies", None)
         rounds = 0
         spent = Decimal("0")
         unknown_so_far = 0
@@ -2212,12 +2308,19 @@ class AgentRunner:
                 request=request,
                 scope=scope,
                 chat_input=chat_input,
-                stable_prefix="" if memory is None else indexed_chat_prefix(repo_map=repo_map, tools_enabled=tools_open),
+                stable_prefix=""
+                if memory is None
+                else indexed_chat_prefix(repo_map=repo_map, tools_enabled=tools_open, deps_enabled=dependencies is not None),
                 ordinal=rounds + 1,
                 prior_cost=spent,
                 operation_control=operation_control,
                 context_packer=context_packer,
                 fail=fail,
+                on_dispatch=None
+                if dependencies is None
+                else functools.partial(
+                    dependencies.dispatched, planning_round=rounds + 1, attempt=1, blocks=dependency_evidence(index_blocks)
+                ),
             )
             if isinstance(reply, AgentRunResult):
                 return reply
@@ -2244,12 +2347,16 @@ class AgentRunner:
                 session_id=request.session_id,
             )
             calls.extend(ran.calls)
-            index_results = keep_newest(index_results + ran.envelope)
+            index_blocks = keep_newest(index_blocks + ran.blocks)
+            index_results = render_blocks(index_blocks)
             # A reply of only repeats has nothing new to look at, so the next call is the final one.
             rounds = rounds + 1 if ran.novel else MAX_INDEX_ROUNDS
         answer = reply.answer
         if memory is not None and rounds >= MAX_INDEX_ROUNDS:
             answer = f"{answer}\n\n{LIMIT_NOTICE}"
+        if dependencies is not None and (notes := dependencies.notices()):
+            # Plan 12.17 Task 4 (O1): the host's fixed labels and coverage follow the answer, whatever its prose says
+            answer = answer + "\n\n" + "\n".join(notes)
         # Plan 2's validated path for a non-AGENT result: PLANNING -> PLAN_READY -> CHAT_ONLY.
         context = self._transition(context, AgentState.PLAN_READY)
         self._transition(context, AgentState.CHAT_ONLY)
@@ -2303,6 +2410,7 @@ class AgentRunner:
         operation_control: TurnOperationControl | None,
         context_packer: ContextPacker | None,
         fail: Callable[..., AgentRunResult],
+        on_dispatch: Callable[[], None] | None = None,
     ) -> _ChatReply | AgentRunResult:
         """One Gateway call of a Chat turn; `ordinal` is 1 unless the turn has search rounds. A reply that cannot be an answer fails the turn."""
         bound = None
@@ -2333,6 +2441,8 @@ class AgentRunner:
         elif scope.route is not None:
             # Release supplement V1: without an engine, the request meter reads the bound route's capacity.
             scope.route.record_dispatch(chat_input)
+        if on_dispatch is not None:
+            on_dispatch()  # Plan 12.17 Task 4: the dependency evidence in this request is now bound, whatever follows
         identity = _identity(bound)
         try:
             with capturing(CaptureIntent(request.run_id, f"{request.run_id}:answer:{ordinal}:1", "answer", requested_model=scope.model)):
@@ -2578,7 +2688,9 @@ def _log_edit(run_id: str, path: str, outcome: str, *, base_sha256: str | None, 
 
 def _record_matches_request(record: AgentPlanRecord, request: AgentRunRequest) -> bool:
     return (
-        record.task == request.task
+        # Codex CP2 4: the approved hash names the text that executes, not only the storage key it was found under
+        hashlib.sha256(record.plan_text.encode("utf-8")).hexdigest() == request.approval.plan_hash
+        and record.task == request.task
         # Plan 12.2 Task 9: the admitted context the plan was made on (None for engine-absent turns).
         and record.context_digest == request.context_digest
         and record.execution_mode is request.execution_mode

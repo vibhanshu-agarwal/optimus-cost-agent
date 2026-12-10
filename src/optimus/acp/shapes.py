@@ -283,6 +283,7 @@ def tool_kind_for_name(tool_name: str) -> str:
         "index_symbols": "search",
         "index_outline": "read",
         "index_list": "read",
+        "index_deps": "fetch",  # Plan 12.17 Task 4: dependency metadata through the Gateway
     }.get(tool_name, "other")
 
 

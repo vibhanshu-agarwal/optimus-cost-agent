@@ -93,6 +93,16 @@ class MemoryFacts:
     selector: str = "baseline"  # Plan 12.16: the order that actually chose this turn's agent lessons
 
 
+@dataclass(frozen=True)
+class DependencyFacts:
+    """Plan 12.17 Task 4: what dependency evidence the turn's model requests carried, body-free: operation, digest prefix and rows."""
+
+    bound: bool
+    dispatches: int  # model requests that carried dependency evidence
+    sent: tuple[str, ...]  # "<operation> <digest prefix> rows <shown>/<total>"
+    omitted: tuple[str, ...]  # "<what>: <reason>"
+
+
 Dispatch = tuple[int, int, int | None, int | None]
 
 
@@ -114,6 +124,7 @@ class Snapshot:
     memory: MemoryFacts | None  # None: no memory store this turn
     # Each request the planning loop prepared: (planning round, whether it fitted), sent or not; None when not recorded
     preparations: tuple[tuple[int, bool], ...] | None = None
+    dependencies: DependencyFacts | None = None  # None: no dependency evidence on this turn's path
 
 
 def _facts(result: Any) -> ContextFacts:
@@ -152,6 +163,7 @@ def capture(
     served: Any,
     memory_read: str | None,
     preparations: Sequence[tuple[int, bool]] | None = None,
+    dependencies: Mapping[str, Any] | None = None,
 ) -> Snapshot:
     """The turn's facts, copied now: nothing in the snapshot can change after the turn."""
     memory = None
@@ -181,6 +193,14 @@ def capture(
         manifest=json.dumps(manifest, sort_keys=True, ensure_ascii=True) if manifest else None,
         memory=memory,
         preparations=None if preparations is None else tuple(preparations),
+        dependencies=None
+        if dependencies is None
+        else DependencyFacts(
+            bool(dependencies["bound"]),
+            int(dependencies["dispatches"]),
+            tuple(str(item) for item in dependencies["sent"]),
+            tuple(str(item) for item in dependencies["omitted"]),
+        ),
     )
 
 
@@ -396,6 +416,14 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
                 else "the baseline order (kind, id, version)"
             )
         )
+    deps = snapshot.dependencies
+    if deps is not None:
+        lines.append("**Dependency evidence**")
+        if deps.sent:
+            lines.append(f"- sent in {deps.dispatches} model request(s): " + ", ".join(show(item) for item in deps.sent))
+        else:
+            lines.append("- sent: none")
+        lines += [f"- left out: {show(item)}" for item in deps.omitted]
     lines.append(HISTORICAL)
     return lines
 

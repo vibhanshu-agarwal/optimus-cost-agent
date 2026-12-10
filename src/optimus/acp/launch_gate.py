@@ -85,6 +85,7 @@ from optimus_model_policy.stage_c import (
     stage_c_ledger_path,
 )
 from optimus_model_policy.test_profiles import TEST_PROFILE_LITERAL_NAME, compose_test_profile_snapshot
+from optimus_security import dependency_policy
 from optimus_security.accounting_config import SECURITY_LITERAL_NAME as ACCOUNTING_LITERAL_NAME
 from optimus_security.accounting_config import AccountingConfigError, accounting_root, config_literal
 from optimus_security.memory_index_config import SECURITY_LITERAL_NAME as MEMORY_INDEX_LITERAL_NAME
@@ -902,6 +903,19 @@ def resolve_launch_candidate(
     if memory_store_literal is not None:
         security_literals[MEMORY_STORE_LITERAL_NAME] = memory_store_literal
 
+    # 2i. Plan 12.17 Task 2 (control L1): the dependency metadata policy, normalized, from the same tool configuration the
+    # Gateway receives (.env.gateway over the environment). Off adds nothing, so existing approvals stay valid. A set but
+    # malformed policy is off too, as the plan requires; it is never silent: the display shows a value-free reason row.
+    dependency_policy_value = dependency_policy.parse_policy(gateway_tool_environ)
+    dependency_literal: str | None = None
+    dependency_off_reason: str | None = None
+    if isinstance(dependency_policy_value, dependency_policy.PolicyOff):
+        if dependency_policy_value.reason.startswith("malformed"):
+            dependency_off_reason = dependency_policy_value.reason  # names the setting, never its value
+    else:
+        dependency_literal = dependency_policy_value.projection()
+        security_literals[dependency_policy.SECURITY_LITERAL_NAME] = dependency_literal
+
     # 3. Compute security snapshot digest using the SINGLE shared function
     # also used by build_approval_record(). This is required — using two
     # independent hash computations (even with equivalent inputs) produces
@@ -966,6 +980,26 @@ def resolve_launch_candidate(
                 source_class="memory-store-configuration",
                 display_value=memory_store_literal,
                 decision="requires exact approval",
+            )
+        )
+    if dependency_literal is not None:
+        display_rows.append(
+            LaunchDisplayRow(
+                name=dependency_policy.SECURITY_LITERAL_NAME,
+                tier=LaunchVariableTier.SECURITY,
+                source_class="dependency-policy",
+                display_value=dependency_literal,
+                decision="requires exact approval",
+            )
+        )
+    if dependency_off_reason is not None:
+        display_rows.append(
+            LaunchDisplayRow(
+                name=dependency_policy.SECURITY_LITERAL_NAME,
+                tier=LaunchVariableTier.SECURITY,
+                source_class="dependency-policy",
+                display_value=f"off ({dependency_off_reason})",
+                decision="off: the dependency policy is malformed",
             )
         )
     if stage_c_literal is not None and stage_c_release is not None:

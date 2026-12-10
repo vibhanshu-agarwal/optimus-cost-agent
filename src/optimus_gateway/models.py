@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Mapping
 
+from optimus_security.dependency_policy import DependencyPolicy, PolicyOff, parse_policy
 from optimus_security.launch_manifest import resolve_effective_base_url
 
 if TYPE_CHECKING:
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
     from optimus_gateway.model_policy import GatewayModelPolicy
     from optimus_gateway.usage_store import UsageStore
     from optimus_model_policy.stage_c import StageCGuard
+    from optimus_security.dependency_attestation import ServedAttestation
     from optimus_security.gateway_identity import ServedIdentity
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -56,6 +58,10 @@ class GatewayServiceConfig:
     memory_index: IndexService | None = field(default=None, repr=False)
     # Plan 12.11 (ADR-042): the memory-store route's service; None serves no memory route.
     memory_store: MemoryStoreService | None = field(default=None, repr=False)
+    # Plan 12.17: the dependency policy parsed from this process's environment (off unless every field is valid), and the
+    # attestation composed at startup from it and the verified manifest. Without an attestation no dependency route is served.
+    dependency_policy: DependencyPolicy | PolicyOff = field(default=PolicyOff("unset"), repr=False)
+    dependency_attestation: ServedAttestation | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.bind_host.lower() not in _LOOPBACK_HOSTS:
@@ -137,6 +143,7 @@ class GatewayServiceConfig:
             # `OptimusGatewaySettings` never reads or forwards this variable — the
             # agent receives no OTLP/Phoenix endpoint or credential.
             otlp_endpoint=_optional_env(env, "OTEL_EXPORTER_OTLP_ENDPOINT"),
+            dependency_policy=parse_policy(env),
         )
 
 

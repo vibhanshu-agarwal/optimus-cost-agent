@@ -1,0 +1,1168 @@
+"""Plan 12.17 Task 3: the host dependency service through the real client, the real Gateway handler over loopback and
+the labelled fixture transport (controls M1, D1 and O1 on actual projected inputs)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from pydantic import SecretStr
+
+from context_engine.dependency import FrontierStop
+from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, OperationResult, load_support, render
+from context_engine.maven_model import parse_coordinate
+from context_engine.maven_workspace import WorkspaceUnavailable
+from optimus.config.gateway import OptimusGatewaySettings
+from optimus.context import dependency_client, dependency_service
+from optimus.context.dependency_client import DependencyClient
+from optimus.context.dependency_service import (
+    NOT_LOOKED_UP,
+    REACTOR,
+    DependencyService,
+    DependencySession,
+    _verified_model,
+    workspace_reader,
+)
+from optimus.guardrails.file_policy import FilePolicy, reachable_path
+from optimus.guardrails.permissions import ExecutionMode
+from optimus.guardrails.pre_tool import PreToolGuard
+from optimus_gateway import dependency_routes as dr
+from optimus_gateway.dependency_cache import DependencyCache, InMemoryCacheClient
+from optimus_gateway.dependency_fixture import FixtureTransport
+from optimus_gateway.dependency_state import DependencyRunState, InMemoryRunScripts, ReplayFence
+from optimus_gateway.models import GatewayServiceConfig
+from optimus_security import dependency_attestation as da
+from optimus_security import gateway_identity as gi
+from optimus_security.dependency_policy import DependencyPolicy, parse_policy
+from tests.unit.optimus_gateway import test_dependency_routes as routes_test
+from tests.unit.optimus_gateway.test_dependency_routes import KEY, NOW_MS, SHARED_SECRET, _Counting
+
+POLICY = parse_policy(
+    {
+        "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,org.springframework.cloud,org.x",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "200",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "400",
+    }
+)
+assert isinstance(POLICY, DependencyPolicy)
+TODAY = date(2026, 12, 5)
+HEAD = '<?xml version="1.0" encoding="UTF-8"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+
+
+def dep(gav: str, scope: str = "") -> str:
+    group, artifact, *version = gav.split(":")
+    out = f"<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId>"
+    out += f"<version>{version[0]}</version>" if version and version[0] else ""
+    return out + (f"<scope>{scope}</scope>" if scope else "") + "</dependency>"
+
+
+def pom(gav: str, *, parent: str = "", packaging: str = "", props: str = "", managed: str = "", deps: str = "", modules: str = "") -> bytes:
+    group, artifact, version = gav.split(":")
+    body = HEAD
+    if parent:
+        pg, pa, pv = parent.split(":")
+        body += f"<parent><groupId>{pg}</groupId><artifactId>{pa}</artifactId><version>{pv}</version></parent>"
+    body += (
+        (f"<groupId>{group}</groupId>" if group else "")
+        + f"<artifactId>{artifact}</artifactId>"
+        + (f"<version>{version}</version>" if version else "")
+    )
+    body += f"<packaging>{packaging}</packaging>" if packaging else ""
+    body += f"<properties>{props}</properties>" if props else ""
+    body += f"<modules>{modules}</modules>" if modules else ""
+    body += f"<dependencyManagement><dependencies>{managed}</dependencies></dependencyManagement>" if managed else ""
+    body += f"<dependencies>{deps}</dependencies>" if deps else ""
+    return (body + "</project>").encode()
+
+
+def central(gav: str) -> str:
+    group, artifact, version = gav.split(":")
+    return f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
+
+
+def sha1(data: bytes) -> bytes:
+    return hashlib.sha1(data, usedforsecurity=False).hexdigest().encode() + b"\n"
+
+
+PUBLIC = {
+    "org.springframework.boot:spring-boot-starter-parent:4.1.3": pom(
+        "org.springframework.boot:spring-boot-starter-parent:4.1.3",
+        parent="org.springframework.boot:spring-boot-dependencies:4.1.3",
+        packaging="pom",
+        props="<java.version>17</java.version>",
+    ),
+    "org.springframework.boot:spring-boot-dependencies:4.1.3": pom(
+        "org.springframework.boot:spring-boot-dependencies:4.1.3", packaging="pom", managed=dep("org.x:a:1") + dep("org.x:lib:2")
+    ),
+    "org.x:a:1": pom("org.x:a:1", deps=dep("org.x:lib:2") + dep("org.y:named:1")),  # public bytes name org.y:named:1
+    "org.x:b:1": pom("org.x:b:1", deps=dep("org.x:lib:2")),
+    "org.x:lib:2": pom("org.x:lib:2"),
+    "org.x:lib:3": pom("org.x:lib:3"),
+    "org.y:named:1": pom("org.y:named:1"),
+    "org.y:unnamed:1": pom("org.y:unnamed:1"),
+    "org.x:liar:1": pom("org.x:other:1"),  # served at org.x:liar:1, but its bytes say another identity
+    "org.springframework.cloud:spring-cloud-dependencies:2025.1.5": pom(
+        "org.springframework.cloud:spring-cloud-dependencies:2025.1.5", packaging="pom"
+    ),
+}
+METADATA = (
+    b"<metadata><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-dependencies</artifactId><versioning><versions>"
+    b"<version>2025.1.4</version><version>2025.1.5</version><version>2026.0.0-RC1</version></versions></versioning></metadata>"
+)
+INITIALIZR = json.dumps(
+    {
+        "bootVersion": "4.1.3",
+        "dependencies": {
+            "cloud-config-client": {
+                "groupId": "org.springframework.cloud",
+                "artifactId": "spring-cloud-starter-config",
+                "scope": "compile",
+                "bom": "spring-cloud",
+            }
+        },
+        "boms": {
+            "spring-cloud": {"groupId": "org.springframework.cloud", "artifactId": "spring-cloud-dependencies", "version": "2025.1.5"}
+        },
+        "repositories": {},
+    }
+).encode()
+CAPABILITIES = json.dumps({"bootVersion": {"values": [{"id": "4.1.3"}]}, "dependencies": {"values": []}}).encode()
+
+
+def osv_request(*gavs: str) -> bytes:
+    return json.dumps({"queries": [dr._osv_package(*gav.split(":")) for gav in gavs]}, sort_keys=True, separators=(",", ":")).encode(
+        "ascii"
+    )
+
+
+def controls(*, initializr: bool = True) -> list[tuple[str, str, bytes | None, int, bytes]]:
+    rows: list[tuple[str, str, bytes | None, int, bytes]] = []
+    for gav, data in PUBLIC.items():
+        rows += [("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data))]
+    rows.append(
+        (
+            "GET",
+            "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml",
+            None,
+            200,
+            METADATA,
+        )
+    )
+    rows.append(("GET", "https://start.spring.io/", None, 200 if initializr else 503, CAPABILITIES))
+    rows.append(("GET", "https://start.spring.io/dependencies?bootVersion=4.1.3", None, 200 if initializr else 503, INITIALIZR))
+    reply = {
+        "results": [{"vulns": [{"id": "GHSA-test-0001", "references": [{"url": "https://evil.test"}]}]}, {}, {"next_page_token": "t"}, {}]
+    }
+    rows.append(
+        (
+            "POST",
+            "https://api.osv.dev/v1/querybatch",
+            osv_request("org.x:a:1", "org.x:b:1", "org.x:lib:2", "org.y:named:1"),
+            200,
+            json.dumps(reply).encode(),
+        )
+    )
+    return rows
+
+
+@dataclass
+class World:
+    transport: _Counting
+    client: DependencyClient
+
+    def session(self, workspace: Path) -> DependencySession:
+        support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
+        service = DependencyService(client=self.client, policy=FilePolicy(workspace), support=support, today=lambda: TODAY)
+        session = service.start(session_id="s", mode=ExecutionMode.AGENT)
+        assert isinstance(session, DependencySession), session
+        return session
+
+    def sent(self) -> list[str]:
+        return list(self.transport.calls)
+
+
+def world(rows: list[tuple[str, str, bytes | None, int, bytes]]) -> Iterator[World]:
+    clock = [NOW_MS]
+    identity = routes_test._identity()
+    config = GatewayServiceConfig(
+        bind_host="127.0.0.1",
+        bind_port=0,
+        shared_secret=SHARED_SECRET,
+        provider="openrouter",
+        provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
+        base_url="http://127.0.0.1:9/api/v1",
+        dependency_policy=POLICY,
+        local_identity=gi.ServedIdentity(identity, gi.proof_key(KEY)),
+        dependency_attestation=da.ServedAttestation.compose(digest=identity.digest, projection=POLICY.projection(), hmac_key=KEY),
+    )
+    assert config.dependency_attestation is not None
+    transport = _Counting(FixtureTransport.controls(rows, label="service controls"))
+    routes = dr.DependencyRoutes(
+        policy=POLICY,
+        attestation=config.dependency_attestation,
+        state=DependencyRunState(client=InMemoryRunScripts(), wall_ms=lambda: clock[0]),
+        cache=DependencyCache(client=InMemoryCacheClient(), wall_ms=lambda: clock[0]),
+        transport=transport,
+        fence=ReplayFence(),
+    )
+    server, thread = routes_test._serve(routes, config)
+    try:
+        client = DependencyClient(
+            binding=da.LaunchBinding.compose(identity_digest=routes.attestation.digest, policy=POLICY, hmac_key=KEY),
+            settings=OptimusGatewaySettings(
+                gateway_url=f"http://127.0.0.1:{server.server_address[1]}",
+                optimus_api_key=SecretStr(SHARED_SECRET),
+                gateway_identity=routes.attestation.digest,
+            ),
+            guard=PreToolGuard.for_workspace(workspace_root=".", allowed_network_hosts=(), public_metadata_enabled=True),
+            monotonic=time.monotonic,
+            wall_ms=lambda: clock[0],
+        )
+        yield World(transport, client)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+@pytest.fixture
+def online() -> Iterator[World]:
+    yield from world(controls())
+
+
+@pytest.fixture
+def initializr_down() -> Iterator[World]:
+    yield from world(controls(initializr=False))
+
+
+APP = pom(
+    "com.acme:app:1",
+    parent="org.springframework.boot:spring-boot-starter-parent:4.1.3",
+    deps=dep("org.x:a")
+    + dep("org.x:b:1", "runtime")
+    + dep("com.acme:internal:1")
+    + dep("org.springframework.bootx:look:1")
+    + dep("org.y:unnamed:1")
+    + dep("org.x:t:1", "test"),
+)
+
+
+def workspace(tmp_path: Path, files: dict[str, bytes] | None = None) -> Path:
+    for name, data in (files or {"pom.xml": APP}).items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    return tmp_path
+
+
+def test_the_estimate_reads_public_models_in_waves_and_never_sends_a_workspace_or_unproven_identity(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    estimate = session.estimate(phase="explicit")
+    nodes = {str(node) for node in estimate.closure.nodes}  # type: ignore[union-attr]
+    # a requested identity is a node even when its model is not read; its stop says why
+    read = {"com.acme:app:1", "org.x:a:1", "org.x:b:1", "org.x:lib:2", "org.y:named:1"}
+    assert nodes == read | {"com.acme:internal:1", "org.springframework.bootx:look:1", "org.y:unnamed:1"}
+    stops = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}  # type: ignore[union-attr]
+    assert stops == {
+        (NOT_LOOKED_UP, "com.acme:internal:1"),  # private deny
+        (NOT_LOOKED_UP, "org.springframework.bootx:look:1"),  # a lookalike of a public group
+        (NOT_LOOKED_UP, "org.y:unnamed:1"),  # declared only by the workspace: no public bytes name it
+    }
+    sent = " ".join(online.sent())
+    for absent in ("com/acme", "bootx", "org/y/unnamed"):
+        assert absent not in sent
+    assert "org/y/named/1/named-1.pom" in sent  # admitted later, once org.x:a:1's verified bytes named it
+    assert estimate.models[estimate.root].startswith("local:")  # type: ignore[union-attr]
+    inventory = render(session.inventory(phase="explicit"), 8192)
+    assert "dep com.acme:internal:1 [compile] declared" in inventory  # a local fact, shown; never sent
+    assert "dep org.x:a:1 [compile] managed by org.springframework.boot:spring-boot-dependencies:4.1.3" in inventory
+    assert "dep org.x:t:1 [test] declared" in inventory and STATIC_LABEL in inventory
+
+
+SKEW = {
+    "org.x:p:1": pom("org.x:p:1", deps=dep("org.x:z:1")),
+    "org.x:qp:1": pom("org.x:qp:1", packaging="pom"),
+    "org.x:q:1": pom("org.x:q:1", parent="org.x:qp:1", deps=dep("org.x:z:2")),
+    "org.x:z:1": pom("org.x:z:1"),
+    "org.x:z:2": pom("org.x:z:2"),
+}
+
+
+def test_a_wave_reads_nothing_deeper_than_a_model_still_pending(tmp_path: Path) -> None:
+    """Plan 12.17 Task 6 Q3: q's parent arrives a wave after p, so z:2 (below q) is unknown when z:1 (below p, the same
+    depth) is first dequeued. A wave must not read z:1 then: once both versions are known they conflict, and the stop's own
+    subject would have been sent. The final walk, with nothing pending, is unchanged."""
+    rows = controls() + [
+        r
+        for gav, data in SKEW.items()
+        for r in (("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data)))
+    ]
+    online = world(rows)
+    skew = next(online)
+    try:
+        files = {"pom.xml": pom("com.acme:skew:1", deps=dep("org.x:p:1") + dep("org.x:q:1"))}
+        estimate = skew.session(workspace(tmp_path, files)).estimate(phase="explicit")
+        stops = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}  # type: ignore[union-attr]
+        assert {("unmanaged_conflict", "org.x:z:1"), ("unmanaged_conflict", "org.x:z:2")} <= stops
+        sent = " ".join(skew.sent())
+        assert "org/x/qp/1/qp-1.pom" in sent
+        assert "org/x/z/" not in sent, "a conflicting version was read before its sibling could be known"
+    finally:
+        online.close()
+
+
+BOMS = {f"org.x:bom{i}:1": pom(f"org.x:bom{i}:1", packaging="pom", managed=dep(f"org.x:m{i}:1")) for i in range(3)}
+
+
+def test_a_wave_queues_every_bom_import_a_model_still_needs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan 12.17 Task 6, case 1: a model importing many BOMs (a Spring Cloud project imports dozens) must not learn one per
+    wave. Every import still pending is queued in the same wave, so three imports need one wave, not three."""
+    import optimus.context.dependency_service as service
+
+    monkeypatch.setattr(service, "MAX_WAVES", 2)
+    rows = controls() + [
+        r
+        for gav, data in BOMS.items()
+        for r in (("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data)))
+    ]
+    online = world(rows)
+    boms = next(online)
+    try:
+        imports = "".join(
+            f"<dependency><groupId>org.x</groupId><artifactId>bom{i}</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency>"
+            for i in range(3)
+        )
+        files = {"pom.xml": pom("com.acme:boms:1", managed=imports, deps=dep("org.x:m2"))}
+        estimate = boms.session(workspace(tmp_path, files)).estimate(phase="explicit")
+        assert not isinstance(estimate.inventory, FrontierStop), estimate.inventory  # type: ignore[union-attr]
+        declared = {(d.artifact, d.version) for d in estimate.inventory.declarations}  # type: ignore[union-attr]
+        assert declared == {("m2", "1")}, "the third import's management reached the root"
+    finally:
+        online.close()
+
+
+def _import(gav: str) -> str:
+    group, artifact, version = gav.split(":")
+    return f"<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId><version>{version}</version><type>pom</type><scope>import</scope></dependency>"
+
+
+UNLISTED = {f"org.z:bom{i}:1": pom(f"org.z:bom{i}:1", packaging="pom", managed=dep(f"org.x:n{i}:1")) for i in range(3)}
+HUB = {"org.x:hub:1": pom("org.x:hub:1", packaging="pom", managed="".join(_import(gav) for gav in UNLISTED))}
+
+
+def test_a_wave_admits_every_unlisted_import_that_verified_bytes_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """org.z is not a listed group, so its BOMs are admitted only once the verified hub names them and the closure awaits
+    them. All three must be admitted in the wave after the hub, not one per wave."""
+    import optimus.context.dependency_service as service
+
+    monkeypatch.setattr(service, "MAX_WAVES", 2)
+    served = {**UNLISTED, **HUB}
+    rows = controls() + [
+        r
+        for gav, data in served.items()
+        for r in (("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data)))
+    ]
+    online = world(rows)
+    hub = next(online)
+    try:
+        files = {"pom.xml": pom("com.acme:hubbed:1", managed=_import("org.x:hub:1"), deps=dep("org.x:n2"))}
+        estimate = hub.session(workspace(tmp_path, files)).estimate(phase="explicit")
+        assert not isinstance(estimate.inventory, FrontierStop), estimate.inventory  # type: ignore[union-attr]
+        assert {(d.artifact, d.version) for d in estimate.inventory.declarations} == {("n2", "1")}  # type: ignore[union-attr]
+        assert all(f"org/z/bom{i}/1/bom{i}-1.pom" in " ".join(hub.sent()) for i in range(3))
+    finally:
+        online.close()
+
+
+def test_an_unproven_identity_is_asked_again_and_bytes_of_another_identity_are_refused(online: World, tmp_path: Path) -> None:
+    files = {"pom.xml": pom("com.acme:app:1", deps=dep("org.y:named:1") + dep("org.x:a:1") + dep("org.x:liar:1"))}
+    estimate = online.session(workspace(tmp_path, files)).estimate(phase="explicit")
+    # org.y:named:1 is unproven on the first wave; once org.x:a:1's verified bytes name it, the next wave reads it
+    assert "org/y/named/1/named-1.pom" in " ".join(online.sent())
+    stops = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}  # type: ignore[union-attr]
+    assert stops == {("dependency.unknown:wrong_identity", "org.x:liar:1")}  # the gateway refuses another identity's bytes
+
+
+def test_the_host_refuses_a_verified_reply_for_another_identity_or_digest() -> None:
+    # a second guard at the gateway-to-host boundary: the host never trusts a "verified" label alone
+    asked = parse_coordinate("org.x:liar:1")
+    for data, digest in ((pom("org.x:other:1"), None), (pom("org.x:liar:1"), "0" * 64)):
+        reply = {"status": "verified", "body_b64": base64.b64encode(data).decode(), "sha256": digest or hashlib.sha256(data).hexdigest()}
+        assert _verified_model(asked, reply) == "dependency.reply_unusable"
+    good = pom("org.x:liar:1")
+    reply = {"status": "verified", "body_b64": base64.b64encode(good).decode(), "sha256": hashlib.sha256(good).hexdigest(), "source": "s"}
+    assert not isinstance(_verified_model(asked, reply), str)
+
+
+def test_why_and_conflicts_come_from_the_same_estimate(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    why = session.why("org.x", "lib", phase="explicit")
+    assert why.rows[:2] == (
+        "2 hops: com.acme:app:1 > org.x:a:1 [compile] > org.x:lib:2 [compile]",
+        "2 hops: com.acme:app:1 > org.x:b:1 [runtime] > org.x:lib:2 [runtime]",
+    )
+    sends = len(online.sent())
+    assert session.conflicts(phase="explicit").rows == ("no unmanaged version conflict in the estimate",)
+    assert len(online.sent()) == sends  # one estimate per run
+
+
+def test_advice_recommends_the_cloud_bom_with_its_sources(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    result = session.advice(phase="explicit", starters=("cloud-config-client",))
+    text = render(result, 8192)
+    assert result.status == "ok", text
+    assert "advice: recommended org.springframework.cloud:spring-cloud-dependencies:2025.1.5" in text
+    assert "baseline: Boot 4.1.3 (from org.springframework.boot:spring-boot-starter-parent:4.1.3), Java 17 (java.version)" in text
+    assert "<artifactId>spring-cloud-starter-config</artifactId></dependency>" in text
+    assert "source: Initializr: https://start.spring.io/dependencies?bootVersion=4.1.3 (observed 2027-01-15T08:00:00.000Z)" in text
+    assert "source: official snapshot: https://api.spring.io/projects/spring-cloud/generations" in text
+
+
+def test_an_initializr_outage_falls_back_to_the_snapshot_and_central_and_says_so(initializr_down: World, tmp_path: Path) -> None:
+    session = initializr_down.session(workspace(tmp_path))
+    result = session.advice(phase="explicit", starters=("cloud-config-client",))
+    assert (
+        FALLBACK_LABEL in result.labels
+        and "advice: recommended org.springframework.cloud:spring-cloud-dependencies:2025.1.5" in result.rows
+    )
+    assert not any("spring-cloud-starter-config" in row for row in result.rows)  # no Initializr map: nothing invented
+
+
+def test_advisories_count_matched_no_match_and_incomplete_separately(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    result = session.advisories(phase="explicit")
+    # the three components that were not looked up stay visible as not queried (the coverage gap)
+    assert result.rows[0] == "Advisories (OSV): 1 matched, 2 no match; INCOMPLETE: 4 not covered, 0 with more pages not read."
+    assert "com.acme:internal:1: not_queried dependency.not_looked_up" in result.rows
+    assert "org.x:a:1: matched GHSA-test-0001" in result.rows and "org.x:lib:2: failed continuation_only" in result.rows
+    # the matched advisory, then the batch query itself with its time (CP2: a no-match answer is cited too)
+    assert [c.source for c in result.citations] == ["https://osv.dev/vulnerability/GHSA-test-0001", "https://osv.dev (batch query)"]
+    assert "evil.test" not in render(result, 8192)  # upstream references never reach the result
+    assert result.coverage["failed"] == 1 and result.coverage["matched"] == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"), [({"stale": True}, "stale_answer"), ({"observed_utc": None}, "undated_answer")], ids=["stale", "undated"]
+)
+def test_a_stale_or_undated_osv_answer_is_never_current_coverage(
+    change: dict[str, Any], reason: str, online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 6: the Gateway's stale flag and a missing observation time reach the coverage and the host's notice."""
+    session = online.session(workspace(tmp_path))
+    real = session.run.call
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        reply = real(route, action, fields, **kwargs)
+        return {**reply, **change} if action == "osv_batch" else reply
+
+    monkeypatch.setattr(session.run, "call", call)
+    result = session.advisories(phase="explicit")
+    assert f"org.x:b:1: failed {reason}" in result.rows and "INCOMPLETE" in result.rows[0]  # the notice the host appends
+    assert result.coverage["no_match"] == 0
+    if reason == "stale_answer":
+        assert result.rows[0].endswith("1 matched only in a stale answer.") and all(c.stale for c in result.citations), result.citations
+
+
+def test_advisory_batches_are_sent_in_sorted_identity_order_and_each_slot_names_its_own_component(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plan 12.17 Task 6 P2: the admitted components are sorted by (group, artifact, version) before batching, so the OSV
+    request is the same for any closure order, and every reply slot stays bound to the identity it was sent for."""
+    # closure order b, a-b, a; the joined strings would sort a-b before a ('-' < ':'), the tuple sorts a first (Codex v4.11 4)
+    files = {"pom.xml": pom("com.acme:app:1", deps=dep("org.x:b:1") + dep("org.x:a-b:1") + dep("org.x:a:1"))}
+    session = online.session(workspace(tmp_path, files))
+    sent: list[list[str]] = []
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        if action != "osv_batch":
+            return real(route, action, fields, **kwargs)
+        names = [f"{i['group']}:{i['artifact']}:{i['version']}" for i in fields["identities"]]
+        sent.append(names)
+        slots = [{"ids": ["ID-" + name.replace(":", ".")]} for name in names]
+        return {"status": "observed", "results": slots, "observed_utc": "2026-12-05T00:00:00.000000Z"}
+
+    real = session.run.call
+    monkeypatch.setattr(session.run, "call", call)
+    monkeypatch.setattr(dependency_service, "OSV_BATCH", 3)  # the batch boundary falls inside the sorted list
+    result = session.advisories(phase="explicit")
+    assert sent == [["org.x:a:1", "org.x:a-b:1", "org.x:b:1"], ["org.x:lib:2", "org.y:named:1"]], sent
+    for name in ("org.x:a:1", "org.x:a-b:1", "org.x:b:1", "org.x:lib:2", "org.y:named:1"):
+        assert f"{name}: matched ID-{name.replace(':', '.')}" in result.rows, result.rows
+
+
+def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: World, tmp_path: Path) -> None:
+    """Codex CP2 2: the first operation of a turn may be a lookup; it registers every local module name first, without
+    fetching a graph, so a local module under a listed group is never looked up. An unusable module stops the lookup; a
+    declared module with no POM holds no name and does not."""
+    files = {
+        "pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>fork</module>"),
+        "fork/pom.xml": pom("org.x:fork:1"),
+    }
+    session = online.session(workspace(tmp_path, files))
+    result = session.lookup("org.x", "fork", phase="explicit")
+    assert result.status == "failed" and "dependency.origin_unknown" in (result.reason or "")
+    assert not any("org/x/fork" in sent for sent in online.sent())
+    unusable = {"pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>bad</module>"), "bad/pom.xml": b"<project"}
+    other = online.session(workspace(tmp_path / "other", unusable))
+    assert "dependency.workspace_names_unknown" in (other.lookup("org.x", "a", phase="explicit").reason or "")
+    missing = {"pom.xml": pom("com.acme:parent:1", packaging="pom", modules="<module>gone</module>")}
+    gone = online.session(workspace(tmp_path / "gone", missing))
+    assert "workspace_names_unknown" not in (gone.lookup("org.x", "a", phase="explicit").reason or "")
+    # CP2 Fable 1: an aggregator with two modules selects none, and the modules' shared local parent is still a local name
+    aggregator = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>mods/a</module><module>mods/b</module>"),
+        "mods/pom.xml": pom("org.x:secret-parent:1", packaging="pom"),
+        "mods/a/pom.xml": pom("com.acme:a:1", parent="org.x:secret-parent:1"),
+        "mods/b/pom.xml": pom("com.acme:b:1", parent="org.x:secret-parent:1"),
+    }
+    agg = online.session(workspace(tmp_path / "agg", aggregator))
+    found = agg.lookup("org.x", "secret-parent", phase="explicit")
+    assert found.status == "failed" and "dependency.origin_unknown" in (found.reason or "")
+    assert not any("org/x/secret-parent" in sent for sent in online.sent())
+    broken = online.session(workspace(tmp_path / "broken", {**aggregator, "mods/pom.xml": b"<project"}))
+    assert "dependency.workspace_names_unknown" in (broken.lookup("org.x", "a", phase="explicit").reason or "")
+
+
+def _stale(session: Any, monkeypatch: pytest.MonkeyPatch, *, spring: bool, listing: bool, undated: bool = False) -> None:
+    """Marks the Gateway's Initializr answer, the Cloud BOM listing, or both, as stale (or the listing as undated)."""
+    real = session.run.call
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        reply = real(route, action, fields, **kwargs)
+        if spring and action == "spring" and isinstance(reply.get("replies"), dict):
+            dependencies = reply["replies"].get("dependencies")
+            if isinstance(dependencies, dict):
+                return {**reply, "replies": {**reply["replies"], "dependencies": {**dependencies, "stale": True}}}
+        if listing and action == "publication" and fields.get("artifact") == "spring-cloud-dependencies":
+            return {**reply, "observed_utc": None} if undated else {**reply, "stale": True}
+        return reply
+
+    monkeypatch.setattr(session.run, "call", call)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "spring", "fetched", "undated"),
+    [
+        ("online", True, False, False),
+        ("initializr_down", False, False, False),
+        ("online", False, True, False),
+        ("initializr_down", False, False, True),  # CP2 Fable review of 4a3a9bb, 3: an undated list is no current list
+    ],
+    ids=["stale-initializr", "initializr-down", "current-initializr", "undated-listing"],
+)
+def test_stale_initializr_or_listing_evidence_never_picks_or_fetches_a_cloud_bom(
+    fixture: str,
+    spring: bool,
+    fetched: bool,
+    undated: bool,
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CP2 Fable 7: with no current Initializr mapping and no current Central listing, no release POM is chosen or fetched.
+    With a stale listing the advice is never `recommended`, even when a current Initializr map picks and verifies the BOM
+    (Codex CP2 re-review 5)."""
+    used: World = request.getfixturevalue(fixture)
+    session = used.session(workspace(tmp_path))
+    _stale(session, monkeypatch, spring=spring, listing=True, undated=undated)
+    result = session.advice(phase="explicit", starters=("cloud-config-client",))
+    assert not any(row.startswith("advice: recommended") for row in result.rows), result.rows
+    assert any("spring-cloud-dependencies/2025.1.5" in sent for sent in used.sent()) is fetched, used.sent()
+
+
+def test_a_module_pom_that_exists_but_cannot_be_read_sends_nothing(online: World, tmp_path: Path) -> None:
+    """CP2 Fable review of 4a3a9bb, 1 and 5: a POM that exists but cannot be read may hold a name, so neither path sends
+    anything, and the estimate names the file. (A directory stands in for a locked or permission-denied file: the file
+    policy says "not found" for both.)"""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1")),
+    }
+    root = workspace(tmp_path, files)
+    (root / "b" / "pom.xml").mkdir(parents=True)
+    session = online.session(root)
+    estimate = session.estimate("a", phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_names_unknown"
+    assert "workspace b/pom.xml: unreadable" in estimate.frontier
+    assert "dependency.workspace_names_unknown" in (session.lookup("org.x", "secret", phase="explicit").reason or "")
+    assert not any("org/x/secret" in sent for sent in online.sent()), online.sent()
+
+
+def test_the_reader_says_missing_only_for_an_absent_path(tmp_path: Path) -> None:
+    """CP2 Fable review of 4a3a9bb, 1: the policy's "not found" for a file that exists (here a refused open) is unreadable."""
+    (tmp_path / "pom.xml").write_bytes(b"<project/>")
+    refused = SimpleNamespace(root=tmp_path, read=lambda path, purpose: (SimpleNamespace(allowed=False, reason="excluded.not_found"), None))
+    read = workspace_reader(refused)  # type: ignore[arg-type]
+    with pytest.raises(WorkspaceUnavailable) as present:
+        read("pom.xml")
+    with pytest.raises(WorkspaceUnavailable) as absent:
+        read("gone/pom.xml")
+    assert (present.value.reason, absent.value.reason) == ("unreadable", "missing")
+
+
+def _denied(monkeypatch: pytest.MonkeyPatch, suffix: str) -> None:
+    """The platform refuses to say whether anything is at a path ending in ``suffix`` (a folder that cannot be searched)."""
+    real = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(path).replace("\\", "/").endswith(suffix):
+            raise PermissionError(13, "denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+def test_a_path_the_platform_will_not_describe_is_never_absent(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 second re-review 1: `lexists` says False when a folder on the way cannot be searched, so absence needs a
+    confirmed not-found. A declared module whose POM cannot be described stops both paths, and nothing is sent."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1")),
+    }
+    session = online.session(workspace(tmp_path, files))
+    _denied(monkeypatch, "b/pom.xml")
+    estimate = session.estimate("a", phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_names_unknown"
+    assert "dependency.workspace_names_unknown" in (session.lookup("org.x", "secret", phase="explicit").reason or "")
+    assert not any("org/x/secret" in sent for sent in online.sent()), online.sent()
+
+
+def _unusable_module_sends_nothing(online: World, root: Path, module: str) -> None:
+    session = online.session(root)
+    estimate = session.estimate("a", phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_names_unknown", estimate
+    assert any(module in stop for stop in estimate.frontier), estimate.frontier
+    assert "dependency.workspace_names_unknown" in (session.lookup("org.x", "secret", phase="explicit").reason or "")
+    assert not any("org/x/secret" in sent for sent in online.sent()), online.sent()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="MAX_PATH and mandatory byte-range locks are Windows behaviour")
+def test_a_locked_pom_on_a_long_windows_path_is_never_absent(online: World, tmp_path: Path) -> None:
+    """Fable review of 1f45a35, 1: the file policy opens a long path in its `\\\\?\\` form; a plain-path probe says not found
+    for a file that exists, so the probe uses the same form. A locked module POM over 260 characters sends nothing."""
+    import msvcrt
+
+    deep = "/".join(["d" * 40] * 6)
+    modules = f"<module>a</module><module>{deep}</module>"
+    root = workspace(
+        tmp_path,
+        {"pom.xml": pom("com.acme:agg:1", packaging="pom", modules=modules), "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1"))},
+    )
+    target = root / deep / "pom.xml"
+    assert len(str(target)) > 260
+    os.makedirs(reachable_path(target.parent))
+    with open(reachable_path(target), "wb") as out:
+        out.write(pom("org.x:secret:1"))
+    with open(reachable_path(target), "r+b") as held:
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 10)
+        try:
+            _unusable_module_sends_nothing(online, root, deep)
+        finally:
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 10)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX search permission; root ignores it")
+def test_a_module_folder_that_cannot_be_searched_is_never_absent(online: World, tmp_path: Path) -> None:
+    """Fable review of 1f45a35, 3: the real POSIX boundary, not a faked lstat. A module folder without search permission
+    makes lstat raise EACCES, so its POM is unreadable and nothing is sent."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret:1")),
+        "b/pom.xml": pom("org.x:secret:1"),
+    }
+    root = workspace(tmp_path, files)
+    (root / "b").chmod(0)
+    try:
+        _unusable_module_sends_nothing(online, root, "b/pom.xml")
+    finally:
+        (root / "b").chmod(0o755)
+
+
+def test_a_name_that_becomes_local_during_the_turn_is_never_sent(online: World, tmp_path: Path) -> None:
+    """Codex CP2 second re-review 2: the names are checked again before every non-direct egress. A module POM that appears
+    after the first lookup makes the workspace changed for the rest of the turn, and its name is never sent."""
+    files = {"pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>")}
+    root = workspace(tmp_path, files)
+    (root / "a").mkdir()
+    (root / "a" / "pom.xml").write_bytes(pom("com.acme:a:1"))
+    session = online.session(root)
+    session.lookup("org.x", "a", phase="explicit")  # names known: b has no POM yet
+    (root / "b").mkdir()
+    (root / "b" / "pom.xml").write_bytes(pom("org.x:fresh:1"))
+    assert "dependency.workspace_changed" in (session.lookup("org.x", "fresh", phase="explicit").reason or "")
+    assert session.estimate("a", phase="explicit").reason == "dependency.workspace_changed"  # type: ignore[union-attr]
+    assert not any("org/x/fresh" in sent for sent in online.sent()), online.sent()
+    binding = session.run._binding  # a direct coordinate allowed on the client side only: the signed literal is unchanged
+    session.run._binding = replace(binding, policy=replace(binding.policy, allow_direct_coordinate=True))
+    grant = session.run.grant_direct("publication", {"group": "org.x", "artifact": "fresh"})
+    direct = session.lookup("org.x", "fresh", phase="explicit", grant=grant)  # the strict /deps command names it itself
+    assert "dependency.workspace_changed" not in (direct.reason or "")  # a direct grant is never stopped by the names
+    assert any("org/x/fresh" in sent for sent in online.sent()), online.sent()
+
+
+def test_a_workspace_change_after_the_estimate_stops_every_later_egress(online: World, tmp_path: Path) -> None:
+    """Codex CP2 second re-review 2: an estimate made before the workspace changed is cached, but the advisory batch,
+    Spring and the Central listing each check the names again first, so nothing more is sent."""
+    root = workspace(tmp_path)
+    session = online.session(root)
+    assert not isinstance(session.estimate(phase="explicit"), OperationResult)
+    sent = len(online.sent())
+    (root / "pom.xml").write_bytes(APP + b"<!-- edited -->")
+    advisories = session.advisories(phase="explicit")
+    assert "dependency.workspace_changed" in " ".join(advisories.rows), advisories.rows
+    session.advice(phase="explicit", starters=("cloud-config-client",))
+    assert online.sent()[sent:] == []
+
+
+def test_a_workspace_change_during_the_walk_stops_the_next_wave(online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2 second re-review 2: each wave of model reads checks the names again, so an edit during the walk stops it."""
+    root = workspace(tmp_path)
+    session = online.session(root)
+    real = session.run.call
+    models: list[str] = []
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        if action == "model":
+            models.append(fields["artifact"])
+            (root / "pom.xml").write_bytes(APP + b"<!-- edited during the walk -->")
+        return real(route, action, fields, **kwargs)
+
+    monkeypatch.setattr(session.run, "call", call)
+    estimate = session.estimate(phase="explicit")
+    assert not isinstance(estimate, OperationResult)
+    assert models == ["spring-boot-starter-parent"]  # the first wave only
+    assert {stop.reason for stop in estimate.closure.frontier} == {"dependency.workspace_changed"}
+
+
+def test_a_request_queued_behind_a_full_wave_checks_the_names_when_it_leaves(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 third re-review 1: a wave of nine models runs eight at a time. The ninth starts only after one of the first
+    eight returns; a module POM naming it appears before that, so it is never sent on the wave's first scan."""
+    deps = "".join(dep(f"org.x:m{i}:1") for i in range(1, 10))
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1", deps=deps),
+    }
+    root = workspace(tmp_path, files)
+    session = online.session(root)
+    real = session.run.call
+    changed, written = threading.Lock(), threading.Event()
+
+    def call(route: str, action: str, fields: Any, **kwargs: Any) -> Any:
+        try:
+            return real(route, action, fields, **kwargs)
+        finally:
+            if action == "model" and changed.acquire(blocking=False):  # the first request to return: before the ninth starts
+                (root / "b").mkdir()
+                (root / "b" / "pom.xml").write_bytes(pom("org.x:m9:1"))
+                written.set()
+            else:
+                assert written.wait(10)  # no worker frees itself for the ninth before the POM is on disk
+
+    monkeypatch.setattr(session.run, "call", call)
+    session.estimate("a", phase="explicit")
+    assert changed.locked() and any("org/x/m" in sent for sent in online.sent()), online.sent()
+    assert not any("org/x/m9" in sent for sent in online.sent()), online.sent()
+
+
+def test_a_name_scan_spends_the_phase_allowance_and_stops_when_it_is_spent(online: World, tmp_path: Path) -> None:
+    """Codex CP2 third re-review 2: a scan is charged to its phase. Past the automatic deadline it stops reading, caches
+    nothing and sends nothing; an explicit scan spends the explicit allowance."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1"),
+        "b/pom.xml": pom("com.acme:b:1"),
+    }
+    session = online.session(workspace(tmp_path, files))  # three files: a scan cut short reads only the first
+    client, read = session.run._client, session._read_file
+    real, offset = client._monotonic, [0.0]
+    client._monotonic = lambda: real() + offset[0]  # type: ignore[method-assign]
+
+    def slow(step: float) -> Any:
+        def read_slowly(path: str) -> bytes:
+            offset[0] += step
+            return read(path)
+
+        return read_slowly
+
+    session._read_file = slow(6.0)  # the first file read ends past the five-second automatic deadline
+    assert "dependency.deadline" in (session.lookup("org.x", "a", phase="automatic").reason or "")
+    assert online.sent() == []
+    first, session._read_file = offset[0], read
+    assert first == 6.0  # the scan stopped before its second read
+    assert session._names is None  # and cached nothing
+    left = session.run._explicit_left
+
+    def once(path: str) -> bytes:
+        session._read_file = read
+        offset[0] += 10.0
+        return read(path)
+
+    session._read_file = once  # nothing was cached: the explicit lookup scans again, ten seconds long
+    session.lookup("org.x", "a", phase="explicit")
+    assert any("org/x/a" in sent for sent in online.sent()), online.sent()
+    assert session.run._explicit_left <= left - 10.0
+
+
+THREE_POMS = {
+    "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+    "a/pom.xml": pom("com.acme:a:1"),
+    "b/pom.xml": pom("com.acme:b:1"),
+}
+
+
+def _late_clock(session: DependencySession) -> list[float]:
+    """The run's clock, pushed forward by the returned offset (seconds)."""
+    client, offset = session.run._client, [0.0]
+    real = client._monotonic
+    client._monotonic = lambda: real() + offset[0]  # type: ignore[method-assign]
+    return offset
+
+
+def test_an_estimate_cut_short_by_the_automatic_deadline_is_charged_and_not_kept(online: World, tmp_path: Path) -> None:
+    """Fable review of d7d4e83, 2 and 4: the module selection is charged to its phase, and an estimate refused for time is
+    not kept, so the turn's explicit phase gets its own attempt."""
+    session = online.session(workspace(tmp_path, THREE_POMS))
+    offset, read = _late_clock(session), session._read_file
+
+    def slow(path: str) -> bytes:
+        offset[0] += 6.0
+        return read(path)
+
+    session._read_file = slow
+    estimate = session.estimate("a", phase="automatic")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"
+    assert offset[0] == 6.0  # the selection stopped before its second read
+    session._read_file = read
+    assert not isinstance(session.estimate("a", phase="explicit"), OperationResult)
+
+
+def test_the_closure_parse_starts_only_inside_the_allowance(online: World, tmp_path: Path) -> None:
+    """Fable review of d7d4e83, 3: a first scan whose last read ends past the deadline does not go on to parse and register
+    every descriptor; it caches nothing."""
+    session = online.session(workspace(tmp_path, THREE_POMS))
+    offset, read = _late_clock(session), session._read_file
+
+    def late_last(path: str) -> bytes:
+        if path.endswith("b/pom.xml"):
+            offset[0] += 6.0
+        return read(path)
+
+    session._read_file = late_last
+    assert "dependency.deadline" in (session.lookup("org.x", "a", phase="automatic").reason or "")
+    assert session._names is None and online.sent() == []
+
+
+def test_a_cancel_while_the_names_are_checked_stops_the_request(online: World, tmp_path: Path) -> None:
+    """Fable review of d7d4e83, 1: `ready` may scan; a cancel during it is seen before the post, so nothing leaves."""
+    session = online.session(workspace(tmp_path))
+    session.lookup("org.x", "a", phase="explicit")  # the names are registered; later checks rescan inside `ready`
+    read = session._read_file
+
+    def cancelling(path: str) -> bytes:
+        session.run.cancel()
+        return read(path)
+
+    posted: list[str] = []
+    real_post = session.run._post
+
+    def post(route: str) -> Any:
+        send = real_post(route)
+
+        def recorded(raw: bytes, **kwargs: Any) -> Any:
+            posted.append(json.loads(raw)["action"])
+            return send(raw, **kwargs)
+
+        return recorded
+
+    session.run._post = post  # type: ignore[method-assign]
+    session._read_file = cancelling
+    assert "dependency.cancelled" in (session.lookup("org.x", "b", phase="explicit").reason or "")
+    assert posted == ["cancel"], posted  # the lookup never left the host, not even to the Gateway
+    assert not any("org/x/b" in sent for sent in online.sent()), online.sent()
+
+
+def _post_hook(session: DependencySession, hook: Any) -> list[str]:
+    """Record the actions the client posts to the Gateway; ``hook`` runs once, when the transport is fetched for a
+    non-cancel request (where `_send` may wait for the run's lock)."""
+    posted: list[str] = []
+    real_post, fired = session.run._post, [False]
+
+    def post(route: str) -> Any:
+        send = real_post(route)
+        if not fired[0] and not session.run.cancelled:
+            fired[0] = True
+            hook()
+
+        def recorded(raw: bytes, **kwargs: Any) -> Any:
+            posted.append(json.loads(raw)["action"])
+            return send(raw, **kwargs)
+
+        return recorded
+
+    session.run._post = post  # type: ignore[method-assign]
+    return posted
+
+
+def test_a_workspace_change_while_the_transport_is_fetched_stops_the_request(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 1: fetching the transport may wait for the run's lock, so it happens before the last name
+    check; a module that becomes local during that wait is never sent."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>a</module><module>b</module>"),
+        "a/pom.xml": pom("com.acme:a:1"),
+    }
+    root = workspace(tmp_path, files)
+    session = online.session(root)
+    session.lookup("org.x", "a", phase="explicit")  # the names are registered
+
+    def becomes_local() -> None:
+        (root / "b").mkdir()
+        (root / "b" / "pom.xml").write_bytes(pom("org.x:fresh:1"))
+
+    posted = _post_hook(session, becomes_local)
+    assert "dependency.workspace_changed" in (session.lookup("org.x", "fresh", phase="explicit").reason or "")
+    assert posted == [] and not any("org/x/fresh" in sent for sent in online.sent()), (posted, online.sent())
+
+
+def test_a_cancel_while_the_transport_is_fetched_stops_the_request(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 1: the cancel check also follows every wait, so only the cancel itself leaves."""
+    session = online.session(workspace(tmp_path))
+    session.lookup("org.x", "a", phase="explicit")
+    posted = _post_hook(session, session.run.cancel)
+    assert "dependency.cancelled" in (session.lookup("org.x", "b", phase="explicit").reason or "")
+    assert posted == ["cancel"], posted
+
+
+def test_the_run_setup_fits_the_automatic_five_seconds(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 2: attestation and open share one deadline, five seconds from the run's start, even when
+    attestation takes 2.5 of them."""
+    client = online.client
+    factory, deadlines, offset = client._post_factory, [], [0.0]
+    real = client._monotonic
+    client._monotonic = lambda: real() + offset[0]  # type: ignore[method-assign]
+
+    def recording(settings: Any, **options: Any) -> Any:
+        post = factory(settings, **options)
+
+        def recorded(raw: bytes, **kwargs: Any) -> Any:
+            deadlines.append(kwargs["deadline"])
+            reply = post(raw, **kwargs)
+            offset[0] += 2.5 if len(deadlines) == 1 else 0.0  # a slow attestation
+            return reply
+
+        return recorded
+
+    client._post_factory = recording  # type: ignore[method-assign]
+    start = client._monotonic()
+    online.session(workspace(tmp_path))
+    assert len(deadlines) == 2 and all(deadline <= start + 5.5 for deadline in deadlines), (start, deadlines)
+
+
+def test_an_estimate_stops_between_descriptor_parses_when_its_time_is_spent(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 fourth re-review 3: the selected descriptors are parsed again for each estimate; each parse is timed, so a
+    clock that runs out during the parses stops the estimate, which is not kept."""
+    files = {**THREE_POMS, "a/pom.xml": pom("com.acme:a:1", parent="com.acme:agg:1")}  # a and its local parent: two parses
+    session = online.session(workspace(tmp_path, files))
+    assert not isinstance(session.estimate("a", phase="explicit"), OperationResult)  # names and root registered
+    offset, real = _late_clock(session), dependency_service.project_pom
+
+    def slow(data: bytes) -> Any:
+        offset[0] += 6.0
+        return real(data)
+
+    monkeypatch.setattr(dependency_service, "project_pom", slow)
+    profiles = frozenset({"other"})  # another estimate key: parsed again
+    estimate = session.estimate("a", phase="automatic", profiles=profiles)
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline", estimate
+    assert offset[0] == 6.0  # one parse, then the time check stopped it
+    monkeypatch.setattr(dependency_service, "project_pom", real)
+    assert not isinstance(session.estimate("a", phase="explicit", profiles=profiles), OperationResult)
+
+
+def test_a_first_estimate_stops_between_registration_parses_when_its_time_is_spent(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fable review of 7d00004, 1: the clock runs out between two parses inside the root's registration (not on a read):
+    the registration stops after one parse, and the estimate is refused for time."""
+    files = {**THREE_POMS, "a/pom.xml": pom("com.acme:a:1", parent="com.acme:agg:1")}  # a and its local parent: two parses
+    session = online.session(workspace(tmp_path, files))
+    session.lookup("org.x", "x", phase="explicit")  # the names are registered first, outside the slow clock
+    offset, real = _late_clock(session), dependency_client.project_pom
+
+    def slow(data: bytes) -> Any:
+        offset[0] += 6.0
+        return real(data)
+
+    monkeypatch.setattr(dependency_client, "project_pom", slow)
+    estimate = session.estimate("a", phase="automatic")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline", estimate
+    assert offset[0] == 6.0  # one registration parse, then the time check stopped it
+
+
+def test_a_direct_request_past_its_deadline_after_the_transport_wait_never_leaves(online: World, tmp_path: Path) -> None:
+    """Codex CP2 fourth re-review 1: the deadline is checked after every wait too, for a direct grant (no name check)."""
+    session = online.session(workspace(tmp_path))
+    binding = session.run._binding
+    session.run._binding = replace(binding, policy=replace(binding.policy, allow_direct_coordinate=True))
+    grant = session.run.grant_direct("publication", {"group": "org.x", "artifact": "a"})
+    offset = _late_clock(session)
+
+    def late() -> None:
+        offset[0] += 4000.0  # past the run's one-hour lifetime
+
+    posted = _post_hook(session, late)
+    assert "dependency.deadline" in (session.lookup("org.x", "a", phase="explicit", grant=grant).reason or "")
+    assert posted == [], posted
+
+
+def test_a_selection_that_saw_another_workspace_than_the_names_is_refused(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 second re-review 2: the module selection and the name inventory must describe one workspace."""
+    real = dependency_service.workspace_names
+
+    def other_bytes(read: Any) -> Any:
+        descriptors, stops, root, reads = real(read)
+        return descriptors, stops, root, {**reads, "pom.xml": "0" * 64}
+
+    monkeypatch.setattr(dependency_service, "workspace_names", other_bytes)
+    session = online.session(workspace(tmp_path))
+    estimate = session.estimate(phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.workspace_changed"
+    assert "dependency.workspace_changed" in (session.lookup("org.x", "a", phase="explicit").reason or "")  # for the rest of the turn
+    assert online.sent() == []
+
+
+def test_a_graph_walk_never_sends_another_modules_local_parent(online: World, tmp_path: Path) -> None:
+    """Codex CP2 re-review 2: module A depends on a listed coordinate that is only module B's local parent, outside the declared
+    modules. A's first estimate, before any standalone lookup, sends nothing for it."""
+    files = {
+        "pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>mods/a</module><module>mods/b</module>"),
+        "mods/pom.xml": pom("org.x:secret-parent:1", packaging="pom"),
+        "mods/a/pom.xml": pom("com.acme:a:1", deps=dep("org.x:secret-parent:1")),
+        "mods/b/pom.xml": pom("com.acme:b:1", parent="org.x:secret-parent:1"),
+    }
+    session = online.session(workspace(tmp_path, files))
+    session.estimate("mods/a", phase="explicit")
+    assert not any("org/x/secret-parent" in sent for sent in online.sent()), online.sent()
+
+
+def test_diff_reads_the_candidate_version_and_keeps_the_current_estimate(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    result = session.diff("org.x", "lib", "3", phase="explicit")
+    assert "changed org.x:lib: 2 -> 3" in result.rows
+    assert session.diff("org.x", "lib", "../3", phase="explicit").reason == "change_outside_the_coordinate_grammar"
+
+
+def test_a_diff_on_a_kept_estimate_parses_nothing_and_stops_when_the_allowance_is_spent(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex CP2 fifth re-review 1: `diff` reuses the estimate's parsed descriptors, and its candidate walk is charged, so a
+    kept estimate with the explicit allowance spent starts no walk and sends nothing."""
+    session = online.session(workspace(tmp_path))
+    assert not isinstance(session.estimate(phase="explicit"), OperationResult)  # kept for the turn
+    sent = list(online.sent())
+
+    def parsed_again(data: bytes) -> Any:
+        raise AssertionError("diff parsed a descriptor again")
+
+    def walked(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("diff started its walk with no allowance left")
+
+    monkeypatch.setattr(dependency_service, "project_pom", parsed_again)
+    monkeypatch.setattr(session, "_walk", walked)
+    session.run._explicit_left = 0.0
+    assert session.diff("org.x", "lib", "3", phase="explicit").reason == "dependency.deadline"
+    assert online.sent() == sent, online.sent()
+
+
+def test_a_candidate_read_out_of_time_leaves_a_partial_diff_and_the_next_diff_starts_nothing(online: World, tmp_path: Path) -> None:
+    """Fable review of 5f2fae7, 2 and 3: with the real walk and the real clock, a candidate read refused for time leaves a
+    partial diff whose frontier names the candidate; the walk spent the whole allowance, so the next diff starts nothing
+    and nothing is sent."""
+    session = online.session(workspace(tmp_path))
+    assert not isinstance(session.estimate(phase="explicit"), OperationResult)  # kept for the turn
+    offset, left = _late_clock(session), session.run._explicit_left
+
+    def late() -> None:
+        offset[0] += left + 1.0  # the candidate's read reaches its last check past the allowance
+
+    posted = _post_hook(session, late)
+    result = session.diff("org.x", "lib", "3", phase="explicit")
+    assert result.status == "partial" and any(line.startswith("candidate ") for line in result.frontier), result
+    assert session.run._explicit_left == 0.0
+    assert session.diff("org.x", "lib", "3", phase="explicit").reason == "dependency.deadline"
+    assert posted == [] and not any("org/x/lib/3" in sent for sent in online.sent()), online.sent()
+
+
+def test_an_estimate_whose_last_parse_spends_the_allowance_starts_no_walk(
+    online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fable review of 5f2fae7, 1: the estimate's own walk is charged as `diff`'s is, so an allowance spent by the last
+    parse starts no walk."""
+    session = online.session(workspace(tmp_path))
+    offset, parse, parses = _late_clock(session), dependency_service.project_pom, []
+
+    def late_parse(data: bytes) -> Any:
+        parses.append(data)
+        offset[0] += dependency_client.EXPLICIT_SECONDS + 1.0
+        return parse(data)
+
+    def walked(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the estimate started its walk with no allowance left")
+
+    monkeypatch.setattr(dependency_service, "project_pom", late_parse)
+    monkeypatch.setattr(session, "_walk", walked)
+    estimate = session.estimate(phase="explicit")
+    assert isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"
+    assert len(parses) == 1  # the one descriptor was parsed, and its parse spent the allowance
+
+
+def test_a_reactor_sibling_is_a_stop_and_an_aggregator_needs_a_selector(online: World, tmp_path: Path) -> None:
+    files = {
+        "pom.xml": pom(
+            "com.acme:parent:1",
+            parent="org.springframework.boot:spring-boot-starter-parent:4.1.3",
+            packaging="pom",
+            modules="<module>api</module><module>core</module>",
+        ),
+        "api/pom.xml": pom(":api:", parent="com.acme:parent:1", deps=dep("com.acme:core:1") + dep("org.x:b:1")),
+        "core/pom.xml": pom(":core:", parent="com.acme:parent:1"),
+    }
+    session = online.session(workspace(tmp_path, files))
+    ambiguous = session.inventory(phase="explicit")
+    assert ambiguous.status == "ambiguous" and ambiguous.options == ("api", "core")
+    estimate = session.estimate("api", phase="explicit")
+    assert (REACTOR, "com.acme:core:1") in {(s.reason, s.subject) for s in estimate.closure.frontier}  # type: ignore[union-attr]
+    assert "org.x:b:1" in {str(n) for n in estimate.closure.nodes}  # type: ignore[union-attr]
+    assert "com/acme" not in " ".join(online.sent())
+
+
+def test_the_workspace_reader_keeps_the_file_policy_reasons(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("SECRET=x")
+    read = workspace_reader(FilePolicy(tmp_path))
+    with pytest.raises(Exception) as missing:
+        read("pom.xml")
+    assert getattr(missing.value, "reason", None) == "missing"
+    with pytest.raises(Exception) as denied:
+        read(".env")
+    assert getattr(denied.value, "reason", "").startswith("deny.")

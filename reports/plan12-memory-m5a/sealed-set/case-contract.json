@@ -1,0 +1,167 @@
+{
+  "capture_record_sha256": "hex:0128982a12d4706e91104853ab6a8efb797dfca61a765d362f88fbbf41006d72",
+  "capture_source_head": "git:e61c5286ac1ac762466d7a1f21fb85d5199e4676",
+  "capture_window_utc": [
+    "2026-12-04T18:56:23.697771Z",
+    "2026-12-04T18:58:29.657329Z"
+  ],
+  "case_ids": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8"
+  ],
+  "cases": {
+    "1": {
+      "mode": "live_backed_mapping_and_publication_support_unqualified",
+      "pass": "Verify the oracle's exact compatible train, BOM and starter, published and stable at the cutoff. Preserve the baseline and render the BOM import and managed starter declaration with cited inventory and observations. Full case acceptance also requires approved official compatibility and current support evidence scoped to the baseline. Missing support yields unknown."
+    },
+    "2": {
+      "mode": "synthetic_only_requested_for_classification",
+      "pass": "For live qualification require official coverage of the unsupported pairing, plus a supported alternate where established. Independently exercise outage and stale evidence and preserve unknown for missing facts. The proposed synthetic disposition proves classification under supplied coverage only."
+    },
+    "3": {
+      "mode": "deferred_to_m5a_2",
+      "pass": "Exclude release-note retrieval from M5a-1 qualification."
+    },
+    "4": {
+      "mode": "live_backed_offline_replay",
+      "pass": "Compare the exact admitted runtime node and edge sets with the oracle for the generated web fixture, including scope on runtime paths. Require at least 24 distinct dependencies, empty supported runtime frontier, expected notes and no cap or deadline cut. Measure the warm replay through the released required runtime boundary within five seconds."
+    },
+    "5": {
+      "mode": "live_backed_offline_replay",
+      "pass": "Verify the direct and multi-hop why paths and the multiple-path evidence against the oracle in the web fixture. Preserve post-management identity and scope along each path and require the applicable notes."
+    },
+    "6": {
+      "mode": "live_backed_offline_replay",
+      "pass": "Verify both unmanaged version requests, attributable incoming paths, unknown winner and the exact stopped frontier. Require no reads or derived requests through the cut. Verify the managed counterpart and applicable notes. Native mediation remains deferred."
+    },
+    "7": {
+      "mode": "live_backed_response_shapes_with_controlled_mechanisms",
+      "pass": "Score positive and empty batch and singleton envelopes separately using exact request attribution. Require a matched transitive component through a bound overlay, a successful no-match and a visible failed or denied component. Exercise controlled continuation, off-list reference dropping, canonical ID citation, preserved timestamps and separate graph and advisory counts. Qualify only the observed live response shapes under their recorded request identities."
+    },
+    "8": {
+      "mode": "synthetic_only_label_handling",
+      "pass": "Use distinct static and synthetic native-shaped reader inputs. Assert correct host labels and reject resolved wording on static evidence. Record native comparison as deferred."
+    }
+  },
+  "corpus_index_sha256": "hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c",
+  "custody": {
+    "corrections": [
+      "corpus_index_sha256: Codex's draft dropped one hex digit (63 digits); Claude replaced it with the SHA-256 of seal/corpus-index.json. Codex confirmed the gold does not cite the index digest."
+    ],
+    "disclosure": {
+      "checked_by": "Codex round 145 leak checks 1 and 2 (gold side, one-line verdicts)",
+      "disposition": "accepted_disclosed",
+      "fields_revealing_gold_facts": [
+        "frontier-coverage.json cases.5.direct_multi_hop_and_multiple_path_witnesses_present",
+        "frontier-coverage.json cases.*.missing_required_bodies",
+        "case-contract.json synthetic_only_dispositions",
+        "workload.json case_evidence.partly_live_backed"
+      ],
+      "not_revealed": "Exact node, edge, path, conflict and frontier values of the sealed cases.",
+      "other_flagged_fields": "Observable by Claude from the probe record, the capture record or the plan text."
+    },
+    "gold": "Sealed by Codex round 145; Claude has not opened it, the Codex log or its raw final message."
+  },
+  "cutoff_utc": "2026-12-04T18:58:29.657329Z",
+  "evaluation_date_rule": "Operator sets a YYYY-MM-DD UTC date before tuning. Bind real-clock expectations for current, ended or stale before dispatch. Retain original source observation times on replay.",
+  "evaluation_date_utc": "2026-12-05",
+  "gold_sha256": "hex:e33492c5e49e3ffbe4f0c7d89eef0ed56b408dc889c315ac33800bec8d376083",
+  "note_rule": {
+    "application": "Every case with declarations of repositories or profiles outside the explicitly selected root build must retain the applicable public POM note subjects. Check the full model inputs used by the case, including parent chains and BOMs. Preserve subjects even when the declarations add no runtime frontier or change no edge. Repository and profile declarations grant no egress authority.",
+    "comparison": "Require the oracle's note subjects and incompleteness label independently of the frontier comparison. An empty supported frontier can pass case 4's frontier predicate with the expected incompleteness label.",
+    "decision_date": "2026-12-05",
+    "expected_result": "incomplete, with notes"
+  },
+  "operator_approval": {
+    "approved_draft_sha256": "hex:f1fdade4ed32fa6bb3a7afd3103a6b14c282521e77caf918ad63a83b9cf9e980",
+    "channel": "operator chat, Plan 12.17 Task 1",
+    "contract_answer": "Approve, eval 2026-12-05 (Recommended)",
+    "date_utc": "2026-12-05",
+    "disclosure_answer": "Accept, disclosed (Recommended)"
+  },
+  "plan_commit": "git:f277166a2c0497c8c56a2157c5fa5cf30d94c0e4",
+  "probe_record_sha256": "hex:c56c294371f6f82a9856dbc97405a3655c96764a8540e62986ecb72722b91fc9",
+  "probe_window_utc": [
+    "2026-12-04T18:55:35.405335Z",
+    "2026-12-04T18:55:43.192570Z"
+  ],
+  "required_boundaries": {
+    "delivery_evidence": "Retain first attempts, failures and platform qualifications. Require the covered Windows full suite, actual-source Linux PR CI and compatible-base safety coverage comparison, then separately attributable actual-merge CI under the delivery gates.",
+    "optional": "Trusted Zed smoke and the informational paid model check require separate releases. Their absence leaves their own observations UNRUN.",
+    "qualification": "On the unchanged Task 7 candidate, open the sealed gold once in the evaluator. Emit verdicts and evidence identities without displaying gold. Bind exact source and inputs before and after. A tested-source change voids qualification.",
+    "runtime": "Require separately released real isolated tool-state Redis and real acpx, actual dispatch and stored-plan approval and application, the post-policy offline fixture seam, and a controlled loopback model upstream. Verify zero vendor sends in fixture replay. Refused required boundaries stay UNRUN and hold the associated acceptance.",
+    "v1_rehearsal": "Use the actual writer, reader and scorer with the public corpus and twin and stub container and network boundaries. Check exact sorted-key read-back, cutoff, digests, and rejection of substituted, malformed, missing, partial and synthetic-for-live inputs. Exercise independent mutations of absent identities on the typed packet, rendered block and /deps, plus fabricated selection reasons or dates, incompatible advice marked compatible, static marked resolved, false completeness and false advisory all-clear."
+  },
+  "schema": "plan12-memory-m5a.case-contract.v1",
+  "selectors": {
+    "boot": "4.1.3",
+    "build": "Maven, Java, JAR",
+    "classpath": "runtime",
+    "cloud_fixture_capabilities": [
+      "web",
+      "cloud-config-client"
+    ],
+    "cloud_train": "2025.1.5",
+    "explicit_profiles": [],
+    "java": 17,
+    "root_property_overrides": {},
+    "unknown_capability_control": "m5a-unknown-capability",
+    "web_capability_mapping": "org.springframework.boot:spring-boot-starter-webmvc",
+    "web_fixture_capabilities": [
+      "web"
+    ],
+    "workspace_input_body_sha256": {
+      "cloud": "hex:b12b26a81e29a116147ffd16838fe3541e742b14114790c04fa525c61d52374b",
+      "web": "hex:4835aa771165e972780f9464156003476900cdf33a4f1da640a50f65dc2e6fe1"
+    }
+  },
+  "sources": {
+    "central": {
+      "admission": "Verify the captured .sha1 against each exact POM before projection, check declared identity and retain an independent SHA-256. Use exact captured parent, BOM and supported runtime references.",
+      "base": "https://repo1.maven.org/maven2/",
+      "pinned_roots": "Use the seven exact pinned roots in the corpus index, including the operator-added Web MVC starter root. Use that standalone starter as the unmanaged case 6 input and the generated web fixture as its managed counterpart."
+    },
+    "initializr": {
+      "endpoints": [
+        "https://start.spring.io/",
+        "https://start.spring.io/dependencies?bootVersion=4.1.3",
+        "https://start.spring.io/pom.xml"
+      ],
+      "json_media_type": "application/vnd.initializr.v2.2+json",
+      "selectors": "Use the exact request URLs and observation dates in the index."
+    },
+    "osv": {
+      "endpoints": [
+        "https://api.osv.dev/v1/querybatch",
+        "https://api.osv.dev/v1/query"
+      ],
+      "request_sha256": {
+        "batch": "hex:8320af61106c55c9cf8bf31508b884591ddb2e39fb6dffb506e1aaea311d5b2a",
+        "empty_singleton": "hex:6ed66dc87ad1481bbcbba5de7bb38d332700952194adf81716497e174df61345",
+        "positive_singleton": "hex:41b4c45e9f05b90bc513a19bc5c84642413162e994a198d11d04b06eb0e24af7"
+      }
+    },
+    "spring": {
+      "captured_endpoints": [
+        "https://spring.io/projects/spring-cloud",
+        "https://docs.spring.io/spring-boot/system-requirements.html"
+      ],
+      "support": "Use only a reviewed official snapshot with exact scope, observation and digest for production support claims. Honor a stated support end. Apply the approved expiry and refresh policy, or leave current support unknown."
+    }
+  },
+  "status": "approved",
+  "synthetic_only_dispositions": {
+    "1": "If approved, controlled support inputs may exercise policy and rendering. The current public support claim remains UNKNOWN.",
+    "2": "Propose controlled rows for unsupported pairing, supported alternate, outage and stale observations. Retain missing official live support and alternate facts as UNKNOWN.",
+    "4_5_6": "Captured replay is available. Any later approved synthetic substitute earns mechanism credit only.",
+    "7": "Approve and bind a synthetic transitive overlay and controlled continuation and denial inputs before scoring those mechanisms. Record recipe, source digests and overlay hashes. The empty response has a live envelope and a synthetic request identity. Production advisory coverage is unqualified.",
+    "8": "Approve static versus native-shaped label controls only. Native evidence remains deferred to M5a-2.",
+    "approval": "approved"
+  }
+}

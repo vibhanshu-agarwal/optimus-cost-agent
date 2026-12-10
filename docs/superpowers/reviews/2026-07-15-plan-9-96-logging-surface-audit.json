@@ -7801,6 +7801,78 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a_probe:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes an evidence record (probe, capture or receipt-bound summary) with sorted keys for hashing and write-back; records hold fixed-schema check results, URLs of the released hosts, status codes, content types, SHA-256 digests and Maven coordinates, never credentials (the probe sends none) or request secrets.",
+      "sanitizer": "fixed evidence-record schema; digests, coordinates and statuses only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:check_receipt:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates the one-use '.consumed' marker next to the release receipt in exclusive mode ('x'), so a second use fails with FileExistsError.",
+      "sanitizer": "exclusive create of a fixed-name marker beside the operator's receipt",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_receipt_binds_phase_contract_source_caps_and_output_and_is_single_use_by_id",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:check_receipt:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the receipt id and a UTC timestamp into the consumed marker described for check_receipt:file_open; no credentials or bodies.",
+      "sanitizer": "receipt id and timestamp only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_receipt_binds_phase_contract_source_caps_and_output_and_is_single_use_by_id",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the one-line phase summary: verdict strings, send counts, the Boot line and Cloud train names, and model and frontier counts.",
+      "sanitizer": "fixed summary schema of verdicts and counts",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the summary line described for main:json_serialization to the operator's stdout; no response bodies, headers or credentials.",
+      "sanitizer": "fixed status line",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:osv_batch:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: builds the OSV querybatch request body from the contract's two pinned Maven coordinates (ecosystem, group:artifact, version); no workspace data and no credentials leave the process.",
+      "sanitizer": "request body from released contract coordinates only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:osv_single:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: builds the OSV single-query request body from one of the contract's pinned Maven coordinates; no workspace data and no credentials leave the process.",
+      "sanitizer": "request body from released contract coordinates only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:send:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: urllib opener.open() in the live transport: one HTTPS request to a host the send guard already admitted (exact released host, no redirects, no proxies, send cap, deadline); it is a network call, not a file open, and the response body is read in chunks under the per-send byte limit and deadline; a body shorter than its Content-Length is a transport stop.",
+      "sanitizer": "send guard admits only exact released hosts; no redirects or proxies",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_http_transport_returns_redirects_and_errors_as_replies_ignores_proxies_and_bounds_reading",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_probe:send:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the rehearsal transport's synthetic replies: fixed JSON built from the contract's selectors in place of the network; nothing is written and nothing leaves the process.",
+      "sanitizer": "synthetic replies built from the released contract",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_rehearsal_runs_both_phases_end_to_end_within_the_released_caps_and_says_it_is_a_rehearsal",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m6_evaluate:Rig._register:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: rewrites the throwaway evaluation config's project registry so the synthetic workspace carries the sealed set's synthetic project id; only that registry's own fields are serialized, and nothing is logged.",
@@ -7974,6 +8046,246 @@
       "rationale": "Inspection: writes the same CI route record to the path the workflow names; repository metadata of a pull request only; no user data, prompt or secret; nothing is logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/guardrails/test_ci_route.py::test_the_command_records_the_route_and_an_unreadable_event_is_the_full_route",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyClient.open_run:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: str(exc) of an IdentityReplyError only selects between fixed codes (dependency.identity_mismatch, dependency.policy_mismatch, dependency.attestation_unsupported); the exception text itself is never raised, logged or stored.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_another_policy_another_key_or_an_old_gateway_is_refused_at_attestation",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyClient.open_run:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: AST overmatch. run.open() sends the signed open action to this launch's Gateway over loopback; no file is opened.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_run_attests_pins_signs_and_reads_through_the_gateway",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyRun._send:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the closed request body (fixed action fields, run id and deadline) to sign and send it to this launch's Gateway; nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_run_attests_pins_signs_and_reads_through_the_gateway",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_turn:_entry_key:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a receipt entry (which holds the sha256 of the rendered text, never the text) only to hash it into the entry's key, when a block is bound and again when the offline check verifies it; the string is never stored, sent or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_turn.py::test_identical_results_from_different_inputs_are_two_receipt_entries",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_turn:DependencyTurn.binding:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the turn's dependency receipt (schema, policy digest, dispatch rounds, and per block its operation, phase, selector, module, scope, profiles, input and model digests and source citations; never a rendered body) into the plan record that binds the approval; nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_turn.py::test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.fill_pom:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes only SHA-1-verified public Central POM bytes under their own SHA-256 key and a pointer to that digest in tool-state Redis; no request, credential or diagnostic text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_verified_model_is_fetched_once_then_served_from_cache_uncharged",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.record_observation:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the observed time and the validated public reply body (publication list, Initializr metadata, OSV ids) for its fixed-ceiling observation key.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_osv_replies_keep_only_validated_ids_and_continuations",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.record_observation:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes only the validated public observation record under a SHA-256 query key with a fixed per-kind expiry; no request, credential or diagnostic text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_publication_list_is_recorded_only_when_it_is_metadata_for_that_artifact",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_routes:_open:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: AST overmatch. _open reserves the run in the replay fence and opens the run hash through the run-state Lua script; no file is opened.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_an_open_is_never_replayed_and_a_fresh_open_id_cannot_renew_a_run",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_routes:_osv:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the typed OSV query (package names and versions from checked public coordinates) sent to the closed OSV host; nothing is persisted from it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_osv_replies_keep_only_validated_ids_and_continuations",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_security.dependency_attestation:build_request:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the fixed versioned identity challenge (version and nonce) sent to this launch's Gateway.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/security/test_dependency_attestation.py::test_the_legacy_request_is_not_a_versioned_request_and_vice_versa",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_security.dependency_policy:DependencyPolicy.projection:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the normalized dependency policy (hosts, group lists, flags and caps) to form its approval literal and keyed fingerprint; no secret is part of the policy.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/security/test_dependency_policy.py::test_the_projection_keeps_the_literal_none_and_is_canonical",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_capacity:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a fixture replay's counts per run (operations, sends, stop codes and coordinates) written to the named evidence file; no POM body, key or response text is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a_capacity.py::test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_the_hard_ceiling",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_capacity:main:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a fixture replay's counts per run (operations, sends, stop codes and coordinates) written to the named evidence file; no POM body, key or response text is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a_capacity.py::test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_the_hard_ceiling",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_capacity:main:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a fixture replay's counts per run (operations, sends, stop codes and coordinates) written to the named evidence file; no POM body, key or response text is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a_capacity.py::test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_the_hard_ceiling",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:_selector:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only a direct grant's action fields (group, artifact, version) to compare a one-use grant with the lookup it is spent on, in process memory; nothing is sent, persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_client:DependencyRun.call:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a JSON round trip makes a private copy of the caller's action fields (coordinates, a Boot version, OSV identities) so admission, signing and reply attribution see one snapshot, in process memory; the copy is the request body the existing signed path already sends, and nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_client.py::test_a_selector_changed_while_its_request_waits_is_not_what_is_sent",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.deps_command:DepsRun.execute:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: one fixed warning when a /deps command faults inside the dependency service, naming only the operation (from the fixed operation set) and the exception class; never the message, a traceback, a coordinate or a path.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_deps_command.py::test_a_fault_inside_the_service_is_answered_and_logged",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the evaluator's own report (custody verdicts, per-case field names and gate ids, fuzz counts) as sorted-key JSON for the fresh output; no gold value is ever loaded in rehearsal and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:load:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: renders the failing custody checks (check names and fixed fault codes) into a Refused message; no input content, path value or body is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the required-check booleans of the rehearsal as JSON on stdout; fixed names and booleans only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: one stdout line naming the operator-chosen output path, its digest, the pass verdict and the required-check booleans; no case content or diagnostic.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:main:stderr_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: after a qualification stops past the opening, prints one fixed message to stderr instead of the exception, so no gold value or diagnostic text reaches the terminal.",
+      "sanitizer": "fixed message constant",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_the_opening",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:qualification:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates the one opening record in exclusive mode ('xb') before the gold is read, so a second opening fails.",
+      "sanitizer": "exclusive create of the opening record in the kit's seal folder",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_qualification_writes_the_opening_record_before_reading_and_never_records_a_gold_value",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:qualification:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the opening record: its schema, the checkout head and tree, the pinned gold digest, the report path, the tested-source object ids and a fixed rule string; never a gold value.",
+      "sanitizer": "fixed opening-record schema; digests and paths only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_qualification_writes_the_opening_record_before_reading_and_never_records_a_gold_value",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:mirror_session:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a released control row's request as sorted compact JSON bytes so the mirror's fetch stand-in can match the host's request to that row; the bytes stay in memory and nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_a_mirror_replays_its_controls_through_the_host_service_with_its_own_groups_listed",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:mutations:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: JSON is used only to compare list elements for the order mutation (whether a list has distinct members); nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_fuzz_trips_the_intended_gate_for_every_mutation_and_its_revert_misses",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:independent_records:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: re-serializes a pinned section 8 control snapshot as ASCII JSON bytes so the product's own support loader parses it in memory; the input is a custody-checked pinned file and nothing is persisted or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_independent_records_wait_for_every_pinned_file_and_score_each_record",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_routes:handle_dependency_request:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Plan 12.17 CP1 P6. One INFO line per refused dependency request with the fixed rule id, the HTTP status and the run's send count; the request body, coordinates and run id are never formatted into it.",
+      "sanitizer": "fixed rule codes and integers only; no request text",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_refusal_leaves_one_gateway_log_line_with_fixed_codes_only",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:osv_requests:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: rebuilds the probe's three OSV request bodies from the probe contract's two public coordinates to compare their digests with the recorded ones, and serializes the same values in the product's form as in-memory replay keys; nothing is persisted, logged or sent off the loopback replay.",
+      "sanitizer": "request bodies from released contract coordinates only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_osv_requests_are_rebuilt_and_proven_through_the_pinned_probe_chain",
       "evidence_tier": "unit"
     }
   ]

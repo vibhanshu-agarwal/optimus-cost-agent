@@ -217,6 +217,7 @@ async def test_a_lost_gateway_refuses_a_prompt_through_configured_ndjson(listene
             redis_runtime=None,
             telemetry_writer=None,
             attempt_observer=None,
+            dependency_service=None,
         ),
     )
     monkeypatch.setattr(bootstrap, "build_client_mcp_runtime", lambda **_: None)
@@ -671,3 +672,68 @@ def test_the_diagnostic_host_is_given_no_path_to_a_model() -> None:
         if isinstance(node, ast.ImportFrom) and node.module == "optimus.acp.server"
     }
     assert names == {"NdjsonOutboundChannel"}
+
+
+async def test_deps_through_configured_ndjson_names_the_launchs_reason_and_sends_nothing(
+    listeners, tmp_path, monkeypatch, no_spawn
+) -> None:
+    """Plan 12.17 Task 5 (Codex review 1): a launch whose dependency binding was refused builds no service; through the
+    configured server `/deps` is not advertised and answers that typed reason, with no model request and no upstream call."""
+    from types import SimpleNamespace
+
+    from optimus.acp import bootstrap
+    from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter
+    from tests.support.contract_doubles import checked_agent_runner
+    from tests.unit.acp.test_context_engine_admission import Runner
+
+    listener, upstream = _real_gateway(listeners, _expected())
+    checks = []
+    assert _ensure(listener.url, tmp_path, on_reuse=checks.append) is None
+    [check] = checks
+    runner = Runner()
+    monkeypatch.setattr(
+        bootstrap,
+        "build_agent_harness_runtime",
+        lambda **_: SimpleNamespace(
+            agent_runner=checked_agent_runner(runner),
+            redis_runtime=None,
+            telemetry_writer=None,
+            attempt_observer=None,
+            dependency_client=SimpleNamespace(off_reason="dependency.launch_identity_unavailable"),
+            dependency_service=None,
+        ),
+    )
+    monkeypatch.setattr(bootstrap, "build_client_mcp_runtime", lambda **_: None)
+    server = bootstrap.build_configured_server(
+        environ={"OPTIMUS_GATEWAY_URL": listener.url, "OPTIMUS_API_KEY": _SECRET},
+        workspace_root=tmp_path,
+        borrowed_gateway_check=check,
+    )
+    reader, writer = InteractiveLineReader(), MemoryLineWriter()
+    serving = asyncio.create_task(server.serve_ndjson(reader, writer))
+    try:
+        await reader.send({"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+        session = (await asyncio.wait_for(writer.wait_for_response("new"), 5))["result"]["sessionId"]
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": "deps",
+                "method": "session/prompt",
+                "params": {"sessionId": session, "prompt": [{"type": "text", "text": "/deps inventory"}]},
+            }
+        )
+        reply = await asyncio.wait_for(writer.wait_for_response("deps"), 5)
+        assert reply["result"]["stopReason"] == "end_turn"
+        messages = json.dumps(writer.messages)
+        assert "dependency.launch_identity_unavailable" in messages and "Nothing was sent" in messages
+        advertised = [
+            command["name"]
+            for message in writer.messages
+            if message.get("method") == "session/update" and message["params"]["update"].get("sessionUpdate") == "available_commands_update"
+            for command in message["params"]["update"]["availableCommands"]
+        ]
+        assert "deps" not in advertised
+        assert runner.requests == [] and upstream.calls == 0
+    finally:
+        reader.close()
+        await asyncio.wait_for(serving, 5)

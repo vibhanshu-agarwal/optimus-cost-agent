@@ -1,0 +1,32 @@
+{
+ "cases": {
+  "1": [
+   "word $.compatibility",
+   "word $.full_case_gate",
+   "word $.note_subjects{}"
+  ],
+  "4": [
+   "word $.note_subjects{}"
+  ],
+  "5": [
+   "ref $.coordinates_ref"
+  ],
+  "6": [
+   "word $.unmanaged.frontier[].reason",
+   "word $.unmanaged.note_subjects{}",
+   "ref $.managed.coordinates_ref"
+  ]
+ },
+ "identity": {
+  "case_shapes": "hex:3e0b89fab8b7d50722449ef925f99a954eccaebc0bc3fd43704ab407f6aea50a",
+  "codec": "git:7b6c536cb06ab76f3f4afd1d7726d23072589876",
+  "gold": "hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b",
+  "head": "git:f3284944fe8fe2f0cc18d88dfeab82d0b302669b",
+  "shape_checker": "git:d2350d88b9c1b289ddde3e2cefee2ad94f823801"
+ },
+ "keys": [
+  "case3_present"
+ ],
+ "managed_key": "error",
+ "schema": "plan12-memory-m5a.gold-diagnosis.v1"
+}

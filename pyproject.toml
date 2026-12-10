@@ -63,7 +63,7 @@ addopts = [
   "--strict-markers",
   "--import-mode=importlib",
   "-m",
-  "not requires_redis and not requires_gateway and not requires_mcp_http and not requires_mcp_stdio and not e2e and not requires_live_gateway and not requires_phoenix and not requires_os_keyring and not requires_os_keyring_write and not requires_acpx and not requires_zed and not requires_windows_desktop and not evidence_investigation and not requires_evidence_handoff_postgres and not requires_evidence_handoff_service and not requires_real_agents and not requires_plan12_probe_redis and not requires_plan12_capture_postgres and not requires_plan12_index_redis and not requires_plan12_memory_redis and not requires_plan12_m6_stores",
+  "not requires_redis and not requires_gateway and not requires_mcp_http and not requires_mcp_stdio and not e2e and not requires_live_gateway and not requires_phoenix and not requires_os_keyring and not requires_os_keyring_write and not requires_acpx and not requires_zed and not requires_windows_desktop and not evidence_investigation and not requires_evidence_handoff_postgres and not requires_evidence_handoff_service and not requires_real_agents and not requires_plan12_probe_redis and not requires_plan12_capture_postgres and not requires_plan12_index_redis and not requires_plan12_memory_redis and not requires_plan12_m6_stores and not requires_plan12_m5a_redis",
 ]
 markers = [
   "requires_redis: integration test that needs a live TimeSeries-capable Redis server",
@@ -86,6 +86,7 @@ markers = [
   "requires_plan12_index_redis: Plan 12.10 context index on a released dedicated Redis named by P1210_INDEX_REDIS_URL; never the shared test Redis",
   "requires_plan12_probe_redis: Plan 12.7 synthetic K2 load on a released dedicated Redis named by OPTIMUS_PLAN12_PROBE_CONFIG; never the shared test Redis",
   "requires_plan12_capture_postgres: Plan 12.8 K3 on a released disposable Postgres named by P128_CAPTURE_K3_CONFIG; never another plan's database",
+  "requires_plan12_m5a_redis: Plan 12.17 dependency run state and odeps cache on a released dedicated Redis named by P1217_DEPENDENCY_REDIS_URL; never the shared test Redis, the index or memory Redis, or the product store",
   "requires_plan12_m6_stores: Plan 12.16 M6 learning stores: a released dedicated Redis and disposable Postgres named by P1216_M6_STORES_CONFIG; never another plan's stores",
 ]
 
@@ -103,6 +104,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "optimus.context" = ["memory_index_defaults.json", "memory_store_defaults.json"]
+optimus_gateway = ["dependency_sources/spring_support.json"]
 optimus_model_policy = ["defaults.yaml", "savings_references.yaml", "test_profile_qualification.yaml", "test_profile_attached.yaml", "test_profile_evaluation.yaml", "auto_overlay.yaml"]
 
 [tool.ruff]
