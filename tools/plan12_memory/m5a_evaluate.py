@@ -2048,31 +2048,7 @@ def osv_requests(loaded: Loaded, repository: Path) -> dict[str, dict[str, Any]]:
 def replay_osv(loaded: Loaded, requests: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """The batch and both singletons through the product's advisory route (the `/deps` direct path), over the corpus with
     only those recorded POST exchanges named."""
-    from context_engine.maven_model import parse_coordinate
-    from optimus.guardrails.permissions import ExecutionMode
-    from optimus_gateway.dependency_fixture import FixtureTransport
-    from optimus_security.dependency_policy import ADVISORY_ROUTE, parse_policy
-    from tools.plan12_memory import m5a_capacity as capacity
-
-    policy = parse_policy({**_APPROVED_POLICY, "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "true"})
-    posts = {entry["provenance"]["body_sha256"]: entry["request"] for entry in requests.values()}
-    transport = FixtureTransport.from_corpus(loaded.kit / "seal" / "corpus-index.json", loaded.kit, posts=posts)
-
-    def identity(text: str) -> dict[str, str]:
-        c = parse_coordinate(text)
-        return {"group": c.group, "artifact": c.artifact, "version": c.version}
-
-    replies = {}
-    with capacity._Replay(transport, policy).session() as (client, _scripts):
-        run = client.open_run(session_id="m5a-evaluate-osv", mode=ExecutionMode.AGENT)
-        for kind, entry in requests.items():
-            action = "osv_batch" if kind == "batch" else "osv_query"
-            items = [identity(text) for text in entry["identities"]]
-            fields = {"identities": items} if action == "osv_batch" else {"identity": items[0]}
-            grant = run.grant_direct(action, fields)
-            replies[kind] = run.call(ADVISORY_ROUTE, action, fields, phase="explicit", origin="direct", grant=grant)
-    if any(reply.get("status") != "observed" for reply in replies.values()):
-        raise Unprojected("a recorded OSV exchange was not observed through the product route")
+    replies = osv_route_replies(loaded, requests)
 
     def millis(value: str) -> str:
         return value[:23] + "Z"  # the capture's microseconds as the route reports them (milliseconds)
@@ -2084,6 +2060,122 @@ def replay_osv(loaded: Loaded, requests: Mapping[str, Mapping[str, Any]]) -> dic
         "observed": [replies[kind]["observed_utc"] for kind in OSV_KINDS],
         "recorded": [millis(requests[kind]["provenance"]["started_utc"]) for kind in OSV_KINDS],
     }
+
+
+def osv_route_replies(loaded: Loaded, requests: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Each recorded OSV request's reply from the product's advisory route, by kind; every one must be observed."""
+    from context_engine.maven_model import parse_coordinate
+    from optimus.guardrails.permissions import ExecutionMode
+    from optimus_gateway.dependency_fixture import FixtureTransport
+    from optimus_security.dependency_policy import ADVISORY_ROUTE, parse_policy
+    from tools.plan12_memory import m5a_capacity as capacity
+
+    policy = parse_policy({**_APPROVED_POLICY, "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "true"})
+    posts = {entry["provenance"]["body_sha256"]: entry["request"] for entry in requests.values()}
+    transport = FixtureTransport.from_corpus(loaded.kit / "seal" / "corpus-index.json", loaded.kit, posts=posts)
+    start = max((reply.observed_ms for reply in transport.exchanges.values() if reply.observed_ms is not None), default=None)
+
+    def identity(text: str) -> dict[str, str]:
+        c = parse_coordinate(text)
+        return {"group": c.group, "artifact": c.artifact, "version": c.version}
+
+    replies = {}
+    with capacity._Replay(transport, policy, start_ms=start).session() as (client, _scripts):  # freshness as at capture
+        run = client.open_run(session_id="m5a-evaluate-osv", mode=ExecutionMode.AGENT)
+        for kind, entry in requests.items():
+            action = "osv_batch" if kind == "batch" else "osv_query"
+            items = [identity(text) for text in entry["identities"]]
+            fields = {"identities": items} if action == "osv_batch" else {"identity": items[0]}
+            grant = run.grant_direct(action, fields)
+            replies[kind] = run.call(ADVISORY_ROUTE, action, fields, phase="explicit", origin="direct", grant=grant)
+    if any(reply.get("status") != "observed" for reply in replies.values()):
+        raise Unprojected("a recorded OSV exchange was not observed through the product route")
+    return replies
+
+
+def gold7_observations(loaded: Loaded, requests: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Gold case 7's inputs (design v2 Q5): each recorded request's identities, the route's reply to it, and the corpus row
+    it matched (its raw start time and its body, checked against the row's digest)."""
+    by_body = {row["body_sha256"]: row for row in loaded.index["exchanges"] if row.get("method") == "POST"}
+    rows = {}
+    for kind, entry in requests.items():
+        row = by_body.get(entry["provenance"]["body_sha256"])
+        if row is None:
+            raise Unprojected("a recorded OSV exchange has no corpus row")
+        body = (loaded.kit / row["body_path"]).read_bytes()
+        if sha256(body) != row["body_sha256"]:
+            raise Refused("substituted: an OSV corpus body is not the one its row pins")
+        rows[kind] = {"started_utc": row["started_utc"], "body": body.decode("utf-8")}
+    return {
+        "requests": {kind: list(entry["identities"]) for kind, entry in requests.items()},
+        "replies": osv_route_replies(loaded, requests),
+        "rows": rows,
+    }
+
+
+def project_gold7(observed: Mapping[str, Any], expected: Mapping[str, Any]) -> dict[str, Any]:
+    """Gold case 7 in its frozen form, from the direct advisory route alone (design v2 Q5; the contract qualifies only the live
+    envelopes). Slot statuses through the product's own slot rule, as the host applies it to a batch; IDs in the positive
+    reply body's order only when they are the route's IDs; custody from each matched row only while the route reports that
+    row's own time; the coordinates are the recorded requests' identities (the gold's own are only compared); an off-list
+    host is echoed only when a matched body holds it and no route reply does. Note leaves are waived at the opening."""
+    from context_engine.dependency_evidence import OSV_SITE, outcome_from_slot
+
+    requests, replies, rows = observed["requests"], observed["replies"], observed["rows"]
+    claimed = expected.get("live_observations") if isinstance(expected.get("live_observations"), dict) else {}
+
+    def custody(kind: str) -> dict[str, Any]:
+        row = rows[kind]
+        if row["started_utc"][:23] + "Z" != replies[kind].get("observed_utc"):
+            return {"request_started_utc": _NO_WORD, "response_sha256": _NO_WORD}
+        return {"request_started_utc": row["started_utc"], "response_sha256": sha256(row["body"].encode("utf-8"))}
+
+    batch = replies["batch"]
+    observed_utc = batch.get("observed_utc") if isinstance(batch.get("observed_utc"), str) else None
+    statuses = [
+        outcome_from_slot(identity, slot, observed_utc=observed_utc, empty_qualified=True, stale=batch.get("stale") is True).status
+        for identity, slot in zip(requests["batch"], batch["results"], strict=True)
+    ]
+    [positive], [empty] = requests["positive_singleton"], requests["empty_singleton"]
+    route_ids = replies["positive_singleton"]["results"][0].get("ids")
+    raw = [v.get("id") for v in json.loads(rows["positive_singleton"]["body"]).get("vulns", []) if isinstance(v, dict)]
+    ordered = raw if isinstance(route_ids, list) and sorted(raw) == sorted(route_ids) and len(set(raw)) == len(raw) else _NO_WORD
+    host = claimed.get("off_list_reference_example_host")
+    in_body = isinstance(host, str) and any(host in row["body"] for row in rows.values())
+    batch_slots = json.loads(rows["batch"]["body"]).get("results", [])
+    return {
+        "coverage": "live",
+        "live_observations": {
+            "batch": {
+                "empty_slot": batch_slots[requests["batch"].index(empty)] if empty in requests["batch"] else _NO_WORD,
+                **custody("batch"),
+                "slot_statuses": [codec.word("slot_status", s) for s in statuses],
+            },
+            "citation_template": f"{OSV_SITE}/<id>",
+            "empty_coordinate": empty,
+            "empty_singleton": {"body": json.loads(rows["empty_singleton"]["body"]), **custody("empty_singleton")},
+            "off_list_reference_example_host": host if in_body and host not in canonical(replies).decode("utf-8") else _NO_WORD,
+            "positive_coordinate": positive,
+            "positive_ids_in_response_order": ordered,
+            "positive_singleton": custody("positive_singleton"),
+        },
+    }
+
+
+def rehearse_gold7(observed: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Any]:
+    """Design v2 Q5's stand-in rehearsal: the product's own projection scores PASS against itself, and each case 7 rejection
+    that applies at the opening FAILs under its gate (the note and synthetic-coverage ones do not apply: notes are waived and
+    the coverage is live)."""
+    record = project_gold7(observed, {})
+    actual = project_gold7(observed, record)
+    clean = score_opening("7", record, actual, spec)["status"]
+    rejected = {}
+    for name, changed, gate in _osv_rejections({**record, "note_subjects": {}}):  # the note entry is skipped below
+        if name in {"note-added", "15-synthetic-claimed-live"}:
+            continue
+        scored = score_opening("7", changed, project_gold7(observed, changed), spec)
+        rejected[name] = scored["status"] == "FAIL" and gate in scored["gates"]
+    return {"clean": clean, "rejected": rejected}
 
 
 def input_only(loaded: Loaded, repository: Path) -> dict[str, Any]:

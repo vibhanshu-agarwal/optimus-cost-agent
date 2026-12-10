@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import hashlib
@@ -11,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 
 import pytest
@@ -2179,6 +2181,102 @@ def test_case_6_observations_swapped_or_mis_rooted_are_refused(tmp_path: Path) -
         ev.check_case6_roots(observed, observed, {"6": "org.x:starter:1", "4": root})
     with pytest.raises(ev.Refused, match="case 4 input"):
         ev.check_case6_roots(observed, observed, {"6": root, "4": "org.x:web:1"})
+
+
+def _gold7_observed() -> dict[str, Any]:
+    """Three captured advisory exchanges and the route's replies to them, as `gold7_observations` returns them."""
+    pos, emp = f"{_A}:p:1", f"{_A}:e:1"
+    positive = json.dumps(
+        {"vulns": [{"id": "GHSA-bbbb-bbbb-bbbb", "references": [{"url": "https://example.org/a"}]}, {"id": "CVE-2026-0001"}]}
+    )
+    batch = json.dumps({"results": [{"vulns": [{"id": "GHSA-bbbb-bbbb-bbbb"}, {"id": "CVE-2026-0001"}]}, {}]})
+    times = {
+        "batch": "2026-12-04T18:55:41.282625Z",
+        "positive_singleton": "2026-12-04T18:55:41.960830Z",
+        "empty_singleton": "2026-12-04T18:55:42.701205Z",
+    }
+    ids = ["CVE-2026-0001", "GHSA-bbbb-bbbb-bbbb"]
+
+    def reply(kind: str, results: list[Any]) -> dict[str, Any]:
+        return {"status": "observed", "observed_utc": times[kind][:23] + "Z", "results": results}
+
+    return {
+        "requests": {"batch": [pos, emp], "positive_singleton": [pos], "empty_singleton": [emp]},
+        "replies": {
+            "batch": reply(
+                "batch",
+                [{"ids": ids, "continuation": False, "vulns_present": True}, {"ids": [], "continuation": False, "vulns_present": False}],
+            ),
+            "positive_singleton": reply("positive_singleton", [{"ids": ids, "continuation": False, "vulns_present": True}]),
+            "empty_singleton": reply("empty_singleton", [{"ids": [], "continuation": False, "vulns_present": False}]),
+        },
+        "rows": {
+            "batch": {"started_utc": times["batch"], "body": batch},
+            "positive_singleton": {"started_utc": times["positive_singleton"], "body": positive},
+            "empty_singleton": {"started_utc": times["empty_singleton"], "body": "{}"},
+        },
+    }
+
+
+def test_gold_case_7_projects_the_route_replies_and_their_matched_exchanges() -> None:
+    """Design v2 Q5 (Fable F5): statuses through the product's own slot rule, IDs in reply order when they equal the route's,
+    custody only while the route reports the row's own time, the coordinates from the recorded requests."""
+    observed = _gold7_observed()
+    record = ev.project_gold7(observed, {"live_observations": {"off_list_reference_example_host": "example.org"}})
+    lo = record["live_observations"]
+    assert record["coverage"] == "live"
+    assert lo["batch"]["slot_statuses"] == ["matched", "no match"]
+    assert lo["batch"]["empty_slot"] == {}
+    assert lo["batch"]["request_started_utc"] == "2026-12-04T18:55:41.282625Z"
+    assert lo["batch"]["response_sha256"] == ev.sha256(observed["rows"]["batch"]["body"].encode())
+    assert lo["positive_ids_in_response_order"] == ["GHSA-bbbb-bbbb-bbbb", "CVE-2026-0001"]
+    assert (lo["positive_coordinate"], lo["empty_coordinate"]) == (f"{_A}:p:1", f"{_A}:e:1")
+    assert lo["empty_singleton"]["body"] == {} and lo["off_list_reference_example_host"] == "example.org"
+    late = copy.deepcopy(observed)
+    late["replies"]["empty_singleton"]["observed_utc"] = "2026-12-04T18:56:00.000Z"
+    assert ev.project_gold7(late, {})["live_observations"]["empty_singleton"]["response_sha256"] == ev._NO_WORD
+    other = copy.deepcopy(observed)
+    other["replies"]["positive_singleton"]["results"][0]["ids"] = ["CVE-2026-0001"]
+    assert ev.project_gold7(other, {})["live_observations"]["positive_ids_in_response_order"] == ev._NO_WORD
+    shown = copy.deepcopy(observed)
+    shown["replies"]["positive_singleton"]["note"] = "example.org"
+    host = {"live_observations": {"off_list_reference_example_host": "example.org"}}
+    assert ev.project_gold7(shown, host)["live_observations"]["off_list_reference_example_host"] == ev._NO_WORD
+
+
+def test_gold_case_7_rehearsal_rejects_every_targeted_departure() -> None:
+    """Design v2 Q5: the product's own projection passes and each case 7 rejection that applies at the opening fails."""
+    spec = json.loads(Path("reports/plan12-memory-m5a/sealed-set/case-shapes.json").read_bytes())["cases"]["7"]
+    found = ev.rehearse_gold7(_gold7_observed(), spec)
+    assert found["clean"] == "PASS" and found["rejected"] and all(found["rejected"].values()), found
+
+
+def test_the_osv_route_replay_judges_freshness_as_at_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Task 8: like the host path, the advisory route's Gateway clock starts at the latest capture, so the evaluation's own
+    delay never makes a captured reply stale (a stale empty slot is `failed`, never `no match`)."""
+    from optimus_gateway import dependency_fixture
+    from tools.plan12_memory import m5a_capacity as capacity
+
+    seen: list[Any] = []
+
+    class Corpus:
+        exchanges = {"a": SimpleNamespace(observed_ms=5), "b": SimpleNamespace(observed_ms=9), "c": SimpleNamespace(observed_ms=None)}
+
+    class Replay:
+        def __init__(self, transport: Any, policy: Any, *, start_ms: int | None = None) -> None:
+            seen.append(start_ms)
+
+        @contextlib.contextmanager
+        def session(self) -> Iterator[Any]:
+            run = SimpleNamespace(grant_direct=lambda action, fields: None, call=lambda *a, **k: {"status": "observed"})
+            yield SimpleNamespace(open_run=lambda **k: run), None
+
+    monkeypatch.setattr(dependency_fixture.FixtureTransport, "from_corpus", classmethod(lambda cls, *a, **k: Corpus()))
+    monkeypatch.setattr(capacity, "_Replay", Replay)
+    loaded = SimpleNamespace(kit=Path("kit"))
+    request = {"identities": [f"{_A}:p:1"], "provenance": {"body_sha256": "hex:1"}, "request": b"{}"}
+    assert ev.osv_route_replies(loaded, {"positive_singleton": request})["positive_singleton"]["status"] == "observed"
+    assert seen == [9]
 
 
 def _d3(mirror: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
