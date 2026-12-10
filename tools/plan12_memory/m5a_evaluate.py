@@ -198,6 +198,8 @@ def load(contract_path: Path, kit: Path, repository: Path) -> Loaded:
         raise Refused("the twin is not a gold-shaped twin")
     blob = _git(repository, "rev-parse", "HEAD:tools/plan12_memory/m5a_shape.py")
     custody["shape_checker"] = "PASS" if f"git:{blob}" == manifest["shape_checker"] else "substituted"
+    codec_blob = _git(repository, "rev-parse", "HEAD:tools/plan12_memory/m5a_codec.py")  # Task 8 design v2, Fable finding 3
+    custody["codec"] = "PASS" if f"git:{codec_blob}" == manifest.get("codec") else "substituted"
     custody.update(_corpus(index, kit))
     custody.update(_body_sets(index, witness, kit))
     if repair:
@@ -2458,13 +2460,15 @@ def _faulted6(
 
 
 def waive_at_opening(case_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
-    """A record with `codec.WAIVED_AT_OPENING` taken out, before any reference is resolved or index decoded (X3). A waived
-    map's values are emptied and its keys kept: `suffixes_by_version{key}` stays scored against `versions` (F1)."""
+    """A record with `codec.WAIVED_AT_OPENING` taken out, before any reference is resolved or index decoded (X3). A map whose
+    values alone are waived keeps its keys (`suffixes_by_version{key}` stays scored against `versions`, F1); a map whose keys
+    and values are both waived leaves the record whole (Task 8 design v2, Fable finding 1)."""
     out = copy.deepcopy(dict(record))
-    for leaf in sorted(codec.WAIVED_AT_OPENING):
+    waived = {leaf for leaf in codec.WAIVED_AT_OPENING if leaf.startswith(f"{case_id}:$.")}
+    for leaf in sorted(waived):
+        if leaf.endswith("{key}") and leaf.removesuffix("{key}") + "{}" in waived:
+            continue  # the `{}` leaf below removes the whole map
         owner, _, path = leaf.partition(":$.")
-        if owner != case_id:
-            continue
         *parents, name = path.split(".")
         holder: Any = out
         for step in parents:
@@ -2472,7 +2476,8 @@ def waive_at_opening(case_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(holder, dict):
             continue
         base = re.sub(r"(\{\}|\[\])+$", "", name)
-        if name.startswith(base + "{}") and isinstance(holder.get(base), dict):
+        whole = f"{owner}:$.{'.'.join([*parents, base])}{{key}}" in waived
+        if name.startswith(base + "{}") and isinstance(holder.get(base), dict) and not whole:
             holder[base] = {key: [] for key in holder[base]}
         else:
             holder.pop(base, None)
@@ -2480,9 +2485,11 @@ def waive_at_opening(case_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def score_opening(case_id: str, expected: Mapping[str, Any], actual: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Any]:
-    """The opening's score: the waived leaves leave both records first; case 6's verdict says its index was waived (X4)."""
+    """The opening's score: the waived leaves leave both records first, and the verdict lists them; case 6's also says its
+    index was waived (X4; Fable v2 finding 8: only case 6 carries `index`)."""
     scored = score_record(case_id, waive_at_opening(case_id, expected), waive_at_opening(case_id, actual), spec)
-    return {**scored, "index": "waived"} if any(k.startswith(f"{case_id}:") for k in codec.WAIVED_AT_OPENING) else scored
+    waived = sorted(k for k in codec.WAIVED_AT_OPENING if k.startswith(f"{case_id}:"))
+    return {**scored, "waived": waived, **({"index": "waived"} if case_id == "6" else {})} if waived else scored
 
 
 def open_case6(observed: Mapping[str, Any], record: Mapping[str, Any], spec: Mapping[str, Any], refs: Any, sharing: Any) -> dict[str, Any]:

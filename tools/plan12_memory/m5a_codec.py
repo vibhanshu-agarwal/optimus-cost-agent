@@ -50,6 +50,11 @@ WAIVED_AT_OPENING: Final = frozenset(
         "6:$.unmanaged.incoming_path_encoding",
         "6:$.unmanaged.prefixes[][]",
         "6:$.unmanaged.suffixes_by_version{}[][]",
+        "4:$.warm_timing",  # Task 8 design v2 Q3: a separate timing gate binds Task 7's receipt; the gold predates it
+        "7:$.note_subjects{key}",  # operator, 2026-12-10: "Waive at the opening" (their inputs are not public)
+        "7:$.note_subjects{}",
+        "8:$.note_subjects{key}",
+        "8:$.note_subjects{}",
     }
 )
 

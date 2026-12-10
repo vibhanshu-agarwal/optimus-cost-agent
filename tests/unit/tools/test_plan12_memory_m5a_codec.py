@@ -62,20 +62,22 @@ def test_word_sets_accept_spelling_variants_only_and_stay_disjoint(monkeypatch: 
     assert codec.disjoint() == ["coverage: 'Incomplete' in incomplete and partial"]
 
 
-def test_the_waived_leaves_are_exactly_case_6s_unmanaged_index_and_keep_their_classes() -> None:
-    assert codec.WAIVED_AT_OPENING == {
-        "6:$.unmanaged.coordinates_ref",
-        "6:$.unmanaged.incoming_path_encoding",
-        "6:$.unmanaged.prefixes[][]",
-        "6:$.unmanaged.suffixes_by_version{}[][]",
-    }
-    assert {k: codec.RULES[k].cls for k in codec.WAIVED_AT_OPENING} == {  # F5: the existing classes stay
+def test_the_waived_leaves_are_case_6s_unmanaged_index_case_4s_timing_and_the_case_7_and_8_notes() -> None:
+    """v4.14 W1 (case 6's index), and Task 8 design v2: case 4's warm timing (Q3; a separate timing gate binds Task 7's
+    receipt) and the case 7 and 8 notes (operator, 2026-12-10: "Waive at the opening"). The existing classes stay (F5)."""
+    assert {k: codec.RULES[k].cls for k in codec.WAIVED_AT_OPENING} == {
         "6:$.unmanaged.coordinates_ref": "reference",
         "6:$.unmanaged.incoming_path_encoding": "descriptive",
         "6:$.unmanaged.prefixes[][]": "scored",
         "6:$.unmanaged.suffixes_by_version{}[][]": "scored",
+        "4:$.warm_timing": "fixed",
+        "7:$.note_subjects{key}": "scored",
+        "7:$.note_subjects{}": codec.RULES["7:$.note_subjects{}"].cls,
+        "8:$.note_subjects{key}": "scored",
+        "8:$.note_subjects{}": codec.RULES["8:$.note_subjects{}"].cls,
     }
     assert codec.RULES["6:$.unmanaged.suffixes_by_version{key}"].cls == "scored"  # F1: the version key set stays scored
+    assert "4:$.note_subjects{key}" not in codec.WAIVED_AT_OPENING and "5:$.note_subjects_ref" not in codec.WAIVED_AT_OPENING
 
 
 def test_request_basis_entries_are_descriptive_and_its_root_stays_an_input() -> None:

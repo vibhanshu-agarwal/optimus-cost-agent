@@ -638,7 +638,13 @@ def _kit(tmp: Path, *, body: bytes = b"<project/>") -> tuple[Path, Path]:
         "witness.json": {"cases": {"4": {"input_witness_sha256": [digest]}}},
     }
     files["contract.json"]["corpus_index_sha256"] = "hex:" + hashlib.sha256(ev.canonical(index)).hexdigest()
-    manifest: dict[str, Any] = {"schema": ev.MANIFEST_SCHEMA, "case_shapes": None, "shape_checker": "git:" + "f" * 40, "controls": {}}
+    manifest: dict[str, Any] = {
+        "schema": ev.MANIFEST_SCHEMA,
+        "case_shapes": None,
+        "shape_checker": "git:" + "f" * 40,
+        "codec": "git:" + "f" * 40,
+        "controls": {},
+    }
     for name, value in files.items():
         data = ev.canonical(value)
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -690,6 +696,17 @@ def test_evaluate_rehearsal_reports_custody_faults_by_class_and_exits_nonzero(tm
     (repo / "twin.json").write_bytes(b"{}\n")
     with pytest.raises(ev.Refused, match="substituted"):
         ev.load(Path("contract.json"), kit, repo)
+
+
+def test_the_codec_is_pinned_by_its_blob_like_the_shape_checker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Task 8 design v2 (Fable finding 3): the codec that scores the opening is the one the manifest pins at HEAD."""
+    blobs = {"HEAD:tools/plan12_memory/m5a_shape.py": "f" * 40, "HEAD:tools/plan12_memory/m5a_codec.py": "f" * 40}
+    monkeypatch.setattr(ev, "_git", lambda repository, *args: blobs[args[-1]])
+    repo, kit = _kit(tmp_path)
+    monkeypatch.chdir(repo)
+    assert ev.load(Path("contract.json"), kit, repo).custody["codec"] == "PASS"
+    blobs["HEAD:tools/plan12_memory/m5a_codec.py"] = "e" * 40
+    assert ev.load(Path("contract.json"), kit, repo).custody["codec"] == "substituted"
 
 
 def test_a_control_is_pinned_beside_the_kit_and_never_from_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2169,6 +2186,25 @@ def test_a_stop_counts_as_expanded_only_when_one_of_its_own_candidates_models_wa
     asked = {ev._central_pom(f"{_A}:z:1")}
     assert ev.candidates_expanded([f"{_A}:z:1", f"{_A}:z:2"], asked)
     assert not ev.candidates_expanded([f"{_A}:y:1", f"{_A}:y:2"], asked)
+
+
+def test_a_map_waived_by_key_and_value_leaves_both_records_whole() -> None:
+    """Fable v2 finding 1: a map whose `{key}` and `{}` leaves are both waived is removed from both sides, so different note
+    keys and values give the same verdict; `suffixes_by_version` (only its values waived) keeps its keys scored."""
+    record = {"note_subjects": {f"{_A}:x:1": "declares repositories"}, "status": "synthetic"}
+    assert ev.waive_at_opening("7", record) == {"status": "synthetic"}
+    assert ev.waive_at_opening("8", record) == {"status": "synthetic"}
+    assert ev.waive_at_opening("4", {"warm_timing": "anything", "root": "r"}) == {"root": "r"}
+    assert ev.waive_at_opening("5", record) == record  # not waived for case 5
+    six = {"unmanaged": {"suffixes_by_version": {"1": [[0, 1]], "2": [[2, 3]]}}}
+    assert ev.waive_at_opening("6", six) == {"unmanaged": {"suffixes_by_version": {"1": [], "2": []}}}
+
+
+def test_the_opening_lists_each_cases_own_waived_leaves_and_keeps_index_for_case_6() -> None:
+    """Fable v2 finding 8: `index: waived` names case 6's index only; every case lists its own waived leaves."""
+    spec = {"type": "object", "required": {"status": {"type": "string"}, "note_subjects": {"type": "map", "values": {"type": "string"}}}}
+    scored = ev.score_opening("8", {"status": "s", "note_subjects": {"a": "b"}}, {"status": "s", "note_subjects": {}}, spec)
+    assert "index" not in scored and scored["waived"] == ["8:$.note_subjects{key}", "8:$.note_subjects{}"]
 
 
 def test_the_opening_never_resolves_or_decodes_a_waived_leaf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
