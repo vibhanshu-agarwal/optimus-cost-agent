@@ -3,7 +3,8 @@
 // the step's "answers" (a request beyond them is denied), changes modes and config options, cancels at a named point
 // ("on_permission": while a request is pending; "in_model_call": while the stub holds this step's delayed reply;
 // "in_dependency_read": while the fixture Gateway holds a dependency request), answers a permission late on request
-// ("answer_after_run_deadline", Plan 12.17 A2), and
+// ("answer_after_run_deadline", Plan 12.17 A2), writes files into the workspace before answering ("write_before_answer",
+// Plan 12.17 A2: a bound input changes while permission is pending), and
 // records acpx's events and every workspace file (outside .git and .optimus) after each step. Expectations live in the
 // scenario file and are checked by the pytest suite (tests/e2e/acp/test_acpx_runtime_scenarios.py), not here.
 // Usage: node runner.mjs <scenario.json> <workspace> <agent-launcher> <out-dir>
@@ -96,6 +97,7 @@ async function promptStep(handle, step, stepIndex) {
   let turn;
   let cancelError = null;
   let late = null; // "answer_after_run_deadline": the release facts, or why nothing was answered
+  let wrote = null; // "write_before_answer": the paths written, once, when the first request arrived
   const cancelTurn = () => turn.cancel({ reason: "scenario cancel" }).catch((error) => { cancelError = String(error?.stack ?? error); });
   const onPermissionRequest = async (request, { signal }) => {
     const answer = step.cancel === "on_permission" ? "cancel-turn" : answers.shift() ?? null;
@@ -110,6 +112,10 @@ async function promptStep(handle, step, stepIndex) {
       await cancelTurn();
       await aborted;
       return undefined;
+    }
+    if (step.write_before_answer !== undefined && wrote === null) {
+      wrote = Object.keys(step.write_before_answer).sort();
+      for (const rel of wrote) fs.writeFileSync(path.join(workspace, ...rel.split("/")), step.write_before_answer[rel], "utf8");
     }
     if (answer === null) return undefined;
     if (step.answer_after_run_deadline !== undefined && late === null) {
@@ -157,7 +163,7 @@ async function promptStep(handle, step, stepIndex) {
     const match = joined.match(new RegExp(pattern));
     if (match) captured[name] = match[1];
   }
-  return { permissions, text: joined, usage, result, cancelError, late, seconds: (Date.now() - started) / 1000, captured: { ...captured } };
+  return { permissions, text: joined, usage, result, cancelError, late, wrote, seconds: (Date.now() - started) / 1000, captured: { ...captured } };
 }
 
 let handle;

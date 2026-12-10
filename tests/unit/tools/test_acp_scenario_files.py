@@ -254,3 +254,41 @@ def test_a_late_answer_needs_a_fixture() -> None:
     scenario = copy.deepcopy(SOUND)
     scenario["steps"][0]["answer_after_run_deadline"] = 5
     assert any("answer_after_run_deadline is" in p for p in scenario_problems("x", scenario))
+
+
+def _with_write(scenario: dict) -> dict:
+    """Plan 12.17 Task 7: a step that writes a bound input while its permission is pending, and a turn with no dependency run."""
+    scenario = copy.deepcopy(scenario)
+    scenario["steps"][0]["write_before_answer"] = {"pom.xml": "<project/>", "d/f.py": "g\n"}
+    scenario["steps"][0]["expect"]["no_trace"] = ["dependency.run_opened"]
+    return scenario
+
+
+def test_a_write_before_the_answer_and_an_absent_trace_are_sound() -> None:
+    assert scenario_problems("x", _with_write(SOUND)) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        pytest.param(lambda s: s["steps"][0].update(write_before_answer={}), "write_before_answer maps", id="empty"),
+        pytest.param(lambda s: s["steps"][0].update(write_before_answer={".git/config": "x"}), "write_before_answer maps", id="git"),
+        pytest.param(lambda s: s["steps"][0].update(write_before_answer={".OPTIMUS/a": "x"}), "write_before_answer maps", id="audit"),
+        pytest.param(lambda s: s["steps"][0].update(write_before_answer={"../out": "x"}), "write_before_answer maps", id="escape"),
+        pytest.param(lambda s: s["steps"][0].update(write_before_answer={"C:/x": "x"}), "write_before_answer maps", id="drive"),
+        pytest.param(lambda s: s["steps"][0].update(write_before_answer={"d\\f": "x"}), "write_before_answer maps", id="backslash"),
+        pytest.param(lambda s: s["steps"][0].update(write_before_answer={"f": 1}), "write_before_answer maps", id="not-text"),
+        pytest.param(
+            lambda s: (s["steps"][0].pop("answers"), s["steps"][0]["expect"]["calls"].remove("answer")),
+            "write_before_answer needs answers",
+            id="no-answers",
+        ),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(no_trace="dependency.run_opened"), "no_trace is", id="no-trace-text"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(no_trace=[""]), "no_trace is", id="no-trace-empty"),
+    ],
+)
+def test_a_malformed_write_or_absent_trace_is_refused(change, why) -> None:
+    scenario = _with_write(SOUND)
+    change(scenario)
+    problems = scenario_problems("x", scenario)
+    assert any(why in problem for problem in problems), problems

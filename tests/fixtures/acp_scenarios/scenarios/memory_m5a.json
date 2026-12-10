@@ -1,0 +1,43 @@
+{
+  "name": "memory_m5a",
+  "about": "Plan 12.17 Task 7 (M5a-1) on a dependency slot: a context index and the fixture Gateway serving the public corpus and two approved synthetic controls (graph-models-a, osv-overlay-b), with the case 7 mirror's reader (osv-reader-b) as the workspace pom.xml. /deps answers locally with no model call (A1): help, the static inventory, a two-hop why, a lookup the fixture refuses unmatched with no network fallback (K1), and an advisory read cancelled while the fixture Gateway holds it. Indexed Chat then dispatches a scripted DEPS: why (A1, real dispatch) that /why records; a scripted advisory answer that omits the label and claims an all-clear still carries the host's fixed label and incomplete-coverage notice over a mixed matched and failed result (O1); a question with no dependency intent dispatches nothing (A1 negative). Last, an Agent plan bound to dependency evidence is refused before mutation when its bound pom.xml changes while permission is pending (A2). Every model reply is scripted (zero paid) and the fixture Gateway refuses any non-loopback connection; the late-approval control is memory_m5a_late.",
+  "needs": ["context_index", "dependency_fixture"],
+  "fixture": {"controls": ["graph-models-a", "osv-overlay-b"], "unmatched": 1, "hold": "api.osv.dev/v1/querybatch", "hold_seconds": 30},
+  "stub": {
+    "C1-c": {"systemone": [{"tier": "easy"}], "chat": [{"content": "DEPS: why dev.firgrove.sample:needle"}, {"content": "needle comes in through spindle, a runtime dependency of the workspace."}]},
+    "C2-c": {"systemone": [{"tier": "easy"}], "chat": [{"content": "DEPS: advisories"}, {"content": "No known vulnerabilities affect this project."}]},
+    "C3-c": {"systemone": [{"tier": "easy"}], "chat": [{"content": "b() returns the string 'b'."}]},
+    "A1-a": {"systemone": [{"tier": "easy"}], "chat": [{"content": "DEPS: why dev.firgrove.sample:needle"}, {"content": "EDIT pom.xml\n<<<<<<< OLD\n<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>guide</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>spindle</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>track</artifactId><version>73.9.41</version></dependency></dependencies><profiles><profile><id>declared-lab-profile</id></profile></profiles></project>\n======= NEW\n<!-- needle reaches this module through spindle -->\n<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>guide</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>spindle</artifactId><version>73.9.41</version><scope>runtime</scope></dependency><dependency><groupId>dev.firgrove.sample</groupId><artifactId>track</artifactId><version>73.9.41</version></dependency></dependencies><profiles><profile><id>declared-lab-profile</id></profile></profiles></project>\n>>>>>>> END\n"}]}
+  },
+  "steps": [
+    {"id": "help", "prompt": "/deps help",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["`/deps` shows dependency facts for this workspace without asking a model.", "`/deps lookup <group:artifact> [prerelease]`"], "usage": "none"}},
+    {"id": "inventory", "prompt": "/deps inventory",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": ["label: static estimate from declared POMs, not a resolved build", "dep dev.firgrove.sample:spindle:73.9.41 [runtime] declared"], "usage": "none"}},
+    {"id": "why-command", "prompt": "/deps why dev.firgrove.sample:needle",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "2 hops: dev.firgrove.sample.workspace:turntable:73.9.41 > dev.firgrove.sample:spindle:73.9.41 [runtime] > dev.firgrove.sample:needle:73.9.41 [runtime]", "usage": "none"}},
+    {"id": "lookup-unmatched", "prompt": "/deps lookup dev.firgrove.sample:needle",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "deps.lookup: failed (publication unknown (dependency.gateway:fixture_unmatched))", "usage": "none"}},
+    {"id": "advisories-cancelled", "prompt": "/deps advisories", "cancel": "in_dependency_read",
+     "expect": {"calls": [], "stop": ["cancelled", null], "max_seconds": 5, "usage": "none"}},
+    {"id": "to-chat", "set_mode": "chat"},
+    {"id": "chat-why", "prompt": "[s:C1-c] Why does this project depend on dev.firgrove.sample:needle?",
+     "expect": {"calls": ["systemone C1-c", "chat C1-c", "chat C1-c"], "stop": ["end_turn", "completed"], "text": "needle comes in through spindle", "usage": "reported",
+                "trace": [{"message": "dependency.run_opened", "data": {}}, {"message": "dependency.dispatch", "data": {"round": 1}}]}},
+    {"id": "why-record", "prompt": "/why",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "DEPS: why dev.firgrove.sample:needle", "usage": "none"}},
+    {"id": "chat-advisories-labelled", "prompt": "[s:C2-c] Are there known advisories for this project's dependencies?",
+     "expect": {"calls": ["systemone C2-c", "chat C2-c", "chat C2-c"], "stop": ["end_turn", "completed"], "usage": "reported",
+                "text": ["Advisories (OSV): 1 matched, 2 no match; INCOMPLETE: 2 not covered", "dev.firgrove.sample:needle:73.9.41: matched GHSA-6wcf-9fm8-x8cw"],
+                "trace": [{"message": "dependency.dispatch", "data": {}}]}},
+    {"id": "no-dependency-intent", "prompt": "[s:C3-c] What does b.py return?",
+     "expect": {"calls": ["systemone C3-c", "chat C3-c"], "stop": ["end_turn", "completed"], "text": "b() returns the string 'b'.", "usage": "reported",
+                "no_trace": ["dependency.dispatch", "dependency.run_opened"]}},
+    {"id": "to-agent", "set_config": {"key": "mode", "value": "agent"}},
+    {"id": "bound-input-changed", "prompt": "[s:A1-a] Note in pom.xml how needle reaches this module.", "answers": ["approve"],
+     "write_before_answer": {"pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency></dependencies></project>"},
+     "expect": {"calls": ["systemone A1-a", "chat A1-a", "chat A1-a", "answer"], "stop": ["end_turn", null], "usage": "reported",
+                "files": {"pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency></dependencies></project>"},
+                "trace": [{"message": "dependency.plan_bound", "data": {}}]}}
+  ]
+}

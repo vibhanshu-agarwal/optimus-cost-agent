@@ -28,11 +28,20 @@ keyring entries the slot's memory-store.json and gateway-accounting.json name (o
 "features" from slot.json, and run approve.cmd again.
 
 `add-dependency` (Plan 12.17 Task 6) gives a slot the dependency policy and the fixture Gateway's inputs (see add_dependency);
-it writes no keyring entry and starts nothing. The context index ("context_index") is the operator's own step (memory-setup).
+it writes no keyring entry and starts nothing. With `--reader` (Task 7) it also commits a reader control's files (a synthetic
+workspace pom.xml) onto the slot's seed, so every run starts from them.
+
+`add-index` (Plan 12.17 Task 7) gives a slot its own context index configuration, written by the product's own setup
+(optimus.acp.memory_setup.run_setup) with this slot's own container, volume and port, never the shipped ones. The embedding
+artifact is copied from a local directory the operator names and its digest is checked against the configured one, so nothing
+is downloaded. It writes one keyring entry (the index password): run it only with the operator's release. The launch creates
+and starts the index container; the approval binds the configuration, so approve.cmd runs again afterwards.
 
 Usage: python -m tests.support.acp_memory_slot add-memory <slot-dir>
        python -m tests.support.acp_memory_slot ledger up|down <slot-dir>
        python -m tests.support.acp_memory_slot add-dependency <slot-dir> --policy F --corpus F --bodies DIR [--control F ...]
+                                                                [--reader F]
+       python -m tests.support.acp_memory_slot add-index <slot-dir> --artifact DIR
 """
 
 from __future__ import annotations
@@ -47,7 +56,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tests.support.acp_suite_slot import SLOT_INDEXES, Slot, SlotError
+from tests.support.acp_suite_slot import _GIT_IDENTITY, SEED_FILES, SLOT_INDEXES, Slot, SlotError, git
 
 MEMORY_FEATURES = ("memory_store", "usage_ledger")  # what add-memory provisions; other features have their own steps
 
@@ -67,6 +76,11 @@ def slot_index(slot: Slot) -> int:
 def memory_port(slot: Slot) -> int:
     slot_index(slot)
     return slot.gateway_port + 2  # inside the slot's own range: Gateway 18851+10N, stub 18859+10N
+
+
+def index_port(slot: Slot) -> int:
+    slot_index(slot)
+    return slot.gateway_port + 4
 
 
 def ledger_port(slot: Slot) -> int:
@@ -143,7 +157,22 @@ DEPENDENCY_PREFIX = "OPTIMUS_GATEWAY_DEPENDENCY_"
 TOOL_REDIS = "OPTIMUS_GATEWAY_TOOL_REDIS_URL"
 
 
-def add_dependency(slot: Slot, *, policy: Path, corpus: Path, bodies: Path, controls: list[Path]) -> dict[str, Any]:
+def _reader_files(reader: Path) -> dict[str, str]:
+    """A reader control's workspace files: relative paths that the prepared seed does not already hold, each with its text."""
+    from tests.support.acp_scenarios import _workspace_path
+
+    data = json.loads(reader.read_text(encoding="utf-8"))
+    files = data.get("payload", {}).get("files") if isinstance(data, dict) and data.get("kind") == "reader" else None
+    if not (isinstance(files, dict) and files and all(_workspace_path(p) and isinstance(t, str) for p, t in files.items())):
+        raise SlotError(f"{reader.name} is not a reader control with workspace files")
+    if set(files) & set(SEED_FILES):
+        raise SlotError(f"{reader.name} would replace a prepared seed file: {sorted(set(files) & set(SEED_FILES))}")
+    return files
+
+
+def add_dependency(
+    slot: Slot, *, policy: Path, corpus: Path, bodies: Path, controls: list[Path], reader: Path | None = None
+) -> dict[str, Any]:
     """Plan 12.17 Task 6: the slot's dependency policy and the fixture Gateway's inputs, once. The policy (only
     OPTIMUS_GATEWAY_DEPENDENCY_* lines, and it must parse as on) and the tool-state Redis on the slot's own database go into
     .env.gateway; slot.json records the corpus and each control by the digest of its bytes, which every run checks."""
@@ -173,15 +202,65 @@ def add_dependency(slot: Slot, *, policy: Path, corpus: Path, bodies: Path, cont
     named = {load_control(path)[0]: bound(path) for path in controls}  # refuses a control that is not transport input
     if len(named) != len(controls):
         raise SlotError("two controls share a name")
+    files = _reader_files(reader) if reader is not None else {}
+    if files:  # onto the seed in place: the approval binds the folder, so it is never recreated (acp_suite_slot)
+        slot.verify_checkout()
+        slot.reset_workspace()
+        for rel, text in files.items():
+            target = slot.workspace.joinpath(*rel.split("/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(text.encode("utf-8"))
+        git(["add", "--", *files], slot.workspace)
+        git([*_GIT_IDENTITY, "commit", "-q", "-m", f"seed: {reader.name if reader else ''}"], slot.workspace)
     tool_redis = slot.launch_env()["OPTIMUS_REDIS_URL"]  # the slot's own database on the one Redis a launch accepts
     env_file.parent.mkdir(parents=True, exist_ok=True)
     with env_file.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(("" if not existing or existing.endswith("\n") else "\n") + "\n".join([*lines, f"{TOOL_REDIS}={tool_redis}"]) + "\n")
     data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
     data["dependency_fixture"] = {"corpus": bound(corpus), "bodies": str(bodies.resolve()), "controls": named}
+    if files:
+        data["dependency_fixture"]["reader"] = bound(reader)  # type: ignore[arg-type]
+        data["seed_commit"] = git(["rev-parse", "HEAD"], slot.workspace)
+        data["seed_files"] = files
     data["features"] = sorted({*data.get("features", []), "dependency_fixture"})
     (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    return {"env_gateway": str(env_file), "tool_redis": tool_redis, "controls": sorted(named)}
+    return {"env_gateway": str(env_file), "tool_redis": tool_redis, "controls": sorted(named), "seed_files": sorted(files)}
+
+
+def add_index(slot: Slot, *, keyring_backend: Any, artifact: Path) -> dict[str, Any]:
+    """Plan 12.17 Task 7: the slot's own context index configuration and its one keyring entry, then mark the slot. The
+    embedding artifact is copied from `artifact`; run_setup checks its digest against the configured one."""
+    import shutil
+
+    from optimus.acp.memory_setup import run_setup, shipped_defaults
+    from optimus.acp.operator_paths import resolve_trusted_operator_roots
+    from optimus_security.memory_index_config import memory_index_root
+
+    if "context_index" in slot.features:
+        raise SlotError(f"{slot.root} already has its context index")
+    if memory_index_root(slot.config_root).exists():
+        raise SlotError(f"{slot.config_root} already holds a context index configuration")
+    if not artifact.is_dir():
+        raise SlotError(f"{artifact} is not a directory")
+    index = slot_index(slot)
+    defaults = {
+        **shipped_defaults(),
+        "container": f"acp-suite-index-slot{index}",
+        "volume": f"acp-suite-index-slot{index}-data",
+        "port": index_port(slot),
+    }
+
+    def copy(*, repository: str, revision: str, target: Path) -> None:  # the configured artifact, already on this machine
+        shutil.copytree(artifact, target, dirs_exist_ok=True)
+
+    lock_root = resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root
+    config = run_setup(
+        slot.config_root, keyring_backend=keyring_backend, confirm=lambda _d: True, lock_root=lock_root, download=copy, defaults=defaults
+    )
+    data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
+    data["features"] = sorted({*data.get("features", []), "context_index"})
+    (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return {"config": str(config), "container": defaults["container"], "port": defaults["port"]}
 
 
 def _ledger_state(slot: Slot, port: int) -> str:
@@ -294,16 +373,23 @@ def main(argv: list[str] | None = None) -> int:
     dep.add_argument("--corpus", type=Path, required=True)
     dep.add_argument("--bodies", type=Path, required=True)
     dep.add_argument("--control", type=Path, action="append", default=[])
+    dep.add_argument("--reader", type=Path, default=None)
+    idx = sub.add_parser("add-index", help="Give a slot its own context index configuration (writes one keyring entry).")
+    idx.add_argument("root", type=Path)
+    idx.add_argument("--artifact", type=Path, required=True)
     args = parser.parse_args(argv)
     slot = Slot.load(args.root)
     if args.command == "add-dependency":
-        result = add_dependency(slot, policy=args.policy, corpus=args.corpus, bodies=args.bodies, controls=args.control)
+        result = add_dependency(slot, policy=args.policy, corpus=args.corpus, bodies=args.bodies, controls=args.control, reader=args.reader)
         print(json.dumps(result, indent=2))
         print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal (the approval binds .env.gateway)")
         return 0
     import keyring
 
-    if args.command == "add-memory":
+    if args.command == "add-index":
+        print(json.dumps(add_index(slot, keyring_backend=keyring, artifact=args.artifact), indent=2))
+        print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal (the approval binds the index configuration)")
+    elif args.command == "add-memory":
         print(json.dumps(add_memory(slot, keyring_backend=keyring), indent=2))
         print(f"operator: run {slot.root / 'approve.cmd'} again in an interactive terminal (the approval binds both configurations)")
     elif args.action == "up":

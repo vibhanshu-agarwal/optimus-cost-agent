@@ -247,3 +247,74 @@ def test_add_dependency_never_overrides_a_policy_already_in_env_gateway(slot: Sl
     with pytest.raises(SlotError, match="already names"):
         ms.add_dependency(slot, **_dependency_inputs(tmp_path))
     assert env_file.read_text(encoding="utf-8") == "OPTIMUS_GATEWAY_TOOL_REDIS_URL=redis://127.0.0.1:6379/0\n"
+
+
+def _reader(tmp_path: Path, files: dict[str, str], kind: str = "reader") -> Path:
+    path = tmp_path / "reader-a.json"
+    path.write_text(json.dumps({"kind": kind, "name": "reader-a", "payload": {"files": files}}), encoding="utf-8")
+    return path
+
+
+def test_add_dependency_commits_its_reader_onto_the_seed(slot: Slot, tmp_path: Path) -> None:
+    """Plan 12.17 Task 7: every run starts from the reader's workspace pom.xml, and the suite expects it as seed."""
+    from tests.support.acp_suite_slot import SEED_FILES, git
+
+    pom = "<project><artifactId>turntable</artifactId></project>"
+    report = ms.add_dependency(slot, **_dependency_inputs(tmp_path), reader=_reader(tmp_path, {"pom.xml": pom}))
+    assert report["seed_files"] == ["pom.xml"]
+    again = Slot.load(slot.root)
+    assert again.seed_commit != slot.seed_commit and again.seed_commit == git(["rev-parse", "HEAD"], again.workspace)
+    assert again.seed_files == {**SEED_FILES, "pom.xml": pom}
+    (again.workspace / "pom.xml").write_text("changed", encoding="utf-8")
+    again.reset_workspace()
+    assert (again.workspace / "pom.xml").read_bytes() == pom.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("files", "kind", "match"),
+    [
+        pytest.param({"README.md": "x"}, "reader", "would replace a prepared seed file", id="replaces-seed"),
+        pytest.param({".git/hooks/x": "x"}, "reader", "not a reader control", id="into-git"),
+        pytest.param({"pom.xml": "x"}, "transport", "not a reader control", id="not-a-reader"),
+    ],
+)
+def test_add_dependency_refuses_a_bad_reader_and_changes_nothing(slot: Slot, tmp_path: Path, files: Any, kind: str, match: str) -> None:
+    from tests.support.acp_suite_slot import git
+
+    with pytest.raises(SlotError, match=match):
+        ms.add_dependency(slot, **_dependency_inputs(tmp_path), reader=_reader(tmp_path, files, kind))
+    assert git(["rev-parse", "HEAD"], slot.workspace) == slot.seed_commit and Slot.load(slot.root).features == ()
+
+
+def test_add_index_writes_the_slot_s_own_index_from_a_local_artifact(slot: Slot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan 12.17 Task 7: the product's own setup, this slot's own container and port, no download, one keyring entry."""
+    from optimus.acp import memory_setup
+    from optimus_security.memory_index_config import memory_index_root
+
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    (artifact / "model.bin").write_bytes(b"weights")
+    shipped = memory_setup.shipped_defaults()
+    expected = memory_setup.artifact_digest(artifact)
+    monkeypatch.setattr(
+        memory_setup, "shipped_defaults", lambda: {**shipped, "embedding": {**shipped["embedding"], "artifact_sha256": expected}}
+    )
+    keyring = _Keyring()
+    report = ms.add_index(slot, keyring_backend=keyring, artifact=artifact)
+    config = json.loads((memory_index_root(slot.config_root) / "memory-index.json").read_text(encoding="utf-8"))
+    assert (config["container"], config["volume"], config["port"]) == ("acp-suite-index-slot3", "acp-suite-index-slot3-data", 18885)
+    assert report["port"] == 18885 and len(keyring.entries) == 1
+    assert Slot.load(slot.root).features == ("context_index",)
+    with pytest.raises(SlotError, match="already has its context index"):
+        ms.add_index(Slot.load(slot.root), keyring_backend=keyring, artifact=artifact)
+
+
+def test_add_index_refuses_an_artifact_whose_digest_is_not_the_configured_one(slot: Slot, tmp_path: Path) -> None:
+    from optimus.acp.memory_setup import MemorySetupError
+
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    (artifact / "model.bin").write_bytes(b"not the model")
+    with pytest.raises(MemorySetupError, match="digest"):
+        ms.add_index(slot, keyring_backend=_Keyring(), artifact=artifact)
+    assert Slot.load(slot.root).features == ()

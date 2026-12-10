@@ -21,6 +21,9 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
                that long after the signed deadline of the turn's dependency run, read from Optimus's debug trace, and only
                if that is still inside the stored plan's and its evidence's lifetimes; otherwise nothing is answered and
                the step records why (Plan 12.17 A2, a real wait),
+    "write_before_answer": {path: text}  (optional, needs answers): written into the workspace when the turn's first
+               permission request arrives, before it is answered (Plan 12.17 A2: a bound input changes while permission
+               is pending); paths are relative, inside the workspace, never under .git or .optimus,
     "expect": {
       "calls": ["systemone <case>" | "chat <case>" | "answer", ...]  every upstream call made during this turn, and
                every permission answer the client sent ("answer", any outcome, a cancelled one included), in the order
@@ -37,6 +40,8 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
                      models are configuration)  (optional),
       "trace": [{"message": text, "data": {key: value}}]  rows Optimus's own debug trace must hold during the turn,
                each with at least those data values  (optional),
+      "no_trace": [message, ...]  debug-trace messages no row of this turn may carry (optional; Plan 12.17 A1's
+               negative dependency intent),
       "max_seconds": the turn's longest acceptable duration; for a cancelled turn, from the cancel to the reply (optional),
       "gaps": {"usage" | "max_seconds": "#<issue>"}  (optional) a known bug with one exact failure: "usage" is no
               usage_update at all, "max_seconds" is a turn slower than the limit. Every expectation states the correct
@@ -58,6 +63,8 @@ SCENARIOS = (
     "approved_failures",
     "core_turns",
     "loop_control",
+    "memory_m5a",
+    "memory_m5a_late",
     "memory_m6",
     "quoted_paths",
     "slash_commands",
@@ -75,7 +82,7 @@ CALL = re.compile(r"(systemone|chat) ([A-Za-z0-9-]{1,16})")
 ISSUE = re.compile(r"#[0-9]+")
 DIR = "<dir>"
 ANSWER = "answer"
-EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace")
+EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace", "no_trace")
 TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture"})
 MAX_TIMEOUT_MS = 5_400_000  # 90 minutes: A2's real wait past a 3,590-second run deadline, with margin
 CONTROL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -228,13 +235,21 @@ def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
     return problems
 
 
+def _workspace_path(path: object) -> bool:
+    """A relative path inside the workspace, never into .git or .optimus (the slot's checkout and its launch audit)."""
+    if not isinstance(path, str) or not path or "\\" in path or ":" in path or path.startswith("/"):
+        return False
+    parts = path.split("/")
+    return all(part not in ("", ".", "..") for part in parts) and parts[0].lower() not in (".git", ".optimus")
+
+
 def _prompt_problems(
     step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]], *, fixture: dict[str, Any] | None = None
 ) -> list[str]:
     """One prompt step's problems; counts its calls into `called` (the script positions they take)."""
     expect = step.get("expect")
     if (
-        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline"}
+        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline", "write_before_answer"}
         or not isinstance(step.get("prompt"), str)
         or not isinstance(expect, dict)
     ):
@@ -250,6 +265,12 @@ def _prompt_problems(
         after = step["answer_after_run_deadline"]
         if not (type(after) in (int, float) and 0 < after <= 60) or not step.get("answers") or fixture is None:
             problems.append("answer_after_run_deadline is 0-60 seconds, on a step with answers, in a scenario with a fixture")
+    if "write_before_answer" in step:
+        writes = step["write_before_answer"]
+        if not (isinstance(writes, dict) and writes and all(_workspace_path(p) and isinstance(t, str) for p, t in writes.items())):
+            problems.append("write_before_answer maps workspace-relative paths (not under .git or .optimus) to text")
+        if not step.get("answers"):
+            problems.append("write_before_answer needs answers: it runs when a permission request arrives")
     if not (
         isinstance(step.get("answers", []), list)
         and all(isinstance(a, str) and (not a.startswith("kind:") or a[5:] in OPTION_KINDS) for a in step.get("answers", []))
@@ -280,6 +301,9 @@ def _prompt_problems(
         )
     ):
         problems.append("trace is a list of {'message': text, 'data': {key: value}}")
+    no_trace = expect.get("no_trace", [])
+    if not (isinstance(no_trace, list) and all(isinstance(m, str) and m for m in no_trace)):
+        problems.append("no_trace is a list of debug-trace messages")
     if "max_seconds" in expect and not (type(expect["max_seconds"]) in (int, float) and expect["max_seconds"] > 0):
         problems.append("max_seconds is a positive number")
     gaps = expect.get("gaps", {})

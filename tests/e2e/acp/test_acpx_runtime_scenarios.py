@@ -49,7 +49,7 @@ from tests.support.acp_scenarios import (
     named_model,
     scenario_problems,
 )
-from tests.support.acp_suite_slot import SEED_FILES, SESSION_ID, Slot, SlotError, git, lease_any, load_pool, serving
+from tests.support.acp_suite_slot import SESSION_ID, Slot, SlotError, git, lease_any, load_pool, serving
 from tests.support.keyring_isolation import keyring_for_test
 
 pytestmark = [
@@ -340,6 +340,7 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
     with lease_any(pool) as slot:
         out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
         manifest["slot"] = str(slot.root)
+        seed = slot.seed_files  # Plan 12.17 Task 7: a dependency slot's seed also holds its reader's files
         try:
             for port in (slot.gateway_port, slot.stub_port):
                 if not _port_is_free(port):
@@ -419,7 +420,7 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
         f"runner failed ({manifest['runner_exit']}): {results['error']}; evidence {out}"
     )
     assert manifest.get("fixture", "stopped") == "stopped", f"{manifest['fixture']}; evidence {out}"
-    return _evidence(scenario, out) | {"redis": manifest["redis"]}
+    return _evidence(scenario, out) | {"redis": manifest["redis"], "seed": seed}
 
 
 def _evidence(scenario: dict[str, Any], out: Path) -> dict[str, Any]:
@@ -687,7 +688,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
     expect = step.get("expect", {})
 
     def files() -> None:
-        assert got["files"] == expected_files(run["scenario"], SEED_FILES, index), f"workspace after {step['id']}"
+        assert got["files"] == expected_files(run["scenario"], run["seed"], index), f"workspace after {step['id']}"
 
     def calls() -> None:
         assert _turn_sequence(run, step) == calls_of(step), "the upstream calls and permission answers of this turn, in order"
@@ -709,6 +710,13 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
     def trace() -> None:
         for expected in expect["trace"]:
             assert _trace_rows(run, step, expected), f"no debug-trace row in this turn holds {expected}"
+
+    def no_trace() -> None:
+        for message in expect["no_trace"]:
+            assert not _trace_rows(run, step, {"message": message, "data": {}}), f"a debug-trace row in this turn is {message!r}"
+
+    def wrote() -> None:
+        assert got.get("wrote") == sorted(step["write_before_answer"]), "the files written before the answer"
 
     def permissions() -> None:
         answered = [p["answered"] for p in got["permissions"]]
@@ -793,6 +801,8 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "max_seconds": "max_seconds" in expect,
         "chat_models": "chat_models" in expect,
         "trace": "trace" in expect,
+        "no_trace": "no_trace" in expect,
+        "wrote": "write_before_answer" in step,
         "capture": "capture" in step,
     }
     return {name: check for name, check in named.items() if present.get(name, True)}
