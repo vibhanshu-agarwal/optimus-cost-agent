@@ -341,5 +341,9 @@ def test_the_slot_s_env_gateway_passes_the_launch_gate_s_own_permission_check(tm
 def test_add_dependency_leaves_env_gateway_as_the_launch_gate_accepts_it(slot: Slot, tmp_path: Path) -> None:
     from optimus.acp.launch_gate import validate_config_file_permissions
 
+    if sys.platform == "win32":  # a fresh file inherits the folder's ACL: make it readable to Users, as a shared folder may be
+        import subprocess
+
+        subprocess.run(["icacls", str(slot.config_root), "/grant", "*S-1-5-32-545:(OI)(CI)(RX)"], check=True, capture_output=True)
     ms.add_dependency(slot, **_dependency_inputs(tmp_path))
     validate_config_file_permissions(slot.config_root / ".env.gateway")

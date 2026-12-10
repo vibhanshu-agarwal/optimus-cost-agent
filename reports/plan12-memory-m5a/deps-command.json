@@ -1,0 +1,25 @@
+{
+  "acceptance": "operator accepted Task 5 (/deps) on 2026-12-07, on git:a9504dba4f69c22804c646f087f512337ab00c76",
+  "acpx": {
+    "A1": "memory_m5a help, inventory, why-command, lookup-unmatched and advisories-cancelled: /deps answers locally with no model call; 17 of 17 (acpx-m5a-6, acpx.json)",
+    "D1": "direct-origin boundary: unit and boundary tiers (B5, B7, D1 mutations caught on the candidate)",
+    "L1": "a real launch on the approved slot attests the Gateway and serves /deps through it (acpx.json)"
+  },
+  "controls": [
+    "A1_deps_command",
+    "D1_direct_origin",
+    "L1_attachment",
+    "local_command_completion_and_cancellation"
+  ],
+  "plan": "12.17",
+  "revert_checks": "36 of 38 at Task 5 (revert-checks-6.log); re-run on the candidate in revert-checks.json: every Task 5 mutation caught except the equivalent C5 and C12",
+  "reviews": {
+    "codex": "review and three re-reviews; the third accepted with no findings (#836 issuecomment-7465461157)",
+    "fable": "claim review of 2e39494 accepted (no deadlock; 3 minors fixed in a9504db)",
+    "kit": "round-149-p1217-task5/reviews/"
+  },
+  "schema": "optimus.plan12_memory.m5a.task5_evidence/1",
+  "source": "git:a9504dba4f69c22804c646f087f512337ab00c76",
+  "task": 5,
+  "tests": "plan's Task 5 command on 2e39494: 4,004 passed, 33 skipped, 0 failed (task5-suite-2e39494.log, hex:39913bc6afeb67252d6bf9f94834c421561b04d137677503ad317d8eb1e68d88)"
+}

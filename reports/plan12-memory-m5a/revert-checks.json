@@ -1,0 +1,267 @@
+{
+  "candidate": "git:7b2ed162519597c27bffbf78f955eabeabb884bc",
+  "checks": [
+    {
+      "label": "P1 an attachment refuses the command",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "P2 the command is one line",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "P3 the first word is exactly /deps",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "S1 the prompt is exactly one text block",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "D1 only a lookup names a direct coordinate",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "D1 opt-in off falls back to ordinary origin checks",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "D1 the grant names the typed coordinate",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "L1 a refused start says why and sends nothing",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C1 a cancel during the command cancels the run",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C2 a cancel before the operation answers nothing",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "K1 the catalogue lists /deps only with the service",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "K2 without the service the command is off",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "E1 a service fault is the command's answer",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "R1 the signed run ends by the command deadline",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "R2 a past deadline sends nothing",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C3 a cancel withdraws unsent work before it returns",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C4 a command cancelled before it starts sends nothing",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "equivalent": "the open's claim also stops a cancel after the attestation; the early exit only saves work (recorded at Task 5)",
+      "label": "C5 (early-exit optimization; the open's claim also stops it) a cancel after the attestation builds no run",
+      "run": "revert-cp3-1",
+      "verdict": "MISSED"
+    },
+    {
+      "label": "K3 the launch's typed off reason reaches /deps",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "K4 the configured server passes the off reason on",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "G1 an overlength diff is refused before any run",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "N1 an origin denial is not looked up",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C6 a stopped run still tells the Gateway once",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C7 a cancel at the open's last checks withdraws the open",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C8 the indexed turn's cancel withdraws unsent work",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "G2 an artifact holding .. is refused before any run",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "K5 the client's off reason is its refused binding",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "B1 a Gateway with no attestation is refused before any open",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "B2 a request changed after signing is refused by the Gateway",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "B3 a replaced Gateway refuses the pinned incarnation",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "B5 opt-in off never names a coordinate that is not public",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "B7 an explicit private rule wins over the opt-in",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C9 a cancel while the attestation is set up sends nothing",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C10 the claim follows the last clock read",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C10b the claim follows the last clock read (a read)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "C11 the claim reads the run's own stop",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "equivalent": "the reorder closes the race; the lock records nothing (Fable and Codex accepted at Task 5)",
+      "label": "C12 (EQUIVALENT by design: the reorder closes the race; the lock records nothing) the claim's lock",
+      "run": "revert-cp3-1",
+      "verdict": "MISSED"
+    },
+    {
+      "label": "T6-W1 a pending model stops deeper reads in its wave (b7661e4)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T6-B1 every pending BOM import is asked in one wave (993ffe4)",
+      "run": "revert-cp3-2",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T6-S1 an edge keeps its declared scope beside its effective one (c1060af)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T7-P1 the slot's .env.gateway is owner-only (b512f6f)",
+      "run": "revert-cp3-2",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T7-R1 the Gateway's tool-state client never retries a command (3ada388)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T7-C1 a warm pass reuses the cold run's cache (5556fca)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T7-C2 a warm walk must reproduce its cold walk (8e3f66b)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T7-S1 a scenario write stays inside the workspace (17b25f1)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    },
+    {
+      "label": "T7-S2 a reader control never replaces a prepared seed file (17b25f1)",
+      "run": "revert-cp3-1",
+      "verdict": "CAUGHT"
+    }
+  ],
+  "first_run_misses": {
+    "T6-B1": "pointed at the closure and evaluator tests; the fix's own tests are in tests/unit/context/test_dependency_service.py. Re-pointed, caught in revert-cp3-2",
+    "T7-P1": "a real test gap: on Windows the temporary folder is already owner-only, so the file passed without the fix. The test now makes the folder Users-readable first; caught in revert-cp3-2"
+  },
+  "plan": "12.17",
+  "rule": "a mutation counts as caught only when a test fails (pytest exit 1 with a FAILED node), never on a collection or setup error; every file is restored byte-exact",
+  "runner": {
+    "kit_path": "round-153-p1217-task7/revert_check_cp3.py",
+    "sha256": "hex:d71e151757f881737f5f6c0487c3f71e46f50c046f4ea965b1251237b9351e77"
+  },
+  "runs": {
+    "revert-cp3-1": {
+      "log": "hex:6046754364de9cc9098a1152ecdaaa7aac579402f7dc6c1e56f1c934dd798865",
+      "result": "42 of 46 caught",
+      "source": "git:7b2ed162519597c27bffbf78f955eabeabb884bc (clean tree before and after)"
+    },
+    "revert-cp3-2": {
+      "log": "hex:ef714967d3b41ab2276be94db2305177509e2b265b4fadced499a725dace237c",
+      "result": "2 of 2 caught",
+      "source": "git:7b2ed162519597c27bffbf78f955eabeabb884bc plus the strengthened tests/unit/tools/test_acp_memory_slot.py and the re-pointed T6-B1 test list"
+    }
+  },
+  "schema": "optimus.plan12_memory.m5a.cp3_revert_checks/1",
+  "summary": "44 of 46 caught on the candidate; the 2 misses are equivalent mutants recorded at Task 5",
+  "task": [
+    5,
+    6,
+    7
+  ],
+  "task6_build_steps": "each Task 6 build step was revert-checked when built (review log: 3539e2c, 4684b3b 16 of 17, eae17bc 10 of 11, b7661e4 9 of 10; every miss equivalent); this record re-runs the product fixes Task 6 found on the candidate"
+}
