@@ -2154,12 +2154,21 @@ def test_the_unrun_set_is_the_listed_entries_plus_the_derived_one_word_paths_and
     assert found["derived"] == ["$.coverage", "$.unmanaged.frontier[].reason"]  # written out, not echoed from the pin
     assert found["unrun"] == ["$.coverage", "$.unmanaged.frontier[].reason", "$.unmanaged.scope_on_all_incoming_paths"]
     assert "$.unmanaged.winner" not in found["unrun"] and found["contract_fixed"] == ["$.unmanaged.winner"]
+    assert found["branches"] == {"$.unmanaged.scope_on_all_incoming_paths": "second_word"}  # #864 item 4: the report keeps it
     with pytest.raises(ev.Refused, match="pinned"):
         ev.d3_unrun(twin, {**repair, "d3_derived": {**repair["d3_derived"], "unrun": ["$.coverage"]}})
     off = copy.deepcopy(mirror)
     off["unmanaged"]["frontier"][0]["reason"] = "stopped somehow"
     with pytest.raises(ev.Refused, match="vocabulary"):  # G6
         ev.d3_unrun(*_d3(off))
+
+
+def test_a_stop_counts_as_expanded_only_when_one_of_its_own_candidates_models_was_asked_for() -> None:
+    """#864 item 2: expansion is per stop. Anything walked below a stop's candidates needs a candidate's model, so a stop whose
+    candidates' models were never asked for is unexpanded, even when another conflict's candidates were walked and pruned."""
+    asked = {ev._central_pom(f"{_A}:z:1")}
+    assert ev.candidates_expanded([f"{_A}:z:1", f"{_A}:z:2"], asked)
+    assert not ev.candidates_expanded([f"{_A}:y:1", f"{_A}:y:2"], asked)
 
 
 def test_the_opening_never_resolves_or_decodes_a_waived_leaf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

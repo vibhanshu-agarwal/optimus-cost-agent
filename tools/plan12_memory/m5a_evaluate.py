@@ -34,7 +34,7 @@ import hashlib
 import json
 import re
 import subprocess
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -500,8 +500,8 @@ def mirror_session(loaded: Loaded, controls: Sequence[str], *, direct: bool = Fa
     an in-process Gateway serving the named `transport` controls, each row with its own observed time (`load_control`, never
     `FixtureTransport.controls`). Yields the open session and the replay record: the synthetic groups the replay policy lists
     and that policy's projection digest (the served attestation differs from the approved policy's), every control row by its
-    exchange key with its raw observed string and body (`rows`), and the keys the product's requests matched, in order
-    (`matched`). `direct` allows the strict command's one-use grants (case 7's singletons)."""
+    exchange key with its raw observed string and body (`rows`), and every request the product asked, by the exchange key it
+    matched, in order (`matched`). `direct` allows the strict command's one-use grants (case 7's singletons)."""
 
     from optimus_gateway.dependency_fetch import Reply
     from optimus_gateway.dependency_fixture import _request_digest
@@ -1018,6 +1018,13 @@ def conflict_paths_hold(result: Any, conflict: Any) -> bool:
     return reached == set(conflict.versions) and hops == incoming
 
 
+def candidates_expanded(subjects: Iterable[str], asked: Collection[str]) -> bool:
+    """A stop's own expansion (#864 item 2): one of its candidates' models was asked for. Nothing is walked below a candidate
+    without reading its model, so this also covers anything pruned below this stop; another stop's pruning no longer counts. A
+    candidate read for another reason (say, as a parent POM) counts too, which can only make a gold `false` mismatch."""
+    return any(_central_pom(subject) in asked for subject in subjects)
+
+
 def _ga(text: Any) -> tuple[str, str]:
     parts = text.split(":") if isinstance(text, str) else []
     if len(parts) != 2 or not all(parts):
@@ -1064,9 +1071,6 @@ def project_case6(
         stops.setdefault((group, artifact, codec.FRONTIER_CODES[stop.reason]), []).append(stop.subject)
     asked = set(observed["asked"])
 
-    def expanded(subjects: Sequence[str]) -> bool:  # a candidate's model asked for, or anything walked below a conflict
-        return any(_central_pom(s) in asked for s in subjects) or bool(result.pruned)
-
     candidates = [f"{ukey[0]}:{ukey[1]}:{version}" for version in conflict.versions]
     unavailable = [s for (_g, _a, code), subjects in stops.items() if code == "unavailable_model" for s in subjects]
     found = graph_chains(result, ukey, conflict.versions)
@@ -1101,7 +1105,7 @@ def project_case6(
             "frontier": [
                 {
                     "candidates": sorted(subjects),
-                    "expand_candidates": expanded(subjects),
+                    "expand_candidates": candidates_expanded(subjects, asked),
                     "key": f"{group}:{artifact}",
                     "reason": codec.word("frontier_reason", code),
                 }
@@ -2528,7 +2532,9 @@ def d3_unrun(twin: Mapping[str, Any], repair: Mapping[str, Any]) -> dict[str, li
     never UNRUN (G5). Each one-word path's word must resolve through the codec (G6), and the derived lists must equal the pinned
     `d3-derived.json` (G4); either failure refuses."""
     mirrors = [c for c in twin["cases"].values() if c.get("mirrors") == "6"]
-    listed = sorted({e["path"] for e in repair["d3_exceptions"]["exceptions"] if e["case"] == "6"})
+    exceptions = [e for e in repair["d3_exceptions"]["exceptions"] if e["case"] == "6"]
+    listed = sorted({e["path"] for e in exceptions})
+    branches = {e["path"]: e["branch"] for e in exceptions}  # #864 item 4: the report names each exception's branch
     derived: list[str] = []
     contract_fixed: list[str] = []
     for path in ENUM_PATHS:
@@ -2545,7 +2551,13 @@ def d3_unrun(twin: Mapping[str, Any], repair: Mapping[str, Any]) -> dict[str, li
     pinned = repair["d3_derived"]
     if pinned.get("case") != "6" or pinned.get("unrun") != derived or pinned.get("contract_fixed") != contract_fixed:
         raise Refused("the derived D3 set differs from the pinned d3-derived.json")
-    return {"unrun": sorted({*listed, *derived}), "listed": listed, "derived": derived, "contract_fixed": contract_fixed}
+    return {
+        "unrun": sorted({*listed, *derived}),
+        "listed": listed,
+        "branches": branches,
+        "derived": derived,
+        "contract_fixed": contract_fixed,
+    }
 
 
 def _osv_rejections(case: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
