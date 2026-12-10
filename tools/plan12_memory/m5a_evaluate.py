@@ -1143,6 +1143,33 @@ def managed_reason(mobs: Mapping[str, Any], mkey: tuple[str, str]) -> str | None
     return None
 
 
+MANAGED_TABLE: Final = "reports/plan12-memory-m5a/managed-key-table.json"
+
+
+def managed_key_table_from(mobs: Mapping[str, Any]) -> dict[str, str]:
+    """Every key case 6's managed half could name in this replay (each non-root graph key and each managed root declaration),
+    as `group:artifact` to its managed_reason word, or PASS (ADR-059; Fable's dg1 ruling (2))."""
+    result = mobs["replay"].result
+    root = str(result.roots[0]) if result.roots else None
+    keys = {node.key for node in result.nodes if str(node) != root}
+    keys |= {(d.group, d.artifact) for d in mobs["declarations"] if d.managed_by}
+    return {f"{g}:{a}": managed_reason(mobs, (g, a)) or "PASS" for g, a in sorted(keys)}
+
+
+def managed_key_table(loaded: Loaded) -> dict[str, str]:
+    """The table for the gold's case 6 managed observation (the web fixture), from public inputs only."""
+    return managed_key_table_from(case6_gold_observations(loaded)[1])
+
+
+def managed_table_digests(loaded: Loaded, repository: Path) -> tuple[str | None, str]:
+    """(the committed table file's digest, the digest of the table regenerated now from public inputs)."""
+    try:
+        committed: str | None = sha256((repository / MANAGED_TABLE).read_bytes())
+    except OSError:
+        committed = None
+    return committed, sha256(canonical(managed_key_table(loaded)))
+
+
 def representative(claimed: Any, listed: Sequence[list[int]]) -> Any:
     """Case 6's representative paths (Fable 5.2 option E; case 5's `one()` rule): the claimed list when it is non-empty, has
     no repeat and every path is a real path to the key in the product's graph; else every path, which then differs."""
@@ -3108,6 +3135,7 @@ PREFLIGHT_BOUND: Final = (
     "tools/plan12_memory/m5a_codec.py",
     "tools/plan12_memory/m5a_shape.py",
     "tools/plan12_memory/m5a_evaluate.py",
+    "reports/plan12-memory-m5a/managed-key-table.json",  # Fable re-seal review R4
 )
 TASK7_HEADS: Final = {  # design v2 Q1 step 2: the Task 7 evidence heads, each with HEAD's product bytes
     "acpx": "23d9632713b1c1ddeb755485bf8717b6d7e17e2b",  # pragma: allowlist secret - a git commit id, not a secret
@@ -3267,6 +3295,8 @@ def preflight_gate(loaded: Loaded, repository: Path) -> dict[str, Any]:
         "case_shapes": identity.get("case_shapes") == (loaded.manifest.get("case_shapes") or {}).get("sha256"),
         "gold": identity.get("gold") == loaded.contract["gold_sha256"],
         "candidate": unchanged_since(repository, identity.get("head"), PREFLIGHT_BOUND),
+        "managed_table": identity.get("managed_table") is not None
+        and len(set(managed_table_digests(loaded, repository)) | {identity.get("managed_table")}) == 1,
         "lines": sorted(map(str, lines)) == sorted(PREFLIGHT_PASSING) and all(isinstance(line, str) for line in lines),
     }
     return {"status": "PASS" if all(checks.values()) else "FAIL", "checks": checks}

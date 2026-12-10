@@ -2284,6 +2284,17 @@ def test_the_managed_reason_is_one_word_from_a_closed_list(monkeypatch: pytest.M
     assert set(ev.MANAGED_REASONS) == {"not_governed", "ambiguous_entry", "literal_entry", "paths_unprojected"}
 
 
+def test_the_managed_key_table_lists_every_graph_key_and_managed_declaration_with_its_reason() -> None:
+    """ADR-059 / Fable's dg1 ruling (2): the gold side reads a public table instead of calling the product (no temporary
+    workspace in a read-only sandbox). Every non-root key of the managed replay and every managed root declaration maps to
+    its managed_reason word, or PASS."""
+    jar = ("jar", "")
+    mobs = _managed_obs([jar], {(_A, "z", *jar): ("1", f"{_A}:bom:1")}, [_entry("jar", "", "${z.version}")])
+    declared = SimpleNamespace(group=_A, artifact="d", type="jar", classifier="", version="1", managed_by=f"{_A}:bom:1")
+    mobs["declarations"] = (declared,)
+    assert ev.managed_key_table_from(mobs) == {f"{_A}:d": "literal_entry", f"{_A}:z": "PASS"}  # d: no `${...}` entry
+
+
 def test_a_second_walk_that_disagrees_with_the_replays_own_attribution_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fable Task 8 M4(b): every managed root declaration's own attribution must equal the second walk's, else the option E
     lookup would not be the product's resolution."""
@@ -2681,9 +2692,12 @@ def test_the_preflight_gate_binds_the_codec_shapes_gold_and_candidate_and_needs_
             "case_shapes": "hex:" + "2" * 64,
             "gold": "hex:" + "1" * 64,
             "head": "git:" + "d" * 40,
+            "managed_table": "hex:" + "7" * 64,
         },
         "lines": lines,
     }
+    table = {"digest": "hex:" + "7" * 64}
+    monkeypatch.setattr(ev, "managed_table_digests", lambda loaded, repository: (table["digest"], "hex:" + "7" * 64))
 
     def gate(value: dict[str, Any]) -> str:
         data = ev.canonical(value)
@@ -2722,6 +2736,10 @@ def test_the_preflight_gate_binds_the_codec_shapes_gold_and_candidate_and_needs_
     bound["ok"] = False
     assert gate(record) == "FAIL"  # a bound path changed since the preflight's head
     bound["ok"] = True
+    table["digest"] = "hex:" + "8" * 64
+    assert gate(record) == "FAIL"  # the committed table is not the one regenerated from public inputs
+    table["digest"] = "hex:" + "7" * 64
+    assert gate(ident(managed_table="hex:" + "9" * 64)) == "FAIL"
     blobs["HEAD:tools/plan12_memory/m5a_shape.py"] = "e" * 40
     assert gate(record) == "FAIL"
 
