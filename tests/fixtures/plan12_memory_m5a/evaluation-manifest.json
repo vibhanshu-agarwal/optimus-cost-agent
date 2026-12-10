@@ -172,6 +172,10 @@
   "path": "reports/plan12-memory-m5a/sealed-set/index-convention.json",
   "sha256": "hex:bffc0383eeb1bcf0d761249b3f23d0c2e02d3ca1719c0f72112f653007c56d32"
  },
+ "preflight": {
+  "path": "reports/plan12-memory-m5a/gold-preflight-pf2.json",
+  "sha256": "hex:eea154e565a409bbb220128988b6f19e216b0cbecc5919f395b729020e37674c"
+ },
  "schema": "plan12-memory-m5a.evaluation-manifest.v1",
  "shape_checker": "git:d2350d88b9c1b289ddde3e2cefee2ad94f823801",
  "twin": {
