@@ -2155,6 +2155,32 @@ def test_the_opening_waives_the_four_index_leaves_before_resolution_and_keeps_th
     assert scored["index"] == "waived" and scored["status"] == "PASS"
 
 
+def test_case_6_reads_its_managed_half_from_the_managed_observation(tmp_path: Path) -> None:
+    """Task 8 design v2 Q4 (Fable F1): the gold's managed counterpart rests on the web fixture and its conflict on the
+    starter, so the two halves take separate observations. The same observation twice is today's record; a managed
+    observation without the managed declaration cannot be projected, so the managed half never reads the unmanaged one."""
+    loaded, mirror, refs = _case6_world(tmp_path)
+    observed = ev.case6_observations(loaded, mirror)
+    alone = ev.project_case6(observed, mirror, coordinates_of=refs, sharing={})
+    assert ev.project_case6(observed, mirror, coordinates_of=refs, sharing={}, managed_observed=observed) == alone
+    bare = {**observed, "declarations": ()}
+    with pytest.raises(ev.Unprojected, match="managed key"):
+        ev.project_case6(observed, mirror, coordinates_of=refs, sharing={}, managed_observed=bare)
+    assert ev.project_case6(bare, mirror, coordinates_of=refs, sharing={}, managed_observed=observed) == alone
+
+
+def test_case_6_observations_swapped_or_mis_rooted_are_refused(tmp_path: Path) -> None:
+    """Fable v2 finding 2: the unmanaged observation must be rooted at gold case 6's input and the managed one at case 4's."""
+    loaded, mirror, _refs = _case6_world(tmp_path)
+    observed = ev.case6_observations(loaded, mirror)
+    root = str(observed["replay"].result.roots[0])
+    ev.check_case6_roots(observed, observed, {"6": root, "4": root})
+    with pytest.raises(ev.Refused, match="case 6 input"):
+        ev.check_case6_roots(observed, observed, {"6": "org.x:starter:1", "4": root})
+    with pytest.raises(ev.Refused, match="case 4 input"):
+        ev.check_case6_roots(observed, observed, {"6": root, "4": "org.x:web:1"})
+
+
 def _d3(mirror: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     twin = {"cases": {"cut": mirror}}
     repair = {

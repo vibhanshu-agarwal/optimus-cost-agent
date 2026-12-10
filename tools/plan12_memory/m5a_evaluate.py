@@ -909,23 +909,51 @@ def _central_pom(identity: str) -> str:
     return f"{CENTRAL}{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
 
 
-def case6_observations(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
-    """Run a case 6 mirror once through the host path (`/deps`): the replay, the root's declarations, every model's digest, the
-    management entries of each model the session verified, the control URLs served and the URLs the product asked for."""
+def _case6_observed(session: Any, record: Mapping[str, Any], served: frozenset[str]) -> dict[str, Any]:
+    """One case 6 replay's observations: the replay, the root's declarations, every model's digest, the management entries of
+    each model the session verified, the URLs served and the URLs the product asked for."""
     from context_engine.dependency import FrontierStop
 
-    with mirror_session(loaded, mirror_controls(case)) as (session, record):
-        estimate = session.estimate(phase="explicit")
-        verified = {str(identity): entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor
+    estimate = session.estimate(phase="explicit")
+    verified = {str(identity): entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor (#866)
     inventory = estimate.inventory
     return {
         "replay": replay_estimate(estimate),
         "declarations": () if isinstance(inventory, FrontierStop) else tuple(inventory.declarations),
         "models": {str(identity): digest for identity, digest in estimate.models.items()},
         "management": {name: tuple(model.dependency_management) for name, model in verified.items()},
-        "served": frozenset(url for _method, url, _digest in record["rows"]),
+        "served": served,
         "asked": tuple(url for _method, url, _digest in record["matched"]),
     }
+
+
+def case6_observations(loaded: Loaded, case: Mapping[str, Any]) -> dict[str, Any]:
+    """Run a case 6 mirror once through the host path (`/deps`) over its controls."""
+    with mirror_session(loaded, mirror_controls(case)) as (session, record):
+        return _case6_observed(session, record, frozenset(url for _method, url, _digest in record["rows"]))
+
+
+def case6_corpus_observations(loaded: Loaded, root_text: str) -> dict[str, Any]:
+    """Case 6 on a gold input (design v2 Q4): the host path over the pinned corpus with `root_text` as the workspace root."""
+    served = frozenset(row["url"] for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_path"))
+    with corpus_session(loaded, root_text) as (session, record):
+        return _case6_observed(session, record, served)
+
+
+def case6_gold_observations(loaded: Loaded) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The gold case 6's two observations: the unmanaged conflict on the pinned Web MVC starter, the managed counterpart on
+    the web fixture (`_gold_input_roots`). Each replay's root must be its own input, so a swap refuses (Fable v2 finding 2)."""
+    roots = _gold_input_roots(loaded.contract, loaded.index)
+    unmanaged, managed = case6_corpus_observations(loaded, roots["6"]), case6_corpus_observations(loaded, roots["4"])
+    check_case6_roots(unmanaged, managed, roots)
+    return unmanaged, managed
+
+
+def check_case6_roots(unmanaged: Mapping[str, Any], managed: Mapping[str, Any], roots: Mapping[str, str]) -> None:
+    for observed, case in ((unmanaged, "6"), (managed, "4")):
+        replayed = [str(root) for root in observed["replay"].result.roots]
+        if replayed != [roots[case]]:
+            raise Refused(f"a case 6 observation is not rooted at the gold case {case} input")
 
 
 def _chain(path: Sequence[Any]) -> tuple[str, ...]:
@@ -1035,10 +1063,17 @@ def _ga(text: Any) -> tuple[str, str]:
 
 
 def project_case6(
-    observed: Mapping[str, Any], expected: Mapping[str, Any], *, coordinates_of: Mapping[str, Sequence[str]], sharing: Any
+    observed: Mapping[str, Any],
+    expected: Mapping[str, Any],
+    *,
+    coordinates_of: Mapping[str, Sequence[str]],
+    sharing: Any,
+    managed_observed: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The product's conflict record in case 6's frozen form, from one replay holding both the managed key and the unmanaged
-    conflict. The graph is case 4's projection of the same replay (its cut, scope, frontier and coverage gates hold here too).
+    """The product's conflict record in case 6's frozen form. The unmanaged half and the coverage come from `observed`; the
+    managed half from `managed_observed` (Task 8 design v2 Q4: the gold's managed counterpart rests on the web fixture, its
+    conflict on the starter), which defaults to the same replay (a mirror holds both). Each graph is case 4's projection of
+    its own replay (its cut, scope, frontier and coverage gates hold here too).
     The index leaves are compared as decoded joined chains per version (C3): a record whose chains equal the product's keeps its
     own indices, any other gets the product's own convention encoding, so the difference trips `paths`. A failed C4 check
     leaves `request_basis.root` equal to nothing (gate `trace`)."""
@@ -1054,19 +1089,24 @@ def project_case6(
     if ukey not in conflicts:
         raise Unprojected("an unmanaged key the replay has no conflict for")
     conflict = conflicts[ukey]
-    declaration = next((d for d in observed["declarations"] if (d.group, d.artifact) == mkey and d.managed_by), None)
+    mobs = observed if managed_observed is None else managed_observed
+    mresult = mobs["replay"].result
+    mgraph = graph if managed_observed is None else project_case4(mobs["replay"], "mechanism")
+    mcoordinates = mgraph["coordinates"]
+    mroot = mcoordinates[0]
+    declaration = next((d for d in mobs["declarations"] if (d.group, d.artifact) == mkey and d.managed_by), None)
     if declaration is None:
         raise Unprojected("a managed key no root declaration is managed for")
-    at = {text: i for i, text in enumerate(coordinates)}
+    mat = {text: i for i, text in enumerate(mcoordinates)}
 
-    def ref(value: Any) -> Any:
-        return value if coordinates_reference(value, coordinates_of, coordinates) == "ok" else _NO_WORD
+    def ref(value: Any, against: Sequence[str]) -> Any:
+        return value if coordinates_reference(value, coordinates_of, against) == "ok" else _NO_WORD
 
-    entries = [d for d in observed["management"].get(declaration.managed_by, ()) if (d.group, d.artifact) == mkey]
+    entries = [d for d in mobs["management"].get(declaration.managed_by, ()) if (d.group, d.artifact) == mkey]
     prop = re.fullmatch(r"\$\{([^}]+)\}", entries[0].version or "") if len(entries) == 1 else None
 
-    managed_targets = {node for node in result.nodes if node.key == mkey and str(node) != root and str(node) in at}
-    note_status = note_gate(product_notes(result.notes), sharing=sharing)
+    managed_targets = {node for node in mresult.nodes if node.key == mkey and str(node) != mroot and str(node) in mat}
+    note_status = note_gate(product_notes(mresult.notes), sharing=sharing)
     stops: dict[tuple[str, str, str], list[str]] = {}
     for stop in result.frontier:
         group, artifact, _version = stop.subject.split(":", 2)
@@ -1078,7 +1118,7 @@ def project_case6(
     found = graph_chains(result, ukey, conflict.versions)
     record_chains = (
         splice_chains(unmanaged.get("prefixes"), unmanaged.get("suffixes_by_version"), coordinates)
-        if ref(unmanaged.get("coordinates_ref")) is not _NO_WORD
+        if ref(unmanaged.get("coordinates_ref"), coordinates) is not _NO_WORD
         else None
     )
     if record_chains is not None and chains_on_graph(record_chains, result, ukey) and record_chains == found:
@@ -1091,19 +1131,19 @@ def project_case6(
     return {
         "coverage": graph["coverage"],
         "managed": {
-            "conflict": mkey in conflicts,
-            "coordinates_ref": ref(managed.get("coordinates_ref")),
+            "conflict": mkey in {c.key for c in mresult.conflicts},
+            "coordinates_ref": ref(managed.get("coordinates_ref"), mcoordinates),
             "effective_version": declaration.version,
-            "frontier": graph["frontier"],
+            "frontier": mgraph["frontier"],
             "key": f"{mkey[0]}:{mkey[1]}",
             "management_property": prop.group(1) if prop else _NO_WORD,
             "management_source": declaration.managed_by,
             "note_subjects_ref": managed.get("note_subjects_ref") if note_status == "pass" else _NO_WORD,
-            "representative_paths": sorted([at[c] for c in _chain(p)] for p in _all_paths(result, managed_targets)),
-            "root": root,
+            "representative_paths": sorted([mat[c] for c in _chain(p)] for p in _all_paths(mresult, managed_targets)),
+            "root": mroot,
         },
         "unmanaged": {
-            "coordinates_ref": ref(unmanaged.get("coordinates_ref")),
+            "coordinates_ref": ref(unmanaged.get("coordinates_ref"), coordinates),
             "frontier": [
                 {
                     "candidates": sorted(subjects),
@@ -2492,11 +2532,19 @@ def score_opening(case_id: str, expected: Mapping[str, Any], actual: Mapping[str
     return {**scored, "waived": waived, **({"index": "waived"} if case_id == "6" else {})} if waived else scored
 
 
-def open_case6(observed: Mapping[str, Any], record: Mapping[str, Any], spec: Mapping[str, Any], refs: Any, sharing: Any) -> dict[str, Any]:
+def open_case6(
+    observed: Mapping[str, Any],
+    record: Mapping[str, Any],
+    spec: Mapping[str, Any],
+    refs: Any,
+    sharing: Any,
+    managed_observed: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """The opening's one entry for case 6 (X3): the waivers first, then the projection, then the score. The waived index
-    leaves never reach reference resolution or decoding."""
+    leaves never reach reference resolution or decoding. `managed_observed`: the web fixture's replay (design v2 Q4)."""
     opened = waive_at_opening("6", record)
-    return score_opening("6", opened, project_case6(observed, opened, coordinates_of=refs, sharing=sharing), spec)
+    actual = project_case6(observed, opened, coordinates_of=refs, sharing=sharing, managed_observed=managed_observed)
+    return score_opening("6", opened, actual, spec)
 
 
 def opening_controls(
