@@ -1079,6 +1079,26 @@ def _ga(text: Any) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def managed_attribution(mobs: Mapping[str, Any], mkey: tuple[str, str]) -> tuple[str, str | None, str | None]:
+    """The managed key's management in a managed replay: (source, effective version, version property or None). A root
+    declaration carries its own attribution (the mirrors' case); any other key goes through the product's own effective
+    management of the root, at the version of its one node (Fable 5.2 option E). Unprojected when nothing governs it."""
+    result = mobs["replay"].result
+    root = str(result.roots[0]) if result.roots else None
+    declaration = next((d for d in mobs["declarations"] if (d.group, d.artifact) == mkey and d.managed_by), None)
+    if declaration is not None:
+        source, effective = declaration.managed_by, declaration.version
+    else:
+        governing = mobs.get("effective_management", {}).get(mkey)
+        versions = {node.version for node in result.nodes if node.key == mkey and str(node) != root}
+        if governing is None or len(versions) != 1:
+            raise Unprojected("a managed key the managed replay's root does not govern")
+        source, effective = governing[1], versions.pop()
+    entries = [d for d in mobs["management"].get(source, ()) if (d.group, d.artifact) == mkey]
+    prop = re.fullmatch(r"\$\{([^}]+)\}", entries[0].version or "") if len(entries) == 1 else None
+    return source, effective, prop.group(1) if prop else None
+
+
 def representative(claimed: Any, listed: Sequence[list[int]]) -> Any:
     """Case 6's representative paths (Fable 5.2 option E; case 5's `one()` rule): the claimed list when it is non-empty, has
     no repeat and every path is a real path to the key in the product's graph; else every path, which then differs."""
@@ -1120,22 +1140,11 @@ def project_case6(
     mgraph = graph if managed_observed is None else project_case4(mobs["replay"], "mechanism")
     mcoordinates = mgraph["coordinates"]
     mroot = mcoordinates[0]
-    declaration = next((d for d in mobs["declarations"] if (d.group, d.artifact) == mkey and d.managed_by), None)
-    if declaration is not None:  # a root declaration: its own attribution (the mirrors' case)
-        source, effective = declaration.managed_by, declaration.version
-    else:  # Fable 5.2 option E: a transitive key, through the root's own management, at its one node's version
-        governing = mobs.get("effective_management", {}).get(mkey)
-        versions = {node.version for node in mresult.nodes if node.key == mkey and str(node) != mroot}
-        if governing is None or len(versions) != 1:
-            raise Unprojected("a managed key the managed replay's root does not govern")
-        source, effective = governing[1], versions.pop()
+    source, effective, prop = managed_attribution(mobs, mkey)
     mat = {text: i for i, text in enumerate(mcoordinates)}
 
     def ref(value: Any, against: Sequence[str]) -> Any:
         return value if coordinates_reference(value, coordinates_of, against) == "ok" else _NO_WORD
-
-    entries = [d for d in mobs["management"].get(source, ()) if (d.group, d.artifact) == mkey]
-    prop = re.fullmatch(r"\$\{([^}]+)\}", entries[0].version or "") if len(entries) == 1 else None
 
     managed_targets = {node for node in mresult.nodes if node.key == mkey and str(node) != mroot and str(node) in mat}
     listed = sorted([mat[c] for c in _chain(p)] for p in _all_paths(mresult, managed_targets))
@@ -1169,7 +1178,7 @@ def project_case6(
             "effective_version": effective,
             "frontier": mgraph["frontier"],
             "key": f"{mkey[0]}:{mkey[1]}",
-            "management_property": prop.group(1) if prop else _NO_WORD,
+            "management_property": prop if prop is not None else _NO_WORD,
             "management_source": source,
             "note_subjects_ref": managed.get("note_subjects_ref") if note_status == "pass" else _NO_WORD,
             "representative_paths": representative(managed.get("representative_paths"), listed),
