@@ -51,8 +51,8 @@ The operator's selections are verbatim option labels from the Claude Code sessio
      only the nearest occurrence.
    - The diagnosis record and both pre-registrations stay unchanged. This record supersedes only the case 4
      attribution, and with it the `fix_first` decision. No other attribution is changed.
-2. **The delivery claim.** M5a is **not qualified**. The attribution is the evaluation method: evaluator projection and
-   gold conventions. Two narrower items are named alongside:
+2. **The delivery claim.** M5a is **not qualified**. The attribution is predominantly the evaluation method: evaluator
+   projection and gold conventions. Two narrower items are named alongside, and the first is still open:
    - the non-core note-subject differences attributed to product behaviour (#871), to be re-checked from public sources;
    - the exclusions already recorded in ADR-059 (#867, #868).
 3. **The product is not changed** on this evidence. Whether `/deps` should also report every occurrence is a product
@@ -68,7 +68,9 @@ The operator's selections are verbatim option labels from the Claude Code sessio
   resolves. #870 keeps the question open as a product decision.
 - **Override on the Maven evidence alone.** Not chosen. It rested on an inference about the gold, which the one-bit check
   then tested.
-- **Release the case 4 values (tier 2).** Not needed: the one-bit check settled the attribution, revealing three bits.
+- **Release the case 4 values (tier 2).** Not needed: the one-bit check settled the attribution. Its three `equal` verdicts against a
+  public prediction disclose those three gold fields in full; that is acceptable because this gold is spent and its
+  corpus is retired (#869).
 
 ## Authority and boundaries
 

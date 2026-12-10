@@ -36,7 +36,7 @@ recommendation:
 
 1. **Retire the first gold unopened.** The first gold (`hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b`)
    is retired. The evaluator never opens it, its file stays sealed, and its retirement and the two value-free records
-   (`pf1`, `dg1`) are kept in the kit and cited in the qualification evidence.
+   (`pf1`, `dg1`) are committed as `reports/plan12-memory-m5a/gold-preflight-pf1.json` and `gold-diagnosis-dg1.json`.
 2. **Codex re-encodes the first gold.** The gold-side author (Codex) reads the first gold and writes a second one at
    `reseal/sealed/gold.json` in the same kit. Every value keeps its meaning; only word and reference leaves may change,
    into the codec's vocabulary and the reference form. The values therefore stay as they were sealed, before any product
@@ -70,11 +70,11 @@ recommendation:
      leaves the key comparison, so the product passes whether or not it reports that subject. Issue #868 owns it.
    - **Departures are still checked against run A's waivers.** Run B rechecks them against run A's own waiver set, so
      these later waivers never alter that check.
-5. **Disclose it.** The qualification report states that the second gold re-encodes the first with the codec in hand.
-   Its wording and the mapping judgement postdate product evaluation and do not test the evaluator independently; its
-   values do not postdate it. The report lists every departure and says M5a
-   qualifies "except case 1's compatibility classification and those case 6 unmanaged note values outside the codec". The report also lists
-   `dg1`'s departures and the case 3 ruling, which was informed by one bit from `pf1`.
+5. **Disclose it.** `reports/plan12-memory-m5a/final-gates.json` carries the disclosure; `qualification.json` carries
+   only the gates, waivers and flags. The disclosure says the second gold re-encodes the first with the codec in hand:
+   its wording and the mapping judgement postdate product evaluation and do not test the evaluator independently; its
+   values do not postdate it. It lists every departure, `dg1`'s output and the evaluator changes that output triggered,
+   and the case 3 ruling, which was informed by one bit from `pf1`. M5a did not qualify (ADR-060).
    Descriptive prose leaves, such as case 1's `note_subject_encoding`, cannot change, may still describe the first
    gold's forms, and are never scored.
 6. **Record the plan deviation here and in #836.** The deviation is from Plan 12.17 v2's sealing order: the second gold's
@@ -107,5 +107,5 @@ the following:
 - approving a gold digest other than the one item 3 names;
 - merging.
 
-The new gold digest needs its own operator approval. The re-seal brief is reviewed by Fable 5.2 and then by Codex (or
-Gemini Neon) before Codex runs it.
+The new gold digest needs its own operator approval. The re-seal brief was reviewed by Fable 5.2 and then by Gemini Neon
+(accept with changes; its changes were applied to the brief and the sealing gate before run A) before Codex ran it.

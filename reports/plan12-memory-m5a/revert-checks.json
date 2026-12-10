@@ -253,11 +253,11 @@
     "revert-cp3-2": {
       "log": "hex:ef714967d3b41ab2276be94db2305177509e2b265b4fadced499a725dace237c",
       "result": "2 of 2 caught",
-      "source": "git:7b2ed162519597c27bffbf78f955eabeabb884bc plus the strengthened tests/unit/tools/test_acp_memory_slot.py and the re-pointed T6-B1 test list"
+      "source": "PROVISIONAL: git:7b2ed162519597c27bffbf78f955eabeabb884bc plus an uncommitted change (no diff hash recorded): the strengthened tests/unit/tools/test_acp_memory_slot.py and the re-pointed T6-B1 test list. Both landed in git:9a51315 (this record's own commit); the run was not repeated on 9a51315"
     }
   },
   "schema": "optimus.plan12_memory.m5a.cp3_revert_checks/1",
-  "summary": "44 of 46 caught on the candidate; the 2 misses are equivalent mutants recorded at Task 5",
+  "summary": "42 of 46 caught on the clean candidate 7b2ed16 (revert-cp3-1); the other 2 were caught in a provisional run on 7b2ed16 plus the uncommitted test changes that landed in 9a51315 (revert-cp3-2); the 2 misses are the equivalent mutants recorded at Task 5",
   "task": [
     5,
     6,

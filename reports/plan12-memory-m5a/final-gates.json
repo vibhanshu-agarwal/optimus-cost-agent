@@ -1,0 +1,116 @@
+{
+  "checkpoint": "CP3",
+  "ci": "Linux PR CI and actual-merge CI are appended when they run",
+  "cp3_artifacts": {
+    "acpx.json": "Task 7: acpx-m5a-1 (17 errors, slot not prepared, nothing launched) retained; acpx-m5a-2 onward",
+    "capacity.json": "Task 7. The 1.437 s case 4 warm gate measures Gateway routes over loopback, not the host /deps path; indexed, host /deps and DEPS: and live upstream modes are not qualified (capacity.json modes_not_qualified)",
+    "deps-command.json": "Task 5; its tests were not re-run on a9504db (the full suites above cover the later heads)",
+    "driver-rehearsal.json": "Task 7 rehearsal on 4d26219; qualification.json embeds the rehearsal it ran on 4b971de",
+    "inventory.json": "this checkpoint",
+    "paid_receipt": "UNRUN: the informational model case was not released; zero spend",
+    "qualification.json": "Task 8, not qualified (ADR-060)",
+    "redis-boundary.json": "Task 6",
+    "revert-checks.json": "42 of 46 caught on clean 7b2ed16; 2 more caught in a provisional run (revert-cp3-2); 2 equivalent misses",
+    "zed-ui.json": "not produced: no Zed run was released; acpx.json is the behaviour evidence"
+  },
+  "disclosure": {
+    "departures": [
+      "1:$.compatibility: no codec word; waived (#867). Its meaning came back not_a_compatibility_statement.",
+      "6:$.unmanaged.note_subjects{}: entry-waived (#868)"
+    ],
+    "dg1": {
+      "record": "reports/plan12-memory-m5a/gold-diagnosis-dg1.json",
+      "review": "git:f3284944fe8fe2f0cc18d88dfeab82d0b302669b recorded Fable's pre-run check",
+      "sha256": "hex:ab81de5cae620b29d4fca57857b8ce97932704be8be484d1ac0ab7fb56a418b4",
+      "triggered": [
+        "git:cab8d75de3ec4749c5b19fe6426f414f91660b54: a public managed-key table (40 keys, built from the public corpus) replaces the gold-side product call that errored in Codex's sandbox; no scoring change was made to fit the diagnosed forms",
+        "git:1d2d669fec1a2283dda3613cff0abcb1a750f25b: the retired gold is refused and the re-encoded gold's path is pinned"
+      ]
+    },
+    "one_bit_check": "its three equal verdicts against a public prediction disclose those three gold fields in full; acceptable because this gold is spent and its corpus retired (#869)",
+    "pf1": {
+      "case3_ruling": "case 3 is recorded only (DEFERRED, M5a-2); the ruling was informed by one bit from pf1, its keys FAIL",
+      "record": "reports/plan12-memory-m5a/gold-preflight-pf1.json",
+      "sha256": "hex:f687604def8d171585374e7ba14bb1e8f68a44d8118b8bdf783ceb191f941663"
+    },
+    "re_encoded_gold": "The gold that qualification opened (hex:e33492c5…) re-encodes the first, retired gold with the codec in hand (ADR-059). Its wording and the mapping judgement postdate product evaluation and do not test the evaluator independently; its values do not postdate it.",
+    "re_seal_review": "the re-seal brief was reviewed by Fable 5.2 and then Gemini Neon (accept with changes); the changes were applied to the brief and the sealing gate before run A"
+  },
+  "final_suite": {
+    "attempts": [
+      {
+        "context_after_sha256": "hex:498a6078246b7a365b9692f72ed6fc038db223751d78636f997828e43e0c63af",
+        "context_before_sha256": "hex:8c28dc87b7a8eb759009466796f51fb33d455a0076062bbd39fad4a02b279278",
+        "coverage": {
+          "aggregate": "88.9147",
+          "context_engine": "93.0836",
+          "evidence_handoff": "71.4967 (informational, BELOW)",
+          "optimus": "90.5907",
+          "optimus_model_policy": "95.7383"
+        },
+        "ended": "2026-12-10T18:20:19Z",
+        "exit": 1,
+        "failures": "all five were branch inventory gaps (tracked-file walkers, helper launches, platform tag, index listing, Plan 9.96 logging surfaces); fixed in git:8929e444dd970e60473ac006c59dc1cb26c34840",
+        "head": "git:48f2535b5aa6aced85fc88b0ac51e4f66d9454ca",
+        "label": "full-1",
+        "log": "optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-154-p1217-task8/full-1/full-suite.log",
+        "log_sha256": "hex:8719c5abc61c5143b75b89f2baf2e474f35db993fd2ca7a8246fa8a03f708bc1",
+        "retained": true,
+        "started": "2026-12-10T16:49:08Z",
+        "status_after": 0,
+        "status_before": 0,
+        "summary": "5 failed, 19714 passed, 99 skipped, 559 deselected, 3 warnings in 5424.58s (1:30:24)"
+      },
+      {
+        "context_after_sha256": "hex:de7043c3df059c77fa171e0e96cfb7cee9d2ce1483f252e648b232e055d15079",
+        "context_before_sha256": "hex:a2f0755f6e047c9f97c1fe4625f0c2df9ef229ecdd38e40f56169ef100294a8b",
+        "coverage": {
+          "aggregate": "88.9119 PASS",
+          "context_engine": "93.0836 PASS",
+          "evidence_handoff": "71.4967 (informational, BELOW)",
+          "optimus": "90.5874 PASS",
+          "optimus_model_policy": "95.7383 PASS"
+        },
+        "coverage_json_sha256": "hex:f5807ca941059b68758b28c89eb4a760b68c59bc46175a7b2a46f8d2a449965d",
+        "ended": "2026-12-10T19:53:42Z",
+        "exit": 0,
+        "gate_report_sha256": "hex:d6f4ded34ffc7afa44daf780b4cf505067b520e4740cf56b3b76126a504ec762",
+        "head": "git:8929e444dd970e60473ac006c59dc1cb26c34840",
+        "label": "full-2",
+        "log": "optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-154-p1217-task8/full-2/full-suite.log",
+        "log_sha256": "hex:3970ca519948e84d4efa9ff41aa5a682ee6955b613f10fb016f95b51cbfd3328",
+        "ruff": "All checks passed (exit 0) on 8929e44",
+        "started": "2026-12-10T18:28:06Z",
+        "status_after": 0,
+        "status_before": 0,
+        "summary": "19719 passed, 99 skipped, 559 deselected, 3 warnings in 5102.35s (1:25:02)",
+        "validate": "coverage_products validate: bound full session 20261210T182810-57492-5241f6 (2054 records); full-run validity established; exit 0"
+      }
+    ],
+    "command": "uv run --no-sync python tools/check_product_coverage.py --run-full-suite --groups tools/product-coverage-groups.json --report-json tmp/coverage/product-coverage-report.json --coverage-json tmp/coverage/coverage.json",
+    "later_delta": "the commit that adds this record changes only docs and reports (Fable's CP3 findings); the full suite did not test those bytes and is not claimed to",
+    "platform": "Windows 11, PowerShell 5.1, Python 3.14.4"
+  },
+  "plan": "12.17",
+  "qualification": {
+    "decision": "ADR-060 (accepted by the operator 2026-12-10): the attribution is predominantly the evaluation method (evaluator projection and gold conventions); #871 stays open",
+    "diagnosis": "reports/plan12-memory-m5a/qualification-diagnosis.json",
+    "diagnosis_sha256": "hex:623182492cc79a7e0fa15ce31478fb53fd1bc37f9ba111a96ec24a3774a12a2a",
+    "head": "git:4b971dea550dbfd281042003a7a214605bcd19a1",
+    "one_bit_check": "reports/plan12-memory-m5a/case4-one-bit-check.json",
+    "one_bit_check_sha256": "hex:96cc1348ac7dd9ed7543c88589773b614c8fd108e062644747af08a16d851801",
+    "opening_record": {
+      "bytes": 1476,
+      "note": "hashed by its exact path; the gold is spent and is never reopened",
+      "path": "round-145-p1217-task1/seal/gold-opening-e33492c5e49e3ffbe4f0c7d89eef0ed56b408dc889c315ac33800bec8d376083.json",
+      "root": "optimus-handoff/sandbox-review-kit/plan12-codex-cli (archival kit, not a project dependency)",
+      "sha256": "hex:9dd3ba87121e26bbc78ca894d5e61cb36ac4a954602aea4fc0f400466c194006"
+    },
+    "outcome": "NOT QUALIFIED",
+    "record": "reports/plan12-memory-m5a/qualification.json",
+    "record_sha256": "hex:6b8332c10ffa9fbc5c9d386f27723481a0586d9cc08171540c7cc7198e78b1b4",
+    "source_after_qualification": "no change under src/, tools/, pyproject.toml or uv.lock between 4b971de and the suite-tested 8929e44; the later commits change only docs, reports and test inventories"
+  },
+  "schema": "optimus.plan12_memory.m5a.final_gates/1",
+  "task": 8
+}

@@ -91,6 +91,42 @@
       "context": {
         "acpx": "0.12.0 node=v26.5.0",
         "command": "TEST_ACP_SUITE_SLOT=<slot-4> pytest --no-cov -p no:cacheprovider -m requires_acpx tests/e2e/acp/test_acpx_runtime_scenarios.py -k 'memory_m5a and not memory_m5a_late' -rA -q",
+        "head_after": "git:4d26219cfeb26cdfb4ce31f69ee81b030259c7cb",
+        "head_before": "git:4d26219cfeb26cdfb4ce31f69ee81b030259c7cb",
+        "slot": "slot-4",
+        "started": "2026-12-10T08:08:16Z",
+        "status_after": "0",
+        "status_before": "0"
+      },
+      "context_sha256": "hex:cac98d654f2de1e565b9ce6d0a34ef29308a14f08e45238e1d24509f86ccfbd3",
+      "label": "acpx-m5a-1",
+      "log_sha256": "hex:f25d81f8f53fcf63b824b7e7e673e85d6faa71738c27a1b34c85baa8b2f99176",
+      "note": "17 errors: the slot's workspace had no .optimus runtime root yet (RUNTIME_ROOT_UNAVAILABLE), because the slot was not yet prepared and approved. Nothing launched; exit 1.",
+      "results": [
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_every_turn_ran_on_one_acp_session[memory_m5a] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_optimus_kept_its_state_in_the_slot_redis_database[memory_m5a] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/advisories-cancelled] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/bound-input-changed] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/chat-advisories-labelled] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/chat-why] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/help] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/inventory] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/lookup-unmatched] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/no-dependency-intent] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/to-agent] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/to-chat] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/why-command] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_step[memory_m5a/why-record] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_the_fixture_gateway_refused_only_what_the_scenario_expects_and_nothing_left_the_machine[memory_m5a] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_the_run_is_identified_and_ran_this_code[memory_m5a] ERROR",
+        "tests/e2e/acp/test_acpx_runtime_scenarios.py::test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn[memory_m5a] ERROR"
+      ],
+      "summary": "80 deselected, 17 errors in 2.36s"
+    },
+    {
+      "context": {
+        "acpx": "0.12.0 node=v26.5.0",
+        "command": "TEST_ACP_SUITE_SLOT=<slot-4> pytest --no-cov -p no:cacheprovider -m requires_acpx tests/e2e/acp/test_acpx_runtime_scenarios.py -k 'memory_m5a and not memory_m5a_late' -rA -q",
         "head_after": "git:b512f6f7f99e8b59bf1dad3275fc1c6b2029d383",
         "head_before": "git:b512f6f7f99e8b59bf1dad3275fc1c6b2029d383",
         "slot": "slot-4",

@@ -1,0 +1,69 @@
+{
+  "attempt_1_gaps": "full-1 on 48f2535 found five of these rows incomplete; git:8929e444 completed them",
+  "plan": "12.17",
+  "plan_row": "Inventories (plan line 209)",
+  "rows": [
+    {
+      "item": "requires_plan12_m5a_redis",
+      "status": "landed",
+      "where": "pyproject.toml markers and default exclusion, tools/testing/run_context.py, tests/support/child_launch_inventory.py, tests/unit/tools/test_run_context.py; used by tests/integration/memory/test_dependency_cache_m5a.py and tests/integration/optimus_gateway/test_dependency_redis.py"
+    },
+    {
+      "item": "requires_plan12_m5a_initializr",
+      "status": "not_needed",
+      "where": "prerequisites.json: the Initializr probe is a released script run (tools/plan12_memory/m5a_probe.py), not a pytest selection; no declaration and no test uses it"
+    },
+    {
+      "item": "tests/profiles.toml serial and platform",
+      "status": "landed",
+      "where": "platform tag adds tests/unit/context/test_dependency_service.py, tests/unit/security/test_dependency_launch.py and tests/unit/tools/test_acp_memory_slot.py; [parallel] serial adds tests/unit/tools/test_gateway_dependency_fixture.py"
+    },
+    {
+      "item": "tests/ci-tool-job.txt",
+      "status": "unchanged",
+      "where": "the M5a test files run in the product job (with coverage), so none joins the tool job"
+    },
+    {
+      "item": "run_context_child_sites.json",
+      "status": "landed",
+      "where": "tests/unit/tools/run_context_child_sites.json, checked by test_run_context_child_sites.py"
+    },
+    {
+      "item": "helper inventory",
+      "status": "landed",
+      "where": "tests/unit/tools/helper_launches.json: m5a_evaluate.py _git, candidate_reconciliation, timing_gate, unchanged_since; m5a_probe.py git"
+    },
+    {
+      "item": "_REVIEWED_CHEAP_LAUNCHERS",
+      "status": "landed",
+      "where": "tests/unit/tools/test_test_profiles.py: tests/unit/tools/test_gateway_dependency_fixture.py"
+    },
+    {
+      "item": "Zed probe closure",
+      "status": "landed",
+      "where": "tests/unit/tools/test_probe_p11_zed_session_load.py: the dependency client, attestation and policy modules join the closure once bootstrap imports them; historical closure inputs preserved"
+    },
+    {
+      "item": "Plan 9.96 logging surfaces",
+      "status": "landed",
+      "where": "docs/superpowers/reviews/2026-07-15-plan-9-96-logging-surface-audit.json"
+    },
+    {
+      "item": "tracked-file scanner reasons",
+      "status": "landed",
+      "where": "tests/unit/guardrails/test_tracked_file_scanners.py ALLOWED_NON_REPOSITORY_WALKERS (m5a_capacity, m5a_evaluate and three test globs)"
+    },
+    {
+      "item": "_INDEX_LISTINGS",
+      "status": "landed",
+      "where": "tests/unit/tools/test_tracked_repository_files.py: tools/plan12_memory/m5a_evaluate.py"
+    },
+    {
+      "item": "#334 exception sites",
+      "status": "landed",
+      "where": "reports/hardening-exception-site-disposition.json (#334 is closed; its inventory is kept current)"
+    }
+  ],
+  "schema": "optimus.plan12_memory.m5a.inventory/1",
+  "verified_by": "full-2 on git:8929e444dd970e60473ac006c59dc1cb26c34840: every inventory test below passed"
+}
