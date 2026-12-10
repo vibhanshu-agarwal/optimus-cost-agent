@@ -137,17 +137,16 @@ def test_the_gateway_deny_does_not_require_a_listed_group() -> None:
     assert policy.private_denies("com.acme.billing/../x")  # ungrammatical is denied on both sides
 
 
-def test_the_policy_module_imports_only_the_shared_projection_leaf() -> None:
-    """Fable N14: `optimus_security` reaches into the engine only through `context_engine.maven_model`."""
+def test_the_policy_module_imports_only_the_standard_library() -> None:
+    """The import boundary keeps `optimus_security` off the engine, so the group grammar is a stdlib copy of maven_model's
+    (8080ce8; test_dependency_launch.py pins the copy equal to the original)."""
     import ast
     import inspect
 
     tree = ast.parse(inspect.getsource(dp))
     imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     imported |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    assert {name for name in imported if name and name.split(".")[0] not in {"__future__", "json", "collections", "dataclasses"}} == {
-        "context_engine.maven_model"
-    }
+    assert {name.split(".")[0] for name in imported if name} == {"__future__", "json", "re", "collections", "dataclasses"}
 
 
 @pytest.mark.parametrize(
