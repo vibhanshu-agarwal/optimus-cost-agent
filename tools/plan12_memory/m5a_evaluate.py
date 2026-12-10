@@ -3029,6 +3029,9 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
 
 QUALIFICATION_SCHEMA: Final = "plan12-memory-m5a.qualification.v1"
 OPENING_SCHEMA: Final = "plan12-memory-m5a.gold-opening.v1"
+PREFLIGHT_SCHEMA: Final = "plan12-memory-m5a.gold-preflight.v1"
+_PREFLIGHT_CASE: Final = re.compile(r"case ([0-9]): shape (PASS|FAIL), words (PASS|FAIL), refs (PASS|FAIL)")
+_PREFLIGHT_MANAGED: Final = re.compile(r"case 6: managed_key (PASS|FAIL)")
 TASK7_HEADS: Final = {  # design v2 Q1 step 2: the Task 7 evidence heads, each with HEAD's product bytes
     "acpx": "23d9632713b1c1ddeb755485bf8717b6d7e17e2b",  # pragma: allowlist secret - a git commit id, not a secret
     "capacity": "8e3f66b7c6683979afb87b4da2630c03c27f6899",  # pragma: allowlist secret - a git commit id, not a secret
@@ -3154,6 +3157,39 @@ def timing_gate(loaded: Loaded, repository: Path, web: GraphReplay, roots: Mappi
     }
 
 
+def preflight_gate(loaded: Loaded, repository: Path) -> dict[str, Any]:
+    """Design v2 Q9 (Fable v2 finding 3): the gold-side preflight, pinned by digest, binds this candidate: the codec and shape
+    checker at HEAD and in the manifest, the pinned case shapes and the contract's gold. Every line is one of the fixed forms
+    and says PASS (the managed-key line, only if the run carried it); any other line fails the gate."""
+    entry = loaded.manifest.get("preflight")
+    custody: dict[str, str] = {}
+    record = _pinned(repository, entry, "preflight", custody) if isinstance(entry, dict) else None
+    if not isinstance(record, dict):
+        return {"status": "FAIL", "checks": {"pinned": False}}
+    identity = record.get("identity") if isinstance(record.get("identity"), dict) else {}
+    head = {
+        "codec": "git:" + _git(repository, "rev-parse", "HEAD:tools/plan12_memory/m5a_codec.py"),
+        "shape_checker": "git:" + _git(repository, "rev-parse", "HEAD:tools/plan12_memory/m5a_shape.py"),
+    }
+    lines = record.get("lines") if isinstance(record.get("lines"), list) else []
+    fixed = {"custody PASS", "gold_digest PASS", "keys PASS"}
+    cases = {m.group(1): m.groups()[1:] for line in lines if isinstance(line, str) and (m := _PREFLIGHT_CASE.fullmatch(line))}
+    known = all(
+        isinstance(line, str) and (line in fixed or _PREFLIGHT_CASE.fullmatch(line) or _PREFLIGHT_MANAGED.fullmatch(line)) for line in lines
+    )
+    checks = {
+        "pinned": record.get("schema") == PREFLIGHT_SCHEMA,
+        "codec": identity.get("codec") == head["codec"] == loaded.manifest.get("codec"),
+        "shape_checker": identity.get("shape_checker") == head["shape_checker"] == loaded.manifest.get("shape_checker"),
+        "case_shapes": identity.get("case_shapes") == (loaded.manifest.get("case_shapes") or {}).get("sha256"),
+        "gold": record.get("gold_sha256") == loaded.contract["gold_sha256"],
+        "lines_known": known and fixed <= set(lines),
+        "every_case_passes": set(cases) == set(SCORED_CASES) and all(v == ("PASS", "PASS", "PASS") for v in cases.values()),
+        "managed_key": all(line != "case 6: managed_key FAIL" for line in lines),
+    }
+    return {"status": "PASS" if all(checks.values()) else "FAIL", "checks": checks}
+
+
 def _gold_refs(cases: Mapping[str, Any]) -> dict[str, Any]:
     return {
         name: case["coordinates"] for name, case in cases.items() if isinstance(case, dict) and isinstance(case.get("coordinates"), list)
@@ -3216,6 +3252,7 @@ def qualification(
     observe: Callable[[Loaded, Path], dict[str, Any]] = product_observations,
     heads: Mapping[str, str] = TASK7_HEADS,
     reload: Callable[[], Loaded] | None = None,
+    preflight: Callable[[Loaded, Path], dict[str, Any]] = preflight_gate,
 ) -> dict[str, Any]:
     """Task 8, once, on the unchanged candidate (design v2 Q1). The keyword overrides exist for the dry run only (Fable v2
     finding 6); `main` passes none. Before the opening every refusal leaves the gold unopened; from the durable opening record
@@ -3251,6 +3288,9 @@ def qualification(
     report["candidate"] = candidate_reconciliation(repository, heads)
     if not report["candidate"]["passed"]:
         refuse("the product is not the Task 7 candidate's; the gold was not opened")
+    report["preflight"] = preflight(loaded, repository)
+    if report["preflight"]["status"] != "PASS":
+        refuse("the gold preflight does not bind this candidate or did not pass; the gold was not opened")
     if interpreter_faults(repository):
         refuse("a product module was imported from outside this checkout; the gold was not opened")
     rehearsed = rehearse(loaded, repository)

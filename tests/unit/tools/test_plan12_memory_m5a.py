@@ -2457,6 +2457,7 @@ def _qualify(loaded: ev.Loaded, out: Path, **overrides: Any) -> dict[str, Any]:
         rehearse=overrides.pop("rehearse", lambda loaded, repository: {"passed": True, "required": {}, "d3_unrun": None}),
         observe=overrides.pop("observe", lambda loaded, repository: {"case7_rehearsal": {}, "web": None, "roots": {}}),
         reload=overrides.pop("reload", lambda: loaded),
+        preflight=overrides.pop("preflight", lambda loaded, repository: {"status": "PASS"}),
         **overrides,
     )
 
@@ -2494,10 +2495,12 @@ def test_qualification_refuses_before_the_opening_and_leaves_the_gold_unopened(t
 
     with pytest.raises(ev.Refused, match="product observation"):
         _qualify(loaded, tmp_path / "d.json", observe=unobservable)
+    with pytest.raises(ev.Refused, match="preflight"):
+        _qualify(loaded, tmp_path / "f.json", preflight=lambda loaded, repository: {"status": "FAIL"})
     (kit / "seal" / "sealed" / "gold.json").unlink()
     with pytest.raises(ev.Refused, match="absent"):
         _qualify(loaded, tmp_path / "e.json")
-    for name in "abcde":
+    for name in "abcdef":
         assert json.loads((tmp_path / f"{name}.json").read_bytes())["gold_opened"] is False
     assert not list((kit / "seal").glob("gold-opening-*.json"))
 
@@ -2537,6 +2540,54 @@ def test_a_gold_digest_mismatch_or_a_source_change_stops_the_spent_run(tmp_path:
         _qualify(loaded, tmp_path / "b.json", reload=lambda: changed)
     report = json.loads((tmp_path / "b.json").read_bytes())
     assert report["passed"] is False and report["stopped"] == "source_or_custody_changed"
+
+
+def test_the_preflight_gate_binds_the_codec_shapes_and_gold_and_needs_every_verdict_to_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Design v2 Q9 (Fable v2 finding 3): the pinned preflight record must name the codec and shape checker at HEAD, the
+    pinned case shapes and the contract's gold, and hold every fixed line with PASS (the managed-key line only if present)."""
+    blobs = {"HEAD:tools/plan12_memory/m5a_codec.py": "c" * 40, "HEAD:tools/plan12_memory/m5a_shape.py": "s" * 40}
+    monkeypatch.setattr(ev, "_git", lambda repository, *args: blobs[args[-1]])
+    lines = ["custody PASS", "gold_digest PASS", "keys PASS", *(f"case {c}: shape PASS, words PASS, refs PASS" for c in ev.SCORED_CASES)]
+    record = {
+        "schema": ev.PREFLIGHT_SCHEMA,
+        "gold_sha256": "hex:" + "1" * 64,
+        "identity": {"codec": "git:" + "c" * 40, "shape_checker": "git:" + "s" * 40, "case_shapes": "hex:" + "2" * 64},
+        "lines": lines,
+    }
+
+    def gate(value: dict[str, Any]) -> str:
+        data = ev.canonical(value)
+        (tmp_path / "preflight.json").write_bytes(data)
+        loaded = ev.Loaded(
+            manifest={
+                "preflight": {"path": "preflight.json", "sha256": ev.sha256(data)},
+                "codec": "git:" + "c" * 40,
+                "shape_checker": "git:" + "s" * 40,
+                "case_shapes": {"sha256": "hex:" + "2" * 64},
+            },
+            contract={"gold_sha256": "hex:" + "1" * 64},
+            twin={},
+            shapes=None,
+            witness={},
+            index={},
+            controls={},
+            kit=tmp_path,
+            custody={},
+        )
+        return ev.preflight_gate(loaded, tmp_path)["status"]
+
+    assert gate(record) == "PASS"
+    assert gate({**record, "lines": [*lines, "case 6: managed_key PASS"]}) == "PASS"
+    assert gate({**record, "lines": [*lines, "case 6: managed_key FAIL"]}) == "FAIL"
+    assert gate({**record, "lines": lines[:-1]}) == "FAIL"  # a case line missing
+    assert gate({**record, "lines": [*lines[:3], lines[3].replace("words PASS", "words FAIL"), *lines[4:]]}) == "FAIL"
+    assert gate({**record, "lines": [*lines, "case 6: value org.x:y"]}) == "FAIL"  # an unknown line
+    assert gate({**record, "gold_sha256": "hex:" + "0" * 64}) == "FAIL"
+    assert gate({**record, "identity": {**record["identity"], "codec": "git:" + "e" * 40}}) == "FAIL"
+    blobs["HEAD:tools/plan12_memory/m5a_shape.py"] = "e" * 40
+    assert gate(record) == "FAIL"
 
 
 def test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_the_opening(
