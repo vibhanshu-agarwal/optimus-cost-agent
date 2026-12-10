@@ -348,14 +348,14 @@ def summarize(replay: GraphReplay) -> dict[str, Any]:
     }
 
 
-_APPROVED_POLICY: Final = {  # .env.gateway.example's reviewed dependency policy, with the caps the operator approved at CP1
+_APPROVED_POLICY: Final = {  # .env.gateway.example's reviewed dependency policy, with the caps the operator approved at CP1 (2026-12-06)
     "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
     "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
     "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,org.springframework.cloud",
     "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "none",
     "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
-    "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "320",
-    "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "800",
+    "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "293",
+    "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "522",
 }
 
 
