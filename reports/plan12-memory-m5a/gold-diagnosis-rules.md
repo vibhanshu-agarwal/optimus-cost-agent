@@ -65,11 +65,11 @@ disclosed gold departure.
 
 | Script | sha256 |
 |---|---|
-| gold_diagnose.py | hex:c407ab1bcc9fc34ab62fa0f0415257dac841d350d55c177e01eae7e0ecc2af4c |
-| gold_preflight.py | hex:d8d606b04d9d3d425bb13d6a9374d9d58a50b9be7d41c3e24e58703590a8230c |
+| gold_diagnose.py | hex:5a0368d832b96c1b0a9af68459318d8796e2349dccbe4a54817bf5ed5570ad0d |
+| gold_preflight.py | hex:6f35e9fd2e62dafcddf49cd0e563b76d06a7b7b4c32e677c84c17fb701479ee6 |
 | record_diagnosis.py | hex:7007777634bd293f63c7e052168dcc8762304fd8fd9bf6be2d140f65ec5a2f62 |
 | record_preflight.py | hex:c98fff38be574ca8dae52f8354f5b43c9415a070a416c1dceab4937fabbfb0db |
 
-All four were rehearsed on the stand-in gold (never the sealed one), under the minimal interpreter. Each of these was
+After Fable's pre-run check (every failure after the gold read prints only a closed form, and a last-resort catch prints nothing and exits 3), all four were rehearsed on the stand-in gold (never the sealed one), under the minimal interpreter. Each of these was
 diagnosed exactly as designed: a word, a reference, a missing case, an extra case, a case 3 entry, a literal managed key
 and an ungoverned managed key. A line holding a value, a traceback or an unknown rule path was refused.

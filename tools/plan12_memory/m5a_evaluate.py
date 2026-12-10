@@ -3483,12 +3483,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise Refused(f"{args.output} exists: the output must be fresh")
     loaded = load(args.contract, args.kit, repository)
     if args.phase == "qualification":
-        records = set((args.kit / "seal").glob("gold-opening-*.json"))
+        opening = args.kit / "seal" / f"gold-opening-{str(loaded.contract['gold_sha256']).removeprefix('hex:')}.json"
+        existed = opening.exists()  # the one known path: the seal folder is never listed (design Q1 step 6)
         try:
             report = qualification(loaded, repository, args.contract, args.output)
         except BaseException:
             # Fable L1: opened by its durable record, even when the report itself could not be written
-            opened = set((args.kit / "seal").glob("gold-opening-*.json")) != records or (
+            opened = (opening.exists() and not existed) or (
                 args.output.exists() and json.loads(args.output.read_bytes()).get("gold_opened") is True
             )
             if not opened:

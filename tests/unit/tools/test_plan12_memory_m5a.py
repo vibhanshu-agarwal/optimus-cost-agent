@@ -2762,7 +2762,7 @@ def test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_th
         out.write_bytes(ev.canonical({"gold_opened": True}))
         raise ev.Unprojected(f"leaks {_CANARY}")
 
-    monkeypatch.setattr(ev, "load", lambda contract, kit, repository: None)
+    monkeypatch.setattr(ev, "load", lambda contract, kit, repository: SimpleNamespace(contract={"gold_sha256": "hex:ab"}))
     monkeypatch.setattr(ev, "qualification", qualification)
     args = ["--phase", "qualification", "--contract", "c.json", "--kit", str(tmp_path), "--output", str(tmp_path / "q.json")]
     with pytest.raises(SystemExit) as stopped:
@@ -2774,7 +2774,7 @@ def test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_th
 
     def reportless(loaded: Any, repository: Path, contract: Path, out: Path, **overrides: Any) -> dict[str, Any]:
         (tmp_path / "seal").mkdir(exist_ok=True)
-        (tmp_path / "seal" / "gold-opening-x.json").write_bytes(b"{}")  # opened, and then the report write failed
+        (tmp_path / "seal" / "gold-opening-ab.json").write_bytes(b"{}")  # opened, and then the report write failed
         raise OSError(f"leaks {_CANARY}")
 
     monkeypatch.setattr(ev, "qualification", reportless)
