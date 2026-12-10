@@ -2520,13 +2520,14 @@ def _qual_world(tmp: Path, monkeypatch: pytest.MonkeyPatch, *, cases: dict[str, 
     """A stand-in kit and gold for the driver's own logic: every case's record is `{"v": <canary>}`, the product's
     projection returns the same, and the scorer compares them. The real projections run in the dry run (design v2 Q7)."""
     kit = tmp / "kit"
-    (kit / "seal" / "sealed").mkdir(parents=True)
+    (kit / "reseal" / "sealed").mkdir(parents=True)
+    (kit / "seal").mkdir()
     cases = {cid: {"v": _CANARY} for cid in ev.SCORED_CASES} if cases is None else cases
     data = ev.canonical({"schema": "stand-in", "cases": cases})
-    (kit / "seal" / "sealed" / "gold.json").write_bytes(data)
+    (kit / ev.GOLD_KIT_PATH).write_bytes(data)
     spec = {"type": "object", "required": {"v": {"type": "string"}}}
     loaded = ev.Loaded(
-        manifest={"gold": {"kit_path": "seal/sealed/gold.json", "sha256": ev.sha256(data)}},
+        manifest={"gold": {"kit_path": ev.GOLD_KIT_PATH, "sha256": ev.sha256(data)}},
         contract={"gold_sha256": ev.sha256(data), "cases": {"8": {"mode": "m"}}},
         twin={},
         shapes={"envelope": {"type": "object", "required": {"schema": {"type": "string"}}}, "cases": dict.fromkeys(ev.SCORED_CASES, spec)},
@@ -2627,12 +2628,28 @@ def test_qualification_refuses_before_the_opening_and_leaves_the_gold_unopened(t
     with pytest.raises(ev.Refused, match="timing"):
         _qualify(loaded, tmp_path / "h.json")
     monkeypatch.setattr(ev, "timing_gate", lambda loaded, repository, web, roots: {"status": "PASS"})
-    (kit / "seal" / "sealed" / "gold.json").unlink()
+    (kit / ev.GOLD_KIT_PATH).unlink()
     with pytest.raises(ev.Refused, match="absent"):
         _qualify(loaded, tmp_path / "e.json")
     for name in "abcdefgh":
         assert _CANARY not in (tmp_path / f"{name}.json").read_text(encoding="utf-8")
         assert json.loads((tmp_path / f"{name}.json").read_bytes())["gold_opened"] is False
+    assert not list((kit / "seal").glob("gold-opening-*.json"))
+
+
+def test_the_retired_gold_and_any_other_gold_path_are_refused_before_the_opening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-059: the first gold is retired unopened, so a contract that pins its digest is refused, and so is any gold path
+    other than the re-sealed one."""
+    loaded, kit = _qual_world(tmp_path, monkeypatch)
+    retired = next(iter(ev.RETIRED_GOLD))
+    old = dataclasses.replace(
+        loaded, contract={**loaded.contract, "gold_sha256": retired}, manifest={"gold": {**loaded.manifest["gold"], "sha256": retired}}
+    )
+    with pytest.raises(ev.Refused, match="retired"):
+        _qualify(old, tmp_path / "a.json")
+    elsewhere = dataclasses.replace(loaded, manifest={"gold": {**loaded.manifest["gold"], "kit_path": "seal/sealed/gold.json"}})
+    with pytest.raises(ev.Refused, match="sealed path"):
+        _qualify(elsewhere, tmp_path / "b.json")
     assert not list((kit / "seal").glob("gold-opening-*.json"))
 
 

@@ -3119,6 +3119,8 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
 QUALIFICATION_SCHEMA: Final = "plan12-memory-m5a.qualification.v1"
 OPENING_SCHEMA: Final = "plan12-memory-m5a.gold-opening.v1"
 PREFLIGHT_SCHEMA: Final = "plan12-memory-m5a.gold-preflight.v1"
+GOLD_KIT_PATH: Final = "reseal/sealed/gold.json"  # ADR-059: the re-encoded gold, outside the first gold's folder
+RETIRED_GOLD: Final = frozenset({"hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b"})  # never opened
 PREFLIGHT_PASSING: Final = (
     "custody PASS",
     "gold_digest PASS",
@@ -3380,7 +3382,9 @@ def qualification(
         raise Refused("an opening record exists: spent gold is never reopened")
     if out.exists():
         raise Refused("the output exists: qualification writes a fresh report")
-    if gold_entry.get("sha256") != loaded.contract["gold_sha256"] or gold_entry.get("kit_path") != "seal/sealed/gold.json":
+    if loaded.contract["gold_sha256"] in RETIRED_GOLD:
+        raise Refused("the contract pins a retired gold (ADR-059): it is never opened")
+    if gold_entry.get("sha256") != loaded.contract["gold_sha256"] or gold_entry.get("kit_path") != GOLD_KIT_PATH:
         raise Refused("the manifest does not pin the contract's gold at its sealed path")
     report: dict[str, Any] = {
         "schema": QUALIFICATION_SCHEMA,

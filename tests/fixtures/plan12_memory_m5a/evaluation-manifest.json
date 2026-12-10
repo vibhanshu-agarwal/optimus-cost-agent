@@ -127,7 +127,7 @@
   "sha256": "hex:af74165e85c2abd4dee948a58a2486f52039078013acb06e42fd125914cc8d42"
  },
  "gold": {
-  "kit_path": "seal/sealed/gold.json",
+  "kit_path": "reseal/sealed/gold.json",
   "sha256": "hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b"
  },
  "independent": {

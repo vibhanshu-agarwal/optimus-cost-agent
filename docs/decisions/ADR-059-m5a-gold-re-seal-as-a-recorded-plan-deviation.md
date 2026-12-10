@@ -28,28 +28,38 @@ recommendation:
 - The finer diagnosis: "Run it once (Recommended)".
 - After the diagnosis: "Re-seal (Recommended)".
 - The conflict with the plan's sealing order: "Recorded deviation (Recommended)".
+- The re-seal method: "Re-encode (Recommended)".
 
 ## Decision
 
 1. **Retire the first gold unopened.** The first gold (`hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b`)
    is retired. The evaluator never opens it, its file stays sealed, and its retirement and the two value-free records
    (`pf1`, `dg1`) are kept in the kit and cited in the qualification evidence.
-2. **Codex authors and seals a new gold.** Its values are derived independently from the raw corpus, as before. Its
-   brief carries the following, and nothing else:
-   - **Form and vocabulary:** the codec pinned by digest (every word set and each leaf's encoding text, including the note
-     value form and its join and ordering rule); the reference rule `cases.<id>.coordinates` from `index-convention.json`;
-     the case shapes; and the case 3 rule (a stub is allowed and never scored).
-   - **Case 6's known limit:** a managed key governed by a literal entry cannot be projected. The author still chooses
-     the key.
-   - **No product output.** The author receives no product output, projection or stand-in record.
-   - **Sealing condition:** the author runs the value-free preflight and seals only when every line passes.
+2. **Codex re-encodes the first gold.** The gold-side author (Codex) reads the first gold and writes a second one at
+   `reseal/sealed/gold.json` in the same kit. Every value keeps its meaning; only word and reference leaves may change,
+   into the codec's vocabulary and the reference form. The values therefore stay as they were sealed, before any product
+   evaluation; only the wording, and the author's judgement in mapping it, come after.
+   - **What the brief carries:** the codec pinned by digest (every word set and each leaf's encoding text, including the
+     note value form and its join and ordering rule); the reference rule `cases.<id>.coordinates` from
+     `index-convention.json`; the case shapes; and the case 3 rule (the first gold's stub stays as it is).
+   - **What the author may not change:** a key, coordinate, number, digest, order or list length, and no case or field may
+     be added or removed. The author may not choose a word just because it is the only one in its set.
+   - **Departures:** where no codec word carries a value's meaning, the author keeps the value and records a closed-form
+     departure (`no_codec_word`, `no_reference`, `managed_key_unprojectable`) instead of choosing a word.
+   - **Mechanical check:** a check proves that the two golds differ only at word and reference leaves. The old-to-new
+     word mapping is sealed beside the new gold for audit after the opening.
+   - **No product output** is given to the author. A public table of every case 6 managed key's projectability (product
+     output from public inputs) is consulted only by the checker. Under re-encoding the managed key cannot change.
+   - **Sealing condition:** the author seals when every failing value-free preflight line falls on a leaf with a recorded
+     departure.
 3. **Approve the new digest.** The operator approves the new gold digest in a successor of the case contract. That
    successor changes only `gold_sha256`.
-4. **Disclose it.** The qualification report states that the second gold was authored with the codec in hand. Its
-   wording therefore does not test the evaluator independently, but its values are independent. The report also lists
+4. **Disclose it.** The qualification report states that the second gold re-encodes the first with the codec in hand.
+   Its wording and the mapping judgement postdate product evaluation and do not test the evaluator independently; its
+   values do not postdate it. The report lists every departure. The report also lists
    `dg1`'s departures and the case 3 ruling, which was informed by one bit from `pf1`.
-5. **Record the plan deviation here and in #836.** The deviation is from Plan 12.17 v2's sealing order: the new gold is
-   sealed after the product was evaluated on this corpus in Tasks 4 to 7. No v3 plan is published for this deviation.
+5. **Record the plan deviation here and in #836.** The deviation is from Plan 12.17 v2's sealing order: the second gold's
+   wording is sealed after the product was evaluated on this corpus in Tasks 4 to 7. No v3 plan is published for this deviation.
 
 ## Alternatives and trade-offs
 
@@ -60,8 +70,12 @@ recommendation:
   for a deviation that this record already bounds. Not selected.
 - **Widen the codec to accept the diagnosed forms.** The pre-registered rule forbids this without a public source.
   Fable 5.2 found none, so it would be tuning the evaluator to the gold. Rejected.
-- **The trade-off accepted:** the second gold's wording is no longer blind to the evaluator. Its values stay independent,
-  because the author derives them from the raw corpus without product output, and the report discloses this.
+- **A fresh derivation from the raw corpus.** This was the first draft of this record. Its values would be independent of
+  the first gold, but sealed after product evaluation, so the deviation would cover values too. Not selected in favour of
+  re-encoding.
+- **The trade-off accepted:** the second gold's wording is no longer blind to the evaluator, and a word mapping is the
+  author's judgement. The values are the first gold's, the author sees no product output, a mechanical check bounds the
+  change, the mapping is sealed for audit, and the report discloses all of this.
 
 ## Authority and boundaries
 
