@@ -911,10 +911,19 @@ def _central_pom(identity: str) -> str:
     return f"{CENTRAL}{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
 
 
+def root_management(read: Callable[[Any], Any], root: Any, profiles: frozenset[str]) -> dict[Any, Any]:
+    """Fable 5.2 option E: the product's own effective management of the root (its `_Walker.effective`, the view that governs
+    every transitive node), over the models `read` serves; never a re-derived Maven precedence. Keyed as the product keys it:
+    group, artifact, type, classifier."""
+    from context_engine.dependency import ClosureSession
+
+    return dict(ClosureSession(read)._walker.effective(root, profiles).management)
+
+
 def _case6_observed(session: Any, record: Mapping[str, Any], served: frozenset[str]) -> dict[str, Any]:
     """One case 6 replay's observations: the replay, the root's declarations, every model's digest, the management entries of
     each model the session verified, the URLs served and the URLs the product asked for."""
-    from context_engine.dependency import ClosureSession, FrontierStop, ModelUnavailable
+    from context_engine.dependency import FrontierStop, ModelUnavailable
 
     estimate = session.estimate(phase="explicit")
     models_by_identity = {identity: entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor (#866)
@@ -928,15 +937,18 @@ def _case6_observed(session: Any, record: Mapping[str, Any], served: frozenset[s
             return models_by_identity[identity]
         raise ModelUnavailable("not verified")
 
-    # Fable 5.2 option E: the product's own effective management of the root (its `_Walker.effective`, the view that governs
-    # every transitive node), over the same models the replay verified; never a re-derived Maven precedence.
     roots = estimate.closure.roots
-    governed = ClosureSession(read)._walker.effective(roots[0], estimate.profiles).management if len(roots) == 1 else {}
+    governed = root_management(read, roots[0], estimate.profiles) if len(roots) == 1 else {}
     inventory = estimate.inventory
+    declarations = () if isinstance(inventory, FrontierStop) else tuple(inventory.declarations)
+    for d in declarations:  # Fable Task 8 M4(b): the second walk must agree with the replay's own attribution
+        governing = governed.get((d.group, d.artifact, d.type, d.classifier or ""))
+        if d.managed_by and (governing is None or (governing.version, governing.source) != (d.managed_version, d.managed_by)):
+            raise Unprojected("the root's effective management disagrees with the replay's own attribution")
     return {
-        "effective_management": {key[:2]: (managed.version, managed.source) for key, managed in governed.items()},
+        "effective_management": {key: (managed.version, managed.source) for key, managed in governed.items()},
         "replay": replay_estimate(estimate),
-        "declarations": () if isinstance(inventory, FrontierStop) else tuple(inventory.declarations),
+        "declarations": declarations,
         "models": {str(identity): digest for identity, digest in estimate.models.items()},
         "management": {name: tuple(model.dependency_management) for name, model in verified.items()},
         "served": served,
@@ -1079,24 +1091,56 @@ def _ga(text: Any) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+MANAGED_REASONS: Final = ("not_governed", "ambiguous_entry", "literal_entry", "paths_unprojected")
+
+
 def managed_attribution(mobs: Mapping[str, Any], mkey: tuple[str, str]) -> tuple[str, str | None, str | None]:
     """The managed key's management in a managed replay: (source, effective version, version property or None). A root
     declaration carries its own attribution (the mirrors' case); any other key goes through the product's own effective
-    management of the root, at the version of its one node (Fable 5.2 option E). Unprojected when nothing governs it."""
+    management of the root under its incoming edges' one (type, classifier), at its one node's version, which must be the
+    governing version (Fable 5.2 option E; Task 8 M4). Unprojected when nothing governs it or the kind is ambiguous."""
     result = mobs["replay"].result
     root = str(result.roots[0]) if result.roots else None
-    declaration = next((d for d in mobs["declarations"] if (d.group, d.artifact) == mkey and d.managed_by), None)
-    if declaration is not None:
-        source, effective = declaration.managed_by, declaration.version
+    declared = [d for d in mobs["declarations"] if (d.group, d.artifact) == mkey and d.managed_by]
+    if len(declared) > 1:
+        raise Unprojected("an ambiguous managed key: more than one managed root declaration")
+    if declared:
+        d = declared[0]
+        source, effective, kind = d.managed_by, d.version, (d.type, d.classifier or "")
     else:
-        governing = mobs.get("effective_management", {}).get(mkey)
+        kinds = {(e.type, e.classifier or "") for e in result.edges if e.target.key == mkey}
+        if len(kinds) > 1:
+            raise Unprojected("an ambiguous managed key: more than one (type, classifier) reaches it")
+        kind = next(iter(kinds), ("", ""))
+        governing = mobs.get("effective_management", {}).get((*mkey, *kind)) if kinds else None
         versions = {node.version for node in result.nodes if node.key == mkey and str(node) != root}
         if governing is None or len(versions) != 1:
             raise Unprojected("a managed key the managed replay's root does not govern")
-        source, effective = governing[1], versions.pop()
-    entries = [d for d in mobs["management"].get(source, ()) if (d.group, d.artifact) == mkey]
+        effective = versions.pop()
+        if governing[0] != effective:
+            raise Unprojected("the governing version disagrees with the replay's node")
+        source = governing[1]
+    entries = [d for d in mobs["management"].get(source, ()) if (d.group, d.artifact, d.type, d.classifier or "") == (*mkey, *kind)]
     prop = re.fullmatch(r"\$\{([^}]+)\}", entries[0].version or "") if len(entries) == 1 else None
     return source, effective, prop.group(1) if prop else None
+
+
+def managed_reason(mobs: Mapping[str, Any], mkey: tuple[str, str]) -> str | None:
+    """Everything case 6's managed half needs, as one word of MANAGED_REASONS, or None when it can be projected (Fable Task 8
+    M3: the preflight's managed-key verdict and the diagnosis read this, never a message)."""
+    try:
+        _source, _effective, prop = managed_attribution(mobs, mkey)
+    except Unprojected as reason:
+        return "ambiguous_entry" if "ambiguous" in str(reason) else "not_governed"
+    if prop is None:
+        return "literal_entry"
+    result = mobs["replay"].result
+    root = str(result.roots[0]) if result.roots else None
+    try:
+        _all_paths(result, {node for node in result.nodes if node.key == mkey and str(node) != root})
+    except Unprojected:
+        return "paths_unprojected"
+    return None
 
 
 def representative(claimed: Any, listed: Sequence[list[int]]) -> Any:

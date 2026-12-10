@@ -2219,6 +2219,86 @@ def test_case_6_projects_a_transitive_managed_key_through_the_roots_own_manageme
         ev.project_case6(unmanaged, expected, coordinates_of=refs, sharing={}, managed_observed=managed)
 
 
+class _Node(SimpleNamespace):
+    def __str__(self) -> str:
+        return f"{self.group}:{self.artifact}:{self.version}"
+
+    def __hash__(self) -> int:
+        return hash(str(self))
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.group, self.artifact)
+
+
+def _managed_obs(edges: list[tuple[str, str]], governed: dict[tuple[str, ...], tuple[str, str]], entries: list[Any]) -> dict[str, Any]:
+    """A managed observation by hand: root r -> z:1 over each (type, classifier) edge, the root's effective management, and
+    the BOM's raw management entries."""
+    root, z = _Node(group=_A, artifact="r", version="1"), _Node(group=_A, artifact="z", version="1")
+    result = SimpleNamespace(
+        roots=(root,), nodes=(root, z), edges=tuple(SimpleNamespace(source=root, target=z, type=k, classifier=c) for k, c in edges)
+    )
+    return {
+        "replay": SimpleNamespace(result=result),
+        "declarations": (),
+        "effective_management": governed,
+        "management": {f"{_A}:bom:1": tuple(entries)},
+    }
+
+
+def _entry(kind: str, classifier: str, version: str) -> Any:
+    return SimpleNamespace(group=_A, artifact="z", type=kind, classifier=classifier, version=version)
+
+
+def test_managed_attribution_follows_the_edges_type_and_classifier_and_the_governing_version() -> None:
+    """Fable Task 8 M4: management is keyed by group, artifact, type and classifier, as the product governs an edge; the
+    governing version must be the node's own (else the second walk disagrees with the replay)."""
+    jar, tests = ("jar", ""), ("test-jar", "")
+    governed = {(_A, "z", *jar): ("1", f"{_A}:bom:1"), (_A, "z", *tests): ("9", f"{_A}:other:1")}
+    entries = [_entry("jar", "", "${z.version}"), _entry("test-jar", "", "9")]
+    assert ev.managed_attribution(_managed_obs([jar], governed, entries), (_A, "z")) == (f"{_A}:bom:1", "1", "z.version")
+    with pytest.raises(ev.Unprojected, match="ambiguous"):
+        ev.managed_attribution(_managed_obs([jar, tests], governed, entries), (_A, "z"))
+    with pytest.raises(ev.Unprojected, match="disagrees"):
+        ev.managed_attribution(_managed_obs([jar], {(_A, "z", *jar): ("2", f"{_A}:bom:1")}, entries), (_A, "z"))
+    with pytest.raises(ev.Unprojected, match="govern"):
+        ev.managed_attribution(_managed_obs([("jar", "sources")], governed, entries), (_A, "z"))
+
+
+def test_the_managed_reason_is_one_word_from_a_closed_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable Task 8 M3: the preflight's managed-key verdict runs everything the managed half needs, the path enumeration
+    included, and names a failure only by a fixed reason."""
+    jar = ("jar", "")
+    governed = {(_A, "z", *jar): ("1", f"{_A}:bom:1")}
+    good = _managed_obs([jar], governed, [_entry("jar", "", "${z.version}")])
+    assert ev.managed_reason(good, (_A, "z")) is None
+    assert ev.managed_reason(good, (_A, "nowhere")) == "not_governed"
+    assert ev.managed_reason(_managed_obs([jar], governed, [_entry("jar", "", "1")]), (_A, "z")) == "literal_entry"
+    assert ev.managed_reason(_managed_obs([jar, ("test-jar", "")], governed, []), (_A, "z")) == "ambiguous_entry"
+
+    def capped(result: Any, targets: Any) -> Any:
+        raise ev.Unprojected("too many paths")
+
+    monkeypatch.setattr(ev, "_all_paths", capped)
+    assert ev.managed_reason(good, (_A, "z")) == "paths_unprojected"
+    assert set(ev.MANAGED_REASONS) == {"not_governed", "ambiguous_entry", "literal_entry", "paths_unprojected"}
+
+
+def test_a_second_walk_that_disagrees_with_the_replays_own_attribution_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable Task 8 M4(b): every managed root declaration's own attribution must equal the second walk's, else the option E
+    lookup would not be the product's resolution."""
+    loaded, mirror, _refs = _case6_world(tmp_path)
+    real = ev.root_management
+
+    def skewed(read: Any, root: Any, profiles: Any) -> Any:
+        return {k: dataclasses.replace(v, source=f"{_A}:elsewhere:1") for k, v in real(read, root, profiles).items()}
+
+    assert ev.case6_observations(loaded, mirror)["effective_management"]
+    monkeypatch.setattr(ev, "root_management", skewed)
+    with pytest.raises(ev.Unprojected, match="disagrees"):
+        ev.case6_observations(loaded, mirror)
+
+
 def test_case_6_observations_swapped_or_mis_rooted_are_refused(tmp_path: Path) -> None:
     """Fable v2 finding 2: the unmanaged observation must be rooted at gold case 6's input and the managed one at case 4's."""
     loaded, mirror, _refs = _case6_world(tmp_path)
