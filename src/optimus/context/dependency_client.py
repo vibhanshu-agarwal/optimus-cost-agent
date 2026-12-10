@@ -23,7 +23,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, Final, Literal
 
@@ -59,6 +59,9 @@ RUN_SECONDS = 3590.0  # under the Gateway's one-hour lifetime, so a small backwa
 OPEN_SECONDS = 5.0
 CONCURRENT_REQUESTS = 8
 MAX_REPLY_BYTES = 4 * 1024 * 1024  # a spring reply carries two documents of up to 1 MiB each, base64-encoded in JSON
+# A selector is at most a mapping of lists of mappings (an OSV batch: depth 3). The bound is explicit because the JSON
+# encoder's own recursion check depends on the C stack: a 100,000-deep value failed on Windows but encoded on Linux.
+MAX_SELECTOR_DEPTH = 8
 Origin = Literal["listed", "verified_central", "direct"]
 _IDENTITY_ACTIONS = frozenset({"model", "publication", "osv_batch", "osv_query"})
 BOOT_GROUP = "org.springframework.boot"  # the implicit group of Initializr's boot_version
@@ -279,6 +282,8 @@ class DependencyRun:
         so a caller that changes its mapping while the request waits for a slot cannot change what is sent."""
         if action in {"open", "cancel"}:
             raise DependencyStop("dependency.action_reserved")
+        if not _within_depth(dict(fields), MAX_SELECTOR_DEPTH):  # PR #872 Linux CI: never left to the C stack
+            raise DependencyStop("dependency.selector_malformed")
         try:
             fields = json.loads(json.dumps(dict(fields), allow_nan=False))  # Codex CP1 re-review 8
         except TypeError, ValueError, RecursionError:
@@ -585,6 +590,24 @@ class DependencyRun:
                 post = self._client._post_factory(self._client._settings, timeout=RUN_SECONDS, path=route, max_reply_bytes=MAX_REPLY_BYTES)
                 self._posts[route] = post
         return post
+
+
+def _within_depth(value: object, limit: int) -> bool:
+    """Whether ``value`` nests no more than ``limit`` container levels (the value itself is level 1). Iterative, and it
+    stops one level past the bound, so a very deep or cyclic value is refused without recursion."""
+    pending: list[tuple[object, int]] = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, Mapping):
+            children: Iterable[object] = item.values()
+        elif isinstance(item, list | tuple):
+            children = item
+        else:
+            continue
+        if depth > limit:
+            return False
+        pending.extend((child, depth + 1) for child in children)
+    return True
 
 
 def _selector(action: str, fields: Mapping[str, Any]) -> str:

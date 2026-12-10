@@ -230,7 +230,10 @@ def raw_server() -> Iterator:
                     return
                 with connection:
                     connection.recv(65536)
-                    connection.sendall(reply)
+                    try:
+                        connection.sendall(reply)
+                    except OSError:
+                        continue  # PR #872 Linux CI: a client that stops at its bound resets this one; serve the next
 
         threading.Thread(target=run, daemon=True).start()
         return listener.getsockname()[1]
@@ -647,6 +650,32 @@ def test_a_selector_that_is_not_json_is_refused_before_any_send(rig: Rig) -> Non
         with pytest.raises(dc.DependencyStop, match="dependency.selector_malformed"):
             run.call(MAVEN_ROUTE, "model", {**BOOT, "extra": value}, phase="explicit", origin="listed")
     assert rig.transport.calls == []
+
+
+def test_a_selector_nested_past_the_depth_bound_is_refused_before_any_send(rig: Rig) -> None:
+    """PR #872 Linux CI: the JSON encoder's recursion check depends on the C stack, so the 100,000-deep value above was
+    encoded on Linux and reached the Gateway (413). An explicit depth bound refuses a deep selector on every platform."""
+    run = _open(_client(rig))
+    nested: list[object] = []
+    for _ in range(dc.MAX_SELECTOR_DEPTH):
+        nested = [nested]
+    with pytest.raises(dc.DependencyStop, match="dependency.selector_malformed"):
+        run.call(MAVEN_ROUTE, "model", {**BOOT, "extra": nested}, phase="explicit", origin="listed")
+    assert rig.transport.calls == []
+
+
+def test_the_selector_depth_bound_counts_every_container_level() -> None:
+    """The selector itself is level 1; an OSV batch (mapping, list, mapping) is level 3, well inside the bound."""
+    batch = {"identities": [{"group": "g", "artifact": "a", "version": "1"}]}
+    assert dc._within_depth(batch, 3) and not dc._within_depth(batch, 2)
+    at_bound: object = {}
+    for _ in range(dc.MAX_SELECTOR_DEPTH - 1):
+        at_bound = [at_bound]
+    assert dc._within_depth(at_bound, dc.MAX_SELECTOR_DEPTH)
+    assert not dc._within_depth([at_bound], dc.MAX_SELECTOR_DEPTH)
+    cycle: list[object] = []
+    cycle.append(cycle)
+    assert not dc._within_depth(cycle, dc.MAX_SELECTOR_DEPTH)  # a cycle ends at the bound, never loops
 
 
 def test_a_nested_selector_changed_while_queued_is_not_what_is_sent(rig: Rig) -> None:
