@@ -42,6 +42,7 @@ recommendation:
    - **What the brief carries:** the codec pinned by digest (every word set and each leaf's encoding text, including the
      note value form and its join and ordering rule); the reference rule `cases.<id>.coordinates` from
      `index-convention.json`; the case shapes; and the case 3 rule (the first gold's stub stays as it is).
+   - **Only misses change:** a leaf already in the codec, or a reference that already resolves, never changes.
    - **What the author may not change:** a key, coordinate, number, digest, order or list length, and no case or field may
      be added or removed. The author may not choose a word just because it is the only one in its set.
    - **Departures:** where no codec word carries a value's meaning, the author keeps the value and records a closed-form
@@ -51,13 +52,16 @@ recommendation:
    - **No product output** is given to the author. A public table of every case 6 managed key's projectability (product
      output from public inputs) is consulted only by the checker. Under re-encoding the managed key cannot change.
    - **Sealing condition:** the author seals when every failing value-free preflight line falls on a leaf with a recorded
-     departure.
+     departure. The opening gate still requires every preflight line to pass, so a sealed gold with a
+     departure cannot be opened without a new operator decision and a reviewed gate change.
 3. **Approve the new digest.** The operator approves the new gold digest in a successor of the case contract. That
    successor changes only `gold_sha256`.
 4. **Disclose it.** The qualification report states that the second gold re-encodes the first with the codec in hand.
    Its wording and the mapping judgement postdate product evaluation and do not test the evaluator independently; its
    values do not postdate it. The report lists every departure. The report also lists
    `dg1`'s departures and the case 3 ruling, which was informed by one bit from `pf1`.
+   Descriptive prose leaves, such as case 1's `note_subject_encoding`, cannot change, may still describe the first
+   gold's forms, and are never scored.
 5. **Record the plan deviation here and in #836.** The deviation is from Plan 12.17 v2's sealing order: the second gold's
    wording is sealed after the product was evaluated on this corpus in Tasks 4 to 7. No v3 plan is published for this deviation.
 
