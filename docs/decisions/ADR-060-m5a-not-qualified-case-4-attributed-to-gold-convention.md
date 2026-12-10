@@ -1,7 +1,7 @@
 # ADR-060: M5a is not qualified, and case 4's failure is attributed to the gold's convention
 
-**Status.** Proposed. This draft records the outcome that the pre-registered check decided. It awaits the operator's
-acceptance and a Codex content review before repository delivery.
+**Status.** Accepted by the operator on 2026-12-10 ("Accept (Recommended)", same session as below). This draft awaits
+Codex content review before repository delivery.
 
 **Date.** 2026-12-10.
 
