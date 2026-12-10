@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -318,3 +319,27 @@ def test_add_index_refuses_an_artifact_whose_digest_is_not_the_configured_one(sl
     with pytest.raises(MemorySetupError, match="digest"):
         ms.add_index(slot, keyring_backend=_Keyring(), artifact=artifact)
     assert Slot.load(slot.root).features == ()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows DACL the launch gate checks")
+def test_the_slot_s_env_gateway_passes_the_launch_gate_s_own_permission_check(tmp_path: Path) -> None:
+    """Plan 12.17 Task 7: slot 4's approval refused CONFIG_FILE_PERMISSIONS_TOO_OPEN, its .env.gateway having inherited
+    C:\\worktrees's ACL. A file opened to Authenticated Users is refused by the gate, then accepted once restricted."""
+    import subprocess
+
+    from optimus.acp.launch_gate import LaunchGateError, validate_config_file_permissions
+
+    env_file = tmp_path / ".env.gateway"
+    env_file.write_text("OPTIMUS_GATEWAY_DEPENDENCY_ENABLED=true\n", encoding="utf-8")
+    subprocess.run(["icacls", str(env_file), "/grant", "*S-1-5-11:(M)"], check=True, capture_output=True)
+    with pytest.raises(LaunchGateError, match="CONFIG_FILE_PERMISSIONS_TOO_OPEN"):
+        validate_config_file_permissions(env_file)
+    ms._owner_only(env_file)
+    validate_config_file_permissions(env_file)
+
+
+def test_add_dependency_leaves_env_gateway_as_the_launch_gate_accepts_it(slot: Slot, tmp_path: Path) -> None:
+    from optimus.acp.launch_gate import validate_config_file_permissions
+
+    ms.add_dependency(slot, **_dependency_inputs(tmp_path))
+    validate_config_file_permissions(slot.config_root / ".env.gateway")

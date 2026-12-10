@@ -157,6 +157,18 @@ DEPENDENCY_PREFIX = "OPTIMUS_GATEWAY_DEPENDENCY_"
 TOOL_REDIS = "OPTIMUS_GATEWAY_TOOL_REDIS_URL"
 
 
+def _owner_only(path: Path) -> None:
+    """Replace a configuration file's DACL with a protected owner-only one (POSIX: 0600), as the launch gate requires
+    (launch_gate._validate_windows_permissions). A slot under C:\\worktrees otherwise inherits that folder's ACL
+    (Authenticated Users and others), and the approval refuses with CONFIG_FILE_PERMISSIONS_TOO_OPEN."""
+    from evidence_handoff.redaction.private_files import PrivateFileError, apply_restrictive_permissions
+
+    try:
+        apply_restrictive_permissions(path)
+    except PrivateFileError as exc:
+        raise SlotError(f"{path.name} could not be made owner-only ({exc})") from exc
+
+
 def _reader_files(reader: Path) -> dict[str, str]:
     """A reader control's workspace files: relative paths that the prepared seed does not already hold, each with its text."""
     from tests.support.acp_scenarios import _workspace_path
@@ -216,6 +228,7 @@ def add_dependency(
     env_file.parent.mkdir(parents=True, exist_ok=True)
     with env_file.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(("" if not existing or existing.endswith("\n") else "\n") + "\n".join([*lines, f"{TOOL_REDIS}={tool_redis}"]) + "\n")
+    _owner_only(env_file)  # the approval checks this file's permissions before it parses it
     data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
     data["dependency_fixture"] = {"corpus": bound(corpus), "bodies": str(bodies.resolve()), "controls": named}
     if files:
