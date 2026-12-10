@@ -9,7 +9,7 @@
     "inventory.json": "this checkpoint",
     "paid_receipt": "UNRUN: the informational model case was not released; zero spend",
     "qualification.json": "Task 8, not qualified (ADR-060)",
-    "redis-boundary.json": "Task 6",
+    "redis-boundary.json": "Task 7",
     "revert-checks.json": "42 of 46 caught on clean 7b2ed16; 2 more caught in a provisional run (revert-cp3-2); 2 equivalent misses",
     "zed-ui.json": "not produced: no Zed run was released; acpx.json is the behaviour evidence"
   },

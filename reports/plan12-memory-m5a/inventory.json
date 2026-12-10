@@ -9,8 +9,9 @@
       "where": "pyproject.toml markers and default exclusion, tools/testing/run_context.py, tests/support/child_launch_inventory.py, tests/unit/tools/test_run_context.py; used by tests/integration/memory/test_dependency_cache_m5a.py and tests/integration/optimus_gateway/test_dependency_redis.py"
     },
     {
+      "deviation": "Plan line 209 says to add this marker; it was not added. First recorded in CP1's prerequisites.json (git:5229bde, applying the CP1 Codex review), which Fable and Codex reviewed at CP1 without a finding on it, so no review ruled on it explicitly. Fable's CP3 recheck required a named ruling; the CP3 Codex review is asked for it (Codex-approved counts as operator-approved under the standing rule). The ruling is appended here.",
       "item": "requires_plan12_m5a_initializr",
-      "status": "not_needed",
+      "status": "not_added: plan deviation",
       "where": "prerequisites.json: the Initializr probe is a released script run (tools/plan12_memory/m5a_probe.py), not a pytest selection; no declaration and no test uses it"
     },
     {
