@@ -1,0 +1,67 @@
+{
+  "actual_merge_ci": {
+    "conclusion": "success",
+    "guardrails_run": 48650826009,
+    "record": "reports/plan12-memory-m5a/final-gates.json",
+    "work_status_run": 48650825991
+  },
+  "checkpoints": {
+    "CP1": "accepted by the operator 2026-12-06 (Fable and Codex ACCEPT at git:29561da)",
+    "CP2": "accepted by the operator 2026-12-07 (git:36ba50b; Codex ACCEPT)",
+    "CP3": "Fable 5.2 three passes, then Gemini Neon High standing in for Codex (the Codex CLI refused gpt-6.2-sol): accept with changes, no blockers, all applied; merge approved by the operator 2026-12-11"
+  },
+  "decisions": [
+    "ADR-056",
+    "ADR-059",
+    "ADR-060"
+  ],
+  "deviations": [
+    "the gold was re-sealed in the codec's words before the opening (ADR-059)",
+    "requires_plan12_m5a_initializr was not added; accepted by Gemini Neon at CP3 (inventory.json)",
+    "Zed not run (no release); acpx.json is the behaviour evidence"
+  ],
+  "follow_ups": {
+    "#258": "grounding guard (M5a-2)",
+    "#859": "indexed turn's dependency cancel waits for an in-flight open",
+    "#862": "Spring support snapshot refresh and its 21-day check",
+    "#863": "versioning scheme for bundled data",
+    "#864": "case 6 evaluator follow-ups (two landed; two product items moved to #866)",
+    "#865": "dependency intent misses \"depend on\"",
+    "#866": "a conflict drops a requester kept through another path",
+    "#867": "case 1 compatibility departure (waived)",
+    "#868": "case 6 unmanaged note departure (waived)",
+    "#869": "requalification: fresh corpus and gold, explicit convention, pre-seal pilot, verified replay index",
+    "#870": "product question: report every occurrence, not only Maven's nearest",
+    "#871": "note-subject differences attributed to product behaviour"
+  },
+  "handover": {
+    "issue": 235,
+    "permalink": "https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/235#issuecomment-7600960190",
+    "scope": "the M5a-2 checklist (Gradle, uv, C1, #258, approved native resolution, case 8, deps.dev, case 3; 9.5-17 working days) and M5a-1's open follow-ups"
+  },
+  "issue": 836,
+  "limitations": [
+    "live model evidence is UNRUN: the informational paid case was not released; zero paid calls and USD",
+    "indexed, host /deps and DEPS: paths and live upstream are not capacity-qualified (capacity.json)",
+    "two of 46 revert checks were caught only in a provisional dirty-tree run (revert-checks.json)",
+    "the evaluator replays from the kit's corpus index, not the digest-checked copy; this run was unaffected (#869)",
+    "the Spring support snapshot's Java rows go stale on 2027-01-05 (#862)"
+  ],
+  "paid_calls": "none",
+  "plan": "Plan 12.17 v2 (memory M5a-1, dependency intelligence for Maven and Spring), docs/superpowers/plans/archive/2026-12-04-plan-12-17-memory-dependency-intelligence-implementation_v2.md",
+  "plan_sha256": "hex:6162f2ad12c49d7080dd73b9496e1a3e067b8a2cbb7e09394233f6b7eb969f9f",
+  "qualification": {
+    "decision": "ADR-060, accepted by the operator 2026-12-10",
+    "gold": "spent: the re-encoded gold (ADR-059) was opened once; its corpus is retired",
+    "outcome": "NOT QUALIFIED",
+    "owner": "#869"
+  },
+  "schema": "plan12-memory-m5a.closure.v1",
+  "source": {
+    "merge_commit": "git:0b51875a4180afd61e4f20c30232606537a1554a",
+    "pr_head": "git:778d96ed6f5c7e12160b48071f1441fd7832577d",
+    "qualification_head": "git:4b971dea550dbfd281042003a7a214605bcd19a1",
+    "windows_suite_head": "git:8929e444dd970e60473ac006c59dc1cb26c34840"
+  },
+  "state": "Merged by PR #872 (git:0b51875a4180afd61e4f20c30232606537a1554a, 2026-12-11) on the operator's \"Merge when green\"; PR and actual-merge CI green; this closure archives the plan unchanged. M5a-1 is delivered; its one qualification is NOT QUALIFIED, attributed predominantly to the evaluation method (ADR-060)."
+}

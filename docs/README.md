@@ -152,7 +152,6 @@ Live plans (each listed in the backlog's live plan registry):
 
 | Plan | What it is |
 |---|---|
-| [Plan 12.17 v2: Memory M5a-1, dependency intelligence for Maven and Spring](superpowers/plans/2026-12-04-plan-12-17-memory-dependency-intelligence-implementation_v2.md) | #836; Maven and Spring end to end: the Initializr probe, Gateway POM/BOM/compatibility routes, the dependency module, eight read-only deps.* tools, context inclusion, DEPS: directives, bounded read-only Chat rounds and /deps; M5a-2 (Gradle, uv, C1, #258) is unnumbered; scheduled by ADR-053, policy by ADR-056 |
 | [Idle client-MCP lifetime v3](superpowers/plans/2026-10-26-idle-mcp-suspension-main-port_v3.md) | #427; A-derived lifetime owner and idle renewal on main |
 | [Plan 11.7 v7: Zed resume](superpowers/plans/2026-07-29-plan-11-7-p11-feat-zed-resume-implementation_v7.md) | #240; durable ACP sessions, Zed resume and the offline #765 parameter-code checkpoint. The archived v6 plan retains the #304 checkpoint. |
 | [Plan 11.23: client-MCP runtime composition](superpowers/plans/2026-08-18-plan-11-23-p11-fu-20-client-mcp-runtime-composition.md) | Client-supplied MCP servers at runtime |

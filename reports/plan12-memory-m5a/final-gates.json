@@ -1,6 +1,27 @@
 {
   "checkpoint": "CP3",
-  "ci": "Linux PR CI and actual-merge CI are appended when they run",
+  "ci": {
+    "actual_merge": {
+      "commit": "git:0b51875a4180afd61e4f20c30232606537a1554a",
+      "conclusion": "success",
+      "guardrails_run": 48650826009,
+      "work_status_run": 48650825991
+    },
+    "coverage_compare": {
+      "base": "main git:aba5f4046c22fc01de9f4ed5d5c004adaae94095, run 48037566081, export hex:3e5ab5aafb1b21a292d2b7ec385495d9856424eda23e601ee54b14454f556540",
+      "candidate": "git:2f3ab15708bbfac0ad2bf59beaf8baa84b807e24, run 48647751744, export hex:2c8824a4861118d690de4c67ffe23347f6d92a2358a57e9855ebe482930884d9",
+      "result": "safety rows comparable, no regression"
+    },
+    "pr": {
+      "conclusion": "success: every check passed on Linux",
+      "earlier_attempts": [
+        "run 48637834481 on ccef435: product-tests (1) failed two dependency-client tests on Linux only; fixed in 8d47a1c",
+        "run 48644127933 on 8d47a1c: tool-tests (2) failed the #334 exception-site report (one site moved 506 -> 511); fixed in 778d96e"
+      ],
+      "run": 48647751744,
+      "tested": "git:2f3ab15708bbfac0ad2bf59beaf8baa84b807e24 (PR #872's merge ref: head 778d96e on main aba5f40)"
+    }
+  },
   "cp3_artifacts": {
     "acpx.json": "Task 7: acpx-m5a-1 (17 errors, slot not prepared, nothing launched) retained; acpx-m5a-2 onward",
     "capacity.json": "Task 7. The 1.437 s case 4 warm gate measures Gateway routes over loopback, not the host /deps path; indexed, host /deps and DEPS: and live upstream modes are not qualified (capacity.json modes_not_qualified)",
@@ -89,7 +110,8 @@
     ],
     "command": "uv run --no-sync python tools/check_product_coverage.py --run-full-suite --groups tools/product-coverage-groups.json --report-json tmp/coverage/product-coverage-report.json --coverage-json tmp/coverage/coverage.json",
     "later_delta": "commits after 8929e44 change only docs and reports (Fable's and Neon's CP3 findings); the full suite did not test those bytes and is not claimed to",
-    "platform": "Windows 11, PowerShell 5.1, Python 3.14.4"
+    "platform": "Windows 11, PowerShell 5.1, Python 3.14.4",
+    "post_suite_product_change": "git:8d47a1c changed src/optimus/context/dependency_client.py after the Windows full suite (an explicit selector depth bound, found by Linux PR CI); its focused tests passed on Windows and PR CI and actual-merge CI passed on Linux. The Windows full suite is not claimed for it"
   },
   "latent_custody_finding": {
     "disposition": "no tools/ change on this branch (the qualified and suite-tested heads stay intact); the fix (replay from the digest-verified index) is folded into #869 before any requalification",
