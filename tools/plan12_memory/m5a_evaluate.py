@@ -914,12 +914,27 @@ def _central_pom(identity: str) -> str:
 def _case6_observed(session: Any, record: Mapping[str, Any], served: frozenset[str]) -> dict[str, Any]:
     """One case 6 replay's observations: the replay, the root's declarations, every model's digest, the management entries of
     each model the session verified, the URLs served and the URLs the product asked for."""
-    from context_engine.dependency import FrontierStop
+    from context_engine.dependency import ClosureSession, FrontierStop, ModelUnavailable
 
     estimate = session.estimate(phase="explicit")
-    verified = {str(identity): entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor (#866)
+    models_by_identity = {identity: entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor (#866)
+    verified = {str(identity): model for identity, model in models_by_identity.items()}
+    local = dict(estimate.local)
+
+    def read(identity: Any) -> Any:
+        if identity in local:
+            return local[identity]
+        if identity in models_by_identity:
+            return models_by_identity[identity]
+        raise ModelUnavailable("not verified")
+
+    # Fable 5.2 option E: the product's own effective management of the root (its `_Walker.effective`, the view that governs
+    # every transitive node), over the same models the replay verified; never a re-derived Maven precedence.
+    roots = estimate.closure.roots
+    governed = ClosureSession(read)._walker.effective(roots[0], estimate.profiles).management if len(roots) == 1 else {}
     inventory = estimate.inventory
     return {
+        "effective_management": {key[:2]: (managed.version, managed.source) for key, managed in governed.items()},
         "replay": replay_estimate(estimate),
         "declarations": () if isinstance(inventory, FrontierStop) else tuple(inventory.declarations),
         "models": {str(identity): digest for identity, digest in estimate.models.items()},
@@ -1064,6 +1079,15 @@ def _ga(text: Any) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def representative(claimed: Any, listed: Sequence[list[int]]) -> Any:
+    """Case 6's representative paths (Fable 5.2 option E; case 5's `one()` rule): the claimed list when it is non-empty, has
+    no repeat and every path is a real path to the key in the product's graph; else every path, which then differs."""
+    if isinstance(claimed, list) and claimed and all(p in listed for p in claimed):
+        if len({tuple(p) for p in claimed}) == len(claimed):
+            return claimed
+    return list(listed)
+
+
 def project_case6(
     observed: Mapping[str, Any],
     expected: Mapping[str, Any],
@@ -1097,17 +1121,24 @@ def project_case6(
     mcoordinates = mgraph["coordinates"]
     mroot = mcoordinates[0]
     declaration = next((d for d in mobs["declarations"] if (d.group, d.artifact) == mkey and d.managed_by), None)
-    if declaration is None:
-        raise Unprojected("a managed key no root declaration is managed for")
+    if declaration is not None:  # a root declaration: its own attribution (the mirrors' case)
+        source, effective = declaration.managed_by, declaration.version
+    else:  # Fable 5.2 option E: a transitive key, through the root's own management, at its one node's version
+        governing = mobs.get("effective_management", {}).get(mkey)
+        versions = {node.version for node in mresult.nodes if node.key == mkey and str(node) != mroot}
+        if governing is None or len(versions) != 1:
+            raise Unprojected("a managed key the managed replay's root does not govern")
+        source, effective = governing[1], versions.pop()
     mat = {text: i for i, text in enumerate(mcoordinates)}
 
     def ref(value: Any, against: Sequence[str]) -> Any:
         return value if coordinates_reference(value, coordinates_of, against) == "ok" else _NO_WORD
 
-    entries = [d for d in mobs["management"].get(declaration.managed_by, ()) if (d.group, d.artifact) == mkey]
+    entries = [d for d in mobs["management"].get(source, ()) if (d.group, d.artifact) == mkey]
     prop = re.fullmatch(r"\$\{([^}]+)\}", entries[0].version or "") if len(entries) == 1 else None
 
     managed_targets = {node for node in mresult.nodes if node.key == mkey and str(node) != mroot and str(node) in mat}
+    listed = sorted([mat[c] for c in _chain(p)] for p in _all_paths(mresult, managed_targets))
     note_status = note_gate(product_notes(mresult.notes), sharing=sharing)
     stops: dict[tuple[str, str, str], list[str]] = {}
     for stop in result.frontier:
@@ -1135,13 +1166,13 @@ def project_case6(
         "managed": {
             "conflict": mkey in {c.key for c in mresult.conflicts},
             "coordinates_ref": ref(managed.get("coordinates_ref"), mcoordinates),
-            "effective_version": declaration.version,
+            "effective_version": effective,
             "frontier": mgraph["frontier"],
             "key": f"{mkey[0]}:{mkey[1]}",
             "management_property": prop.group(1) if prop else _NO_WORD,
-            "management_source": declaration.managed_by,
+            "management_source": source,
             "note_subjects_ref": managed.get("note_subjects_ref") if note_status == "pass" else _NO_WORD,
-            "representative_paths": sorted([mat[c] for c in _chain(p)] for p in _all_paths(mresult, managed_targets)),
+            "representative_paths": representative(managed.get("representative_paths"), listed),
             "root": mroot,
         },
         "unmanaged": {

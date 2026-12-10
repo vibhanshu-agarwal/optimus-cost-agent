@@ -2165,10 +2165,57 @@ def test_case_6_reads_its_managed_half_from_the_managed_observation(tmp_path: Pa
     observed = ev.case6_observations(loaded, mirror)
     alone = ev.project_case6(observed, mirror, coordinates_of=refs, sharing={})
     assert ev.project_case6(observed, mirror, coordinates_of=refs, sharing={}, managed_observed=observed) == alone
-    bare = {**observed, "declarations": ()}
+    bare = {**observed, "declarations": (), "effective_management": {}}  # nothing attributes the managed key
     with pytest.raises(ev.Unprojected, match="managed key"):
         ev.project_case6(observed, mirror, coordinates_of=refs, sharing={}, managed_observed=bare)
     assert ev.project_case6(bare, mirror, coordinates_of=refs, sharing={}, managed_observed=observed) == alone
+
+
+def _managed_counterpart_world(tmp: Path) -> ev.Loaded:
+    """_case6_world whose BOM also manages z through `${z.version}`: the root then governs z, so z is a transitive managed key
+    with no conflict (the gold's managed counterpart: the unmanaged conflict's key, managed in another input)."""
+    loaded, _mirror, _refs = _case6_world(tmp)
+    url = f"{ev.CENTRAL}{_A.replace('.', '/')}/bom/1/bom-1.pom"
+    body = (
+        f"<project><modelVersion>4.0.0</modelVersion><groupId>{_A}</groupId><artifactId>bom</artifactId><version>1</version>"
+        "<packaging>pom</packaging><properties><m.version>1</m.version><z.version>1</z.version></properties>"
+        "<dependencyManagement><dependencies>"
+        f"<dependency><groupId>{_A}</groupId><artifactId>m</artifactId><version>${{m.version}}</version></dependency>"
+        f"<dependency><groupId>{_A}</groupId><artifactId>z</artifactId><version>${{z.version}}</version></dependency>"
+        "</dependencies></dependencyManagement></project>"
+    )
+    payload = loaded.controls["models"]["payload"]
+    for row in payload:
+        if row["url"] == url:
+            row["reply_body"] = body
+        elif row["url"] == url + ".sha1":
+            row["reply_body"] = hashlib.sha1(body.encode()).hexdigest()
+    (tmp / "controls" / "models.json").write_text(json.dumps(loaded.controls["models"]), encoding="utf-8")
+    return loaded
+
+
+def test_case_6_projects_a_transitive_managed_key_through_the_roots_own_management(tmp_path: Path) -> None:
+    """Fable 5.2 option E: a managed key the root does not declare is projected from the product's own root management (its
+    source and raw entry), at the version of its one node; a representative path list is the claimed one when every path is
+    a real path to the key, else every path (so a path off the graph still fails `paths`)."""
+    loaded, mirror, refs = _case6_world(tmp_path / "a")
+    unmanaged = ev.case6_observations(loaded, mirror)
+    managed = ev.case6_observations(_managed_counterpart_world(tmp_path / "b"), mirror)
+    assert not managed["replay"].result.conflicts
+    expected = copy.deepcopy(mirror)
+    expected["managed"].update({"key": f"{_A}:z", "representative_paths": []})
+    every = ev.project_case6(unmanaged, expected, coordinates_of=refs, sharing={}, managed_observed=managed)["managed"]
+    assert (every["management_source"], every["management_property"], every["effective_version"]) == (f"{_A}:bom:1", "z.version", "1")
+    assert every["conflict"] is False and len(every["representative_paths"]) > 1
+    expected["managed"]["representative_paths"] = every["representative_paths"][:1]
+    one = ev.project_case6(unmanaged, expected, coordinates_of=refs, sharing={}, managed_observed=managed)["managed"]
+    assert one["representative_paths"] == every["representative_paths"][:1]
+    expected["managed"]["representative_paths"] = [[0, 99]]
+    off = ev.project_case6(unmanaged, expected, coordinates_of=refs, sharing={}, managed_observed=managed)["managed"]
+    assert off["representative_paths"] == every["representative_paths"]
+    expected["managed"]["key"] = f"{_A}:nowhere"
+    with pytest.raises(ev.Unprojected, match="govern"):
+        ev.project_case6(unmanaged, expected, coordinates_of=refs, sharing={}, managed_observed=managed)
 
 
 def test_case_6_observations_swapped_or_mis_rooted_are_refused(tmp_path: Path) -> None:
