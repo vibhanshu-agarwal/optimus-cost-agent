@@ -3516,7 +3516,7 @@ def qualification(
             try:
                 actual = project_gold(case_id, observed, cases, loaded.contract["cases"]["8"]["mode"])
                 scored = score_opening(case_id, cases[case_id], actual, spec)
-                rows[case_id] = {k: scored[k] for k in ("status", "gates", "waived", "index") if k in scored}
+                rows[case_id] = {k: scored[k] for k in ("status", "gates", "waived", "index", "entries_waived") if k in scored}
             except Exception as failure:  # noqa: BLE001 (the class only: never its message, which could carry a gold value)
                 rows[case_id] = {"status": "FAIL", "gate": type(failure).__name__}
         report["cases"] = rows

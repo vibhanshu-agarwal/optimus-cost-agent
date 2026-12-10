@@ -66,7 +66,8 @@ recommendation:
      `full_case_gate` and `current_support` stay scored. Issue #867 owns it, including whether the product lacks a word.
    - **Case 6 drops only uncoded note entries.** Only the unmanaged note entries whose gold value misses the codec leave
      both records (`ENTRY_WAIVED_AT_OPENING`). Every other entry, and every subject the product adds, stays scored. The
-     verdict carries a flag only. Issue #868 owns it.
+     verdict carries a flag only. A dropped entry's subject also
+     leaves the key comparison, so the product passes whether or not it reports that subject. Issue #868 owns it.
    - **Departures are still checked against run A's waivers.** Run B rechecks them against run A's own waiver set, so
      these later waivers never alter that check.
 5. **Disclose it.** The qualification report states that the second gold re-encodes the first with the codec in hand.

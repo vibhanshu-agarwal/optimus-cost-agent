@@ -2610,6 +2610,17 @@ def test_qualification_writes_the_opening_record_before_reading_and_never_record
         _qualify(loaded, tmp_path / "q2.json")  # a second run from any output is refused
 
 
+def test_the_report_carries_case_6s_entry_waiver_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable's narrow-waiver review: the qualification report keeps score_opening's `entries_waived` flag (ADR-059's
+    disclosure), and a case whose entries were not dropped carries none."""
+    loaded, _ = _qual_world(tmp_path, monkeypatch)
+    flagged = {"6": {"status": "PASS", "gates": [], "entries_waived": ["6:$.unmanaged.note_subjects{}"]}}
+    monkeypatch.setattr(ev, "score_opening", lambda cid, exp, act, spec: flagged.get(cid, {"status": "PASS", "gates": []}))
+    report = _qualify(loaded, tmp_path / "q.json")
+    assert report["cases"]["6"]["entries_waived"] == ["6:$.unmanaged.note_subjects{}"]
+    assert "entries_waived" not in report["cases"]["5"]
+
+
 def test_a_deferred_case_3_entry_is_recorded_and_never_read_or_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Operator 2026-12-10 ("Recorded, not failing"; Fable H1): the contract lists case 3 as deferred, so its presence is a
     recorded flag; it is never projected or scored. Any other extra id still fails, recorded as a flag, never by its key."""
