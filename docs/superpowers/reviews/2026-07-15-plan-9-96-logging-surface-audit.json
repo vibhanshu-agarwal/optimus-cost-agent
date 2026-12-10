@@ -8225,6 +8225,30 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a_evaluate:main:stderr_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: after a qualification stops past the opening, prints one fixed message to stderr instead of the exception, so no gold value or diagnostic text reaches the terminal.",
+      "sanitizer": "fixed message constant",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_the_opening",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:qualification:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates the one opening record in exclusive mode ('xb') before the gold is read, so a second opening fails.",
+      "sanitizer": "exclusive create of the opening record in the kit's seal folder",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_qualification_writes_the_opening_record_before_reading_and_never_records_a_gold_value",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a_evaluate:qualification:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the opening record: its schema, the checkout head and tree, the pinned gold digest, the report path, the tested-source object ids and a fixed rule string; never a gold value.",
+      "sanitizer": "fixed opening-record schema; digests and paths only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_qualification_writes_the_opening_record_before_reading_and_never_records_a_gold_value",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m5a_evaluate:mirror_session:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: serializes a released control row's request as sorted compact JSON bytes so the mirror's fetch stand-in can match the host's request to that row; the bytes stay in memory and nothing is logged.",
