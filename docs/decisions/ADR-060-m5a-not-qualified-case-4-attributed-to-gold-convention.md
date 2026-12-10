@@ -1,7 +1,7 @@
 # ADR-060: M5a is not qualified, and case 4's failure is attributed to the gold's convention
 
-**Status.** Accepted by the operator on 2026-12-10 ("Accept (Recommended)", same session as below). This draft awaits
-Codex content review before repository delivery.
+**Status.** Accepted by the operator on 2026-12-10 ("Accept (Recommended)", same session as below). Content review at
+CP3: Fable 5.2, then Gemini Neon High standing in for Codex (accept with changes, applied).
 
 **Date.** 2026-12-10.
 

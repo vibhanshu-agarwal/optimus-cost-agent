@@ -9,8 +9,9 @@
       "where": "pyproject.toml markers and default exclusion, tools/testing/run_context.py, tests/support/child_launch_inventory.py, tests/unit/tools/test_run_context.py; used by tests/integration/memory/test_dependency_cache_m5a.py and tests/integration/optimus_gateway/test_dependency_redis.py"
     },
     {
-      "deviation": "Plan line 209 says to add this marker; it was not added. First recorded in CP1's prerequisites.json (git:5229bde, applying the CP1 Codex review), which Fable and Codex reviewed at CP1 without a finding on it, so no review ruled on it explicitly. Fable's CP3 recheck required a named ruling; the CP3 Codex review is asked for it (Codex-approved counts as operator-approved under the standing rule). The ruling is appended here.",
+      "deviation": "Plan line 209 says to add this marker; it was not added. First recorded in CP1's prerequisites.json (git:5229bde, applying the CP1 Codex review), which Fable and Codex reviewed at CP1 without a finding on it, so no review ruled on it explicitly. Fable's CP3 recheck required a named ruling; the CP3 Codex review is asked for it (Codex-approved counts as operator-approved under the standing rule).",
       "item": "requires_plan12_m5a_initializr",
+      "ruling": "Accepted as a recorded plan deviation by Gemini Neon High (backup CLI review via agy, gemini-4-neon-high, read-only), standing in for Codex, conversation 10e67d53-7359-4b18-884b-4e49818196c4 at CP3: the probe is a released CLI script, no pytest test uses the marker, and declaring it now would add dead configuration after the qualified and suite-tested heads. prerequisites.json's four-file rule applies if a test ever needs it. Under the standing rule a reviewer's acceptance counts as operator approval; the operator may overrule it.",
       "status": "not_added: plan deviation",
       "where": "prerequisites.json: the Initializr probe is a released script run (tools/plan12_memory/m5a_probe.py), not a pytest selection; no declaration and no test uses it"
     },

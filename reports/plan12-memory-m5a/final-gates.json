@@ -11,7 +11,7 @@
     "qualification.json": "Task 8, not qualified (ADR-060)",
     "redis-boundary.json": "Task 7",
     "revert-checks.json": "42 of 46 caught on clean 7b2ed16; 2 more caught in a provisional run (revert-cp3-2); 2 equivalent misses",
-    "zed-ui.json": "not produced: no Zed run was released; acpx.json is the behaviour evidence"
+    "zed-ui.json": "UNRUN: not produced: no Zed run was released; acpx.json is the behaviour evidence"
   },
   "disclosure": {
     "departures": [
@@ -88,8 +88,13 @@
       }
     ],
     "command": "uv run --no-sync python tools/check_product_coverage.py --run-full-suite --groups tools/product-coverage-groups.json --report-json tmp/coverage/product-coverage-report.json --coverage-json tmp/coverage/coverage.json",
-    "later_delta": "the commit that adds this record changes only docs and reports (Fable's CP3 findings); the full suite did not test those bytes and is not claimed to",
+    "later_delta": "commits after 8929e44 change only docs and reports (Fable's and Neon's CP3 findings); the full suite did not test those bytes and is not claimed to",
     "platform": "Windows 11, PowerShell 5.1, Python 3.14.4"
+  },
+  "latent_custody_finding": {
+    "disposition": "no tools/ change on this branch (the qualified and suite-tested heads stay intact); the fix (replay from the digest-verified index) is folded into #869 before any requalification",
+    "effect_on_this_run": "none: the kit copy hashes to hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c, the pinned corpus_index digest, and was last modified 2026-12-05, before the qualification on 2026-12-10 (hashed by its exact path)",
+    "finding": "Neon finding 1: rehearsal, product observations and the timing gate replay through the kit's seal/corpus-index.json, while custody digest-checks the repository copy (tools/plan12_memory/m5a_evaluate.py:281, 645, 2192)"
   },
   "plan": "12.17",
   "qualification": {
@@ -111,6 +116,29 @@
     "record_sha256": "hex:6b8332c10ffa9fbc5c9d386f27723481a0586d9cc08171540c7cc7198e78b1b4",
     "source_after_qualification": "no change under src/, tools/, pyproject.toml or uv.lock between 4b971de and the suite-tested 8929e44; the later commits change only docs, reports and test inventories"
   },
+  "reviews": [
+    {
+      "reviewer": "Fable 5.2 (high)",
+      "scope": "Task 8 and ADR-059/ADR-060",
+      "verdict": "REQUIRED R1-R4 and A1-A5; applied in 98068b3 (A4 in the checkpoint log, A5 on #867)"
+    },
+    {
+      "reviewer": "Fable 5.2 (high)",
+      "scope": "Task 7 records",
+      "verdict": "REQUIRED R1-R2 and A1-A4; applied in 98068b3"
+    },
+    {
+      "reviewer": "Fable 5.2 (high)",
+      "scope": "recheck of 98068b3",
+      "verdict": "REQUIRED R1 (Task 7 label) and R2 (name the Initializr deviation); applied in e8c8d8f"
+    },
+    {
+      "reviewer": "Gemini Neon High (backup CLI review via agy, gemini-4-neon-high, read-only), standing in for Codex, conversation 10e67d53-7359-4b18-884b-4e49818196c4",
+      "scope": "consolidated CP3 review at e8c8d8f, including the ADR-059 and ADR-060 content reviews",
+      "verdict": "ACCEPT WITH CHANGES; no blockers. Findings 2-4 (docs and records) applied; finding 1 below",
+      "why_not_codex": "the Codex CLI (0.163.0) refused gpt-6.2-sol on this account (\"not supported when using Codex with a ChatGPT account\"); no other Codex model was substituted"
+    }
+  ],
   "schema": "optimus.plan12_memory.m5a.final_gates/1",
   "task": 8
 }

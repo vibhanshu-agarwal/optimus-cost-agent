@@ -1,6 +1,7 @@
 # ADR-059: M5a qualification gold is re-sealed, as a recorded deviation from Plan 12.17 v2
 
-**Status.** Accepted by the operator on 2026-12-10. This draft awaits Codex content review before repository delivery.
+**Status.** Accepted by the operator on 2026-12-10. Content review at CP3: Fable 5.2, then Gemini Neon High standing in
+for Codex (accept with changes, applied).
 
 **Date.** 2026-12-10.
 
@@ -107,5 +108,5 @@ the following:
 - approving a gold digest other than the one item 3 names;
 - merging.
 
-The new gold digest needs its own operator approval. The re-seal brief was reviewed by Fable 5.2 and then by Gemini Neon
+The new gold digest had its own operator approval (item 3). The re-seal brief was reviewed by Fable 5.2 and then by Gemini Neon
 (accept with changes; its changes were applied to the brief and the sealing gate before run A) before Codex ran it.
