@@ -2363,3 +2363,151 @@ def test_a_manifest_that_pins_part_of_the_repair_set_is_refused(tmp_path: Path, 
     (repo / ev.MANIFEST).write_bytes(ev.canonical(manifest))
     with pytest.raises(ev.Refused, match="part of the repair set"):
         ev.load(repo / "contract.json", kit, repo)
+
+
+_CANARY: Final = "gold-canary-7f3a"  # a stand-in gold value that must never reach the report, stdout or stderr
+
+
+def _qual_world(tmp: Path, monkeypatch: pytest.MonkeyPatch, *, cases: dict[str, Any] | None = None) -> tuple[ev.Loaded, Path]:
+    """A stand-in kit and gold for the driver's own logic: every case's record is `{"v": <canary>}`, the product's
+    projection returns the same, and the scorer compares them. The real projections run in the dry run (design v2 Q7)."""
+    kit = tmp / "kit"
+    (kit / "seal" / "sealed").mkdir(parents=True)
+    cases = {cid: {"v": _CANARY} for cid in ev.SCORED_CASES} if cases is None else cases
+    data = ev.canonical({"schema": "stand-in", "cases": cases})
+    (kit / "seal" / "sealed" / "gold.json").write_bytes(data)
+    spec = {"type": "object", "required": {"v": {"type": "string"}}}
+    loaded = ev.Loaded(
+        manifest={"gold": {"kit_path": "seal/sealed/gold.json", "sha256": ev.sha256(data)}},
+        contract={"gold_sha256": ev.sha256(data), "cases": {"8": {"mode": "m"}}},
+        twin={},
+        shapes={"envelope": {"type": "object", "required": {"schema": {"type": "string"}}}, "cases": dict.fromkeys(ev.SCORED_CASES, spec)},
+        witness={},
+        index={},
+        controls={},
+        kit=kit,
+        custody={"contract": "PASS"},
+    )
+    state = {"head": "git:" + "a" * 40, "tree": "git:" + "b" * 40, "dirty": False}
+    monkeypatch.setattr(ev, "_git_state", lambda repository: dict(state))
+    monkeypatch.setattr(ev, "candidate_reconciliation", lambda repository, heads: {"passed": True})
+    monkeypatch.setattr(ev, "interpreter_faults", lambda repository: [])
+    monkeypatch.setattr(ev, "tested_source", lambda repository, *, commit, only=None: {"objects": {"src": "git:c"}})
+    monkeypatch.setattr(ev, "timing_gate", lambda loaded, repository, web, roots: {"status": "PASS"})
+    monkeypatch.setattr(ev, "project_gold", lambda case_id, observed, gold, mode8: {"v": _CANARY})
+    monkeypatch.setattr(
+        ev, "score_opening", lambda cid, exp, act, spec: {"status": "PASS" if exp == act else "FAIL", "gates": [] if exp == act else ["x"]}
+    )
+    return loaded, kit
+
+
+def _qualify(loaded: ev.Loaded, out: Path, **overrides: Any) -> dict[str, Any]:
+    return ev.qualification(
+        loaded,
+        Path("."),
+        Path("contract.json"),
+        out,
+        rehearse=overrides.pop("rehearse", lambda loaded, repository: {"passed": True, "required": {}, "d3_unrun": None}),
+        observe=overrides.pop("observe", lambda loaded, repository: {"case7_rehearsal": {}, "web": None, "roots": {}}),
+        reload=overrides.pop("reload", lambda: loaded),
+        **overrides,
+    )
+
+
+def test_qualification_writes_the_opening_record_before_reading_and_never_records_a_gold_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded, kit = _qual_world(tmp_path, monkeypatch)
+    out = tmp_path / "q.json"
+    report = _qualify(loaded, out)
+    assert report["passed"] is True and report["gold_opened"] is True
+    assert report["cases"]["3"]["status"] == "DEFERRED"
+    assert _CANARY not in out.read_text(encoding="utf-8")
+    assert list((kit / "seal").glob("gold-opening-*.json"))
+    with pytest.raises(ev.Refused, match="spent gold"):
+        _qualify(loaded, tmp_path / "q2.json")  # a second run from any output is refused
+
+
+def test_qualification_refuses_before_the_opening_and_leaves_the_gold_unopened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded, kit = _qual_world(tmp_path, monkeypatch)
+    failing = {"passed": False, "required": {"x": False}, "d3_unrun": None}
+    with pytest.raises(ev.Refused, match="rehearsal"):
+        _qualify(loaded, tmp_path / "a.json", rehearse=lambda loaded, repository: failing)
+    monkeypatch.setattr(ev, "candidate_reconciliation", lambda repository, heads: {"passed": False})
+    with pytest.raises(ev.Refused, match="Task 7 candidate"):
+        _qualify(loaded, tmp_path / "b.json")
+    monkeypatch.setattr(ev, "candidate_reconciliation", lambda repository, heads: {"passed": True})
+    monkeypatch.setattr(ev, "interpreter_faults", lambda repository: ["optimus.x"])
+    with pytest.raises(ev.Refused, match="outside this checkout"):
+        _qualify(loaded, tmp_path / "c.json")
+    monkeypatch.setattr(ev, "interpreter_faults", lambda repository: [])
+
+    def unobservable(loaded: ev.Loaded, repository: Path) -> dict[str, Any]:
+        raise ev.Unprojected("a managed key no root declaration is managed for")
+
+    with pytest.raises(ev.Refused, match="product observation"):
+        _qualify(loaded, tmp_path / "d.json", observe=unobservable)
+    (kit / "seal" / "sealed" / "gold.json").unlink()
+    with pytest.raises(ev.Refused, match="absent"):
+        _qualify(loaded, tmp_path / "e.json")
+    for name in "abcde":
+        assert json.loads((tmp_path / f"{name}.json").read_bytes())["gold_opened"] is False
+    assert not list((kit / "seal").glob("gold-opening-*.json"))
+
+
+def test_qualification_failures_after_the_opening_are_value_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cases = {cid: {"v": _CANARY} for cid in ev.SCORED_CASES if cid != "5"}
+    cases["9"] = {"v": _CANARY}
+    cases["6"] = {"v": 1, "w": _CANARY}  # departs from the shape
+    loaded, _kit = _qual_world(tmp_path, monkeypatch, cases=cases)
+
+    def project(case_id: str, observed: Any, gold: Any, mode8: str) -> dict[str, Any]:
+        if case_id == "7":
+            raise ev.Unprojected(f"leaks {_CANARY}")
+        return {"v": "product"} if case_id == "8" else {"v": _CANARY}
+
+    monkeypatch.setattr(ev, "project_gold", project)
+    out = tmp_path / "q.json"
+    report = _qualify(loaded, out)
+    assert report["passed"] is False
+    assert report["case_ids"] == {"case_missing": ["5"], "case_extra": ["9"], "case3_present": False}
+    assert report["cases"]["5"] == {"status": "FAIL", "gate": "case_missing"}
+    assert report["cases"]["6"] == {"status": "FAIL", "gate": "gold_shape_unrehearsed"}
+    assert report["cases"]["7"] == {"status": "FAIL", "gate": "Unprojected"}
+    assert report["cases"]["8"]["status"] == "FAIL"
+    assert _CANARY not in out.read_text(encoding="utf-8")
+
+
+def test_a_gold_digest_mismatch_or_a_source_change_stops_the_spent_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded, kit = _qual_world(tmp_path, monkeypatch)
+    wrong = dataclasses.replace(loaded, contract={**loaded.contract, "gold_sha256": "hex:" + "0" * 64})
+    wrong = dataclasses.replace(wrong, manifest={"gold": {**loaded.manifest["gold"], "sha256": "hex:" + "0" * 64}})
+    with pytest.raises(ev.Refused, match="gold_digest_mismatch"):
+        _qualify(wrong, tmp_path / "a.json")
+    assert json.loads((tmp_path / "a.json").read_bytes())["gold_opened"] is True
+    changed = dataclasses.replace(loaded, custody={"contract": "substituted"})
+    with pytest.raises(ev.Refused, match="source_or_custody_changed"):
+        _qualify(loaded, tmp_path / "b.json", reload=lambda: changed)
+    report = json.loads((tmp_path / "b.json").read_bytes())
+    assert report["passed"] is False and report["stopped"] == "source_or_custody_changed"
+
+
+def test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_the_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def qualification(loaded: Any, repository: Path, contract: Path, out: Path, **overrides: Any) -> dict[str, Any]:
+        seen["overrides"] = overrides
+        out.write_bytes(ev.canonical({"gold_opened": True}))
+        raise ev.Unprojected(f"leaks {_CANARY}")
+
+    monkeypatch.setattr(ev, "load", lambda contract, kit, repository: None)
+    monkeypatch.setattr(ev, "qualification", qualification)
+    args = ["--phase", "qualification", "--contract", "c.json", "--kit", str(tmp_path), "--output", str(tmp_path / "q.json")]
+    with pytest.raises(SystemExit) as stopped:
+        ev.main(args)
+    assert stopped.value.code == 2 and stopped.value.__cause__ is None and stopped.value.__suppress_context__
+    assert seen["overrides"] == {}
+    captured = capsys.readouterr()
+    assert _CANARY not in captured.out + captured.err and "stopped after the opening" in captured.err

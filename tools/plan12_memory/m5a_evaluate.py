@@ -32,12 +32,14 @@ import dataclasses
 import functools
 import hashlib
 import json
+import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 from tools.plan12_memory import m5a_codec as codec
 from tools.plan12_memory import m5a_shape as shape
@@ -2992,6 +2994,327 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
     }
 
 
+# --- qualification (Task 8, design v2 accepted by Fable 5.2 with changes) --------------------------------------------------------
+
+QUALIFICATION_SCHEMA: Final = "plan12-memory-m5a.qualification.v1"
+OPENING_SCHEMA: Final = "plan12-memory-m5a.gold-opening.v1"
+TASK7_HEADS: Final = {  # design v2 Q1 step 2: the Task 7 evidence heads, each with HEAD's product bytes
+    "acpx": "23d9632713b1c1ddeb755485bf8717b6d7e17e2b",  # pragma: allowlist secret - a git commit id, not a secret
+    "capacity": "8e3f66b7c6683979afb87b4da2630c03c27f6899",  # pragma: allowlist secret - a git commit id, not a secret
+    "records": "7b2ed162519597c27bffbf78f955eabeabb884bc",  # pragma: allowlist secret - a git commit id, not a secret
+}
+SCORED_CASES: Final = ("1", "2", "4", "5", "6", "7", "8")
+PRODUCT_MODULES: Final = ("optimus", "context_engine", "optimus_gateway", "optimus_security", "evidence_handoff", "tools")
+QUALIFICATION_TESTED: Final = (
+    "src",
+    "tools/plan12_memory",
+    "tests/fixtures/plan12_memory_m5a",
+    "reports/plan12-memory-m5a/sealed-set",
+    "reports/plan12-memory-m5a/corpus-index.json",
+    "reports/plan12-memory-m5a/capacity.json",
+    "pyproject.toml",
+    "uv.lock",
+)
+_STOPPED: Final = "qualification stopped after the opening; see the report"
+
+
+def _git_state(repository: Path) -> dict[str, Any]:
+    return {
+        "head": "git:" + _git(repository, "rev-parse", "HEAD"),
+        "tree": "git:" + _git(repository, "rev-parse", "HEAD^{tree}"),
+        "dirty": bool(_git(repository, "status", "--porcelain")),
+    }
+
+
+def _environment() -> str:
+    """The installed distributions, as one digest of sorted name==version lines (m6's rule)."""
+    import importlib.metadata
+
+    lines = sorted({f"{d.metadata['Name']}=={d.version}" for d in importlib.metadata.distributions() if d.metadata["Name"]})
+    return sha256("\n".join(lines).encode("utf-8"))
+
+
+def tested_source(repository: Path, *, commit: str, only: Iterable[str] | None = None) -> dict[str, Any]:
+    """What the qualification executes or reads, by git object at `commit` (m6's rule): the product, the evaluator, its pinned
+    inputs, the lock, and every tests/ module this process imported; plus the interpreter and its installed distributions."""
+    root = repository.resolve()
+    if only is None:
+        paths = {p for p in QUALIFICATION_TESTED if (root / p).exists()}
+        tests = (root / "tests").resolve()
+        for module in list(sys.modules.values()):
+            location = getattr(module, "__file__", None)
+            if location and Path(location).resolve().is_relative_to(tests):
+                paths.add(Path(location).resolve().relative_to(root).as_posix())
+    else:
+        paths = set(only)
+    return {
+        "objects": {p: "git:" + _git(repository, "rev-parse", f"{commit}:{p}") for p in sorted(paths)},
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+        "environment": _environment(),
+    }
+
+
+def interpreter_faults(repository: Path) -> list[str]:
+    """Design v2 Q1 step 3 (Fable v2 finding 5): every imported product or evaluator module is a file tracked at HEAD in this
+    checkout (an editable install from another worktree would run other bytes). Module names only, never paths' contents."""
+    root = repository.resolve()
+    tracked = set(_git(repository, "ls-files").splitlines())
+    faults = []
+    for name, module in sorted(sys.modules.items()):
+        if name.split(".")[0] not in PRODUCT_MODULES:
+            continue
+        location = getattr(module, "__file__", None)
+        if location is None:
+            continue  # a namespace package: its modules are checked one by one
+        path = Path(location).resolve()
+        if not path.is_relative_to(root) or path.relative_to(root).as_posix() not in tracked:
+            faults.append(name)
+    return faults
+
+
+def candidate_reconciliation(repository: Path, heads: Mapping[str, str]) -> dict[str, Any]:
+    """Design v2 Q1 step 2 (F8): each Task 7 evidence head is an ancestor of HEAD with the same `src/` and `uv.lock`; the
+    report lists what changed since (the evaluator, tests and records)."""
+    rows = {}
+    for label, head in sorted(heads.items()):
+        ancestor = subprocess.run(["git", "-C", str(repository), "merge-base", "--is-ancestor", head, "HEAD"]).returncode == 0
+        same = subprocess.run(["git", "-C", str(repository), "diff", "--quiet", head, "HEAD", "--", "src", "uv.lock"]).returncode == 0
+        rows[label] = {"head": f"git:{head}", "ancestor": ancestor, "product_identical": same}
+    newest = heads["records"]
+    return {
+        "heads": rows,
+        "passed": all(r["ancestor"] and r["product_identical"] for r in rows.values()),
+        "delta_since_task7": _git(repository, "diff", "--name-only", newest, "HEAD").splitlines(),
+    }
+
+
+def timing_gate(loaded: Loaded, repository: Path, web: GraphReplay, roots: Mapping[str, str]) -> dict[str, Any]:
+    """Design v2 Q3: case 4's timing from Task 7's receipt, pinned by digest. It must be the contract's corpus, the gold case 4
+    input, a warm pass within 5 s with the opening replay's node count and empty frontier, and its source an ancestor of HEAD
+    with the product, the capacity tool and the lock unchanged since. Measured on the Gateway-route path, not the host path."""
+    entry = loaded.manifest.get("capacity")
+    custody: dict[str, str] = {}
+    receipt = _pinned(repository, entry, "capacity", custody) if isinstance(entry, dict) else None
+    if receipt is None:
+        return {"status": "FAIL", "checks": {"receipt_pinned": False}}
+    warm = receipt.get("warm_gate", {}).get("case4", {})
+    source = str(receipt.get("source", "")).removeprefix("git:")
+    ancestor = subprocess.run(["git", "-C", str(repository), "merge-base", "--is-ancestor", source, "HEAD"]).returncode == 0
+    unchanged = (
+        ancestor
+        and subprocess.run(
+            ["git", "-C", str(repository), "diff", "--quiet", source, "HEAD", "--", "src", "tools/plan12_memory/m5a_capacity.py", "uv.lock"]
+        ).returncode
+        == 0
+    )
+    checks = {
+        "receipt_pinned": True,
+        "corpus": receipt.get("corpus_index_sha256") == loaded.contract["corpus_index_sha256"],
+        "input": warm.get("root") == roots["4"],
+        "warm_within_5s": warm.get("passes") is True and isinstance(warm.get("warm_seconds"), (int, float)) and warm["warm_seconds"] <= 5,
+        "same_walk": warm.get("nodes") == len(web.result.nodes) and warm.get("frontier") == [] and not web.result.frontier,
+        "source_unchanged": unchanged,
+    }
+    return {
+        "status": "PASS" if all(checks.values()) else "FAIL",
+        "checks": checks,
+        "path": "Gateway routes over loopback (Task 7), not the host path",
+    }
+
+
+def _gold_refs(cases: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        name: case["coordinates"] for name, case in cases.items() if isinstance(case, dict) and isinstance(case.get("coordinates"), list)
+    }
+
+
+def product_observations(loaded: Loaded, repository: Path) -> dict[str, Any]:
+    """Every product-side observation the opening scores, made before it (design v2 Q2): a failure here is an evaluator limit
+    and refuses with the gold unopened. No gold value enters any of them."""
+    roots = _gold_input_roots(loaded.contract, loaded.index)
+    with corpus_session(loaded, roots["4"]) as (session, _record):
+        web = host_replay(session)
+    unmanaged, managed = case6_gold_observations(loaded)
+    gold7 = gold7_observations(loaded, osv_requests(loaded, repository))
+    rehearsed7 = rehearse_gold7(gold7, loaded.shapes["cases"]["7"])
+    if rehearsed7["clean"] != "PASS" or not rehearsed7["rejected"] or not all(rehearsed7["rejected"].values()):
+        raise Refused("gold case 7's stand-in rehearsal did not pass")
+    pair = {"inputs": {"controls": ["reader-static-a", "reader-native-a"], "corpus": []}}  # the approved case 8 pair
+    return {
+        "roots": roots,
+        "case1": replay_case1(loaded),
+        "case2": replay_case2(loaded, None),  # design v2 Q2, pre-registered: the cutoff-admissible snapshot, scored once
+        "web": web,
+        "case6": (unmanaged, managed),
+        "case7": gold7,
+        "case7_rehearsal": rehearsed7,
+        "case8": case8_observations(loaded, pair),
+    }
+
+
+def project_gold(case_id: str, observed: Mapping[str, Any], gold: Mapping[str, Any], mode8: str) -> dict[str, Any]:
+    """One gold case's product record (design v2 Q2). Only reference keys the projections already use cross from the gold."""
+    if case_id == "1":
+        return dict(observed["case1"])
+    if case_id == "2":
+        return dict(observed["case2"])
+    if case_id == "4":
+        return project_case4(observed["web"], "live")
+    refs = _gold_refs(gold)
+    if case_id == "5":
+        return project_case5(observed["web"], gold["5"], coordinates_of=refs, sharing=gold["4"].get("note_subjects"))
+    if case_id == "6":
+        unmanaged, managed = observed["case6"]
+        opened = waive_at_opening("6", gold["6"])
+        return project_case6(unmanaged, opened, coordinates_of=refs, sharing=gold["4"].get("note_subjects"), managed_observed=managed)
+    if case_id == "7":
+        return project_gold7(observed["case7"], gold["7"])
+    if case_id == "8":
+        return project_case8(observed["case8"], mode8)
+    raise Unprojected("no projection for this case")
+
+
+def qualification(
+    loaded: Loaded,
+    repository: Path,
+    contract_path: Path,
+    out: Path,
+    *,
+    rehearse: Callable[[Loaded, Path], dict[str, Any]] = rehearsal,
+    observe: Callable[[Loaded, Path], dict[str, Any]] = product_observations,
+    heads: Mapping[str, str] = TASK7_HEADS,
+    reload: Callable[[], Loaded] | None = None,
+) -> dict[str, Any]:
+    """Task 8, once, on the unchanged candidate (design v2 Q1). The keyword overrides exist for the dry run only (Fable v2
+    finding 6); `main` passes none. Before the opening every refusal leaves the gold unopened; from the durable opening record
+    on, the gold is spent however the run ends, and only gate and class names are recorded (never a gold value)."""
+    gold_entry = loaded.manifest.get("gold") or {}
+    gold_hex = str(loaded.contract["gold_sha256"]).removeprefix("hex:")
+    gold_path = loaded.kit / str(gold_entry.get("kit_path"))
+    opening = loaded.kit / "seal" / f"gold-opening-{gold_hex}.json"
+    state = _git_state(repository)
+    if state["dirty"]:
+        raise Refused("the checkout has uncommitted changes, so the tested commit would not be exact")
+    if opening.exists():
+        raise Refused("an opening record exists: spent gold is never reopened")
+    if out.exists():
+        raise Refused("the output exists: qualification writes a fresh report")
+    if gold_entry.get("sha256") != loaded.contract["gold_sha256"] or gold_entry.get("kit_path") != "seal/sealed/gold.json":
+        raise Refused("the manifest does not pin the contract's gold at its sealed path")
+    report: dict[str, Any] = {
+        "schema": QUALIFICATION_SCHEMA,
+        "phase": "qualification",
+        **{k: v for k, v in state.items() if k != "dirty"},
+        "custody": dict(sorted(loaded.custody.items())),
+        "gold_opened": False,
+    }
+
+    def refuse(reason: str) -> NoReturn:
+        report["stopped"] = reason
+        write_canonical(out, report)
+        raise Refused(reason)
+
+    if any(v != "PASS" for v in loaded.custody.values()):
+        refuse("custody does not pass; the gold was not opened")
+    report["candidate"] = candidate_reconciliation(repository, heads)
+    if not report["candidate"]["passed"]:
+        refuse("the product is not the Task 7 candidate's; the gold was not opened")
+    if interpreter_faults(repository):
+        refuse("a product module was imported from outside this checkout; the gold was not opened")
+    rehearsed = rehearse(loaded, repository)
+    report["rehearsal"] = {
+        "sha256": sha256(canonical(rehearsed)),
+        "required": rehearsed["required"],
+        "d3_unrun": rehearsed.get("d3_unrun"),
+    }
+    if not rehearsed.get("passed"):
+        refuse("the rehearsal did not pass; the gold was not opened")
+    try:
+        observed = observe(loaded, repository)
+    except (Unprojected, Refused) as reason:
+        refuse(f"a product observation could not be made ({type(reason).__name__}); the gold was not opened")
+    report["case7_rehearsal"] = observed["case7_rehearsal"]
+    report["timing"] = timing_gate(loaded, repository, observed["web"], observed["roots"])
+    head = state["head"].removeprefix("git:")
+    if interpreter_faults(repository):
+        refuse("a product module was imported from outside this checkout; the gold was not opened")
+    report["tested_source"] = binding = tested_source(repository, commit=head)
+    now = _git_state(repository)
+    if now["head"] != state["head"] or now["dirty"]:
+        refuse("the checkout moved or changed before the opening; the gold was not opened")
+    if not gold_path.is_file():
+        refuse("the pinned gold file is absent; the gold was not opened")
+    record = {
+        "schema": OPENING_SCHEMA,
+        "head": state["head"],
+        "tree": state["tree"],
+        "gold_sha256": loaded.contract["gold_sha256"],
+        "report": str(out),
+        "tested_source": binding,
+        "rule": "the gold is spent from this record on, however the run ends",
+    }
+    with opening.open("xb") as handle:  # durable before the gold is read
+        handle.write(canonical(record))
+        handle.flush()
+        os.fsync(handle.fileno())
+    report["gold_opened"] = True
+    try:
+        data = gold_path.read_bytes()
+        if sha256(data) != loaded.contract["gold_sha256"]:
+            raise Refused("gold_digest_mismatch")
+        raw = strict_json(data)
+        cases = raw.get("cases") if isinstance(raw, dict) else None
+        envelope = {k: v for k, v in raw.items() if k != "cases"} if isinstance(raw, dict) else raw
+        report["envelope"] = "PASS" if isinstance(cases, dict) and not shape.conforms(envelope, loaded.shapes["envelope"]) else "FAIL"
+        cases = cases if isinstance(cases, dict) else {}
+        ids = set(cases)
+        report["case_ids"] = {
+            "case_missing": sorted(set(SCORED_CASES) - ids),
+            "case_extra": sorted(ids - set(SCORED_CASES) - {"3"}),
+            "case3_present": "3" in ids,
+        }
+        rows: dict[str, Any] = {"3": {"status": "DEFERRED", "reason": "M5a-2"}}
+        for case_id in SCORED_CASES:
+            if case_id not in cases:
+                rows[case_id] = {"status": "FAIL", "gate": "case_missing"}
+                continue
+            spec = loaded.shapes["cases"][case_id]
+            if shape.conforms(cases[case_id], spec):
+                rows[case_id] = {"status": "FAIL", "gate": "gold_shape_unrehearsed"}
+                continue
+            try:
+                actual = project_gold(case_id, observed, cases, loaded.contract["cases"]["8"]["mode"])
+                scored = score_opening(case_id, cases[case_id], actual, spec)
+                rows[case_id] = {k: scored[k] for k in ("status", "gates", "waived", "index") if k in scored}
+            except Exception as failure:  # noqa: BLE001 (the class only: never its message, which could carry a gold value)
+                rows[case_id] = {"status": "FAIL", "gate": type(failure).__name__}
+        report["cases"] = rows
+        now = _git_state(repository)
+        again = (reload or (lambda: load(contract_path, loaded.kit, repository)))()
+        if (
+            now["head"] != state["head"]
+            or now["dirty"]
+            or tested_source(repository, commit=head, only=binding["objects"]) != binding
+            or interpreter_faults(repository)
+            or again.custody != loaded.custody
+        ):
+            raise Refused("source_or_custody_changed")
+        report["passed"] = (
+            report["envelope"] == "PASS"
+            and not any(report["case_ids"].values())
+            and all(rows[c]["status"] == "PASS" for c in SCORED_CASES)
+            and report["timing"]["status"] == "PASS"
+        )
+    except BaseException as failure:
+        report["stopped"] = type(failure).__name__ if not isinstance(failure, Refused) else str(failure)
+        report["passed"] = False
+        write_canonical(out, report)
+        raise
+    write_canonical(out, report)
+    return report
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.plan12_memory.m5a_evaluate")
     parser.add_argument("--phase", choices=("rehearsal", "qualification"), required=True)
@@ -3004,7 +3327,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise Refused(f"{args.output} exists: the output must be fresh")
     loaded = load(args.contract, args.kit, repository)
     if args.phase == "qualification":
-        raise Refused("qualification is built with the round-150 case shapes")
+        try:
+            report = qualification(loaded, repository, args.contract, args.output)
+        except BaseException:
+            opened = args.output.exists() and json.loads(args.output.read_bytes()).get("gold_opened") is True
+            if not opened:
+                raise  # before the opening: no gold value can be in the message
+            print(_STOPPED, file=sys.stderr)  # after it: a fixed message and no traceback (design v2 Q1, F7)
+            raise SystemExit(2) from None
+        print(f"{args.output}: passed={report['passed']}")
+        return 0 if report["passed"] else 1
     report = rehearsal(loaded, repository)
     data = write_canonical(args.output, report)
     print(f"{args.output}: {sha256(data)} passed={report['passed']} required={json.dumps(report['required'], sort_keys=True)}")
