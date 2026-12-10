@@ -1,4 +1,8 @@
 {
+ "capacity": {
+  "path": "reports/plan12-memory-m5a/capacity.json",
+  "sha256": "hex:be683c89ba09ba13ed42c9dd0904e4d6c876e79c6ecfbaf52968d216b732f507"
+ },
  "case_shapes": {
   "path": "reports/plan12-memory-m5a/sealed-set/case-shapes.json",
   "sha256": "hex:3e0b89fab8b7d50722449ef925f99a954eccaebc0bc3fd43704ab407f6aea50a"
@@ -121,6 +125,10 @@
  "frontier_witness": {
   "path": "reports/plan12-memory-m5a/sealed-set/frontier-coverage.json",
   "sha256": "hex:af74165e85c2abd4dee948a58a2486f52039078013acb06e42fd125914cc8d42"
+ },
+ "gold": {
+  "kit_path": "seal/sealed/gold.json",
+  "sha256": "hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b"
  },
  "independent": {
   "control-2-outage": {
