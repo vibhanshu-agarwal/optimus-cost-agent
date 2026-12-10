@@ -38,6 +38,7 @@ _REQUIREMENTS = re.compile(
     r"Spring Boot (\d+\.\d+)\.\d+\S* requires (?:at least )?Java (\d+) "
     r"and is compatible (?:with versions )?up to and including Java (\d+)"
 )
+_NOT_PROSE = re.compile(r"(?is)<!--.*?-->|<(script|style)\b.*?</\1\s*>")
 _OBSERVATION = ("observed_utc", "digest")
 
 
@@ -78,10 +79,15 @@ def _facts(row: dict[str, Any], body: bytes) -> dict[str, Any]:
     """The fields of one row that its source states."""
     scope = row["scope"]
     if row["kind"] == "boot_requirements":
-        text = " ".join(html.unescape(re.sub(r"<[^>]+>", "", body.decode("utf-8"))).split())
+        prose = _NOT_PROSE.sub(" ", body.decode("utf-8"))
+        text = " ".join(html.unescape(re.sub(r"<[^>]+>", "", prose)).split())
         stated = set(_REQUIREMENTS.findall(text))
         if len(stated) != 1 or next(iter(stated))[0] != scope["boot"]:
-            raise RefreshError(f"{row['source']}: no single Java statement for Boot {scope['boot']}: {sorted(stated)}")
+            # The 4.2 row cites the unversioned page. When that moves on, its versioned URL starts to exist.
+            raise RefreshError(
+                f"{row['source']}: no single Java statement for Boot {scope['boot']}: {sorted(stated)}. If the page moved "
+                f"on, set the row's source to https://docs.spring.io/spring-boot/{scope['boot']}/system-requirements.html"
+            )
         _, java_min, java_max = stated.pop()
         return {"java_min": int(java_min), "java_max": int(java_max)}
     subject = scope["train" if row["kind"] == "cloud_train" else "boot"]
@@ -90,7 +96,9 @@ def _facts(row: dict[str, Any], body: bytes) -> dict[str, Any]:
     facts: dict[str, Any] = {"support_end": date.fromisoformat(generation["ossSupportEndDate"]).isoformat()}
     if row["kind"] == "cloud_train":
         linked = generation["linkedGenerations"]["spring-boot"]
-        facts["boot_generations"] = [name.removesuffix(".x") for name in linked]
+        if not isinstance(linked, list) or not linked:
+            raise TypeError("linkedGenerations.spring-boot is not a list of Boot lines")
+        facts["boot_generations"] = sorted(name.removesuffix(".x") for name in linked)
     return facts
 
 
@@ -125,10 +133,8 @@ def _append(variable: str, line: str) -> None:
 def _warn_if_due(snapshot: Path, today: date) -> None:
     try:
         due = due_rows(load_support(snapshot.read_bytes()), today)
-    except (OSError, EvidenceInvalid) as error:
-        print(f"::warning::Spring support snapshot could not be read: {error}")
-        return
-    if due:
+        if not due:
+            return
         last = min(row.observed.date() for row in due) + timedelta(days=UNDATED_ROW_DAYS)
         message = (
             f"Spring support snapshot: {len(due)} undated rows are {REFRESH_AFTER_DAYS} or more days old and are current "
@@ -136,6 +142,8 @@ def _warn_if_due(snapshot: Path, today: date) -> None:
         )
         print(f"::warning::{message}")
         _append("GITHUB_STEP_SUMMARY", message)
+    except (OSError, EvidenceInvalid) as error:
+        print(f"::warning::Spring support age check could not finish: {error}")
 
 
 def main(argv: list[str] | None = None, *, fetch: Callable[[str], bytes] = fetch, now: datetime | None = None) -> int:

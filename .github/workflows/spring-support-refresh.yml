@@ -48,17 +48,21 @@ jobs:
           TITLE: Refresh the Spring support snapshot
         shell: bash
         run: |
+          # An open PR may carry a reviewer's fixes, so it is never overwritten. Merge or close it first.
+          open=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')
+          if [[ -n "$open" ]]; then
+            echo "::warning::Refresh PR #$open is still open; it was not updated."
+            exit 0
+          fi
           git switch -c "$BRANCH"
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -m "$TITLE (#862)" -- src/optimus_gateway/dependency_sources/spring_support.json
           gh auth setup-git
           git push --force origin "$BRANCH"
-          if [[ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]]; then
-            printf '%s\n' \
-              'Automated refresh of `spring_support.json` by `tools/refresh_spring_support.py`. Refs #862' \
-              '' \
-              'Check the changed facts, then select **Approve workflows to run** to start the required checks.' \
-              '' \
-              'Master-plan impact: none: packaged Spring support data only.' > "$RUNNER_TEMP/body.md"
-            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
-          fi
+          printf '%s\n' \
+            'Automated refresh of `spring_support.json` by `tools/refresh_spring_support.py`. Refs #862' \
+            '' \
+            'Check the changed facts, then select **Approve workflows to run** to start the required checks.' \
+            '' \
+            'Master-plan impact: none: packaged Spring support data only.' > "$RUNNER_TEMP/body.md"
+          gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"

@@ -101,6 +101,17 @@ def test_unchanged_sources_are_re_observed_without_a_content_change() -> None:
         assert row["digest"] == "sha256:" + hashlib.sha256(sources[row["source"]]).hexdigest()
 
 
+def test_the_order_of_boot_lines_is_not_a_change() -> None:
+    sources = _sources()
+    sources[CLOUD_API] = _api(
+        {"name": "2025.1.x", "ossSupportEndDate": "2027-07-31", "linkedGenerations": {"spring-boot": ["4.1.x", "4.0.x"]}}
+    )
+
+    _, changed = refresh.refreshed(_snapshot(), _fetch(sources), NOW)
+
+    assert changed is False
+
+
 def test_changed_facts_are_rewritten_and_reported() -> None:
     sources = _sources()
     sources[BOOT_API] = _api({"name": "4.1.x", "ossSupportEndDate": "2027-09-30"})
@@ -124,7 +135,15 @@ def test_changed_facts_are_rewritten_and_reported() -> None:
         (BOOT_API, _api({"name": "4.1.x", "ossSupportEndDate": None})),
         (BOOT_API, _api({"name": "4.1.x", "ossSupportEndDate": "soon"})),
         (CLOUD_API, _api({"name": "2025.1.x", "ossSupportEndDate": "2027-07-31", "linkedGenerations": {}})),
+        (CLOUD_API, _api({"name": "2025.1.x", "ossSupportEndDate": "2027-07-31", "linkedGenerations": {"spring-boot": []}})),
+        (
+            CLOUD_API,
+            _api({"name": "2025.1.x", "ossSupportEndDate": "2027-07-31", "linkedGenerations": {"spring-boot": {"4.0.x": 0}}}),
+        ),
         (PAGE, _page("Requirements have moved.")),
+        # a statement only in a script or a comment is not the page's statement
+        (PAGE, _page("<script>'Spring Boot 4.1.3 requires Java 17 and is compatible up to and including Java 27'</script>")),
+        (PAGE, _page("<!-- Spring Boot 4.1.3 requires Java 17 and is compatible up to and including Java 27 -->")),
         # an unversioned "current" page that moved to the next line must not feed this row
         (PAGE, _page("Spring Boot 4.2.0 requires at least Java 17 and is compatible up to and including Java 27.")),
     ],
@@ -183,6 +202,8 @@ def test_the_check_only_run_warns_in_the_job_summary_and_never_fails(
     assert refresh.main(argv, now=NOW + timedelta(days=100)) == 0
     assert "2027-01-05" in summary.read_text(encoding="utf-8")
     assert "::warning::" in capsys.readouterr().out
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path))  # unwritable: still only a warning
+    assert refresh.main(argv, now=NOW + timedelta(days=100)) == 0
     snapshot.write_bytes(b"not json")  # a broken snapshot is other tests' failure, never this warning's
     assert refresh.main(argv, now=NOW) == 0
 
