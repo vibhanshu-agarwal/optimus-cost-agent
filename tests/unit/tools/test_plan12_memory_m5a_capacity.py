@@ -30,7 +30,20 @@ def test_a_warm_pass_over_the_cold_run_s_cache_charges_and_sends_nothing_for_mod
     warm = replay.warm(root, {}, cache)
     assert (cold["model_operations"], cold["model_sends"]) == (1, 2), cold
     assert warm == {**warm, "model_operations": 0, "model_sends": 0, "nodes": 1, "frontier": [], "stops": []}, warm
-    assert cap._warm_passes({"warm": warm})
     assert replay.warm(root, {}, InMemoryCacheClient())["model_sends"] == 2
-    assert not cap._warm_passes({"warm": {**warm, "seconds": cap.WARM_SECONDS + 0.001}})
-    assert not cap._warm_passes({"warm": {**warm, "frontier": ["missing"]}})
+    run = {"nodes": cold["nodes"], "frontier": cold["frontier"]}
+    assert cap._warm_passes({**run, "warm": warm})
+    assert not cap._warm_passes({**run, "warm": {**warm, "seconds": cap.WARM_SECONDS + 0.001}})
+    assert not cap._warm_passes({**run, "warm": {**warm, "frontier": ["missing"]}})  # differs from the cold walk
+    assert not cap._warm_passes({**run, "warm": {**warm, "model_sends": 1}})
+    assert cap._warm_passes({"nodes": 1, "frontier": ["unmanaged_conflict"], "warm": {**warm, "frontier": ["unmanaged_conflict"]}})
+
+
+def test_case_4_s_root_is_the_workspace_root_whose_body_the_contract_pins() -> None:
+    import pytest
+
+    index = {"workspace_roots": {"com.example:web:1": "hex:aa", "com.example:cloud:1": "hex:bb"}}
+    contract = {"selectors": {"workspace_input_body_sha256": {"web": "hex:aa", "cloud": "hex:bb"}}}
+    assert cap._case4_root(contract, index) == "com.example:web:1"
+    with pytest.raises(ValueError):
+        cap._case4_root({"selectors": {"workspace_input_body_sha256": {"web": "hex:cc"}}}, index)

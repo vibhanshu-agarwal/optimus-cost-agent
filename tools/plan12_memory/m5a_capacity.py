@@ -237,8 +237,18 @@ def _record(scripts: Any, run_id: str) -> dict[str, str]:
 
 
 def _warm_passes(run: Mapping[str, Any]) -> bool:
+    """The warm walk reproduces the cold one (its nodes and frontier) in time, with no stop and no model send. A pinned
+    input's own frontier (case 6's unmanaged conflict) is a fact of that input, not a warm failure."""
     warm = run["warm"]
-    return warm["seconds"] <= WARM_SECONDS and not warm["frontier"] and not warm["stops"] and warm["model_sends"] == 0
+    same = warm["nodes"] == run["nodes"] and warm["frontier"] == run["frontier"]
+    return same and warm["seconds"] <= WARM_SECONDS and not warm["stops"] and warm["model_sends"] == 0
+
+
+def _case4_root(contract: Mapping[str, Any], index: Mapping[str, Any]) -> str:
+    """Case 4's web fixture: the workspace root whose body the contract pins (as the evaluator's `_gold_input_roots`)."""
+    pinned = contract["selectors"]["workspace_input_body_sha256"]["web"]
+    [root] = [name for name, digest in index["workspace_roots"].items() if digest == pinned]
+    return root
 
 
 def _total(operations: int, sends: int, osv: int) -> dict[str, int]:
@@ -306,9 +316,10 @@ def _workspace(index: Mapping[str, Any], kit: Path) -> dict[Coordinate, bytes]:
     return found
 
 
-def measure(index_path: Path, kit: Path, source: str, redis: Any = None) -> dict[str, Any]:
+def measure(index_path: Path, kit: Path, source: str, redis: Any = None, contract: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Each root cold then warm. With `redis` (a dedicated instance: its cache keys are cleared before every cold run),
-    run state and the cache are the Gateway's own Redis client's."""
+    run state and the cache are the Gateway's own Redis client's. With `contract`, case 4's root must also walk with an
+    empty frontier."""
     index = json.loads(index_path.read_text(encoding="utf-8"))
     replay = _Replay(FixtureTransport.from_corpus(index_path, kit), redis=redis)
     workspace = _workspace(index, kit)
@@ -323,6 +334,13 @@ def measure(index_path: Path, kit: Path, source: str, redis: Any = None) -> dict
         run["warm"] = replay.warm(root, workspace, cache)
         runs.append(run)
     complete = [run for run in runs if run["complete_replay"]]
+    warm_ok = bool(complete) and all(_warm_passes(run) for run in complete)
+    case4: dict[str, Any] | None = None
+    if contract is not None:
+        name = _case4_root(contract, index)
+        [run4] = [run for run in runs if run["root"] == name]
+        case4 = {"root": name, "nodes": run4["nodes"], "frontier": run4["frontier"], "warm_seconds": run4["warm"]["seconds"]}
+        case4["passes"] = run4["complete_replay"] and not run4["frontier"] and _warm_passes(run4)
     return {
         "schema": SCHEMA if redis is None else SCHEMA_REDIS,
         "source": f"git:{source}",
@@ -330,8 +348,12 @@ def measure(index_path: Path, kit: Path, source: str, redis: Any = None) -> dict
         "mode": "gateway_routes_loopback_unindexed_fixture_replay" + ("" if redis is None else "_tool_state_redis"),
         "modes_not_qualified": ["indexed (Task 4)", "host /deps and DEPS: paths (Tasks 4-5)", "live upstream"],
         "warm_gate": {
-            "rule": f"every complete root warm: open and walk within {WARM_SECONDS:g} s, empty frontier, no stop, no model send",
-            "verdict": "PASS" if complete and all(_warm_passes(run) for run in complete) else "FAIL",
+            "rule": (
+                f"every complete root warm: open and walk within {WARM_SECONDS:g} s, the cold walk's nodes and frontier, no stop,"
+                " no model send; case 4's root (the contract's web fixture) also with an empty frontier"
+            ),
+            "case4": case4,
+            "verdict": "PASS" if warm_ok and (case4 is None or case4["passes"]) else "FAIL",
             "slowest_seconds": max((run["warm"]["seconds"] for run in complete), default=None),
         },
         "rule": "min(ceiling, ceil(1.25 x largest complete cold run)) per counter",
@@ -364,13 +386,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--source", required=True, help="the full commit the replay ran on")
     parser.add_argument("--redis-url", help="a dedicated tool-state Redis (released for Task 7): its cache keys are cleared")
+    parser.add_argument("--contract", type=Path, help="the case contract, naming case 4's web fixture body")
     args = parser.parse_args(argv)
     redis = None
     if args.redis_url:
         from optimus_gateway.tool_state import RedisGatewayToolStateStore
 
         redis = RedisGatewayToolStateStore.from_url(args.redis_url).redis_client  # the client build_dependency_routes uses
-    result = measure(args.index, args.kit, args.source, redis)
+    contract = json.loads(args.contract.read_text(encoding="utf-8")) if args.contract else None
+    result = measure(args.index, args.kit, args.source, redis, contract)
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     summary = {key: result[key] for key in ("batched_osv", "singleton_osv", "warm_gate")}
     sys.stdout.write(json.dumps(summary) + "\n")
