@@ -49,9 +49,10 @@ from optimus.context.dependency_client import DependencyClient, DependencyRun, D
 from optimus.guardrails.permissions import ExecutionMode
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus_gateway import dependency_routes as dr
-from optimus_gateway.dependency_cache import DependencyCache, InMemoryCacheClient
+from optimus_gateway.dependency_cache import PREFIX, DependencyCache, InMemoryCacheClient
 from optimus_gateway.dependency_fixture import FixtureTransport
 from optimus_gateway.dependency_state import DependencyRunState, InMemoryRunScripts, ReplayFence
+from optimus_gateway.dependency_state import _key as _run_key
 from optimus_gateway.models import GatewayServiceConfig
 from optimus_gateway.server import serve_gateway
 from optimus_security import dependency_attestation as da
@@ -59,6 +60,8 @@ from optimus_security import gateway_identity as gi
 from optimus_security.dependency_policy import MAVEN_ROUTE, MAX_CALLS_CEILING, MAX_SENDS_CEILING, parse_policy
 
 SCHEMA = "plan12-memory-m5a.cp1-capacity.v1"
+SCHEMA_REDIS = "plan12-memory-m5a.task7-capacity.v1"  # the same replay on the released tool-state Redis, with the warm pass
+WARM_SECONDS = 5.0  # case 4: the graph within five seconds warm
 MARGIN = 1.25
 OSV_BATCH = dr.MAX_OSV_BATCH
 _SECRET = "p1217-capacity-local"  # pragma: allowlist secret - an in-process loopback key, never a credential
@@ -82,12 +85,14 @@ _BOOT = "4.1.3"
 
 
 class _Replay:
-    """One in-process Gateway over the corpus, fresh state per run."""
+    """One in-process Gateway over the corpus, fresh run state per session."""
 
-    def __init__(self, transport: FixtureTransport, policy: Any = _POLICY, *, start_ms: int | None = None) -> None:
+    def __init__(self, transport: FixtureTransport, policy: Any = _POLICY, *, start_ms: int | None = None, redis: Any = None) -> None:
         """`start_ms` starts the Gateway's clock at that instant, advancing in real time from the session's start (Task 6: a
-        replay judges freshness as at capture, so the evaluation's own delay never makes a reply stale)."""
-        self.transport, self.policy, self.start_ms = transport, policy, start_ms
+        replay judges freshness as at capture, so the evaluation's own delay never makes a reply stale). `redis` is the
+        Gateway's own tool-state client (`RedisGatewayToolStateStore.from_url`, as `build_dependency_routes` makes it): run
+        state and the cache then live in that Redis instead of in memory."""
+        self.transport, self.policy, self.start_ms, self.redis = transport, policy, start_ms, redis
         identity = gi.compose_identity(
             provider="openrouter",
             base_url="http://127.0.0.1:9/api/v1",
@@ -113,9 +118,12 @@ class _Replay:
         )
 
     @contextlib.contextmanager
-    def session(self) -> Iterator[tuple[DependencyClient, InMemoryRunScripts]]:
-        """The Gateway served on loopback with fresh run state and an empty cache, and a client bound to it (Task 6 reuses this)."""
-        scripts = InMemoryRunScripts()
+    def session(self, cache: Any = None) -> Iterator[tuple[DependencyClient, Any]]:
+        """The Gateway served on loopback, and a client bound to it (Task 6 reuses this). Without `redis` the run state is
+        fresh and in memory; the cache is `cache` when given (a warm pass reuses the cold run's), else an empty one."""
+        scripts = self.redis if self.redis is not None else InMemoryRunScripts()
+        if cache is None:
+            cache = self.redis if self.redis is not None else InMemoryCacheClient()
         assert self.config.dependency_attestation is not None
         offset = 0 if self.start_ms is None else self.start_ms - int(time.time() * 1000)
 
@@ -126,7 +134,7 @@ class _Replay:
             policy=self.policy,
             attestation=self.config.dependency_attestation,
             state=DependencyRunState(client=scripts, wall_ms=wall_ms),
-            cache=DependencyCache(client=InMemoryCacheClient(), wall_ms=wall_ms),
+            cache=DependencyCache(client=cache, wall_ms=wall_ms),
             transport=self.transport,
             fence=ReplayFence(),
         )
@@ -152,8 +160,8 @@ class _Replay:
             server.server_close()
             thread.join(5)
 
-    def run(self, root: Coordinate, workspace: Mapping[Coordinate, bytes]) -> dict[str, Any]:
-        with self.session() as (client, scripts):
+    def run(self, root: Coordinate, workspace: Mapping[Coordinate, bytes], cache: Any = None) -> dict[str, Any]:
+        with self.session(cache) as (client, scripts):
             started = time.monotonic()
             run = client.open_run(session_id="capacity", mode=ExecutionMode.AGENT)
             run._explicit_left = math.inf  # measurement only: counts, not the 30 s allowance, decide this run
@@ -161,7 +169,7 @@ class _Replay:
             stops: list[str] = []
             origins: dict[str, int] = {}
             result = ClosureSession(lambda identity: _read(run, root, workspace, identity, stops, origins)).walk((root,))
-            after_models = dict(scripts.hashes[next(iter(scripts.hashes))])
+            after_models = _record(scripts, run.run_id)
             spring = run.call(MAVEN_ROUTE, "spring", {"boot_version": _BOOT}, phase="explicit", origin="listed")
             group, artifact = _PUBLICATION_REPLAYED
             publication = run.call(MAVEN_ROUTE, "publication", {"group": group, "artifact": artifact}, phase="explicit", origin="listed")
@@ -169,7 +177,7 @@ class _Replay:
                 [{"group": node.group, "artifact": node.artifact, "version": node.version} for node in result.nodes]
             )
             seconds = time.monotonic() - started
-        [record] = scripts.hashes.values()
+        record = _record(scripts, run.run_id)
         operations, sends = int(record["ops"]), int(record["sends"])
         components = len(admissible) + (root not in workspace)  # a public root is queried by its own explicit lookup
         osv = math.ceil(components / OSV_BATCH)
@@ -199,6 +207,38 @@ class _Replay:
             "cold_total": _total(operations, sends, osv),
             "cold_total_singleton_osv": _total(operations, sends, components),
         }
+
+    def warm(self, root: Coordinate, workspace: Mapping[Coordinate, bytes], cache: Any) -> dict[str, Any]:
+        """The same root again in a fresh run over the cache its cold run filled: opening the run and walking the closure,
+        timed together (case 4's warm gate). Immutable models charge and send nothing warm."""
+        with self.session(cache) as (client, scripts):
+            started = time.monotonic()
+            run = client.open_run(session_id="capacity-warm", mode=ExecutionMode.AGENT)
+            run._explicit_left = math.inf
+            run.register_closure((root,), workspace)
+            stops: list[str] = []
+            result = ClosureSession(lambda identity: _read(run, root, workspace, identity, stops, {})).walk((root,))
+            seconds = time.monotonic() - started
+            record = _record(scripts, run.run_id)
+        return {
+            "seconds": round(seconds, 3),
+            "model_operations": int(record["ops"]),
+            "model_sends": int(record["sends"]),
+            "nodes": len(result.nodes),
+            "frontier": sorted({f.reason for f in result.frontier}),
+            "stops": sorted(set(stops)),
+        }
+
+
+def _record(scripts: Any, run_id: str) -> dict[str, str]:
+    """A run's hash, from the in-memory scripts or the Redis client the Gateway used."""
+    key = _run_key(run_id)
+    return dict(scripts.hashes[key]) if isinstance(scripts, InMemoryRunScripts) else dict(scripts.hgetall(key))
+
+
+def _warm_passes(run: Mapping[str, Any]) -> bool:
+    warm = run["warm"]
+    return warm["seconds"] <= WARM_SECONDS and not warm["frontier"] and not warm["stops"] and warm["model_sends"] == 0
 
 
 def _total(operations: int, sends: int, osv: int) -> dict[str, int]:
@@ -266,19 +306,34 @@ def _workspace(index: Mapping[str, Any], kit: Path) -> dict[Coordinate, bytes]:
     return found
 
 
-def measure(index_path: Path, kit: Path, source: str) -> dict[str, Any]:
+def measure(index_path: Path, kit: Path, source: str, redis: Any = None) -> dict[str, Any]:
+    """Each root cold then warm. With `redis` (a dedicated instance: its cache keys are cleared before every cold run),
+    run state and the cache are the Gateway's own Redis client's."""
     index = json.loads(index_path.read_text(encoding="utf-8"))
-    replay = _Replay(FixtureTransport.from_corpus(index_path, kit))
+    replay = _Replay(FixtureTransport.from_corpus(index_path, kit), redis=redis)
     workspace = _workspace(index, kit)
     roots = [*workspace, *(parse_coordinate(text) for text in index["pinned_roots"])]
-    runs = [replay.run(root, workspace) for root in roots]
+    runs = []
+    for root in roots:
+        if redis is not None:
+            for key in redis.scan_iter(match=f"{PREFIX}*"):
+                redis.delete(key)
+        cache = redis if redis is not None else InMemoryCacheClient()
+        run = replay.run(root, workspace, cache)
+        run["warm"] = replay.warm(root, workspace, cache)
+        runs.append(run)
     complete = [run for run in runs if run["complete_replay"]]
     return {
-        "schema": SCHEMA,
+        "schema": SCHEMA if redis is None else SCHEMA_REDIS,
         "source": f"git:{source}",
         "corpus_index_sha256": "hex:" + hashlib.sha256(index_path.read_bytes()).hexdigest(),
-        "mode": "gateway_routes_loopback_unindexed_fixture_replay",
+        "mode": "gateway_routes_loopback_unindexed_fixture_replay" + ("" if redis is None else "_tool_state_redis"),
         "modes_not_qualified": ["indexed (Task 4)", "host /deps and DEPS: paths (Tasks 4-5)", "live upstream"],
+        "warm_gate": {
+            "rule": f"every complete root warm: open and walk within {WARM_SECONDS:g} s, empty frontier, no stop, no model send",
+            "verdict": "PASS" if complete and all(_warm_passes(run) for run in complete) else "FAIL",
+            "slowest_seconds": max((run["warm"]["seconds"] for run in complete), default=None),
+        },
         "rule": "min(ceiling, ceil(1.25 x largest complete cold run)) per counter",
         "ceilings": {"operations": MAX_CALLS_CEILING, "sends": MAX_SENDS_CEILING},
         "runs": runs,
@@ -308,10 +363,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--index", type=Path, default=Path("reports/plan12-memory-m5a/corpus-index.json"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--source", required=True, help="the full commit the replay ran on")
+    parser.add_argument("--redis-url", help="a dedicated tool-state Redis (released for Task 7): its cache keys are cleared")
     args = parser.parse_args(argv)
-    result = measure(args.index, args.kit, args.source)
+    redis = None
+    if args.redis_url:
+        from optimus_gateway.tool_state import RedisGatewayToolStateStore
+
+        redis = RedisGatewayToolStateStore.from_url(args.redis_url).redis_client  # the client build_dependency_routes uses
+    result = measure(args.index, args.kit, args.source, redis)
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
-    sys.stdout.write(json.dumps({"batched_osv": result["batched_osv"], "singleton_osv": result["singleton_osv"]}) + "\n")
+    summary = {key: result[key] for key in ("batched_osv", "singleton_osv", "warm_gate")}
+    sys.stdout.write(json.dumps(summary) + "\n")
     return 0
 
 

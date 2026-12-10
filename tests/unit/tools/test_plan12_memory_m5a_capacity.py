@@ -1,4 +1,5 @@
-"""Plan 12.17 Task 2, CP1: the cap rule over complete cold runs (the replay itself needs the kit's corpus bodies)."""
+"""Plan 12.17 Task 2, CP1: the cap rule over complete cold runs (the replay itself needs the kit's corpus bodies); Task 7: the
+warm pass case 4's warm gate measures."""
 
 from __future__ import annotations
 
@@ -13,3 +14,23 @@ def test_the_rule_is_the_ceiling_of_125_percent_of_the_largest_run_bounded_by_th
     huge = [{"t": {"operations": 300, "sends": 700}}]
     assert cap._caps(huge, "t")["proposed_caps"] == {"operations": cap.MAX_CALLS_CEILING, "sends": cap.MAX_SENDS_CEILING}
     assert cap._caps([], "t")["proposed_caps"] == {"operations": 0, "sends": 0}
+
+
+def test_a_warm_pass_over_the_cold_run_s_cache_charges_and_sends_nothing_for_models() -> None:
+    """Case 4's warm gate measures this pass: the same root in a fresh run over the cache its cold run filled. A fresh cache
+    is the revert check: the same pass then fetches the model and its sidecar again."""
+    from context_engine.maven_model import parse_coordinate
+    from optimus_gateway.dependency_cache import InMemoryCacheClient
+    from optimus_gateway.dependency_fixture import FixtureTransport
+    from tests.unit.optimus_gateway.test_dependency_routes import CONTROLS
+
+    replay = cap._Replay(FixtureTransport.controls(CONTROLS, label="unit controls"))
+    root, cache = parse_coordinate("org.springframework.boot:spring-boot:4.1.3"), InMemoryCacheClient()
+    cold = replay.warm(root, {}, cache)  # the first pass over an empty cache is a cold walk
+    warm = replay.warm(root, {}, cache)
+    assert (cold["model_operations"], cold["model_sends"]) == (1, 2), cold
+    assert warm == {**warm, "model_operations": 0, "model_sends": 0, "nodes": 1, "frontier": [], "stops": []}, warm
+    assert cap._warm_passes({"warm": warm})
+    assert replay.warm(root, {}, InMemoryCacheClient())["model_sends"] == 2
+    assert not cap._warm_passes({"warm": {**warm, "seconds": cap.WARM_SECONDS + 0.001}})
+    assert not cap._warm_passes({"warm": {**warm, "frontier": ["missing"]}})
