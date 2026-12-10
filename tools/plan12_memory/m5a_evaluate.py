@@ -2132,6 +2132,8 @@ def osv_route_replies(loaded: Loaded, requests: Mapping[str, Mapping[str, Any]])
             replies[kind] = run.call(ADVISORY_ROUTE, action, fields, phase="explicit", origin="direct", grant=grant)
     if any(reply.get("status") != "observed" for reply in replies.values()):
         raise Unprojected("a recorded OSV exchange was not observed through the product route")
+    if any(reply.get("stale") is True for reply in replies.values()):  # Fable H3: a stale empty slot reads `failed`
+        raise Unprojected("a recorded OSV reply is stale as at capture")
     return replies
 
 
@@ -3039,8 +3041,23 @@ def rehearsal(loaded: Loaded, repository: Path) -> dict[str, Any]:
 QUALIFICATION_SCHEMA: Final = "plan12-memory-m5a.qualification.v1"
 OPENING_SCHEMA: Final = "plan12-memory-m5a.gold-opening.v1"
 PREFLIGHT_SCHEMA: Final = "plan12-memory-m5a.gold-preflight.v1"
-_PREFLIGHT_CASE: Final = re.compile(r"case ([0-9]): shape (PASS|FAIL), words (PASS|FAIL), refs (PASS|FAIL)")
-_PREFLIGHT_MANAGED: Final = re.compile(r"case 6: managed_key (PASS|FAIL)")
+PREFLIGHT_PASSING: Final = (
+    "custody PASS",
+    "gold_digest PASS",
+    "keys PASS",
+    *(f"case {c}: shape PASS, words PASS, refs PASS" for c in ("1", "2", "4", "5", "6", "7", "8")),
+    "case 6: managed_key PASS",
+)
+# What the preflight's verdicts depend on: a change here after its head makes them stale (Fable Task 8 M2).
+PREFLIGHT_BOUND: Final = (
+    "src",
+    "uv.lock",
+    "pyproject.toml",
+    "reports/plan12-memory-m5a/sealed-set/case-contract.json",
+    "tools/plan12_memory/m5a_codec.py",
+    "tools/plan12_memory/m5a_shape.py",
+    "tools/plan12_memory/m5a_evaluate.py",
+)
 TASK7_HEADS: Final = {  # design v2 Q1 step 2: the Task 7 evidence heads, each with HEAD's product bytes
     "acpx": "23d9632713b1c1ddeb755485bf8717b6d7e17e2b",  # pragma: allowlist secret - a git commit id, not a secret
     "capacity": "8e3f66b7c6683979afb87b4da2630c03c27f6899",  # pragma: allowlist secret - a git commit id, not a secret
@@ -3166,10 +3183,21 @@ def timing_gate(loaded: Loaded, repository: Path, web: GraphReplay, roots: Mappi
     }
 
 
+def unchanged_since(repository: Path, head: Any, paths: Sequence[str]) -> bool:
+    """True when `head` (a `git:` commit id) is an ancestor of HEAD and no bound path changed between them."""
+    commit = str(head).removeprefix("git:")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return False
+    git = ["git", "-C", str(repository)]
+    if subprocess.run([*git, "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True).returncode != 0:
+        return False
+    return subprocess.run([*git, "diff", "--quiet", commit, "HEAD", "--", *paths], capture_output=True).returncode == 0
+
+
 def preflight_gate(loaded: Loaded, repository: Path) -> dict[str, Any]:
-    """Design v2 Q9 (Fable v2 finding 3): the gold-side preflight, pinned by digest, binds this candidate: the codec and shape
-    checker at HEAD and in the manifest, the pinned case shapes and the contract's gold. Every line is one of the fixed forms
-    and says PASS (the managed-key line, only if the run carried it); any other line fails the gate."""
+    """Design v2 Q9 with Fable's Task 8 M2: the gold-side preflight, pinned by digest, binds this candidate: the codec and
+    shape checker at HEAD and in the manifest, the pinned case shapes, the gold digest the run itself verified, and a head
+    HEAD descends from with every bound path unchanged. Its lines are exactly the passing set, each once."""
     entry = loaded.manifest.get("preflight")
     custody: dict[str, str] = {}
     record = _pinned(repository, entry, "preflight", custody) if isinstance(entry, dict) else None
@@ -3181,20 +3209,14 @@ def preflight_gate(loaded: Loaded, repository: Path) -> dict[str, Any]:
         "shape_checker": "git:" + _git(repository, "rev-parse", "HEAD:tools/plan12_memory/m5a_shape.py"),
     }
     lines = record.get("lines") if isinstance(record.get("lines"), list) else []
-    fixed = {"custody PASS", "gold_digest PASS", "keys PASS"}
-    cases = {m.group(1): m.groups()[1:] for line in lines if isinstance(line, str) and (m := _PREFLIGHT_CASE.fullmatch(line))}
-    known = all(
-        isinstance(line, str) and (line in fixed or _PREFLIGHT_CASE.fullmatch(line) or _PREFLIGHT_MANAGED.fullmatch(line)) for line in lines
-    )
     checks = {
         "pinned": record.get("schema") == PREFLIGHT_SCHEMA,
         "codec": identity.get("codec") == head["codec"] == loaded.manifest.get("codec"),
         "shape_checker": identity.get("shape_checker") == head["shape_checker"] == loaded.manifest.get("shape_checker"),
         "case_shapes": identity.get("case_shapes") == (loaded.manifest.get("case_shapes") or {}).get("sha256"),
-        "gold": record.get("gold_sha256") == loaded.contract["gold_sha256"],
-        "lines_known": known and fixed <= set(lines),
-        "every_case_passes": set(cases) == set(SCORED_CASES) and all(v == ("PASS", "PASS", "PASS") for v in cases.values()),
-        "managed_key": all(line != "case 6: managed_key FAIL" for line in lines),
+        "gold": identity.get("gold") == loaded.contract["gold_sha256"],
+        "candidate": unchanged_since(repository, identity.get("head"), PREFLIGHT_BOUND),
+        "lines": sorted(map(str, lines)) == sorted(PREFLIGHT_PASSING) and all(isinstance(line, str) for line in lines),
     }
     return {"status": "PASS" if all(checks.values()) else "FAIL", "checks": checks}
 
@@ -3312,10 +3334,12 @@ def qualification(
         refuse("the rehearsal did not pass; the gold was not opened")
     try:
         observed = observe(loaded, repository)
-    except (Unprojected, Refused) as reason:
+    except Exception as reason:  # noqa: BLE001 (Fable L2: the class only, and the gold stays unopened)
         refuse(f"a product observation could not be made ({type(reason).__name__}); the gold was not opened")
     report["case7_rehearsal"] = observed["case7_rehearsal"]
     report["timing"] = timing_gate(loaded, repository, observed["web"], observed["roots"])
+    if report["timing"]["status"] != "PASS":  # Fable H2: known from public inputs, so it never spends the gold
+        refuse("the timing gate did not pass; the gold was not opened")
     head = state["head"].removeprefix("git:")
     if interpreter_faults(repository):
         refuse("a product module was imported from outside this checkout; the gold was not opened")
@@ -3349,9 +3373,9 @@ def qualification(
         report["envelope"] = "PASS" if isinstance(cases, dict) and not shape.conforms(envelope, loaded.shapes["envelope"]) else "FAIL"
         cases = cases if isinstance(cases, dict) else {}
         ids = set(cases)
-        report["case_ids"] = {
-            "case_missing": sorted(set(SCORED_CASES) - ids),
-            "case_extra": sorted(ids - set(SCORED_CASES) - {"3"}),
+        report["case_ids"] = {  # operator 2026-12-10: case 3 (deferred) is recorded, never read or failing (Fable H1)
+            "case_missing": sorted(set(SCORED_CASES) - ids),  # public ids only
+            "case_extra": bool(ids - set(SCORED_CASES) - {"3"}),  # a flag: never a gold key (Fable M1)
             "case3_present": "3" in ids,
         }
         rows: dict[str, Any] = {"3": {"status": "DEFERRED", "reason": "M5a-2"}}
@@ -3382,7 +3406,8 @@ def qualification(
             raise Refused("source_or_custody_changed")
         report["passed"] = (
             report["envelope"] == "PASS"
-            and not any(report["case_ids"].values())
+            and not report["case_ids"]["case_missing"]
+            and not report["case_ids"]["case_extra"]
             and all(rows[c]["status"] == "PASS" for c in SCORED_CASES)
             and report["timing"]["status"] == "PASS"
         )
@@ -3407,10 +3432,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise Refused(f"{args.output} exists: the output must be fresh")
     loaded = load(args.contract, args.kit, repository)
     if args.phase == "qualification":
+        records = set((args.kit / "seal").glob("gold-opening-*.json"))
         try:
             report = qualification(loaded, repository, args.contract, args.output)
         except BaseException:
-            opened = args.output.exists() and json.loads(args.output.read_bytes()).get("gold_opened") is True
+            # Fable L1: opened by its durable record, even when the report itself could not be written
+            opened = set((args.kit / "seal").glob("gold-opening-*.json")) != records or (
+                args.output.exists() and json.loads(args.output.read_bytes()).get("gold_opened") is True
+            )
             if not opened:
                 raise  # before the opening: no gold value can be in the message
             print(_STOPPED, file=sys.stderr)  # after it: a fixed message and no traceback (design v2 Q1, F7)

@@ -8,6 +8,7 @@ import dataclasses
 import hashlib
 import http.server
 import json
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -2324,6 +2325,15 @@ def test_the_osv_route_replay_judges_freshness_as_at_capture(monkeypatch: pytest
     request = {"identities": [f"{_A}:p:1"], "provenance": {"body_sha256": "hex:1"}, "request": b"{}"}
     assert ev.osv_route_replies(loaded, {"positive_singleton": request})["positive_singleton"]["status"] == "observed"
     assert seen == [9]
+    stale = SimpleNamespace(grant_direct=lambda action, fields: None, call=lambda *a, **k: {"status": "observed", "stale": True})
+
+    @contextlib.contextmanager
+    def stale_session(self: Any) -> Iterator[Any]:
+        yield SimpleNamespace(open_run=lambda **k: stale), None
+
+    monkeypatch.setattr(Replay, "session", stale_session)
+    with pytest.raises(ev.Unprojected, match="stale"):  # Fable H3: a stale empty slot would read `failed`, not `no match`
+        ev.osv_route_replies(loaded, {"positive_singleton": request})
 
 
 def _d3(mirror: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -2470,10 +2480,29 @@ def test_qualification_writes_the_opening_record_before_reading_and_never_record
     report = _qualify(loaded, out)
     assert report["passed"] is True and report["gold_opened"] is True
     assert report["cases"]["3"]["status"] == "DEFERRED"
+    assert report["case_ids"] == {"case_missing": [], "case_extra": False, "case3_present": False}
     assert _CANARY not in out.read_text(encoding="utf-8")
     assert list((kit / "seal").glob("gold-opening-*.json"))
     with pytest.raises(ev.Refused, match="spent gold"):
         _qualify(loaded, tmp_path / "q2.json")  # a second run from any output is refused
+
+
+def test_a_deferred_case_3_entry_is_recorded_and_never_read_or_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Operator 2026-12-10 ("Recorded, not failing"; Fable H1): the contract lists case 3 as deferred, so its presence is a
+    recorded flag; it is never projected or scored. Any other extra id still fails, recorded as a flag, never by its key."""
+    cases = {cid: {"v": _CANARY} for cid in ev.SCORED_CASES}
+    loaded, _kit = _qual_world(tmp_path / "a", monkeypatch, cases={**cases, "3": {"v": _CANARY, "x": [_CANARY]}})
+    projected: list[str] = []
+    monkeypatch.setattr(ev, "project_gold", lambda case_id, observed, gold, mode8: projected.append(case_id) or {"v": _CANARY})
+    report = _qualify(loaded, tmp_path / "a" / "q.json")
+    assert report["passed"] is True and "3" not in projected
+    assert report["case_ids"] == {"case_missing": [], "case_extra": False, "case3_present": True}
+    loaded, _kit = _qual_world(tmp_path / "b", monkeypatch, cases={**cases, "x-" + _CANARY: {"v": _CANARY}})
+    out = tmp_path / "b" / "q.json"
+    report = _qualify(loaded, out)
+    assert report["passed"] is False and report["case_ids"]["case_extra"] is True
+    assert _CANARY not in out.read_text(encoding="utf-8")
+    assert _CANARY not in out.read_text(encoding="utf-8")
 
 
 def test_qualification_refuses_before_the_opening_and_leaves_the_gold_unopened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2497,10 +2526,21 @@ def test_qualification_refuses_before_the_opening_and_leaves_the_gold_unopened(t
         _qualify(loaded, tmp_path / "d.json", observe=unobservable)
     with pytest.raises(ev.Refused, match="preflight"):
         _qualify(loaded, tmp_path / "f.json", preflight=lambda loaded, repository: {"status": "FAIL"})
+
+    def broken(loaded: ev.Loaded, repository: Path) -> dict[str, Any]:
+        raise KeyError(_CANARY)
+
+    with pytest.raises(ev.Refused, match=r"product observation could not be made \(KeyError\)"):
+        _qualify(loaded, tmp_path / "g.json", observe=broken)
+    monkeypatch.setattr(ev, "timing_gate", lambda loaded, repository, web, roots: {"status": "FAIL"})
+    with pytest.raises(ev.Refused, match="timing"):
+        _qualify(loaded, tmp_path / "h.json")
+    monkeypatch.setattr(ev, "timing_gate", lambda loaded, repository, web, roots: {"status": "PASS"})
     (kit / "seal" / "sealed" / "gold.json").unlink()
     with pytest.raises(ev.Refused, match="absent"):
         _qualify(loaded, tmp_path / "e.json")
-    for name in "abcdef":
+    for name in "abcdefgh":
+        assert _CANARY not in (tmp_path / f"{name}.json").read_text(encoding="utf-8")
         assert json.loads((tmp_path / f"{name}.json").read_bytes())["gold_opened"] is False
     assert not list((kit / "seal").glob("gold-opening-*.json"))
 
@@ -2520,7 +2560,7 @@ def test_qualification_failures_after_the_opening_are_value_free(tmp_path: Path,
     out = tmp_path / "q.json"
     report = _qualify(loaded, out)
     assert report["passed"] is False
-    assert report["case_ids"] == {"case_missing": ["5"], "case_extra": ["9"], "case3_present": False}
+    assert report["case_ids"] == {"case_missing": ["5"], "case_extra": True, "case3_present": False}
     assert report["cases"]["5"] == {"status": "FAIL", "gate": "case_missing"}
     assert report["cases"]["6"] == {"status": "FAIL", "gate": "gold_shape_unrehearsed"}
     assert report["cases"]["7"] == {"status": "FAIL", "gate": "Unprojected"}
@@ -2542,18 +2582,26 @@ def test_a_gold_digest_mismatch_or_a_source_change_stops_the_spent_run(tmp_path:
     assert report["passed"] is False and report["stopped"] == "source_or_custody_changed"
 
 
-def test_the_preflight_gate_binds_the_codec_shapes_and_gold_and_needs_every_verdict_to_pass(
+def test_the_preflight_gate_binds_the_codec_shapes_gold_and_candidate_and_needs_exactly_the_passing_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Design v2 Q9 (Fable v2 finding 3): the pinned preflight record must name the codec and shape checker at HEAD, the
-    pinned case shapes and the contract's gold, and hold every fixed line with PASS (the managed-key line only if present)."""
+    """Design v2 Q9 with Fable's Task 8 M2: the pinned record names the codec and shape checker at HEAD, the pinned case
+    shapes, the gold digest the run itself verified, and a head HEAD descends from with the bound paths unchanged; its lines
+    are exactly the passing set once each, the managed-key line included."""
     blobs = {"HEAD:tools/plan12_memory/m5a_codec.py": "c" * 40, "HEAD:tools/plan12_memory/m5a_shape.py": "s" * 40}
     monkeypatch.setattr(ev, "_git", lambda repository, *args: blobs[args[-1]])
-    lines = ["custody PASS", "gold_digest PASS", "keys PASS", *(f"case {c}: shape PASS, words PASS, refs PASS" for c in ev.SCORED_CASES)]
+    bound = {"ok": True}
+    monkeypatch.setattr(ev, "unchanged_since", lambda repository, head, paths: bound["ok"] and head == "git:" + "d" * 40)
+    lines = list(ev.PREFLIGHT_PASSING)
     record = {
         "schema": ev.PREFLIGHT_SCHEMA,
-        "gold_sha256": "hex:" + "1" * 64,
-        "identity": {"codec": "git:" + "c" * 40, "shape_checker": "git:" + "s" * 40, "case_shapes": "hex:" + "2" * 64},
+        "identity": {
+            "codec": "git:" + "c" * 40,
+            "shape_checker": "git:" + "s" * 40,
+            "case_shapes": "hex:" + "2" * 64,
+            "gold": "hex:" + "1" * 64,
+            "head": "git:" + "d" * 40,
+        },
         "lines": lines,
     }
 
@@ -2578,16 +2626,50 @@ def test_the_preflight_gate_binds_the_codec_shapes_and_gold_and_needs_every_verd
         )
         return ev.preflight_gate(loaded, tmp_path)["status"]
 
+    def ident(**changed: str) -> dict[str, Any]:
+        return {**record, "identity": {**record["identity"], **changed}}
+
+    assert "case 6: managed_key PASS" in lines and len(lines) == len(set(lines))
     assert gate(record) == "PASS"
-    assert gate({**record, "lines": [*lines, "case 6: managed_key PASS"]}) == "PASS"
-    assert gate({**record, "lines": [*lines, "case 6: managed_key FAIL"]}) == "FAIL"
-    assert gate({**record, "lines": lines[:-1]}) == "FAIL"  # a case line missing
-    assert gate({**record, "lines": [*lines[:3], lines[3].replace("words PASS", "words FAIL"), *lines[4:]]}) == "FAIL"
-    assert gate({**record, "lines": [*lines, "case 6: value org.x:y"]}) == "FAIL"  # an unknown line
-    assert gate({**record, "gold_sha256": "hex:" + "0" * 64}) == "FAIL"
-    assert gate({**record, "identity": {**record["identity"], "codec": "git:" + "e" * 40}}) == "FAIL"
+    assert gate({**record, "lines": [line for line in lines if "managed_key" not in line]}) == "FAIL"  # the bit is required
+    assert gate({**record, "lines": [*lines, lines[4].replace("words PASS", "words FAIL")]}) == "FAIL"  # FAIL, then PASS
+    assert gate({**record, "lines": [*lines, lines[4]]}) == "FAIL"  # a repeated line
+    assert gate({**record, "lines": lines[:-1]}) == "FAIL"
+    assert gate({**record, "lines": [*lines, "case 6: value org.x:y"]}) == "FAIL"
+    assert gate(ident(gold="hex:" + "0" * 64)) == "FAIL"
+    assert gate(ident(codec="git:" + "e" * 40)) == "FAIL"
+    assert gate(ident(head="git:" + "e" * 40)) == "FAIL"  # another candidate
+    bound["ok"] = False
+    assert gate(record) == "FAIL"  # a bound path changed since the preflight's head
+    bound["ok"] = True
     blobs["HEAD:tools/plan12_memory/m5a_shape.py"] = "e" * 40
     assert gate(record) == "FAIL"
+
+
+def test_unchanged_since_needs_an_ancestor_head_and_untouched_bound_paths(tmp_path: Path) -> None:
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(tmp_path), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    (tmp_path / "a.txt").write_text("1", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("1", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "one")
+    first = "git:" + git("rev-parse", "HEAD")
+    (tmp_path / "b.txt").write_text("2", encoding="utf-8")
+    git("commit", "-q", "-am", "two")
+    assert ev.unchanged_since(tmp_path, first, ["a.txt"]) is True
+    assert ev.unchanged_since(tmp_path, first, ["a.txt", "b.txt"]) is False
+    git("checkout", "-q", "-b", "side", first.removeprefix("git:"))
+    (tmp_path / "c.txt").write_text("1", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "side")
+    side = "git:" + git("rev-parse", "HEAD")
+    git("checkout", "-q", "-")
+    assert ev.unchanged_since(tmp_path, side, ["a.txt"]) is False  # not an ancestor
+    assert ev.unchanged_since(tmp_path, "git:" + "0" * 40, ["a.txt"]) is False
 
 
 def test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_the_opening(
@@ -2609,3 +2691,14 @@ def test_main_runs_qualification_with_no_overrides_and_stops_value_free_after_th
     assert seen["overrides"] == {}
     captured = capsys.readouterr()
     assert _CANARY not in captured.out + captured.err and "stopped after the opening" in captured.err
+
+    def reportless(loaded: Any, repository: Path, contract: Path, out: Path, **overrides: Any) -> dict[str, Any]:
+        (tmp_path / "seal").mkdir(exist_ok=True)
+        (tmp_path / "seal" / "gold-opening-x.json").write_bytes(b"{}")  # opened, and then the report write failed
+        raise OSError(f"leaks {_CANARY}")
+
+    monkeypatch.setattr(ev, "qualification", reportless)
+    with pytest.raises(SystemExit) as stopped:
+        ev.main([*args[:-1], str(tmp_path / "q2.json")])
+    assert stopped.value.code == 2 and stopped.value.__cause__ is None
+    assert _CANARY not in capsys.readouterr().err
