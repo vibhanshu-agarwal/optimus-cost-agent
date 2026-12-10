@@ -777,7 +777,7 @@ def _append_audit_or_exit(
             append_launch_audit_event(event, runtime_root=runtime_root)
         except LaunchAuditError as exc:
             print(
-                f"optimus-agent: {exc.code}: audit could not be recorded; startup stopped.",
+                f"optimus-agent: {exc.code}: audit could not be recorded; startup stopped.{exc.operator_hint}",
                 file=sys.stderr,
             )
             return 2

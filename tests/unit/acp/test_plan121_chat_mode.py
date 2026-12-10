@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator
 
-from optimus.acp.errors import INTERNAL_ERROR, INVALID_REQUEST, RESOURCE_NOT_FOUND, AcpOutboundError
+from optimus.acp.errors import INTERNAL_ERROR, RESOURCE_NOT_FOUND, AcpOutboundError
 from optimus.acp.outbound_writer import DedicatedOutboundWriter
 from optimus.acp.server import NdjsonOutboundChannel
 from optimus.acp.shapes import AGENT_MESSAGE_BLOCK_SEPARATOR
@@ -242,16 +242,17 @@ async def test_repeating_the_current_mode_is_idempotent(tmp_path, via):
     ("method", "params", "expected_code"),
     [
         ("session/set_mode", {"sessionId": "session-missing", "modeId": "chat"}, RESOURCE_NOT_FOUND),
-        ("session/set_mode", {"sessionId": "{sid}", "modeId": "plan"}, INVALID_REQUEST),
-        ("session/set_mode", {"sessionId": "{sid}", "modeId": 7}, INVALID_REQUEST),
-        ("session/set_mode", {"sessionId": "{sid}"}, INVALID_REQUEST),
-        ("session/set_mode", "not-an-object", INVALID_REQUEST),
+        ("session/set_mode", {"sessionId": "{sid}", "modeId": "plan"}, -32602),
+        ("session/set_mode", {"sessionId": "{sid}", "modeId": 7}, -32602),
+        ("session/set_mode", {"sessionId": "{sid}"}, -32602),
+        ("session/set_mode", "not-an-object", -32602),
         ("session/set_config_option", {"sessionId": "session-missing", "configId": "mode", "value": "chat"}, RESOURCE_NOT_FOUND),
-        ("session/set_config_option", {"sessionId": "{sid}", "configId": "model", "value": "chat"}, INVALID_REQUEST),
-        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode", "value": "plan"}, INVALID_REQUEST),
-        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode", "type": "boolean", "value": True}, INVALID_REQUEST),
-        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode", "value": 1}, INVALID_REQUEST),
-        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode"}, INVALID_REQUEST),
+        ("session/set_config_option", {"sessionId": "{sid}", "configId": "model", "value": "chat"}, -32602),
+        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode", "value": "plan"}, -32602),
+        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode", "type": "boolean", "value": True}, -32602),
+        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode", "value": 1}, -32602),
+        ("session/set_config_option", {"sessionId": "{sid}", "configId": "mode"}, -32602),
+        ("session/set_config_option", {"sessionId": "{sid}", "configId": "context_strategy", "value": "hybrid"}, -32602),
     ],
 )
 async def test_invalid_mode_changes_are_atomic(tmp_path, method, params, expected_code):

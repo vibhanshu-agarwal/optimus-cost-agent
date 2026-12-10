@@ -1,0 +1,178 @@
+{
+ "both-then-reversed|absent|agent": [
+  "sha256:242a91f9e51e6779c55136c3edc8e8fdd8ed90b0a885913d1075678400f40234",
+  "sha256:7de31f176b66bf0fe86412dc62d577c508df3f10555350b0fe53a7f541baae67"
+ ],
+ "both-then-reversed|absent|chat": [
+  "sha256:730699e525ea8510fa622e329d2fd84b5c94b77d5fbc725aaf97c236c2aa79c7",
+  "sha256:c31912ac5eccbf61d74924f23f20c3cb484ebc6643cc10f4bfac3c4965391b66"
+ ],
+ "both-then-reversed|attached|agent": [
+  "sha256:7fdf1a1d4f804aa49101b30cccc0ad75dcc7e4b53bcc87435a3f0b8617d99b72",
+  "sha256:db73c1f49e807d2d564f3b00e0a951e4d47697fb9c11234deeae780c678e6e5b"
+ ],
+ "both-then-reversed|attached|chat": [
+  "sha256:077d2f7040f2ebed1b89975c0e7bac19c4d90cbe4b43902937ac767a363d51ed",
+  "sha256:158d19aae4ec9d35147a79796a528403003ec81125793c53b7d5ccd256e29363"
+ ],
+ "f4-newline|absent|agent": [
+  "sha256:0f61851f23b3518abf051a81d290522fc429ed3d810772866455ee0aa6e2ee15",
+  "sha256:e03bfafbbb1a66f5a3749bac440e75b4b215e5a2f7ea18b4cdceab831cf2921c"
+ ],
+ "f4-newline|absent|chat": [
+  "sha256:3c60ca82c2a5dceea16f21f0bba97f6d47b8622f629f9c12060ef6626ad15447",
+  "sha256:661c762bdcee6267296e6f2c024fdcd0c79acaede88576cc08738bb9a96931a6"
+ ],
+ "f4-newline|attached|agent": [
+  "sha256:1046b5e98dfbe469bd167b3bbd61acf7b0ede30fc54ad063071fc6ab6f0257f3",
+  "sha256:4c17cd7528fc13ea00a38e6071ad0fdf621bf8d50e620b866d8d0aebadc9efa9"
+ ],
+ "f4-newline|attached|chat": [
+  "sha256:969decbd078a1bc42251493b327c345ef9559390fd62f36bbd7d53c8bdfbbaff",
+  "sha256:54f62aa558ce45af31f86087588399429dfde7aa537f68ef4f860d55cea0487b"
+ ],
+ "f4-real-file|absent|agent": [
+  "sha256:0304305c08c9a8069fb0b1899fd020bb1cc6d1e6f015bb63271d2b1bec4f12fb",
+  "sha256:d43847eddb7ce62e2e6f9f0720665d22dfdacbc17aaa2e8b724cdf5b7ba2975a"
+ ],
+ "f4-real-file|absent|chat": [
+  "sha256:115c14ff6e13636b8a9cd302fa2096ad6aff8e3bf524a71aa2c8e057df95f207",
+  "sha256:81533c524bc70bcb0228fd6bbd1b49c10088439501881da30dbcf12336dec4b3"
+ ],
+ "f4-real-file|attached|agent": [
+  "sha256:aecaa9d002aa02c0bb4d3190eb0e9d53a780325a466ffb890488572040dc49bd",
+  "sha256:2d66e793307dcfe65e19e5b24c624b313ab78d6175ae6193c12732628f28621d"
+ ],
+ "f4-real-file|attached|chat": [
+  "sha256:756c7c82c3bd3957e12f23a853e0f1325308f7f4bf4ef99b1e0a81715813e011",
+  "sha256:6b55a875b5446a6f14cf6acd980aa3fa436ebdb71dc37d537573b08c4cba5037"
+ ],
+ "follow-up|absent|agent": [
+  "sha256:c5c0ad453e585cc4d33d259084acf6ec7a1d688949d2415a0d6cf5ca8663d18c",
+  "sha256:3c797d618969d2e8466e78115d196c407c3c4a75cca81e79b53c112a66d15489"
+ ],
+ "follow-up|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2",
+  "sha256:4729db1dbd046df59bb6cd7d94e5c318bf360691eeb58824054ea0221cee99ea"
+ ],
+ "follow-up|attached|agent": [
+  "sha256:74a65e617c1788b255d855a88ecff451c67453c677b2067fb29d56bcaef004ba",
+  "sha256:f2263e7a1fa5cbed3c006cedd70a780b07d0874719fa09b5d79d1f25bdeac83f"
+ ],
+ "follow-up|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
+  "sha256:79a058183cd12f6da88e74e2295090713e9284ce8b7628d6c784186821bfab69"
+ ],
+ "history-settles|absent|agent": [
+  "sha256:860c4a7feadc2d52125e9da757e7153e843ce8d1a074019269dcf55cbb5f5690",
+  "sha256:e48b287e784bf17d588099a4bb96df05756e58d24923fdbc71738204cef659e5"
+ ],
+ "history-then-both|absent|agent": [
+  "sha256:c5c0ad453e585cc4d33d259084acf6ec7a1d688949d2415a0d6cf5ca8663d18c",
+  "sha256:a2f3b9ae647b0d6eb6bd8ebe434ee29bdcd82cb9215a2ad87669a12a438c548c"
+ ],
+ "history-then-both|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2",
+  "sha256:237658c678299f5b87e01f456ec6064759d23567752a7e9eea6da008105db954"
+ ],
+ "history-then-both|attached|agent": [
+  "sha256:74a65e617c1788b255d855a88ecff451c67453c677b2067fb29d56bcaef004ba",
+  "sha256:7b592bdf240322d010ed80bfc450a068d56925068b45a5bcb6a8d33f359a4c4e"
+ ],
+ "history-then-both|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
+  "sha256:c45196558e9d3d8525fb0862c1281ad283faadcb699348a7bc20502beff8fedd"
+ ],
+ "no-file|absent|agent": [
+  "sha256:4099e41aa4e7faf2b73748fc26cb156b10f177d7af24bee3815527b046098c24",
+  "sha256:7d91c61b6a18b2a12b431bce223cac09528aa8bd73a9fb9acfa48b9fc001898b"
+ ],
+ "no-file|absent|chat": [
+  "sha256:a17372c304b437d4a1c1d64b4a197563679f858f60863b0e830ece091329af7f",
+  "sha256:8f9cf45ba994ce3052b68d1204fc6d6947e8d37be21e56f023d68254e4f6147e"
+ ],
+ "no-file|attached|agent": [
+  "sha256:eeaf97389e227ac1fd0ae11c0f82b7c0afc8caf5e1de8faf7346d0b3ba65dddc",
+  "sha256:9e908f63e1fc32b9b81dcd477c5170b2659bf29de7850906aff02a47355f5932"
+ ],
+ "no-file|attached|chat": [
+  "sha256:c9081b455aa94b5b2f28605792ae33b8e76902ade92182e2eb0ac51d2a4127bf",
+  "sha256:128f1d413f5e8b0169f53ffa84c7174b7d34bb3438b99e663504ecac5abc1f83"
+ ],
+ "prompt-and-history|absent|agent": [
+  "sha256:c5c0ad453e585cc4d33d259084acf6ec7a1d688949d2415a0d6cf5ca8663d18c",
+  "sha256:52386469c257531926656e31b16517ddaba5cc7455f648e02386a99196e24f88"
+ ],
+ "prompt-and-history|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2",
+  "sha256:3d1c2865a0b4009a7d78a650c01f89866056353200b21be85cd7bcc75b256fcd"
+ ],
+ "prompt-and-history|attached|agent": [
+  "sha256:74a65e617c1788b255d855a88ecff451c67453c677b2067fb29d56bcaef004ba",
+  "sha256:6dd03ee10192fe12061533a2cd28eac2fb014966d2d7eef8dae7ca44acfa5a6f"
+ ],
+ "prompt-and-history|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de",
+  "sha256:e5c7b317589e91d1aeb4e2bfae7c2d11f8b0a1f6f3635e5fd8f75064b07e5125"
+ ],
+ "r1-too-large|absent|agent": [
+  "sha256:d3335a291f938d0e9fa7686fa5bd6c8b8d39304d419fc29ad9d1979890f6eba8"
+ ],
+ "r1-too-large|attached|agent": [
+  "sha256:79e28f5f52641fc5d8d2d5784198586b303a4e59c5d560750033fc4b89086db9"
+ ],
+ "r2-ambiguous|absent|agent": [
+  "sha256:96e60ed8cc74cadf3b48cd7e827ce2c5784b1ba67c4f1b8692ae9ecd94462fe2"
+ ],
+ "r2-too-large|absent|agent": [
+  "sha256:d3335a291f938d0e9fa7686fa5bd6c8b8d39304d419fc29ad9d1979890f6eba8",
+  "sha256:41b33a7a7477a17246874d33dc6d960c862d047f684569c0e1036a169249bfc1"
+ ],
+ "r2-too-large|attached|agent": [
+  "sha256:79e28f5f52641fc5d8d2d5784198586b303a4e59c5d560750033fc4b89086db9",
+  "sha256:1010bed1b3a3ca24bef53dd5c8d44dd97e276c591775068859920130721f60ad"
+ ],
+ "r3-ambiguous|absent|agent": [
+  "sha256:4085225eb925ef794b6e1501387138cda12cb19fb8369aa8aa6536ea58ea4a5f"
+ ],
+ "r3-too-large|absent|agent": [
+  "sha256:d3335a291f938d0e9fa7686fa5bd6c8b8d39304d419fc29ad9d1979890f6eba8",
+  "sha256:4fabc485c6e6991a4920688414850ea1260a1ce2b1882e371e7a160aa0114322"
+ ],
+ "r3-too-large|attached|agent": [
+  "sha256:79e28f5f52641fc5d8d2d5784198586b303a4e59c5d560750033fc4b89086db9",
+  "sha256:2bacf078db5f144dee20aaa9404a93c10c184130b601b6c44a0470e460d9f9a6"
+ ],
+ "r4-retry|absent|agent": [
+  "sha256:3e8d23d26b59436cd97d1e88581cd54322d83df5030e45280717a5a7c788523c"
+ ],
+ "r4-retry|absent|chat": [
+  "sha256:e5417169c413daba4c5e750021746ccbb8163932e0e0d89799906d11f5a9fa29"
+ ],
+ "r4-retry|attached|agent": [
+  "sha256:e30ca7e94926d716e7e512f97e84873465441dca3d0be3f2636ec6907deb6d84"
+ ],
+ "r4-retry|attached|chat": [
+  "sha256:440c416219ba85f2eb81cce8aa5a0ffde1feb9b2838c2cf5edd9bb8d1622cc1a"
+ ],
+ "r5-too-large|absent|agent": [
+  "sha256:c5c0ad453e585cc4d33d259084acf6ec7a1d688949d2415a0d6cf5ca8663d18c",
+  "sha256:72b30d6d27c55607a995f39099bd9b2e8f4212b1f6d639863ae1aabe4a03fd71"
+ ],
+ "r5-too-large|attached|agent": [
+  "sha256:74a65e617c1788b255d855a88ecff451c67453c677b2067fb29d56bcaef004ba",
+  "sha256:1082b0a35c93e9f6575ed7ec150a067edc0df2fa9077268aec3f62090d23d5af"
+ ],
+ "single-file|absent|agent": [
+  "sha256:c5c0ad453e585cc4d33d259084acf6ec7a1d688949d2415a0d6cf5ca8663d18c"
+ ],
+ "single-file|absent|chat": [
+  "sha256:bd469bf698968ca5bb366187a804ec6e13c5a419fce069e36b9d65ad9dd511e2"
+ ],
+ "single-file|attached|agent": [
+  "sha256:74a65e617c1788b255d855a88ecff451c67453c677b2067fb29d56bcaef004ba"
+ ],
+ "single-file|attached|chat": [
+  "sha256:739dd2f968268bbe66b9d7fde66b7000a86552c5c18c3a648e1eb4bff22e41de"
+ ]
+}

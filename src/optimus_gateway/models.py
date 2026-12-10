@@ -27,21 +27,21 @@ _GATEWAY_TOOL_ENV_PREFIX = "OPTIMUS_GATEWAY_"
 class GatewayServiceConfig:
     bind_host: str
     bind_port: int
-    shared_secret: str
+    shared_secret: str = field(repr=False)
     provider: str
-    provider_api_key: str
-    base_url: str | None = None
-    tavily_api_key: str | None = None
-    tavily_base_url: str | None = None
+    provider_api_key: str = field(repr=False)
+    base_url: str | None = field(default=None, repr=False)
+    tavily_api_key: str | None = field(default=None, repr=False)
+    tavily_base_url: str | None = field(default=None, repr=False)
     tool_allowed_domains: tuple[str, ...] = ()
-    tool_redis_url: str | None = None
-    osv_base_url: str | None = None
-    osv_api_key: str | None = None
-    pypi_base_url: str | None = None
-    npm_base_url: str | None = None
-    maven_base_url: str | None = None
+    tool_redis_url: str | None = field(default=None, repr=False)
+    osv_base_url: str | None = field(default=None, repr=False)
+    osv_api_key: str | None = field(default=None, repr=False)
+    pypi_base_url: str | None = field(default=None, repr=False)
+    npm_base_url: str | None = field(default=None, repr=False)
+    maven_base_url: str | None = field(default=None, repr=False)
     tool_max_calls_per_tool: int = 5
-    otlp_endpoint: str | None = None
+    otlp_endpoint: str | None = field(default=None, repr=False)
     # Plan 12.2 Task 5: the trusted model registry this Gateway enforces, composed at startup from a
     # verified manifest; None (today's routing) while registry enforcement is inactive.
     model_policy: GatewayModelPolicy | None = field(default=None, repr=False)

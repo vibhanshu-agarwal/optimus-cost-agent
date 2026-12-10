@@ -36,7 +36,7 @@ from optimus.acp.launch_approvals import (
     ApprovalError,
     KeyringApprovalStore,
 )
-from optimus.acp.launch_audit import LaunchAuditError, LaunchAuditEvent, append_launch_audit_event
+from optimus.acp.launch_audit import LaunchAuditError, LaunchAuditEvent, append_launch_audit_event, seek_to_audit_record_boundary
 from optimus.acp.launch_gate import (
     AuthorizedLaunch,
     LaunchGateError,
@@ -445,7 +445,7 @@ def _current_log_size(path: Path) -> int:
         return 0
 
 
-def _read_log_suffix(path: Path, *, offset: int) -> str:
+def _read_log_suffix(path: Path, *, offset: int, require_record_boundary: bool = False) -> str:
     """Read one append-only log suffix from an already-captured byte offset."""
     if offset < 0:
         raise ValueError("run-scoped log offset must be nonnegative")
@@ -457,7 +457,10 @@ def _read_log_suffix(path: Path, *, offset: int) -> str:
     if size < offset:
         raise ValueError("run-scoped log shrank after offset capture")
     with path.open("rb") as stream:
-        stream.seek(offset)
+        if require_record_boundary:
+            seek_to_audit_record_boundary(stream, offset=offset)
+        else:
+            stream.seek(offset)
         encoded = stream.read()
     try:
         return encoded.decode("utf-8")
@@ -514,6 +517,7 @@ def _snapshot_run_scoped_launch_logs(
     audit_suffix = _read_log_suffix(
         runtime_root / "launch-audit.ndjson",
         offset=audit_offset,
+        require_record_boundary=True,
     )
     debug_suffix = _read_log_suffix(
         runtime_root / "debug-acp.ndjson",
@@ -1315,7 +1319,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"optimus-agent: {exc.code}" + (f": {exc.detail}" if exc.detail else ""), file=sys.stderr)
         return 2
     except LaunchAuditError as exc:
-        print(f"optimus-agent: {exc.code}: audit could not be recorded; capture stopped.", file=sys.stderr)
+        print(f"optimus-agent: {exc.code}: audit could not be recorded; capture stopped.{exc.operator_hint}", file=sys.stderr)
         return 2
     except TrustedPathError as exc:
         print(f"optimus-agent: {exc}", file=sys.stderr)

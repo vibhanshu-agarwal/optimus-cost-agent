@@ -12,7 +12,7 @@ from decimal import Decimal
 
 import pytest
 
-from optimus.acp.errors import INVALID_REQUEST, METHOD_NOT_FOUND, RESOURCE_NOT_FOUND
+from optimus.acp.errors import METHOD_NOT_FOUND, RESOURCE_NOT_FOUND
 from optimus.acp.session_retention import RetirementReason, RetirementStatus, SessionCapacityError, SessionRetentionPolicy
 from optimus.acp.spec import AcpDuplexAdapter, InMemoryAcpSpecSessionStore, RecordingOutboundChannel
 from optimus.agent.models import AgentRunResult, AgentRunStatus
@@ -205,7 +205,7 @@ async def test_every_session_new_failure_retires_both_distinct_states(tmp_path, 
         assert caught.value is failure
     else:
         response = await adapter.handle_client_request(new_request(tmp_path, servers))
-        assert response.response["error"]["code"] == -32600
+        assert response.response["error"]["code"] == (-32602 if failure_point == "configuration" else -32600)
     assert store._sessions == {} and adapter.retention.retained_count == 0
     assert len(closed) == (2 if failure_point in ("configuration", "resolver", "resolver-cancel") else 1)
     assert len({id(state) for state in closed}) == len(closed)
@@ -252,7 +252,7 @@ async def test_a_cancel_while_session_new_rolls_back_waits_for_the_retirement_th
         with pytest.raises(asyncio.CancelledError):
             await task
     else:
-        assert (await task).response["error"]["code"] == INVALID_REQUEST
+        assert (await task).response["error"]["code"] == -32602
     assert store._sessions == {} and adapter.retention.retained_count == 0
     await adapter.aclose()
 
@@ -369,7 +369,7 @@ async def test_a_cancel_during_the_mcp_dispositions_own_rollback_close_is_kept(t
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 5)
     else:
-        assert (await task).response["error"]["code"] == INVALID_REQUEST
+        assert (await task).response["error"]["code"] == -32602
     assert closed and closed[0].prepare_owned_close().result.done()
     assert store._sessions == {} and adapter.retention.retained_count == 0
     await adapter.aclose()
@@ -389,7 +389,7 @@ async def test_other_session_failure_does_not_poison_clean_rollback(tmp_path, ru
     assert first.status is RetirementStatus.QUARANTINED
     servers = [{"type": "http", "name": "tools", "url": "https://mcp.example.com/a", "headers": []}]
     response = await adapter.handle_client_request(new_request(tmp_path, [servers[0], {**servers[0], "url": "https://mcp.example.com/b"}]))
-    assert response.response["error"]["code"] == -32600
+    assert response.response["error"]["code"] == -32602
     assert list(store._sessions) == [broken.session_id] and adapter.retention.retained_count == 1
     with pytest.raises(RuntimeError, match="session cleanup incomplete"):
         await adapter.aclose()
@@ -1078,7 +1078,7 @@ async def test_provisional_session_is_unavailable_until_setup_activates(tmp_path
                     "params": {"sessionId": unavailable_id, "prompt": "malformed"},
                 }
             )
-            assert response.response["error"] == {"code": INVALID_REQUEST, "message": "invalid request"}
+            assert response.response["error"] == {"code": -32602, "message": "invalid request"}
             response = await adapter.handle_client_request(
                 {
                     "jsonrpc": "2.0",
@@ -1114,7 +1114,7 @@ async def test_provisional_session_is_unavailable_until_setup_activates(tmp_path
                 "params": {"sessionId": session_id, "prompt": []},
             }
         )
-        assert response.response["error"] == {"code": INVALID_REQUEST, "message": "empty prompt"}
+        assert response.response["error"] == {"code": -32602, "message": "empty prompt"}
         assert provisional.why_refused_after
     finally:
         if not creating.done():

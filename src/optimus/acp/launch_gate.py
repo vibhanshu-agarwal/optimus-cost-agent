@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from stat import S_ISREG
@@ -144,16 +144,17 @@ class LaunchCandidate:
     security_snapshot_digest: str
     registry_version: str
     display_rows: tuple[LaunchDisplayRow, ...]
-    gateway_environ: Mapping[str, str]
-    gateway_tool_environ: Mapping[str, str]  # what require_gateway_tool_urls validated; the Gateway gets exactly this (#680)
-    agent_environ: Mapping[str, str]
+    gateway_environ: Mapping[str, str] = field(repr=False)
+    # What require_gateway_tool_urls validated; the Gateway gets exactly this (#680).
+    gateway_tool_environ: Mapping[str, str] = field(repr=False)
+    agent_environ: Mapping[str, str] = field(repr=False)
     secret_inventory: tuple[str, ...]
-    security_literals: Mapping[str, str]
+    security_literals: Mapping[str, str] = field(repr=False)
     secret_fingerprints: Mapping[str, str]
     monotonic_grants: Mapping[str, str]
     model_observation: str | None
     provider_credentials: ProviderCredentialResolution | None
-    shared_secret: str | None
+    shared_secret: str | None = field(repr=False)
 
 
 @dataclass(frozen=True)

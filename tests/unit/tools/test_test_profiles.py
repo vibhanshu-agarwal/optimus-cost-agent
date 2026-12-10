@@ -562,6 +562,7 @@ _MIXED = "the launching nodes are proc, audit or gates node rules; the core node
 _REVIEWED_CHEAP_LAUNCHERS = {
     "tests/integration/evidence/test_subprocess_truncation.py": "one literal writer program, terminated by the test (0.9 s for the file)",
     "tests/integration/release/test_phase1_release_gate_cli.py": "one release-CLI child with the tripwire at the site; product CLI tests",
+    "tests/unit/acp/test_launch_audit.py": "two bounded synthetic audit-writer tests use tmp_path. The platform tag keeps the file serial",
     "tests/unit/acp/test_plan1126_queue_policy.py": _MIXED,
     "tests/unit/acp/test_server_reader_ownership.py": _MIXED,
     "tests/unit/acp/test_memory_notices.py": "one node runs the Z0 notice probe over stdio under a no-network audit hook; the other nodes run in-process",

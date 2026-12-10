@@ -1395,6 +1395,9 @@ def _bash() -> str:
             ("mingw32", "libexec", "git-core"),
         }:
             root = git.parents[3]
+        # Git Bash can put its architecture-specific bin directory first on PATH.
+        elif git.parent.name.casefold() == "bin" and root.name.casefold() in {"ucrt64", "mingw32", "mingw64"}:
+            root = git.parents[2]
         elif git.parent.name.casefold() not in {"cmd", "bin"} or root.name.casefold() in {"usr", "ucrt64", "mingw32", "mingw64"}:
             pytest.fail(f"native Git Bash prerequisite: unsupported Git layout at {git}")
         if git.name.casefold() != "git.exe":
@@ -1973,11 +1976,14 @@ def test_production_secret_scan_regression_controls(production_repo: Path):
         ("cmd", "git.exe"),
         ("bin", "git.exe"),
         ("Cmd", "git.EXE"),
+        ("ucrt64/bin", "git.exe"),
+        ("mingw64/bin", "git.exe"),
+        ("mingw32/bin", "git.exe"),
         ("ucrt64/libexec/git-core", "git.exe"),
         ("mingw64/libexec/git-core", "git.exe"),
         ("mingw32/libexec/git-core", "git.exe"),
     ],
-    ids=["cmd", "bin", "mixed-case", "ucrt-hook", "mingw64-hook", "mingw32-hook"],
+    ids=["cmd", "bin", "mixed-case", "ucrt-bin", "mingw64-bin", "mingw32-bin", "ucrt-hook", "mingw64-hook", "mingw32-hook"],
 )
 def test_native_bash_uses_git_installation(tmp_path: Path, monkeypatch, layout: str, executable: str) -> None:
     module = sys.modules[__name__]
@@ -2003,14 +2009,19 @@ def test_native_bash_uses_git_installation(tmp_path: Path, monkeypatch, layout: 
 
 @pytest.mark.parametrize(
     "shape",
-    ["missing-git", "missing-bash", "usr", "ucrt64", "mingw32", "mingw64", "shim", "wrong-basename"],
-    ids=["missing-git", "missing-bash", "usr", "ucrt64", "mingw32", "mingw64", "shim", "wrong-basename"],
+    ["missing-git", "missing-bash", "usr", "nested-ucrt64-cmd", "nested-mingw64-cmd", "nested-mingw32-cmd", "shim", "wrong-basename"],
+    ids=["missing-git", "missing-bash", "usr", "nested-ucrt64-cmd", "nested-mingw64-cmd", "nested-mingw32-cmd", "shim", "wrong-basename"],
 )
 def test_native_bash_rejects_unavailable_installation(tmp_path: Path, monkeypatch, shape: str) -> None:
     module = sys.modules[__name__]
     root = tmp_path / "Git"
-    if shape in {"usr", "ucrt64", "mingw32", "mingw64"}:
+    if shape == "usr":
         git = root / shape / "bin" / "git.exe"
+    elif shape.startswith("nested-"):
+        arch = shape.removeprefix("nested-").removesuffix("-cmd")
+        git = root / arch / "cmd" / "git.exe"
+        (root / arch / "bin").mkdir(parents=True)
+        (root / arch / "bin" / "bash.exe").touch()
     elif shape == "shim":
         git = root / "shims" / "git.exe"
     else:

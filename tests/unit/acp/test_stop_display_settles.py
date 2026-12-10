@@ -9,14 +9,22 @@ Driven through the real AcpDuplexAdapter and the real AgentRunner; only the gate
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
+from concurrent.futures import CancelledError
 from pathlib import Path
 
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from optimus.acp.debug_trace import DiagnosticLevel, configure_debug_trace, reset_debug_trace_context
+from optimus.acp.errors import INTERNAL_ERROR
 from optimus.agent.models import AgentToolCall
+from optimus.redis.async_bridge import RedisLoopOwnerClosed
 from optimus.runtime import process_tree
+from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
 from tests.unit.acp.test_workspace_name_markdown import _prompt
 from tests.unit.agent import test_directive_path_characters as drive_module
 from tests.unit.agent.test_directive_failures import _LaunchingRunner
@@ -118,12 +126,13 @@ async def test_a_write_that_was_not_executed_clears_the_plan(tmp_path):
     assert [status for _, status in _cards(updates)] == ["completed"] * len(_cards(updates))  # only READs ran
 
 
-async def test_a_guard_refused_write_clears_the_plan(tmp_path):
+async def test_a_guard_refused_write_sends_no_plan_or_permission_request(tmp_path):
     result, outbound, _runner, _records = await _drive(tmp_path, _SamePlan("WRITE .optimus/state.txt\nnew\nTEST pytest -q\n"))
 
     updates = _updates(outbound)
-    _assert_pins(result, updates, "WRITE_GUARD_REFUSED")
-    assert _plans(updates) == [["pending"] * 3, []]
+    _assert_pins(result, updates, "PLANNING_WRITE_GUARD_BLOCKED")
+    assert _plans(updates) == []
+    assert not outbound.requests
     assert _cards(updates) == []
 
 
@@ -165,3 +174,68 @@ def test_a_tool_call_status_is_a_closed_set_inside_the_schema():
     assert AgentToolCall(tool_name="write_file", summary="wrote a.py").status == "completed"  # every other producer unchanged
     with pytest.raises(ValueError):
         AgentToolCall(tool_name="test_runner", summary="ran", status="did_not_run")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RedisConnectionError, RedisTimeoutError, ConnectionError, TimeoutError, RedisLoopOwnerClosed, CancelledError],
+    ids=["redis-connection", "redis-timeout", "connection", "timeout", "owner-closed", "owner-cancelled"],
+)
+async def test_an_unavailable_approved_plan_store_stops_and_clears_the_plan(error, tmp_path, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise error("injected plan store connection detail")
+
+    monkeypatch.setattr(drive_module.InMemoryAgentStateStore, "load_plan", unavailable)
+    gateway = _SamePlan("WRITE small.py\nX = 1\nTEST pytest -q\n")
+    result, outbound, runner, _records = await _drive(tmp_path, gateway)
+
+    updates = _updates(outbound)
+    _assert_pins(result, updates, "PLAN_STORE_UNAVAILABLE")
+    assert _plans(updates) == [["pending"] * 3, []]
+    assert _cards(updates) == []
+    assert _final_text(updates).strip() == (
+        "The plan store is unavailable. No file changes or tests from the approved plan were attempted. "
+        "When the store is available, run planning again and approve the new plan."
+    )
+    assert not (tmp_path / "small.py").exists()
+    assert runner.commands == []
+    assert len(gateway.calls) == 1
+
+
+async def test_an_unexpected_error_loading_an_approved_plan_is_an_rpc_error_with_a_trace(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise ValueError("injected invalid stored plan field")
+
+    monkeypatch.setattr(drive_module.InMemoryAgentStateStore, "load_plan", unexpected)
+    trace = tmp_path / "approved-error.ndjson"
+    configure_debug_trace(enabled=True, log_path=trace, minimum_level=DiagnosticLevel.DEBUG)
+    configured = configured_test_agent_server(tmp_path, output_text="WRITE small.py\nX = 1\n")
+    reader, writer = InteractiveLineReader(), MemoryLineWriter()
+    server_task = asyncio.create_task(configured.server.serve_ndjson(reader, writer))
+    try:
+        await reader.send({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+        session_id = (await asyncio.wait_for(writer.wait_for_response(1), timeout=10))["result"]["sessionId"]
+        await reader.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "Change small.py"}]},
+            }
+        )
+        permission = await asyncio.wait_for(writer.wait_for_request("session/request_permission"), timeout=10)
+        await reader.send({"jsonrpc": "2.0", "id": permission["id"], "result": {"outcome": {"outcome": "selected", "optionId": "approve"}}})
+        response = await asyncio.wait_for(writer.wait_for_response(2), timeout=10)
+    finally:
+        reader.close()
+        try:
+            await asyncio.wait_for(server_task, timeout=10)
+        finally:
+            reset_debug_trace_context()
+
+    assert response["error"]["code"] == INTERNAL_ERROR
+    assert not (tmp_path / "small.py").exists()
+    records = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+    (failure,) = [row for row in records if row["location"] == "server.py:process_request:exception"]
+    assert failure["data"]["exception_type"] == "ValueError"
+    assert failure["data"]["exception_message"] == "injected invalid stored plan field"

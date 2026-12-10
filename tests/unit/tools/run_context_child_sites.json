@@ -77,6 +77,15 @@
     "verdict": "fail_backend_in_child_env"
    }
   },
+  "tests/unit/acp/test_launch_audit.py::_start_audit_writer#1": {
+   "mechanism": "python:inline_script",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "A synthetic audit writer uses only the calling test's tmp_path for barriers, audit and lock files. It imports the append primitive, resolves no operator folders and launches no other process. The launcher supplies the test keyring backend; holder-death coverage intentionally terminates its owned child.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
   "tests/unit/acp/test_main5_guard.py::_guarded_probe#1": {
    "mechanism": "python:inline_script",
    "disposition": "guard_built_by_test",

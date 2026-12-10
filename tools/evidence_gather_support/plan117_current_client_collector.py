@@ -26,6 +26,7 @@ from typing import Any, Protocol
 from evidence_handoff.collector.bundles import RAW_BUNDLE_SCHEMA, _payload_sha256, load_verified_raw_bundle
 from evidence_handoff.collector.models import CapturedArtifact, CollectionBatch, Observation, RunContext
 from evidence_handoff.collector.pipeline import _OBSERVATION_SCHEMA as OBSERVATION_SCHEMA
+from optimus.acp.launch_audit import seek_to_audit_record_boundary
 from tools.evidence_gather_support import plan117_current_client_contract as contract
 from tools.evidence_gather_support.common import HostError
 from tools.evidence_gather_support.plan117_launcher import MODULE_CLOSURE_SCHEMA, render_launcher_bytes
@@ -217,6 +218,7 @@ def verify_census(fixture: contract.DescriptorFixture, spec_text: str, *, errors
     if trace_first_prompt_census(spec_text, errors_text=errors_text) != expected:
         raise HostError("r_census_mismatch")
     errors = ast.parse(errors_text)
+    _require_wire_code(errors, "INVALID_REQUEST", -32600)
     for descriptor in fixture.descriptors:
         if descriptor.error_code_name is not None:
             _require_wire_code(errors, descriptor.error_code_name, descriptor.error_code)
@@ -736,7 +738,7 @@ def private_root_commitments(capture_root: Path, run_key: bytes) -> dict[str, st
 # before the first launch; after it, a failure is preserved as an aborted run and path custody, the
 # restoration check and cleanup still run, in that order.
 
-SCENARIO_RELATIVE = "tests/fixtures/evidence/scenarios/plan117-current-client-gate-v6.toml"
+SCENARIO_RELATIVE = "tests/fixtures/evidence/scenarios/plan117-current-client-gate-v7.toml"
 ARTIFACT_SCHEMA = "plan-11-7-v5-collector-artifact-v1"
 ZED_LAUNCH_TIMEOUT_SECONDS = 900.0
 ZED_DRAIN_TIMEOUT_SECONDS = 10.0
@@ -2107,9 +2109,9 @@ def promote_with_receipt(
 # from a bundle or a caller-chosen location. The reviewed invocation record pins the checkout commit and the
 # exact git blob hashes of those three files and must live outside the run roots.
 
-APPROVED_RUNS_RELATIVE = "reports/plan-11-7-v6-approved-runs.json"
+APPROVED_RUNS_RELATIVE = "reports/plan-11-7-v7-approved-runs.json"
 DESCRIPTOR_FIXTURE_RELATIVE = contract.DESCRIPTOR_FIXTURE_RELATIVE
-INVOCATION_RECORD_SCHEMA = "plan-11-7-v6-invocation-record-v1"
+INVOCATION_RECORD_SCHEMA = "plan-11-7-v7-invocation-record-v1"
 _INVOCATION_KEYS = ("schema", "run_id", "checkout_commit", "scenario_blob_sha1", "registry_blob_sha1", "descriptor_fixture_blob_sha1")
 
 
@@ -2186,10 +2188,12 @@ _REVISION = re.compile(r"\b([0-9a-f]{40})\b")
 def _read_scoped_launch_audit(path: Path, offset: int, request: LaunchRequest) -> dict[str, Any] | None:
     try:
         with path.open("rb") as stream:
-            stream.seek(offset)
+            seek_to_audit_record_boundary(stream, offset=offset)
             payload = stream.read(1024 * 1024 + 1)
     except OSError:
         return None
+    except ValueError as exc:
+        raise HostError("launch_audit_offset_invalid") from exc
     if len(payload) > 1024 * 1024:
         return None
     matches = []

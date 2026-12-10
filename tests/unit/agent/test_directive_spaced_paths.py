@@ -208,9 +208,18 @@ def test_every_planner_grammar_teaches_the_quoted_form():
     assert 'READ: "My Notes/a.md"#bytes=0:10' in prompts._MULTI_TURN_DIRECTIVE_GRAMMAR
     assert 'READ "My Notes/a.md"' in prompts._DIRECTIVE_GRAMMAR
     assert '"<relative-path with a space>"' in prompts._INDEX_TOOL_GRAMMAR
-    assert all("p711" in version for version in (prompts.MULTI_TURN_PLANNER_PROMPT_VERSION, prompts.AGENT_PLANNER_PROMPT_VERSION))
     # Plan 12.17 Task 4 moved both indexed prompts on again (the DEPS grammar); they still teach the quoted form
     assert all("p1217" in version for version in (prompts.INDEXED_PLANNER_PROMPT_VERSION, prompts.INDEXED_CHAT_PROMPT_VERSION))
+    assert 'TEST pytest "New folder/test_a.py"' in prompts._DIRECTIVE_GRAMMAR
+    assert 'TEST pytest "New folder/test_a.py"' in prompts._MULTI_TURN_DIRECTIVE_GRAMMAR
+    assert all(
+        "p721" in version
+        for version in (
+            prompts.MULTI_TURN_PLANNER_PROMPT_VERSION,
+            prompts.AGENT_PLANNER_PROMPT_VERSION,
+            prompts.INDEXED_PLANNER_PROMPT_VERSION,
+        )
+    )
 
 
 def test_the_re_read_hint_quotes_a_spaced_path():

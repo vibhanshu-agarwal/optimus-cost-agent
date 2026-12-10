@@ -105,14 +105,6 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "evidence_handoff.redaction.images:sanitize_screenshot_artifact:text_write",
-      "policy": "shared-sanitize",
-      "rationale": "Canonical PNG write of re-encoded raster only; no metadata/text chunks retained.",
-      "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
-      "test_node": "tests/unit/evidence/test_image_redaction.py::test_canonical_png_strips_metadata_and_uses_role_name",
-      "evidence_tier": "unit"
-    },
-    {
       "key": "evidence_handoff.redaction.ingress:StructuredIngress.sanitize:json_serialization",
       "policy": "shared-sanitize",
       "rationale": "Inspection: StructuredIngress.sanitize serializes in-memory sanitized draft/part mappings only for fail-closed final canary and sanitize_for_persistence residual scans before returning SanitizedDraft; the encoded JSON is not persisted or exported by this method.",
@@ -153,6 +145,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "evidence_handoff.redaction.private_files:write_private_staging_payload:text_write",
+      "policy": "shared-sanitize",
+      "rationale": "Writes canonical metadata-free PNG bytes or shared-sanitizer text and structured payloads to an existing private stage. Callers retain validation, cleanup and custody.",
+      "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
+      "test_node": "tests/unit/evidence/test_gate.py::test_gate_requires_complete_staging_payload",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "evidence_handoff.redaction.quarantine:_stream_sha256:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: hash-only quarantine streaming read; dump bodies never promoted.",
@@ -177,25 +177,9 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "evidence_handoff.redaction.structured:_write_staging:text_write",
-      "policy": "shared-sanitize",
-      "rationale": "Shared sanitizer protects structured artifact text before private staging write.",
-      "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
-      "test_node": "tests/unit/evidence/test_structured_redaction.py::test_json_deterministic_utf8_and_escape_scanning",
-      "evidence_tier": "unit"
-    },
-    {
       "key": "evidence_handoff.redaction.text:sanitize_text_artifact:file_open",
       "policy": "shared-sanitize",
       "rationale": "Shared sanitizer streaming-protects text artifacts before staging.",
-      "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
-      "test_node": "tests/unit/evidence/test_text_redaction.py::test_exact_secret_split_across_every_stream_boundary",
-      "evidence_tier": "unit"
-    },
-    {
-      "key": "evidence_handoff.redaction.text:sanitize_text_artifact:text_write",
-      "policy": "shared-sanitize",
-      "rationale": "Shared sanitizer protects text artifact output before private staging write.",
       "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
       "test_node": "tests/unit/evidence/test_text_redaction.py::test_exact_secret_split_across_every_stream_boundary",
       "evidence_tier": "unit"
@@ -977,9 +961,9 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus.acp.launch_audit:_append_with_restrictive_permissions:file_open",
+      "key": "optimus.acp.launch_audit:_open_private_append:file_open",
       "policy": "shared-sanitize",
-      "rationale": "Launch-audit append opens the trusted runtime audit file only after append_launch_audit_event has sanitized rejected_names, setting_decisions, and non-integer rule counts; this file boundary is covered by that shared sanitizer path.",
+      "rationale": "The private opener protects the workspace-local sidecar and audit file. The sidecar carries no payload, and audit content passes through the shared sanitizer before any append.",
       "sanitizer": "optimus_security.sanitization.sanitize_for_persistence",
       "test_node": "tests/unit/acp/test_launch_audit.py::test_canary_in_rejected_name_is_sanitized",
       "evidence_tier": "unit"

@@ -223,13 +223,38 @@ def test_telemetry_sink_failures_are_contained(tmp_path: Path) -> None:
     assert len(observations) == inventory.sink_count * 100
     assert Counter(row.sink_id for row in observations) == {sink_id: 100 for sink_id in inventory.sink_ids}
     assert {row.failure_result.value for row in observations} == {"CONTAINED", "PROPAGATED"}
+    assert {row.failure_result for row in observations if row.sink_id == "stderr"} == {module.SinkFailureResult.PROPAGATED}
     assert all(row.complete for row in observations)
     assert all(row.control_digest for row in observations)
     assert all(row.failure_digest for row in observations)
 
 
+def test_stderr_control_completes_after_a_scheduling_delay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    module = _telemetry_module()
+    readline = module._InvalidNdjsonReader.readline
+
+    async def delayed_readline(self):
+        loop = asyncio.get_running_loop()
+        time = loop.time
+        # Advance the probe loop past the old 100 ms deadline without sleeping.
+        monkeypatch.setattr(loop, "time", lambda: time() + 0.5)
+        await asyncio.sleep(0)
+        return await readline(self)
+
+    monkeypatch.setattr(module._InvalidNdjsonReader, "readline", delayed_readline)
+    stream = io.StringIO()
+    module._invoke_stderr(stream, tmp_path)
+
+    assert stream.getvalue().startswith("optimus.acp: invalid ndjson line:")
+
+
 @pytest.mark.parametrize("repeat_index", [0, 3])
-def test_sink_control_timeout_retains_chain_and_iteration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repeat_index: int) -> None:
+@pytest.mark.parametrize("failing_sink", [False, True], ids=["control", "injected-failure"])
+def test_stderr_watchdog_retains_chain_and_iteration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repeat_index: int, failing_sink: bool
+) -> None:
     import asyncio
     import traceback
 
@@ -237,19 +262,21 @@ def test_sink_control_timeout_retains_chain_and_iteration(tmp_path: Path, monkey
     inventory = module.discover_telemetry_inventory(_immutable_source(_MERGED, module.H8_SOURCE_PATHS))
     invoke = module._invoke_stderr
     observed_timeouts = []
-    control_index = 0
+    probe_index = 0
+    stream_type = module._RaisingTextStream if failing_sink else io.StringIO
 
     async def blocked_readline(self):
         await asyncio.Future()
 
     def instrumented_stderr(stream, workspace):
-        nonlocal control_index
-        if isinstance(stream, io.StringIO):
-            current = control_index
-            control_index += 1
+        nonlocal probe_index
+        if isinstance(stream, stream_type):
+            current = probe_index
+            probe_index += 1
             if current == repeat_index:
                 with monkeypatch.context() as patch:
                     patch.setattr(module._InvalidNdjsonReader, "readline", blocked_readline)
+                    patch.setattr(module, "_STDERR_PROBE_WATCHDOG_SECONDS", 0.01)
                     try:
                         return invoke(stream, workspace)
                     except TimeoutError as exc:
@@ -264,11 +291,47 @@ def test_sink_control_timeout_retains_chain_and_iteration(tmp_path: Path, monkey
     assert len(observed_timeouts) == 1
     assert caught.value.__cause__ is observed_timeouts[0]
     assert isinstance(observed_timeouts[0].__cause__, asyncio.CancelledError)
-    assert str(caught.value) == (f"sink control failed for stderr: raised:TimeoutError (repeat_index={repeat_index}, repeats=100)")
+    expected = "sink failure probe timed out for stderr" if failing_sink else "sink control failed for stderr: raised:TimeoutError"
+    assert str(caught.value) == f"{expected} (repeat_index={repeat_index}, repeats=100)"
     rendered = "".join(traceback.format_exception(caught.value))
     assert "CancelledError" in rendered
     assert "_invoke_stderr" in rendered
-    assert control_index == repeat_index + 1
+    assert probe_index == repeat_index + 1
+
+
+@pytest.mark.asyncio
+async def test_stderr_probe_preserves_caller_cancellation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    module = _telemetry_module()
+    reading = asyncio.Event()
+
+    async def blocked_readline(self):
+        reading.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(module._InvalidNdjsonReader, "readline", blocked_readline)
+    async with asyncio.TaskGroup() as group:
+        task = group.create_task(module._serve_stderr_probe(tmp_path))
+        async with asyncio.timeout(5):
+            await reading.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+def test_stderr_probe_keeps_a_sink_timeout_distinct_from_watchdog_expiry(tmp_path: Path) -> None:
+    module = _telemetry_module()
+    error = TimeoutError("injected stderr timeout")
+
+    class TimingOutStream(io.StringIO):
+        def write(self, value: str) -> int:
+            raise error
+
+    with pytest.raises(TimeoutError) as caught:
+        module._invoke_stderr(TimingOutStream(), tmp_path)
+
+    assert caught.value is error
 
 
 def test_sink_control_error_retains_original_exception(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

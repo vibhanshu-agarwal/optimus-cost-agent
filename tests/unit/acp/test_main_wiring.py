@@ -2783,3 +2783,28 @@ def test_a_keyring_failure_building_the_server_store_is_a_typed_refusal(monkeypa
     assert acp_main.main(["--no-auto-start", "--workspace-root", str(tmp_path)]) == 2
     err = capsys.readouterr().err
     assert "optimus-agent: APPROVAL_STORE_READ_FAILED: keyring backend RuntimeError" in err and "Traceback" not in err
+
+
+def test_existing_torn_audit_reports_offline_recovery_and_blocks_startup(monkeypatch, tmp_path, capsys) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    env = _base_env()
+    fake_keyring = FakeKeyring()
+    authorize_workspace_for_test(env=env, workspace_root=workspace, fake_keyring=fake_keyring)
+    monkeypatch.setattr(acp_main, "keyring", fake_keyring)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    audit = workspace / ".optimus" / "launch-audit.ndjson"
+    torn = b'{"launch_session_id":"synthetic-private-value"}'
+    audit.write_bytes(torn)
+    sinks = _side_effect_sinks(monkeypatch)
+    _patch_common(monkeypatch)
+
+    assert acp_main.main(["--no-auto-start", "--workspace-root", str(workspace)]) == 2
+    stderr = capsys.readouterr().err
+    assert "AUDIT_TAIL_INCOMPLETE" in stderr
+    assert "operator authorize offline launch-audit recovery" in stderr
+    assert "synthetic-private-value" not in stderr
+    assert audit.read_bytes() == torn
+    assert not sinks["redis"] and not sinks["gateway"] and not sinks["server"]

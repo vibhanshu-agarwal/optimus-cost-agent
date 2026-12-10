@@ -260,8 +260,15 @@ def test_read_directive_on_directory_skips_without_aborting_agent_turn(tmp_path)
     assert result.tool_calls[0].summary == "read README.md"
 
 
-def test_agent_runner_executes_test_directive_after_approval(tmp_path):
-    gateway = FakeGatewayClient("TEST pytest tests/unit/agent -q")
+@pytest.mark.parametrize(
+    ("argument", "expected_path", "shown_path"),
+    [
+        ("tests/unit/agent", "tests/unit/agent", "tests/unit/agent"),
+        ('"New folder/test_a.py"', "New folder/test_a.py", '"New folder/test_a.py"'),
+    ],
+)
+def test_agent_runner_executes_test_directive_after_approval(tmp_path, argument, expected_path, shown_path):
+    gateway = FakeGatewayClient(f"TEST pytest {argument} -q")
     store = InMemoryAgentStateStore()
     shell_calls = []
     runner = AgentRunner(
@@ -271,6 +278,8 @@ def test_agent_runner_executes_test_directive_after_approval(tmp_path):
         shell_runner=lambda command: shell_calls.append(command) or CompletedProcess(command, 0, "ok", ""),
     )
     plan_result = runner.run(AgentRunRequest(run_id="run-1", task="Run tests", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path))
+    assert plan_result.status is AgentRunStatus.AWAITING_APPROVAL, plan_result.stop_reason
+    assert shell_calls == []
 
     result = runner.run(
         AgentRunRequest(
@@ -282,8 +291,10 @@ def test_agent_runner_executes_test_directive_after_approval(tmp_path):
         )
     )
 
-    assert shell_calls == [["pytest", "tests/unit/agent", "-q"]]
+    assert result.status is AgentRunStatus.COMPLETED, result.stop_reason
+    assert shell_calls == [["pytest", expected_path, "-q"]]
     assert tuple(call.tool_name for call in result.tool_calls) == ("test_runner",)
+    assert result.tool_calls[0].summary == f"ran pytest {shown_path} -q exit=0"
 
 
 def test_agent_mode_with_approval_can_write_single_file(tmp_path):
@@ -764,6 +775,38 @@ def test_oversized_chat_mode_fails_before_gateway(tmp_path):
     assert result.total_cost_usd == Decimal("0")
     assert result.plan_hash is None
     assert result.mutation_count == 0
+    assert gateway.calls == []
+
+
+@pytest.mark.parametrize("large_size", [17000, 9000], ids=["one-oversized", "combined-overflow"])
+def test_required_overflow_agent_plans_with_both_file_sizes(tmp_path, large_size):
+    (tmp_path / "small.py").write_text("s" * 8000, encoding="utf-8")
+    (tmp_path / "large.py").write_text("x" * large_size, encoding="utf-8")
+    gateway = ScriptingGateway([("READ large.py\nWRITE large.py\nupdated\n", Decimal("0.002"), "gw-1")])
+    runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore())
+
+    result = runner.run(
+        AgentRunRequest(run_id="run-1", task="Edit small.py and large.py", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
+    )
+
+    assert result.status is AgentRunStatus.AWAITING_APPROVAL
+    assert len(gateway.calls) == 1
+    assert "- small.py: size 8000 bytes;" in gateway.calls[0]["input_text"]
+    assert f"- large.py: size {large_size} bytes;" in gateway.calls[0]["input_text"]
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.PLAN, ExecutionMode.CHAT])
+def test_combined_overflow_stops_without_gateway_in_non_agent_modes(tmp_path, mode):
+    (tmp_path / "a.py").write_text("a" * 9000, encoding="utf-8")
+    (tmp_path / "b.py").write_text("b" * 9000, encoding="utf-8")
+    gateway = FakeGatewayClient("unused")
+    runner = AgentRunner(gateway_client=gateway, model="glm-5.2")
+
+    result = runner.run(AgentRunRequest(run_id="run-1", task="Explain a.py and b.py", execution_mode=mode, workspace_root=tmp_path))
+
+    assert result.status is AgentRunStatus.FAILED
+    assert result.stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+    assert "together" in result.output_text
     assert gateway.calls == []
 
 
@@ -1576,33 +1619,51 @@ def test_a_denied_plan_read_publishes_a_no_effect_terminal_and_never_succeeds(tm
     assert [entry for entry in control.terminals if entry[0] == "planning_read"] == [("planning_read", "failed_no_effect")]
 
 
-def test_a_write_to_an_existing_runtime_file_fails_before_any_write(tmp_path):
+@pytest.mark.parametrize(
+    ("directive", "target", "rule"),
+    [
+        ("WRITE", ".env", "deny.path.secret"),
+        ("WRITE", ".optimus/telemetry.ndjson", "path.runtime.write"),
+        ("WRITE", ".optimus/new.py", "path.runtime.write"),
+        ("EDIT", ".env", "deny.path.secret"),
+        ("EDIT", ".optimus/telemetry.ndjson", "path.runtime.write"),
+    ],
+)
+def test_a_policy_denied_change_stops_before_approval(tmp_path, directive, target, rule):
+    from optimus.acp.spec import _completion_message, _stop_reason
+
     workspace = _runtime_workspace(tmp_path)
-    runtime_file = workspace / ".optimus" / "telemetry.ndjson"
-    gateway = FakeGatewayClient('WRITE .optimus/telemetry.ndjson\n{"forged": true}\n')
+    body = "forged\n" if directive == "WRITE" else "<<<<<<< OLD\noriginal\n======= NEW\nforged\n>>>>>>> END\n"
+    gateway = FakeGatewayClient(f"{directive} {target}\n{body}TEST pytest -q\n")
+    store = InMemoryAgentStateStore()
+    runner, guard = _guarded_runner(workspace, gateway, state_store=store)
+
+    result = runner.run(_agent("Update the settings", workspace))
+
+    _assert_runtime_bytes_never_surface(gateway, guard, result)
+    assert result.status is AgentRunStatus.FAILED
+    assert result.stop_reason == "PLANNING_WRITE_GUARD_BLOCKED"
+    assert _stop_reason(result) == "end_turn"
+    assert "Planning stopped" in _completion_message(result)
+    assert result.plan_hash is None
+    assert result.candidate_plan_text is None
+    assert store.latest_plan_for_run(run_id=result.run_id) is None
+    assert _blocked(guard) == [rule]
+    assert result.mutation_count == 0
+    assert (workspace / ".optimus" / "telemetry.ndjson").read_text(encoding="utf-8") == RUNTIME_SENTINEL
+    assert not (workspace / ".optimus" / "new.py").exists()
+    assert not (workspace / ".env").exists()
+
+
+def test_apply_still_refuses_a_write_whose_destination_changes_after_planning(tmp_path, directory_alias):
+    workspace = _runtime_workspace(tmp_path)
+    forged = workspace / ".optimus" / "forged.jsonl"
+    gateway = FakeGatewayClient('WRITE alias/forged.jsonl\n{"kind": "init"}\n')
     runner, guard = _guarded_runner(workspace, gateway, state_store=InMemoryAgentStateStore())
 
     plan = runner.run(_agent("Update src/a.py", workspace))
-    approved = runner.run(
-        _agent("Update src/a.py", workspace, approval=AgentApproval(approved=True, approval_id="approval-1", plan_hash=plan.plan_hash))
-    )
-
-    _assert_runtime_bytes_never_surface(gateway, guard, plan, approved)
-    assert runtime_file.read_text(encoding="utf-8") == RUNTIME_SENTINEL
-    assert approved.status is AgentRunStatus.FAILED
-    assert approved.stop_reason == WRITE_GUARD_REFUSED
-    assert "path.runtime.read" in _blocked(guard)  # the read-before-write is denied first
-
-
-def test_a_write_never_creates_a_file_in_the_runtime_tree(tmp_path):
-    workspace = _runtime_workspace(tmp_path)
-    forged = workspace / ".optimus" / "plan12-stage-c" / "forged.jsonl"
-    forged.parent.mkdir()
-    plan_text = 'WRITE .optimus/plan12-stage-c/forged.jsonl\n{"kind": "init"}\n'
-    gateway = FakeGatewayClient(plan_text)
-    runner, guard = _guarded_runner(workspace, gateway, state_store=InMemoryAgentStateStore())
-
-    plan = runner.run(_agent("Update src/a.py", workspace))
+    assert plan.status is AgentRunStatus.AWAITING_APPROVAL
+    directory_alias(workspace / "alias", workspace / ".optimus")
     approved = runner.run(
         _agent("Update src/a.py", workspace, approval=AgentApproval(approved=True, approval_id="approval-1", plan_hash=plan.plan_hash))
     )
@@ -1611,7 +1672,7 @@ def test_a_write_never_creates_a_file_in_the_runtime_tree(tmp_path):
     assert not forged.exists()
     assert approved.status is AgentRunStatus.FAILED
     assert approved.stop_reason == WRITE_GUARD_REFUSED
-    assert "path.runtime.write" in _blocked(guard)
+    assert _blocked(guard) == ["path.runtime.write"]
 
 
 def test_a_planner_ranged_read_of_the_runtime_tree_stops_and_never_reaches_the_model(tmp_path):

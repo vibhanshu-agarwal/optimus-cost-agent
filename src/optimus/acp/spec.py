@@ -46,6 +46,7 @@ from optimus.acp.debug_trace import (
 )
 from optimus.acp.errors import (
     INTERNAL_ERROR,
+    INVALID_PARAMS,
     INVALID_REQUEST,
     MCP_REOPEN_REFUSED,
     METHOD_NOT_FOUND,
@@ -125,6 +126,7 @@ from optimus.acp.shapes import (
 from optimus.agent.edits import EDIT_FAILURE_HEAD, edit_failure_path
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
     TEST_STOP_REASONS,
     AgentApproval,
@@ -160,6 +162,7 @@ from optimus.gateway.attempts import ROUTE_STOPPED_NO_RETRY, AttemptIntegrityErr
 from optimus.gateway.errors import GatewayError, GatewayFailureFacts
 from optimus.guardrails.file_policy import FilePolicy
 from optimus.mcp.client_catalog import ClientMcpOneCallApproval
+from optimus.mcp.client_config import ClientMcpConfigError
 from optimus.mcp.client_disposition import (
     AcpMcpPermissionBroker,
     ClientMcpDisposition,
@@ -1936,7 +1939,7 @@ class AcpDuplexAdapter:
     def _handle_initialize(self, request: dict[str, Any]) -> dict[str, Any]:
         params = request.get("params")
         if not isinstance(params, dict) or not isinstance(params.get("protocolVersion"), int):
-            return error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request"))
+            return error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request"))
         client_capabilities = params.get("clientCapabilities")
         client_fs = client_capabilities.get("fs") if isinstance(client_capabilities, dict) else None
         self._client_reads_files = isinstance(client_fs, dict) and client_fs.get("readTextFile") is True
@@ -1988,7 +1991,7 @@ class AcpDuplexAdapter:
         request_id = request.get("id")
 
         def invalid(message: str) -> dict[str, Any]:
-            return error_response(request_id, JsonRpcError(code=INVALID_REQUEST, message=message))
+            return error_response(request_id, JsonRpcError(code=INVALID_PARAMS, message=message))
 
         params = request.get("params")
         if not isinstance(params, dict) or not isinstance(params.get("sessionId"), str):
@@ -2077,19 +2080,19 @@ class AcpDuplexAdapter:
     async def _handle_session_new(self, request: dict[str, Any]) -> dict[str, Any]:
         params = request.get("params")
         if not isinstance(params, dict) or not isinstance(params.get("cwd"), str):
-            return error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request"))
+            return error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request"))
         # The store also resolves paths synchronously; offloading needs a broader worker/cancellation/shutdown contract.
         cwd = Path(params["cwd"]).resolve()  # noqa: ASYNC240
         if not cwd.is_relative_to(self._workspace_root):
             return error_response(
                 request.get("id"),
-                JsonRpcError(code=INVALID_REQUEST, message="session cwd outside configured workspace"),
+                JsonRpcError(code=INVALID_PARAMS, message="session cwd outside configured workspace"),
             )
         mcp_servers = params.get("mcpServers", [])
         if mcp_servers is None:
             mcp_servers = []
         if not isinstance(mcp_servers, list):
-            return error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request"))
+            return error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request"))
 
         try:
             session = self._sessions.create(cwd=cwd, provisional=True)
@@ -2135,6 +2138,8 @@ class AcpDuplexAdapter:
                     )
                     session.client_mcp_state = state
                     runtime.disposition.attach_runtime_resolver(state, sdk_adapter=runtime.sdk_adapter)
+                except ClientMcpConfigError:
+                    return error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request"))
                 except Exception:
                     return error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request"))
             if self._memory_factory is not None:
@@ -2219,7 +2224,7 @@ class AcpDuplexAdapter:
         if not isinstance(params, dict):
             self._pre_run_refused(request, None, "invalid_params")
             return self._non_turn(
-                error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request")),
+                error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request")),
                 ownership_slot,
             )
         session_id = params.get("sessionId")
@@ -2227,7 +2232,7 @@ class AcpDuplexAdapter:
         if not isinstance(session_id, str) or not isinstance(prompt, list):
             self._pre_run_refused(request, session_id, "invalid_prompt_shape")
             return self._non_turn(
-                error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request")),
+                error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request")),
                 ownership_slot,
             )
         # The prompt's workspace file names, found on a thread because the gate may read ignore files (#530, Codex round 115).
@@ -2259,7 +2264,7 @@ class AcpDuplexAdapter:
         if not task:
             self._pre_run_refused(request, session_id, "empty_prompt")
             return self._non_turn(
-                error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="empty prompt")),
+                error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="empty prompt")),
                 ownership_slot,
             )
 
@@ -4660,7 +4665,7 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
         text = result.output_text
         at = text.rfind(WRITE_LINE_ENDINGS_MIXED_LEAD)
         return f"{shown(text[:at])}{text[at:]}" if at > 0 else shown(text)
-    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED"):
+    if result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED", PLAN_STORE_UNAVAILABLE):
         # the replan instruction; it no longer reaches the person as a plan entry (#570). Plan 12.17 Task 4: with the reason the
         # dependency evidence no longer holds.
         return result.output_text
@@ -4898,7 +4903,7 @@ def _stop_reason(result: AgentRunResult) -> str:
     if result.stop_reason in _PLANNING_TERMINAL_STOP_REASONS or result.stop_reason in TEST_STOP_REASONS.values():
         return "end_turn"
     if (
-        result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED", WRITE_LINE_ENDINGS_MIXED)
+        result.stop_reason in ("PLAN_NOT_FOUND_OR_EXPIRED", "DEPENDENCY_EVIDENCE_CHANGED", PLAN_STORE_UNAVAILABLE, WRITE_LINE_ENDINGS_MIXED)
         or result.stop_reason in _UNAPPLIED_PLAN_STOP_REASONS
     ):
         return "end_turn"

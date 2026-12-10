@@ -6,12 +6,16 @@ import hashlib
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from optimus.agent.directives import (
     AgentDirectiveParseError,
@@ -34,7 +38,9 @@ from optimus.agent.index_turn import (
 )
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
+    PLANNING_WRITE_GUARD_BLOCKED,
     TEST_GUARD_REFUSED,
     TEST_STOP_REASONS,
     WRITE_GUARD_REFUSED,
@@ -55,7 +61,7 @@ from optimus.agent.state_store import (
     AgentStateStore,
     InMemoryAgentStateStore,
 )
-from optimus.agent.tools import AgentToolbox, GuardDenied
+from optimus.agent.tools import AgentToolbox, GuardDenied, format_test_command
 from optimus.agent.workspace_context import (
     WorkspaceContextResult,
     WorkspaceReferenceStatus,
@@ -79,6 +85,7 @@ from optimus.gateway.errors import GatewayFailureFacts
 from optimus.gateway.models import GatewayUsage
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.guardrails.runtime_tree import has_runtime_component, resolve_target, target_reserved
+from optimus.redis.async_bridge import RedisLoopOwnerClosed
 from optimus.runtime.modes import ExecutionMode
 from optimus.runtime.mutation import MutationForbidden
 from optimus.runtime.process_tree import CommandStopped
@@ -352,6 +359,19 @@ def _guard_refused(gate: _DirectiveGate, code: str, exc: BaseException, *, suppr
         },
         hypothesis_id="P589-GUARD",
         run_id=gate.run_id,
+        level=DiagnosticLevel.WARNING,
+    )
+
+
+def _log_planning_write_refusal(run_id: str, reason: str) -> None:
+    from optimus.acp.debug_trace import DiagnosticLevel, acp_debug_log
+
+    acp_debug_log(
+        location="runner.py:planning_write_refusal",
+        message="guard refused a planned file change",
+        data=lambda: {"reason": reason},
+        hypothesis_id="P759-PLANNING-WRITE-GUARD",
+        run_id=run_id,
         level=DiagnosticLevel.WARNING,
     )
 
@@ -950,6 +970,24 @@ class AgentRunner:
                     unknown_cost_attempt_count=unknown_cost_attempt_count,
                     candidate_plan_text=None,
                 )
+            write = directives.write
+            refusal_reason = (
+                None
+                if write is None
+                else toolbox.planned_write_refusal(write.path, may_create_folders=not isinstance(write, AgentEditDirective))
+            )
+            if refusal_reason is not None:
+                _log_planning_write_refusal(request.run_id, refusal_reason)
+                return self._guard_refused_result(
+                    request=request,
+                    code=PLANNING_WRITE_GUARD_BLOCKED,
+                    tool_calls=tool_calls,
+                    mutation_count=0,
+                    total_cost_usd=total_cost_usd,
+                    plan_hash=None,
+                    cost_complete=cost_complete,
+                    unknown_cost_attempt_count=unknown_cost_attempt_count,
+                )
             if isinstance(directives.write, AgentEditDirective):
                 # Bound before the plan is hashed, so approval, the stored record and replay all carry the base.
                 try:
@@ -1401,6 +1439,29 @@ class AgentRunner:
             record = self._state_store.load_plan(run_id=request.run_id, plan_hash=request.approval.plan_hash or "")
         except KeyError:
             return self._missing_plan_result(request)
+        except (ConnectionError, TimeoutError, RedisConnectionError, RedisTimeoutError, RedisLoopOwnerClosed, CancelledError) as exc:
+            # A closing Redis owner can cancel its read future. Both this and a failed read precede any directive.
+            from optimus.acp.debug_trace import DiagnosticLevel, acp_debug_log
+
+            acp_debug_log(
+                location="runner.py:_run_approved_from_store",
+                message="approved plan store unavailable",
+                data={"error_type": type(exc).__name__},
+                run_id=request.run_id,
+                level=DiagnosticLevel.WARNING,
+            )
+            return self._build_result(
+                request=request,
+                status=AgentRunStatus.FAILED,
+                final_state="FAILED",
+                output_text=(
+                    "The plan store is unavailable. No file changes or tests from the approved plan were attempted. "
+                    "When the store is available, run planning again and approve the new plan."
+                ),
+                tool_calls=(),
+                total_cost_usd=Decimal("0"),
+                stop_reason=PLAN_STORE_UNAVAILABLE,
+            )
 
         if not _record_matches_request(record, request):
             return self._missing_plan_result(request)
@@ -1594,7 +1655,7 @@ class AgentRunner:
         plan_hash: str | None,
         **cost: Any,
     ) -> AgentRunResult:
-        """#589: a guard refused an approved WRITE or TEST; the plan stops with a fixed text that quotes nothing."""
+        """A refused file change or TEST gets fixed text that never quotes the target."""
         return self._build_result(
             request=request,
             status=AgentRunStatus.FAILED,
@@ -1978,7 +2039,7 @@ class AgentRunner:
                 calls.append(
                     AgentToolCall(
                         tool_name="test_runner",
-                        summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {' '.join(command)}: {stop}",
+                        summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {format_test_command(command)}: {stop}",
                         authorization_outcome="ALLOW",
                         status="failed",  # it did not run, or did not finish: never a completed card (#707)
                         directive_ordinal=ordinal,

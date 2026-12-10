@@ -11,6 +11,7 @@ from optimus.acp.debug_trace import observe_request
 from optimus.acp.errors import (
     DUPLICATE_REQUEST_ID,
     INTERNAL_ERROR,
+    INVALID_PARAMS,
     INVALID_REQUEST,
     METHOD_NOT_FOUND,
     MUTATION_FORBIDDEN,
@@ -177,13 +178,13 @@ class JsonRpcDispatcher:
                 ):
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 metadata = params.get("metadata")
                 if metadata is not None and not isinstance(metadata, dict):
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 from optimus.usage.operation_capture import captured_operation
 
@@ -218,7 +219,7 @@ class JsonRpcDispatcher:
                 except ValidationError:
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 search_response, ledger = self._evidence_service.search(
                     evidence_request,
@@ -239,7 +240,7 @@ class JsonRpcDispatcher:
                 except ValidationError:
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 extract_response, ledger = self._evidence_service.extract(
                     extract_request,
@@ -260,7 +261,7 @@ class JsonRpcDispatcher:
                 except ValidationError:
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 if (
                     package_request.policy_signal is not ToolPolicySignal.DEPENDENCY_VERSION_CHECK
@@ -268,7 +269,7 @@ class JsonRpcDispatcher:
                 ):
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 package_tool_request = PackageLookupRequest(
                     context=GatewayToolContext(
@@ -299,7 +300,7 @@ class JsonRpcDispatcher:
                 except ValidationError:
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 if (
                     advisory_request.policy_signal is not ToolPolicySignal.SECURITY_OR_CVE_CHECK
@@ -307,7 +308,7 @@ class JsonRpcDispatcher:
                 ):
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 advisory_tool_request = SecurityAdvisoryRequest(
                     context=GatewayToolContext(
@@ -337,24 +338,24 @@ class JsonRpcDispatcher:
                 if isinstance(params, dict) and "workspace_selection" in params:  # #555: set by session/prompt alone
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 if isinstance(params, dict) and "completion_condition" in params:
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message=GOAL_LOOP_RETIRED),
+                        error=JsonRpcError(code=INVALID_PARAMS, message=GOAL_LOOP_RETIRED),
                     )
                 try:
                     agent_request = AgentRunRequest.model_validate(params)
                 except ValidationError:
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 if self._workspace_root is not None and not agent_request.workspace_root.is_relative_to(self._workspace_root):
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="workspace_root outside configured workspace"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="workspace_root outside configured workspace"),
                     )
                 agent_result = self._agent_runner.run(agent_request)
                 return success_response(request_id=request_id, result=_agent_run_result_payload(agent_result))
@@ -363,7 +364,7 @@ class JsonRpcDispatcher:
                 if not isinstance(params, dict) or not isinstance(params.get("path"), str):
                     return error_response(
                         request_id=request_id,
-                        error=JsonRpcError(code=INVALID_REQUEST, message="invalid request"),
+                        error=JsonRpcError(code=INVALID_PARAMS, message="invalid request"),
                     )
                 write_file(
                     Path(params["path"]),
