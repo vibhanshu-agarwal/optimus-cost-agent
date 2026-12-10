@@ -36,7 +36,7 @@
     {"id": "to-agent", "set_config": {"key": "mode", "value": "agent"}},
     {"id": "bound-input-changed", "prompt": "[s:A1-a] Note in pom.xml how needle reaches this module.", "answers": ["approve"],
      "write_before_answer": {"pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency></dependencies></project>"},
-     "expect": {"calls": ["systemone A1-a", "chat A1-a", "chat A1-a", "chat A1-a", "answer"], "stop": ["end_turn", null], "usage": "reported",
+     "expect": {"calls": ["systemone A1-a", "chat A1-a", "chat A1-a", "chat A1-a", "answer"], "stop": ["end_turn", "failed"], "usage": "reported", "text": "no longer holds (dependency.input_changed), so nothing was changed",
                 "files": {"pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>dev.firgrove.sample.workspace</groupId><artifactId>turntable</artifactId><version>73.9.41</version><dependencies><dependency><groupId>dev.firgrove.sample</groupId><artifactId>actuator</artifactId><version>73.9.41</version></dependency></dependencies></project>"},
                 "trace": [{"message": "dependency.plan_bound", "data": {}}]}}
   ]
