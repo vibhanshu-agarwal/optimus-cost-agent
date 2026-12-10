@@ -1,0 +1,569 @@
+{
+  "batched_osv": {
+    "largest_complete_cold": {
+      "operations": 188,
+      "sends": 371
+    },
+    "proposed_caps": {
+      "operations": 235,
+      "sends": 464
+    }
+  },
+  "ceilings": {
+    "operations": 320,
+    "sends": 800
+  },
+  "corpus_index_sha256": "hex:ab658de3169215d4750a50d020a3a07184d6c22ceee61ed87c9078407ef53d3c",
+  "incomplete_runs": [],
+  "mode": "gateway_routes_loopback_unindexed_fixture_replay_tool_state_redis",
+  "modes_not_qualified": [
+    "indexed (Task 4)",
+    "host /deps and DEPS: paths (Tasks 4-5)",
+    "live upstream"
+  ],
+  "not_replayed": {
+    "excluded": [
+      "retries",
+      "OSV continuation pages"
+    ],
+    "osv": {
+      "rule": "ceil(admissible components / 24) batched, or one per admissible component",
+      "why": "the corpus holds no OSV request bodies, so OSV replies cannot be matched"
+    },
+    "publication": {
+      "operations": 1,
+      "sends": 1,
+      "why": "the corpus holds one publication list; the plan's shape has two"
+    }
+  },
+  "policy": {
+    "allow_direct_coordinate": true,
+    "private_groups": [],
+    "public_groups": [
+      "org.springframework.boot",
+      "org.springframework.cloud"
+    ]
+  },
+  "replayed_beyond_models": {
+    "publication": "org.springframework.cloud:spring-cloud-dependencies",
+    "spring": "boot 4.1.3: capabilities and dependencies"
+  },
+  "rule": "min(ceiling, ceil(1.25 x largest complete cold run)) per counter",
+  "runs": [
+    {
+      "cold_total": {
+        "operations": 188,
+        "sends": 371
+      },
+      "cold_total_singleton_osv": {
+        "operations": 234,
+        "sends": 417
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 49,
+          "operations": 3,
+          "sends": 3
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [],
+      "nodes": 50,
+      "replayed": {
+        "model_operations": 182,
+        "model_sends": 364,
+        "models_read": 183,
+        "operations": 184,
+        "origins": {
+          "listed": 2,
+          "local": 1,
+          "verified_central": 180
+        },
+        "seconds": 3.36,
+        "sends": 367,
+        "spring_and_publication_observed": true
+      },
+      "root": "com.example:cloud-fixture:0.0.1-SNAPSHOT",
+      "stops": [],
+      "warm": {
+        "frontier": [],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 50,
+        "seconds": 2.66,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 121,
+        "sends": 238
+      },
+      "cold_total_singleton_osv": {
+        "operations": 158,
+        "sends": 275
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 39,
+          "operations": 2,
+          "sends": 2
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [],
+      "nodes": 40,
+      "replayed": {
+        "model_operations": 116,
+        "model_sends": 232,
+        "models_read": 117,
+        "operations": 118,
+        "origins": {
+          "listed": 1,
+          "local": 1,
+          "verified_central": 115
+        },
+        "seconds": 1.93,
+        "sends": 235,
+        "spring_and_publication_observed": true
+      },
+      "root": "com.example:web-fixture:0.0.1-SNAPSHOT",
+      "stops": [],
+      "warm": {
+        "frontier": [],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 40,
+        "seconds": 1.437,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 63,
+        "sends": 123
+      },
+      "cold_total_singleton_osv": {
+        "operations": 63,
+        "sends": 123
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 1,
+          "operations": 1,
+          "sends": 1
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [],
+      "nodes": 1,
+      "replayed": {
+        "model_operations": 59,
+        "model_sends": 118,
+        "models_read": 59,
+        "operations": 61,
+        "origins": {
+          "listed": 1,
+          "verified_central": 58
+        },
+        "seconds": 1.16,
+        "sends": 121,
+        "spring_and_publication_observed": true
+      },
+      "root": "org.springframework.boot:spring-boot-starter-parent:4.1.3",
+      "stops": [],
+      "warm": {
+        "frontier": [],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 1,
+        "seconds": 0.893,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 62,
+        "sends": 121
+      },
+      "cold_total_singleton_osv": {
+        "operations": 62,
+        "sends": 121
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 1,
+          "operations": 1,
+          "sends": 1
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [],
+      "nodes": 1,
+      "replayed": {
+        "model_operations": 58,
+        "model_sends": 116,
+        "models_read": 58,
+        "operations": 60,
+        "origins": {
+          "listed": 1,
+          "verified_central": 57
+        },
+        "seconds": 1.08,
+        "sends": 119,
+        "spring_and_publication_observed": true
+      },
+      "root": "org.springframework.boot:spring-boot-dependencies:4.1.3",
+      "stops": [],
+      "warm": {
+        "frontier": [],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 1,
+        "seconds": 0.782,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 68,
+        "sends": 132
+      },
+      "cold_total_singleton_osv": {
+        "operations": 106,
+        "sends": 170
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 40,
+          "operations": 2,
+          "sends": 2
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [
+        "unmanaged_conflict"
+      ],
+      "nodes": 40,
+      "replayed": {
+        "model_operations": 63,
+        "model_sends": 126,
+        "models_read": 63,
+        "operations": 65,
+        "origins": {
+          "listed": 1,
+          "verified_central": 62
+        },
+        "seconds": 0.74,
+        "sends": 129,
+        "spring_and_publication_observed": true
+      },
+      "root": "org.springframework.boot:spring-boot-starter-web:4.1.3",
+      "stops": [],
+      "warm": {
+        "frontier": [
+          "unmanaged_conflict"
+        ],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 40,
+        "seconds": 0.513,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 68,
+        "sends": 132
+      },
+      "cold_total_singleton_osv": {
+        "operations": 106,
+        "sends": 170
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 40,
+          "operations": 2,
+          "sends": 2
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [
+        "unmanaged_conflict"
+      ],
+      "nodes": 40,
+      "replayed": {
+        "model_operations": 63,
+        "model_sends": 126,
+        "models_read": 63,
+        "operations": 65,
+        "origins": {
+          "listed": 1,
+          "verified_central": 62
+        },
+        "seconds": 0.74,
+        "sends": 129,
+        "spring_and_publication_observed": true
+      },
+      "root": "org.springframework.boot:spring-boot-starter-webmvc:4.1.3",
+      "stops": [],
+      "warm": {
+        "frontier": [
+          "unmanaged_conflict"
+        ],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 40,
+        "seconds": 0.53,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 28,
+        "sends": 53
+      },
+      "cold_total_singleton_osv": {
+        "operations": 28,
+        "sends": 53
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 1,
+          "operations": 1,
+          "sends": 1
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [],
+      "nodes": 1,
+      "replayed": {
+        "model_operations": 24,
+        "model_sends": 48,
+        "models_read": 24,
+        "operations": 26,
+        "origins": {
+          "listed": 1,
+          "verified_central": 23
+        },
+        "seconds": 0.28,
+        "sends": 51,
+        "spring_and_publication_observed": true
+      },
+      "root": "org.springframework.cloud:spring-cloud-dependencies:2025.1.5",
+      "stops": [],
+      "warm": {
+        "frontier": [],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 1,
+        "seconds": 0.183,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 126,
+        "sends": 248
+      },
+      "cold_total_singleton_osv": {
+        "operations": 159,
+        "sends": 281
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 35,
+          "operations": 2,
+          "sends": 2
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [],
+      "nodes": 35,
+      "replayed": {
+        "model_operations": 121,
+        "model_sends": 242,
+        "models_read": 121,
+        "operations": 123,
+        "origins": {
+          "listed": 1,
+          "verified_central": 120
+        },
+        "seconds": 2.33,
+        "sends": 245,
+        "spring_and_publication_observed": true
+      },
+      "root": "org.springframework.cloud:spring-cloud-starter-config:5.0.7",
+      "stops": [],
+      "warm": {
+        "frontier": [],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 35,
+        "seconds": 1.875,
+        "stops": []
+      }
+    },
+    {
+      "cold_total": {
+        "operations": 54,
+        "sends": 104
+      },
+      "cold_total_singleton_osv": {
+        "operations": 79,
+        "sends": 129
+      },
+      "complete_replay": true,
+      "derived": {
+        "osv": {
+          "admissible_identities": 27,
+          "operations": 2,
+          "sends": 2
+        },
+        "publication": {
+          "operations": 1,
+          "sends": 1
+        }
+      },
+      "frontier": [],
+      "nodes": 27,
+      "replayed": {
+        "model_operations": 49,
+        "model_sends": 98,
+        "models_read": 49,
+        "operations": 51,
+        "origins": {
+          "direct": 1,
+          "verified_central": 48
+        },
+        "seconds": 0.58,
+        "sends": 101,
+        "spring_and_publication_observed": true
+      },
+      "root": "org.apache.logging.log4j:log4j-core:2.14.1",
+      "stops": [],
+      "warm": {
+        "frontier": [],
+        "model_operations": 0,
+        "model_sends": 0,
+        "nodes": 27,
+        "seconds": 0.414,
+        "stops": []
+      }
+    }
+  ],
+  "schema": "plan12-memory-m5a.task7-capacity.v1",
+  "singleton_osv": {
+    "largest_complete_cold": {
+      "operations": 234,
+      "sends": 417
+    },
+    "proposed_caps": {
+      "operations": 293,
+      "sends": 522
+    }
+  },
+  "source": "git:8e3f66b7c6683979afb87b4da2630c03c27f6899",
+  "task7": {
+    "approved_caps": {
+      "decision": "operator, Task 7, 2026-12-10 ('320 / 800 (Recommended)'), superseding CP1's 293/522",
+      "operations": 320,
+      "sends": 800,
+      "why": "the corpus roots here need at most 234/417, but the evaluator's twin cover cases (graph/why-cover-complete, -incomplete, -notes) peak at 261/522, 265/530 and 272/543, which 293/522 cut (reh-task7-2)"
+    },
+    "cold_totals_match_cp1": "batched 188/371 and singleton 234/417, as cp1-capacity.json (in-memory) on the same corpus",
+    "container": {
+      "binding": "127.0.0.1:16417 -> 6379",
+      "image": "redis@sha256:298e5b3bc566bade82f46ad5511777a4a07a294097ce16ada2f6a42be5239df5",
+      "name": "p1217-task7-redis-warm",
+      "release": "CP1 operator decision 2026-12-06 ('Accept all four'): isolated Redis container released for Task 7, own port, removed after",
+      "removed": "docker rm -f after capacity-warm-2; no volume created on 2026-12-10",
+      "server": "8.10.1"
+    },
+    "plan": "12.17",
+    "proposed_caps_note": "proposed_caps below are CP1's 1.25 x rule over these corpus roots only; the approved caps are above",
+    "runs": [
+      {
+        "context": {
+          "command": "python tools/plan12_memory/m5a_capacity.py --kit <round-145 kit> --out <kit>/capacity-warm-1.json --source <head> --redis-url redis://127.0.0.1:16417/0",
+          "finished": "2026-12-10T10:43:16Z",
+          "head_after": "git:5556fca1090826af72f2b8eeb01a975b16647930",
+          "head_before": "git:5556fca1090826af72f2b8eeb01a975b16647930",
+          "redis": "p1217-task7-redis-warm 127.0.0.1:16417 server 8.10.1 image redis@sha256:298e5b3b",
+          "started": "2026-12-10T10:42:52Z",
+          "status_after": "0",
+          "status_before": "0"
+        },
+        "context_sha256": "hex:369a345446377c45c541375b15f075250971ddfce8c2ea84e94425eff8f45c07",
+        "label": "capacity-warm-1",
+        "log_sha256": "hex:f9e8bf43f7d39275a789d32498c6e5d67422c6082d854346ee935938911826c1",
+        "note": "The gate rule was wrong, not the warm path: it required an empty frontier on every root, and the pinned Boot starters (web, webmvc) keep their unmanaged_conflict frontier cold and warm alike (case 6's input). Every warm walk was within 2.7 s with no stop and no model send. Corrected in 8e3f66b.",
+        "output_sha256": "hex:a608a64071116213cbd0ba1e557782409e3ae3547f5e5c75a058cb08e210cf14",
+        "verdict": "FAIL"
+      },
+      {
+        "context": {
+          "command": "python tools/plan12_memory/m5a_capacity.py --kit <round-145 kit> --out <kit>/capacity-warm-2.json --source <head> --redis-url redis://127.0.0.1:16417/0 --contract reports/plan12-memory-m5a/sealed-set/case-contract.json",
+          "finished": "2026-12-10T10:45:48Z",
+          "head_after": "git:8e3f66b7c6683979afb87b4da2630c03c27f6899",
+          "head_before": "git:8e3f66b7c6683979afb87b4da2630c03c27f6899",
+          "redis": "p1217-task7-redis-warm 127.0.0.1:16417 server 8.10.1 image redis@sha256:298e5b3b",
+          "started": "2026-12-10T10:45:24Z",
+          "status_after": "0",
+          "status_before": "0"
+        },
+        "context_sha256": "hex:0cc76f00ba4d9e348c2cff6d15739155f30c448764cd641b44077909bf6ab7b4",
+        "label": "capacity-warm-2",
+        "log_sha256": "hex:d85521b3479f1ffbc1191e366a94dae15a00fc1ace18b3c76f42106c4dd7ab64",
+        "note": "This file's body is this run's output.",
+        "output_sha256": "hex:3886b8bc07a5c162f3f3ad3469e2760a8c53029b135714f2d2319512c5891abc",
+        "verdict": "PASS"
+      }
+    ],
+    "task": "7: the warm fixture gate and released-boundary capacity"
+  },
+  "warm_gate": {
+    "case4": {
+      "frontier": [],
+      "nodes": 40,
+      "passes": true,
+      "root": "com.example:web-fixture:0.0.1-SNAPSHOT",
+      "warm_seconds": 1.437
+    },
+    "rule": "every complete root warm: open and walk within 5 s, the cold walk's nodes and frontier, no stop, no model send; case 4's root (the contract's web fixture) also with an empty frontier",
+    "slowest_seconds": 2.66,
+    "verdict": "PASS"
+  }
+}
