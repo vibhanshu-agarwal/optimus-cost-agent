@@ -29,6 +29,8 @@ recommendation:
 - After the diagnosis: "Re-seal (Recommended)".
 - The conflict with the plan's sealing order: "Recorded deviation (Recommended)".
 - The re-seal method: "Re-encode (Recommended)".
+- The sealed second gold's digest: "Approve digest (Recommended)".
+- Its two departures: "Narrow waiver (Recommended)".
 
 ## Decision
 
@@ -55,14 +57,26 @@ recommendation:
      departure. The opening gate still requires every preflight line to pass, so a sealed gold with a
      departure cannot be opened without a new operator decision and a reviewed gate change.
 3. **Approve the new digest.** The operator approves the new gold digest in a successor of the case contract. That
-   successor changes only `gold_sha256`.
-4. **Disclose it.** The qualification report states that the second gold re-encodes the first with the codec in hand.
+   successor changes only `gold_sha256`. Codex run A2 sealed the second gold,
+   `hex:e33492c5e49e3ffbe4f0c7d89eef0ed56b408dc889c315ac33800bec8d376083`. The operator approved it, and commit `b7725cd`
+   pins it in the contract and the manifest.
+4. **The two departures are waived narrowly.** Run A2 recorded `no_codec_word` at `1:$.compatibility` and at
+   `6:$.unmanaged.note_subjects{}`. The operator chose Fable 5.2's narrow waiver:
+   - **Case 1's compatibility comparison is waived at the opening.** This is a stated reduction of the claim:
+     `full_case_gate` and `current_support` stay scored. Issue #867 owns it, including whether the product lacks a word.
+   - **Case 6 drops only uncoded note entries.** Only the unmanaged note entries whose gold value misses the codec leave
+     both records (`ENTRY_WAIVED_AT_OPENING`). Every other entry, and every subject the product adds, stays scored. The
+     verdict carries a flag only. Issue #868 owns it.
+   - **Departures are still checked against run A's waivers.** Run B rechecks them against run A's own waiver set, so
+     these later waivers never alter that check.
+5. **Disclose it.** The qualification report states that the second gold re-encodes the first with the codec in hand.
    Its wording and the mapping judgement postdate product evaluation and do not test the evaluator independently; its
-   values do not postdate it. The report lists every departure. The report also lists
+   values do not postdate it. The report lists every departure and says M5a
+   qualifies "except case 1's compatibility classification and those case 6 unmanaged note values outside the codec". The report also lists
    `dg1`'s departures and the case 3 ruling, which was informed by one bit from `pf1`.
    Descriptive prose leaves, such as case 1's `note_subject_encoding`, cannot change, may still describe the first
    gold's forms, and are never scored.
-5. **Record the plan deviation here and in #836.** The deviation is from Plan 12.17 v2's sealing order: the second gold's
+6. **Record the plan deviation here and in #836.** The deviation is from Plan 12.17 v2's sealing order: the second gold's
    wording is sealed after the product was evaluated on this corpus in Tasks 4 to 7. No v3 plan is published for this deviation.
 
 ## Alternatives and trade-offs
@@ -89,7 +103,7 @@ the following:
 - opening the first gold;
 - changing the evaluator to fit diagnosed forms;
 - a paid call, or Zed or keyring steps;
-- approving the new gold digest in advance;
+- approving a gold digest other than the one item 3 names;
 - merging.
 
 The new gold digest needs its own operator approval. The re-seal brief is reviewed by Fable 5.2 and then by Codex (or
