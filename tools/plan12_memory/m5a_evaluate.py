@@ -1472,11 +1472,8 @@ def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any], *, miss
             subject, sep, word = value.rpartition(": ")
             return [subject, codec.code_for(domains[0], word) or _NO_WORD] if sep else _NO_WORD
         if domains[0] == "note_kind":
-            parts = value.split("; ")
-            codes = [codec.code_for("note_kind", part) for part in parts]
-            if parts != sorted(parts) or None in codes or len(set(codes)) != len(codes):
-                return _NO_WORD
-            return sorted(str(code) for code in codes)
+            codes = note_codes(value)
+            return _NO_WORD if codes is None else codes
         return codec.code_for(domains[0], value) or _NO_WORD
 
     def walk(value: Any, sub: Mapping[str, Any], path: str) -> Any:
@@ -2713,6 +2710,47 @@ def _faulted6(
 # --- the opening disposition (design v4.14 W1, F1, F5, X3, X4) ----------------------------------------------------------------
 
 
+def note_codes(value: Any) -> list[str] | None:
+    """A note value's sorted note-kind codes, or None when it misses the codec (unsorted, unknown or repeated words)."""
+    if not isinstance(value, str):
+        return None
+    parts = value.split("; ")
+    codes = [codec.code_for("note_kind", part) for part in parts]
+    if parts != sorted(parts) or None in codes or len(set(codes)) != len(codes):
+        return None
+    return sorted(str(code) for code in codes)
+
+
+def drop_uncoded_entries(
+    case_id: str, expected: Mapping[str, Any], actual: Mapping[str, Any]
+) -> tuple[Mapping[str, Any], Mapping[str, Any], bool]:
+    """`codec.ENTRY_WAIVED_AT_OPENING`: an entry whose gold value misses the codec leaves both records (ADR-059). Returns the
+    records (copies only when something is dropped) and whether anything was."""
+    out_e, out_a, applied = expected, actual, False
+    for leaf in sorted(codec.ENTRY_WAIVED_AT_OPENING):
+        owner, _, path = leaf.partition(":$.")
+        if owner != case_id:
+            continue
+        steps = path.removesuffix("{}").split(".")
+        holder: Any = out_e
+        for step in steps:
+            holder = holder.get(step) if isinstance(holder, dict) else None
+        if not isinstance(holder, dict):
+            continue
+        uncoded = [key for key, value in holder.items() if note_codes(value) is None]
+        if not uncoded:
+            continue
+        out_e, out_a, applied = copy.deepcopy(dict(out_e)), copy.deepcopy(dict(out_a)), True
+        for record in (out_e, out_a):
+            target: Any = record
+            for step in steps:
+                target = target.get(step) if isinstance(target, dict) else None
+            if isinstance(target, dict):
+                for key in uncoded:
+                    target.pop(key, None)
+    return out_e, out_a, applied
+
+
 def waive_at_opening(case_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
     """A record with `codec.WAIVED_AT_OPENING` taken out, before any reference is resolved or index decoded (X3). A map whose
     values alone are waived keeps its keys (`suffixes_by_version{key}` stays scored against `versions`, F1); a map whose keys
@@ -2741,7 +2779,10 @@ def waive_at_opening(case_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
 def score_opening(case_id: str, expected: Mapping[str, Any], actual: Mapping[str, Any], spec: Mapping[str, Any]) -> dict[str, Any]:
     """The opening's score: the waived leaves leave both records first, and the verdict lists them; case 6's also says its
     index was waived (X4; Fable v2 finding 8: only case 6 carries `index`)."""
-    scored = score_record(case_id, waive_at_opening(case_id, expected), waive_at_opening(case_id, actual), spec)
+    kept_e, kept_a, dropped = drop_uncoded_entries(case_id, waive_at_opening(case_id, expected), waive_at_opening(case_id, actual))
+    scored = score_record(case_id, kept_e, kept_a, spec)
+    if dropped:  # ADR-059: a flag only, never a count or a subject
+        scored = {**scored, "entries_waived": sorted(k for k in codec.ENTRY_WAIVED_AT_OPENING if k.startswith(f"{case_id}:"))}
     waived = sorted(k for k in codec.WAIVED_AT_OPENING if k.startswith(f"{case_id}:"))
     return {**scored, "waived": waived, **({"index": "waived"} if case_id == "6" else {})} if waived else scored
 

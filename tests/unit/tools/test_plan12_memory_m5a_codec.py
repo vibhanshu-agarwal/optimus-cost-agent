@@ -75,7 +75,11 @@ def test_the_waived_leaves_are_case_6s_unmanaged_index_case_4s_timing_and_the_ca
         "7:$.note_subjects{}": codec.RULES["7:$.note_subjects{}"].cls,
         "8:$.note_subjects{key}": "scored",
         "8:$.note_subjects{}": codec.RULES["8:$.note_subjects{}"].cls,
+        "1:$.compatibility": "scored",  # operator, 2026-12-10: "Narrow waiver" (ADR-059), a stated reduction of the claim
     }
+    # ADR-059: only case 6's unmanaged note entries whose gold value misses the codec leave both sides; the rest stay scored
+    assert codec.ENTRY_WAIVED_AT_OPENING == frozenset({"6:$.unmanaged.note_subjects{}"})
+    assert not codec.ENTRY_WAIVED_AT_OPENING & codec.WAIVED_AT_OPENING
     assert codec.RULES["6:$.unmanaged.suffixes_by_version{key}"].cls == "scored"  # F1: the version key set stays scored
     assert "4:$.note_subjects{key}" not in codec.WAIVED_AT_OPENING and "5:$.note_subjects_ref" not in codec.WAIVED_AT_OPENING
 

@@ -71,7 +71,7 @@
   "cutoff_utc": "2026-12-04T18:58:29.657329Z",
   "evaluation_date_rule": "Operator sets a YYYY-MM-DD UTC date before tuning. Bind real-clock expectations for current, ended or stale before dispatch. Retain original source observation times on replay.",
   "evaluation_date_utc": "2026-12-05",
-  "gold_sha256": "hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b",
+  "gold_sha256": "hex:e33492c5e49e3ffbe4f0c7d89eef0ed56b408dc889c315ac33800bec8d376083",
   "note_rule": {
     "application": "Every case with declarations of repositories or profiles outside the explicitly selected root build must retain the applicable public POM note subjects. Check the full model inputs used by the case, including parent chains and BOMs. Preserve subjects even when the declarations add no runtime frontier or change no edge. Repository and profile declarations grant no egress authority.",
     "comparison": "Require the oracle's note subjects and incompleteness label independently of the frontier comparison. An empty supported frontier can pass case 4's frontier predicate with the expected incompleteness label.",

@@ -55,8 +55,14 @@ WAIVED_AT_OPENING: Final = frozenset(
         "7:$.note_subjects{}",
         "8:$.note_subjects{key}",
         "8:$.note_subjects{}",
+        # ADR-059, operator 2026-12-10 "Narrow waiver": the re-encoded gold's compatibility has no codec word. A stated
+        # reduction of the claim (full_case_gate and current_support stay scored), owned by its own issue.
+        "1:$.compatibility",
     }
 )
+# ADR-059, operator 2026-12-10 "Narrow waiver": an entry of these maps whose gold value misses the codec leaves both records at
+# the opening; every other entry, and the product's own extra subjects, stay scored. The verdict carries a flag only.
+ENTRY_WAIVED_AT_OPENING: Final = frozenset({"6:$.unmanaged.note_subjects{}"})
 
 _NOTES = _r(
     "scored",

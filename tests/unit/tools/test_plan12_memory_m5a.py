@@ -2472,6 +2472,37 @@ def test_a_map_waived_by_key_and_value_leaves_both_records_whole() -> None:
     assert ev.waive_at_opening("6", six) == {"unmanaged": {"suffixes_by_version": {"1": [], "2": []}}}
 
 
+def test_case_1s_compatibility_is_waived_at_the_opening() -> None:
+    """Operator, 2026-12-10: "Narrow waiver" (ADR-059): the re-encoded gold's compatibility has no codec word."""
+    assert ev.waive_at_opening("1", {"compatibility": "x", "coverage": "complete"}) == {"coverage": "complete"}
+
+
+def test_case_6_drops_only_the_note_entries_whose_gold_value_misses_the_codec(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Operator, 2026-12-10: "Narrow waiver" (ADR-059; Fable's entry-level rule): an unmanaged note entry whose gold value is
+    outside the codec leaves both sides; every other entry, and the product's own extra subjects, stay scored. Only a flag
+    reaches the verdict, never a count or a subject."""
+    good, bad, unsorted, extra = (f"{_A}:{n}:1" for n in ("g", "b", "u", "e"))
+    word = "repository declarations"
+    expected = {
+        "key": "k",
+        "unmanaged": {
+            "note_subjects": {good: word, bad: "not a note kind", unsorted: "repository declarations; non-explicit profile declarations"}
+        },
+    }
+    actual = {"key": "k", "unmanaged": {"note_subjects": {good: word, bad: word, unsorted: word, extra: word}}}
+    kept_e, kept_a, applied = ev.drop_uncoded_entries("6", expected, actual)
+    assert applied and kept_e["unmanaged"]["note_subjects"] == {good: word}
+    assert kept_a["unmanaged"]["note_subjects"] == {good: word, extra: word}
+    assert expected["unmanaged"]["note_subjects"][bad] == "not a note kind"  # the inputs are not changed
+    clean = {"unmanaged": {"note_subjects": {good: word}}}
+    assert ev.drop_uncoded_entries("6", clean, clean) == (clean, clean, False)
+    assert ev.drop_uncoded_entries("4", expected, actual)[2] is False  # no entry rule for case 4
+    monkeypatch.setattr(ev, "score_record", lambda case_id, e, a, spec: {"status": "PASS", "gates": {}, "seen": (e, a)})
+    scored = ev.score_opening("6", expected, actual, {})
+    assert scored["entries_waived"] == ["6:$.unmanaged.note_subjects{}"] and scored["seen"][0]["unmanaged"]["note_subjects"] == {good: word}
+    assert "entries_waived" not in ev.score_opening("6", clean, clean, {})
+
+
 def test_the_opening_lists_each_cases_own_waived_leaves_and_keeps_index_for_case_6() -> None:
     """Fable v2 finding 8: `index: waived` names case 6's index only; every case lists its own waived leaves."""
     spec = {"type": "object", "required": {"status": {"type": "string"}, "note_subjects": {"type": "map", "values": {"type": "string"}}}}

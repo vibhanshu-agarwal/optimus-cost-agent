@@ -7,10 +7,10 @@
   "path": "reports/plan12-memory-m5a/sealed-set/case-shapes.json",
   "sha256": "hex:3e0b89fab8b7d50722449ef925f99a954eccaebc0bc3fd43704ab407f6aea50a"
  },
- "codec": "git:7b6c536cb06ab76f3f4afd1d7726d23072589876",
+ "codec": "git:39d4792c3f3e5c697a213f86035fb58e2aeb21d1",
  "contract": {
   "path": "reports/plan12-memory-m5a/sealed-set/case-contract.json",
-  "sha256": "hex:086e5f9eec30fb7acc5c6a61f97720177d70857adaa2f609b8a9f387b5d8917d"
+  "sha256": "hex:7674e1006e126c754afc764ad044deef0015e3c08f33bdc4c13111826b80775d"
  },
  "controls": {
   "cover-models-complete": {
@@ -128,7 +128,7 @@
  },
  "gold": {
   "kit_path": "reseal/sealed/gold.json",
-  "sha256": "hex:1f3de8390caaf954eac5c5b2da9de75cd5e30b6f883f4e13bca56cba34dbee2b"
+  "sha256": "hex:e33492c5e49e3ffbe4f0c7d89eef0ed56b408dc889c315ac33800bec8d376083"
  },
  "independent": {
   "control-2-outage": {
