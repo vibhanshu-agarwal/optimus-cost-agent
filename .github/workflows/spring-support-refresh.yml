@@ -49,7 +49,9 @@ jobs:
         shell: bash
         run: |
           # An open PR may carry a reviewer's fixes, so it is never overwritten. Merge or close it first.
-          open=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')
+          # --head also matches a fork's branch of the same name, which must not block the refresh.
+          open=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | .number')
           if [[ -n "$open" ]]; then
             echo "::warning::Refresh PR #$open is still open; it was not updated."
             exit 0

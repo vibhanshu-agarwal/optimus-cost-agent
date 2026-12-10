@@ -38,7 +38,7 @@ _REQUIREMENTS = re.compile(
     r"Spring Boot (\d+\.\d+)\.\d+\S* requires (?:at least )?Java (\d+) "
     r"and is compatible (?:with versions )?up to and including Java (\d+)"
 )
-_NOT_PROSE = re.compile(r"(?is)<!--.*?-->|<(script|style)\b.*?</\1\s*>")
+_NOT_PROSE = re.compile(r"(?is)<!--.*?(?:-->|$)|<(script|style)\b.*?(?:</\1\s*>|$)")
 _OBSERVATION = ("observed_utc", "digest")
 
 
@@ -91,7 +91,10 @@ def _facts(row: dict[str, Any], body: bytes) -> dict[str, Any]:
         _, java_min, java_max = stated.pop()
         return {"java_min": int(java_min), "java_max": int(java_max)}
     subject = scope["train" if row["kind"] == "cloud_train" else "boot"]
-    generations = {item["name"]: item for item in json.loads(body)["_embedded"]["generations"]}
+    listed = json.loads(body)["_embedded"]["generations"]
+    generations = {item["name"]: item for item in listed}
+    if len(generations) != len(listed):
+        raise ValueError("a generation is listed twice")
     generation = generations[f"{subject}.x"]
     facts: dict[str, Any] = {"support_end": date.fromisoformat(generation["ossSupportEndDate"]).isoformat()}
     if row["kind"] == "cloud_train":

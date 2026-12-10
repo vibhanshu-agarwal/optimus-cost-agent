@@ -2825,6 +2825,54 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.refresh_spring_support:_append:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Appends only to the GitHub Actions output or job-summary file the runner names.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_refresh_spring_support.py::test_the_check_only_run_warns_in_the_job_summary_and_never_fails",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.refresh_spring_support:_append:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Writes only refresh=true|false, or a row count, age and date built from the public packaged snapshot.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_refresh_spring_support.py::test_the_check_only_run_warns_in_the_job_summary_and_never_fails",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.refresh_spring_support:_warn_if_due:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Prints a row count and date, or the local snapshot read error, from public packaged data; the tool holds no credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_refresh_spring_support.py::test_the_check_only_run_warns_in_the_job_summary_and_never_fails",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.refresh_spring_support:main:stderr_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Prints the failed public spring.io URL or snapshot path and its parse error; requests carry no credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_refresh_spring_support.py::test_any_fetch_or_shape_error_writes_nothing",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.refresh_spring_support:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Prints two booleans about the refresh.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_refresh_spring_support.py::test_the_command_rewrites_and_asks_for_a_pr_only_when_due_or_changed",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.refresh_spring_support:render:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: Serializes the public snapshot: spring.io URLs, versions, dates and content digests.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_refresh_spring_support.py::test_the_packaged_snapshot_is_in_the_tool_s_own_layout",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.run_openrouter_web_search_spike:_post_chat:json_serialization",
       "policy": "protocol-only",
       "rationale": "Functional HTTPS request serialization sends only the bounded model, query, token limit, temperature, and web-plugin configuration to OpenRouter. The credential remains in the Authorization header, and the serialized request is not logged or persisted.",

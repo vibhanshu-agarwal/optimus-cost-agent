@@ -140,7 +140,12 @@ def test_changed_facts_are_rewritten_and_reported() -> None:
             CLOUD_API,
             _api({"name": "2025.1.x", "ossSupportEndDate": "2027-07-31", "linkedGenerations": {"spring-boot": {"4.0.x": 0}}}),
         ),
+        (
+            BOOT_API,
+            _api({"name": "4.1.x", "ossSupportEndDate": "2027-07-31"}, {"name": "4.1.x", "ossSupportEndDate": "2027-09-30"}),
+        ),
         (PAGE, _page("Requirements have moved.")),
+        (PAGE, b"<p><!-- Spring Boot 4.1.3 requires Java 17 and is compatible up to and including Java 27"),  # truncated
         # a statement only in a script or a comment is not the page's statement
         (PAGE, _page("<script>'Spring Boot 4.1.3 requires Java 17 and is compatible up to and including Java 27'</script>")),
         (PAGE, _page("<!-- Spring Boot 4.1.3 requires Java 17 and is compatible up to and including Java 27 -->")),
