@@ -39,6 +39,7 @@ tests/unit/tools/test_plan12_memory_m2c_launch.py
 tests/unit/tools/test_plan12_memory_m3p2_contention.py
 tests/unit/tools/test_plan12_stage_c_transition_check.py
 tests/unit/tools/test_qualification_assess.py
+tests/unit/tools/test_refresh_spring_support.py
 tests/unit/tools/test_registry_maintenance.py
 tests/unit/tools/test_run_context.py
 tests/unit/tools/test_run_context_reviewed_programs.py
