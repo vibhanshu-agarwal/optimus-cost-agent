@@ -26,6 +26,7 @@ from typing import Any, Final
 from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a_evaluate as m5a1
 from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json, write_canonical
+from tools.plan12_memory.m5a_shape import conforms
 
 MANIFEST_SCHEMA: Final = "plan12-memory-m5a2.evaluation-manifest.v1"
 CONTRACT_SCHEMA: Final = "plan12-memory-m5a2.case-contract.v1"
@@ -53,9 +54,11 @@ HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m
 
 CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8")
 PENDING_SLICES: Final = (
-    "3: the frozen conventions and operation table, the public pilot with the independent author",
     "4: projections for each case over the successor sessions, and the regression controls for cases 3, 7 and 8",
+    "5: the public pilot with the independent author, with a Gradle and a target-specific uv form",
+    "Task 8: case 3's release-note projection and its regression control",
 )
+FORM_KEYS: Final = frozenset({"conventions_sha256", *m5a1.ADDED_TWIN_KEYS})  # a form's own keys: outside its shape
 
 
 @dataclass(frozen=True)
@@ -619,9 +622,9 @@ def score_record(
     case_id: str, expected: Mapping[str, Any], actual: Mapping[str, Any], spec: Mapping[str, Any], rules: Mapping[str, Any]
 ) -> dict[str, Any]:
     """M5a-1's `score_record` over `rules`: the differing top-level fields and the gates they trip, by name only."""
-    e = m5a1._resolved(canonical_record(case_id, {k: v for k, v in expected.items() if k not in m5a1.ADDED_TWIN_KEYS}, spec, rules))
+    e = m5a1._resolved(canonical_record(case_id, {k: v for k, v in expected.items() if k not in FORM_KEYS}, spec, rules))
     a = m5a1._resolved(canonical_record(case_id, actual, spec, rules))
-    differs = sorted(name for name in set(e) | set(a) if canonical(e.get(name)) != canonical(a.get(name)))
+    differs = sorted(name for name in set(e) | set(a) if _held(e, name) != _held(a, name))
     paths = [key.partition(":")[2] for key in rules if key.partition(":")[0] == case_id]
 
     def under(path: str) -> list[str]:
@@ -632,7 +635,7 @@ def score_record(
             return {
                 gate
                 for key in set(ev) | set(av)
-                if canonical(ev.get(key)) != canonical(av.get(key))
+                if _held(ev, key) != _held(av, key)
                 for gate in gates_at(f"{path}.{key}", ev.get(key), av.get(key))
             }
         found = {rules[f"{case_id}:{p}"].gate for p in under(path)}
@@ -640,6 +643,11 @@ def score_record(
 
     gates = sorted({gate for name in differs for gate in gates_at(f"$.{name}", e.get(name), a.get(name))})
     return {"status": "PASS" if not differs else "FAIL", "differs": differs, "gates": gates}
+
+
+def _held(record: Mapping[str, Any], key: str) -> tuple[bool, bytes]:
+    """A field as compared: an absent key is not an explicit null (Fable 5.2 review 4, finding 3)."""
+    return (key in record, canonical(record.get(key)))
 
 
 def note_entries(notes: Iterable[str], root: str) -> list[dict[str, str]]:
@@ -719,9 +727,12 @@ def score(
         raise Unprojected(f"case {case_id} is held: {codec2.HELD[case_id]}")
     if not any(key.partition(":")[0] == case_id for key in rules):
         raise Unprojected(f"case {case_id} has no codec rule: it cannot be scored")
-    e, expected_bases = split_bases(expected)
+    e, expected_bases = split_bases({k: v for k, v in expected.items() if k not in FORM_KEYS})
     a, actual_bases = split_bases(actual)
     result = score_record(case_id, e, a, spec, rules)
+    departures = [f"expected: {d}" for d in conforms(e, dict(spec))] + [f"product: {d}" for d in conforms(a, dict(spec))]
+    if departures:
+        result = {**result, "status": "FAIL", "gates": sorted({*result["gates"], "shape"}), "shape": departures}
     faults = basis_faults(actual_bases, cell)
     if {k: b for k, (b, _t) in expected_bases.items()} != {k: b for k, (b, _t) in actual_bases.items()}:
         faults.append("the bases differ from the expected form's")
@@ -736,7 +747,7 @@ def score(
 
 def rehearsal(loaded: Verified) -> dict[str, Any]:
     """Slice 1a: custody only. Every case stays unscored until the slices that score it land, so the rehearsal fails."""
-    cases = {case: f"HELD: {codec2.HELD[case]}" if case in codec2.HELD else f"UNRUN: {PENDING_SLICES[-1]}" for case in CASES}
+    cases = {case: f"HELD: {codec2.HELD[case]}" if case in codec2.HELD else f"UNRUN: {PENDING_SLICES[0]}" for case in CASES}
     return {
         "schema": REHEARSAL_SCHEMA,
         "manifest_sha256": loaded.manifest_sha256,

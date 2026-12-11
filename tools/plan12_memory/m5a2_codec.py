@@ -13,7 +13,8 @@ recommendation as separate fields (#867), each word set the product's statuses p
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
 from tools.plan12_memory import m5a_codec as m5a1
@@ -180,8 +181,8 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         " their identity string in code-point order."
     ),
     "scope": (
-        "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges whose effective"
-        " scope differs; case 5's paths use the effective scope. A declared scope is source-derived only: no native tree"
+        "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared"
+        " compile whose effective scope is runtime; case 5's paths use the effective scope. A declared scope is source-derived only: no native tree"
         " corroborates it."
     ),
     "notes": {
@@ -192,8 +193,8 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     },
     "completeness": "An answer is complete only with no frontier stop, no conflict and no note.",
     "advisories": (
-        "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; coverage"
-        " counts each separately, and an identity never queried is never a no match."
+        "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; an"
+        " identity never queried is never a no match."
     ),
     "provenance": "live only if every assertion rests on corpus exchanges, else mechanism.",
     "bases": list(BASES),
@@ -227,4 +228,58 @@ RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds t
     **_REPLACED,
     **_NOTE_RULES,
     **_CASE1,
+}
+
+# Slice 4 (Fable 5.2 review 4, finding 3): the case shapes are derived from the rule paths, so the codec the author receives is
+# also the shape; M5a-1's shapes stay pinned history. Every named field is required and an object is closed unless a `{}` rule
+# gives it a rest; a leaf is `any` (canonical JSON equality is typed) except the one any_of, whose branches need a type.
+_LEAF_TYPES: Final = {"2:$.cloud_support.location|0": "string", "2:$.cloud_support.location|1": "null"}
+_TOKEN: Final = re.compile(r"\.\w+|\[\d*\]|\{key\}|\{\}|\|\d+")
+
+
+def shape_from_paths(case: str, paths: Iterable[str]) -> dict[str, Any]:
+    """The shape spec whose leaves (`m5a_codec.leaves`) are exactly `paths`."""
+    tree: dict[str, Any] = {}
+    for path in paths:
+        tokens = _TOKEN.findall(path[1:])
+        if not path.startswith("$") or "".join(tokens) != path[1:]:
+            raise ValueError(f"{case}:{path} is not a rule path")
+        node = tree
+        for token in tokens:
+            node = node.setdefault(token, {})
+
+    def build(node: Mapping[str, Any], path: str) -> dict[str, Any]:
+        if not node:
+            return {"type": _LEAF_TYPES.get(f"{case}:{path}", "any")}
+        kinds = {"any_of" if k[0] == "|" else "array" if k == "[]" else "tuple" if k[0] == "[" else "object" for k in node}
+        if "{key}" in node:
+            kinds = {"map"} if set(node) == {"{key}", "{}"} else {"map", "object"}
+        if len(kinds) != 1:
+            raise ValueError(f"{case}:{path} gives one node two kinds: {sorted(kinds)}")
+        [kind] = kinds
+        if kind == "any_of":
+            return {"any_of": [build(node[k], f"{path}{k}") for k in sorted(node, key=lambda k: int(k[1:]))]}
+        if kind == "array":
+            return {"type": "array", "items": build(node["[]"], f"{path}[]")}
+        if kind == "tuple":
+            order = sorted(node, key=lambda k: int(k[1:-1]))
+            if [int(k[1:-1]) for k in order] != list(range(len(order))):
+                raise ValueError(f"{case}:{path} has tuple positions with a gap")
+            return {"type": "tuple", "items": [build(node[k], f"{path}{k}") for k in order]}
+        if kind == "map":
+            return {"type": "map", "values": build(node["{}"], f"{path}{{}}")}
+        spec: dict[str, Any] = {"type": "object"}
+        named = {k[1:]: build(child, f"{path}{k}") for k, child in node.items() if k.startswith(".")}
+        if named:
+            spec["required"] = named
+        if "{}" in node:
+            spec["rest"] = build(node["{}"], f"{path}{{}}")
+        return spec
+
+    return build(tree, "$")
+
+
+SHAPES: Final[Mapping[str, dict[str, Any]]] = {
+    case: shape_from_paths(case, [key.partition(":")[2] for key in RULES if key.partition(":")[0] == case])
+    for case in sorted({key.partition(":")[0] for key in RULES})
 }

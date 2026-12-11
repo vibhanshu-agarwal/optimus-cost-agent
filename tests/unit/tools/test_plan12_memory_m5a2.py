@@ -820,6 +820,68 @@ def test_a_form_bound_to_other_conventions_or_another_table_is_refused_without_s
     ev2.bind_forms({"pilot/case-4.json": {"conventions_sha256": bound}}, contract, "hex:" + "a" * 64, tmp_path / "unused.json")
 
 
+def test_the_case_shapes_are_derived_from_the_codecs_rule_paths() -> None:
+    """Slice 4 (Fable 5.2 review 4, finding 3): the codec the author receives is also the shape, so every rule has its leaf and
+    every leaf its rule; M5a-1's pinned shapes are never read."""
+    from tools.plan12_memory.m5a_codec import leaves
+    from tools.plan12_memory.m5a_shape import check_spec
+
+    for case, shape in codec2.SHAPES.items():
+        own = sorted(key.partition(":")[2] for key in codec2.RULES if key.partition(":")[0] == case)
+        assert sorted(leaves(shape)) == own, case
+        assert check_spec(shape) == [], case
+    assert set(codec2.SHAPES) == {key.partition(":")[0] for key in codec2.RULES}
+    edge = codec2.SHAPES["4"]["required"]["edges"]
+    assert edge["type"] == "array" and edge["items"]["type"] == "tuple" and len(edge["items"]["items"]) == 3
+    assert codec2.SHAPES["6"]["required"]["unmanaged"]["required"]["suffixes_by_version"]["type"] == "map"
+    location = codec2.SHAPES["2"]["required"]["cloud_support"]["required"]["location"]
+    assert [branch["type"] for branch in location["any_of"]] == ["string", "null"]
+    assert "rest" in codec2.SHAPES["1"]["required"]["managed_syntax"] and "rest" not in codec2.SHAPES["4"]
+
+
+def test_paths_that_give_one_node_two_kinds_have_no_shape() -> None:
+    with pytest.raises(ValueError, match="two kinds"):
+        codec2.shape_from_paths("x", ["$.a.b", "$.a[]"])
+
+
+SHAPE = {
+    "type": "object",
+    "required": {"a": {"type": "any"}, "b": {"type": "object", "required": {"c": {"type": "any"}}}},
+}
+SHAPE_RULES = {f"s:$.{leaf}": codec2.RULES["4:$.root"] for leaf in ("a", "b.c")}
+
+
+def test_an_absent_key_is_not_an_explicit_null() -> None:
+    """Fable review 4, finding 3: `e.get(name)` made an omitted field equal a null one."""
+    rec = {"a": None, "b": {"c": None}}
+    assert ev2.score("s", rec, rec, SHAPE, [], SHAPE_RULES)["status"] == "PASS"
+    for actual in ({"b": {"c": None}}, {"a": None, "b": {}}):
+        result = ev2.score("s", rec, actual, SHAPE, [], SHAPE_RULES)
+        assert result["status"] == "FAIL" and "shape" in result["gates"], result
+    assert ev2.score_record("s", {"a": None}, {}, SHAPE, SHAPE_RULES)["status"] == "FAIL"
+    assert ev2.score_record("s", {"b": {"c": None}}, {"b": {}}, SHAPE, SHAPE_RULES)["status"] == "FAIL"
+
+
+def test_a_leaf_with_no_rule_fails_shape_even_when_both_sides_agree() -> None:
+    rec = {"a": 1, "b": {"c": 2, "x": 3}}
+    result = ev2.score("s", rec, rec, SHAPE, [], SHAPE_RULES)
+    assert result["status"] == "FAIL" and result["gates"] == ["shape"]
+    assert result["shape"] == ["expected: $.b: unknown field", "product: $.b: unknown field"]
+
+
+def test_a_forms_own_keys_are_outside_its_shape() -> None:
+    rec = {"a": 1, "b": {"c": 2}}
+    form = {**rec, "conventions_sha256": "hex:" + "0" * 64, "inputs": {"controls": ["x"]}, "mirrors": "4"}
+    assert ev2.score("s", form, rec, SHAPE, [], SHAPE_RULES)["status"] == "PASS"
+    assert ev2.score("s", rec, form, SHAPE, [], SHAPE_RULES)["status"] == "FAIL"  # the product carries no form keys
+
+
+def test_case_3_stays_pending_on_task_8() -> None:
+    """Fable review 4, finding 9: case 3's release-note projection is Task 8's; slice 4 does not clear that entry."""
+    assert "3" in codec2.HELD
+    assert any("Task 8" in entry and "case 3" in entry for entry in ev2.PENDING_SLICES)
+
+
 def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:
     """Design D1: the successor never imports or calls M5a-1's waiver scorer, its waiver sets or its rule-bound scorer."""
     import ast
