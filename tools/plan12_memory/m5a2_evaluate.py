@@ -12,16 +12,18 @@ before one refusal, which leaves a non-scoring record.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import subprocess
 import sys
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from tools.plan12_memory import m5a_evaluate as m5a1
-from tools.plan12_memory.m5a_evaluate import Refused, canonical, sha256, strict_json, write_canonical
+from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json, write_canonical
 
 MANIFEST_SCHEMA: Final = "plan12-memory-m5a2.evaluation-manifest.v1"
 CONTRACT_SCHEMA: Final = "plan12-memory-m5a2.case-contract.v1"
@@ -34,7 +36,7 @@ CODEC_PATH: Final = "tools/plan12_memory/m5a2_codec.py"
 # Closed key sets (Fable finding 7): anything else refuses, at every level the loader reads.
 MANIFEST_REQUIRED: Final = frozenset({"schema", "codec", "contract", "corpus_index", "frontier_witness", "support", "controls"})
 MANIFEST_OPTIONAL: Final = frozenset({"pilot", "gold", "native_reports"})
-CONTRACT_REQUIRED: Final = frozenset({"schema", "corpus_index_sha256", "operation_table"})
+CONTRACT_REQUIRED: Final = frozenset({"schema", "corpus_index_sha256", "operation_table", "evaluation_date_utc", "cutoff_utc"})
 CONTRACT_OPTIONAL: Final = frozenset({"gold_sha256", "conventions", "cases"})
 REPO_ENTRY: Final = frozenset({"path", "sha256"})
 KIT_ENTRY: Final = frozenset({"kit_path", "sha256"})
@@ -50,7 +52,6 @@ HELD: Final = {
     "3": "HELD: Task 8 (the release-note route)",
 }
 PENDING_SLICES: Final = (
-    "1b: sessions over verified bytes, with a miss count",
     "1c: the basis gate",
     "1d: the successor codec and a scorer that takes the rule table",
 )
@@ -72,6 +73,7 @@ class Verified:
     control_bytes: Mapping[str, bytes]
     bodies: Mapping[str, bytes]  # body digest -> bytes, each checked against the pinned index
     custody: Mapping[str, str]
+    roots: Mapping[str, bytes] = field(default_factory=dict)  # workspace root name -> descriptor bytes, by the index's digest
 
 
 def _head_blob(repository: Path, path: str) -> bytes:
@@ -217,6 +219,27 @@ def _bodies(index: Mapping[str, Any] | None, kit: Path, custody: dict[str, str])
     return bodies
 
 
+def _roots(index: Mapping[str, Any] | None, bodies: Mapping[str, bytes], kit: Path, custody: dict[str, str]) -> dict[str, bytes]:
+    """Each workspace root's descriptor, by the digest the pinned index names: a corpus body, else the capture's probe body
+    named by that digest (M5a-1's `_workspace` fallback, checked here once instead of on every replay)."""
+    roots: dict[str, bytes] = {}
+    faults = 0
+    named = index.get("workspace_roots", {}) if isinstance(index, dict) else {}
+    for name, digest in sorted(named.items()):
+        data = bodies.get(digest)
+        if data is None:
+            try:
+                data = (kit / "live" / "probe-1" / "bodies" / str(digest).removeprefix("hex:")).read_bytes()
+            except OSError:
+                data = None
+        if data is None or sha256(data) != digest:
+            faults += 1
+            continue
+        roots[name] = data
+    custody["workspace_roots"] = "PASS" if not faults else f"substituted or missing: {faults}"
+    return roots
+
+
 def _refuse(custody: Mapping[str, str], manifest_sha256: str | None, output: Path | None) -> None:
     """One refusal naming every non-PASS custody result, after a non-scoring record of the whole map (Fable finding 8)."""
     failing = {label: state for label, state in sorted(custody.items()) if state != "PASS"}
@@ -269,13 +292,184 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
             control_bytes[name], controls[name] = data, parsed
     custody["codec"] = "PASS" if f"git:{_codec_blob(repository)}" == manifest["codec"] else "substituted"
     bodies = _bodies(index, kit, custody)
+    roots = _roots(index, bodies, kit, custody)
     manifest_sha256 = sha256(raw)
     _refuse(custody, manifest_sha256, output)
     _contract_shape(contract, manifest)
     assert pinned["support"] is not None and index is not None and witness is not None  # every custody result passed
     return Verified(
-        repository, kit, manifest, manifest_sha256, contract, index, witness, pinned["support"], controls, control_bytes, bodies, custody
+        repository,
+        kit,
+        manifest,
+        manifest_sha256,
+        contract,
+        index,
+        witness,
+        pinned["support"],
+        controls,
+        control_bytes,
+        bodies,
+        custody,
+        roots,
     )
+
+
+# --- sessions over verified bytes (slice 1b; Fable findings 1, 5 and 9) ---------------------------------------------------------
+
+
+def support_rows(loaded: Verified) -> tuple[Any, ...]:
+    """The pinned support rows observed at or before the contract's cutoff (M5a-1 read the packaged file unpinned)."""
+    from datetime import datetime
+
+    from context_engine.dependency_evidence import load_support
+
+    cutoff = datetime.fromisoformat(loaded.contract["cutoff_utc"])
+    return tuple(row for row in load_support(loaded.support) if row.observed <= cutoff)
+
+
+def corpus_exchanges(loaded: Verified) -> dict[tuple[str, str, str], Any]:
+    """The corpus's GET exchanges from verified bytes. A captured error with no body replays as its captured status (M5a-1
+    dropped it, so the product saw an unmatched request instead of the capture). POST replay is not here: it needs a
+    probe-bound request (Plan 12.17 Task 6), and an unreplayed POST is a miss like any other."""
+    from optimus_gateway.dependency_fetch import Reply
+    from optimus_gateway.dependency_fixture import _epoch_ms, _request_digest
+
+    out: dict[tuple[str, str, str], Any] = {}
+    for row in loaded.index["exchanges"]:
+        if row.get("method") != "GET":
+            continue
+        status = int(row["status"])
+        if row.get("body_path") is not None:
+            body = loaded.bodies[row["body_sha256"]]
+        elif status >= 400:
+            body = b""
+        else:
+            continue
+        out.setdefault(("GET", row["url"], _request_digest(None)), Reply(status, body, _epoch_ms(row["started_utc"])))
+    return out
+
+
+def _control_exchanges(loaded: Verified, names: Sequence[str]) -> tuple[dict[tuple[str, str, str], Any], dict[str, str]]:
+    """The named controls from their verified bytes: transport rows as exchanges, reader files as the workspace."""
+    from optimus_gateway.dependency_fetch import Reply
+    from optimus_gateway.dependency_fixture import _epoch_ms, _request_digest
+
+    missing = [name for name in names if name not in loaded.controls]
+    if missing:
+        raise Unprojected(f"a control the manifest does not pin: {missing}")
+    exchanges: dict[tuple[str, str, str], Any] = {}
+    files: dict[str, str] = {}
+    for name in names:
+        control = loaded.controls[name]
+        if control.get("schema") != m5a1.CONTROL_SCHEMA or control.get("name") != name:
+            raise Unprojected(f"control {name} is not a {m5a1.CONTROL_SCHEMA} control named {name}")
+        if control.get("kind") == "reader":
+            if set(control["payload"]["files"]) & set(files):
+                raise Unprojected(f"two reader controls write one workspace file: {sorted(set(control['payload']['files']) & set(files))}")
+            files.update(control["payload"]["files"])
+            continue
+        if control.get("kind") != "transport":
+            raise Unprojected(f"control {name} is neither a reader nor a transport control")
+        for row in control["payload"]:
+            request = row["request"]
+            body = None if request is None else json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            key = (row["method"], row["url"], _request_digest(body))
+            if key in exchanges:
+                raise Unprojected(f"two control rows answer one request: {row['method']} {row['url']}")
+            exchanges[key] = Reply(int(row["status"]), row["reply_body"].encode("utf-8"), _epoch_ms(row["observed_utc"]))
+    return exchanges, files
+
+
+def _counted(exchanges: Mapping[tuple[str, str, str], Any], label: str) -> Any:
+    """The fixture transport, counting each request it answers and each it cannot (Fable finding 5: a log of every request
+    asked, as M5a-1 kept, holds the misses too and so proves nothing about them)."""
+    from optimus_gateway.dependency_fixture import FixtureTransport, _request_digest
+
+    @dataclass(frozen=True)
+    class Counted(FixtureTransport):
+        hits: list[tuple[str, str, str]] = field(default_factory=list)
+        misses: list[tuple[str, str, str]] = field(default_factory=list)
+
+        def exchange(self, destination: Any, *, deadline: float) -> Any:
+            key = (destination.method, destination.url, _request_digest(destination.body))
+            (self.hits if key in self.exchanges else self.misses).append(key)
+            return super().exchange(destination, deadline=deadline)
+
+    return Counted(exchanges=dict(exchanges), label=label)
+
+
+@contextlib.contextmanager
+def _session(
+    loaded: Verified, files: Mapping[str, bytes], exchanges: Mapping[tuple[str, str, str], Any], policy: Any, name: str
+) -> Iterator[tuple[Any, dict[str, Any]]]:
+    """The host's dependency service over `files` and `exchanges`. A request nothing answers makes the case unprojected
+    when the session closes: an unmatched fixture is never a product answer (design D5)."""
+    transport = _counted(exchanges, name)
+    start = max((reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None), default=None)
+    record: dict[str, Any] = {
+        "hits": transport.hits,
+        "misses": transport.misses,
+        "policy_sha256": sha256(policy.projection().encode("utf-8")),
+    }
+    with m5a1._host_session(loaded, files, transport, policy, start, name, support_rows(loaded)) as session:  # type: ignore[arg-type]
+        yield session, record
+    if transport.misses:
+        raise Unprojected(f"{name}: {len(transport.misses)} request(s) no fixture answers, first {transport.misses[0][:2]}")
+
+
+@contextlib.contextmanager
+def mirror_session(loaded: Verified, controls: Sequence[str], *, direct: bool = False) -> Iterator[tuple[Any, dict[str, Any]]]:
+    """A synthetic mirror: the named reader controls' files as the workspace, the named transport controls as the Gateway's
+    only replies, their Central groups listed for this replay alone (mechanism credit, as M5a-1's mirror)."""
+    from optimus_security.dependency_policy import parse_policy
+
+    exchanges, files = _control_exchanges(loaded, controls)
+    groups = m5a1._central_groups(url for _method, url, _digest in exchanges)
+    captured = m5a1._central_groups(row["url"] for row in loaded.index["exchanges"] if isinstance(row.get("url"), str))
+    if set(groups) & set(captured):
+        raise Unprojected(f"a synthetic group the corpus also serves: {sorted(set(groups) & set(captured))}")
+    environ = dict(m5a1._APPROVED_POLICY)
+    if direct:
+        environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE"] = "true"
+    if groups:
+        environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(groups)
+    encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
+    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror") as (session, record):
+        record["synthetic_groups"] = groups
+        yield session, record
+
+
+@contextlib.contextmanager
+def corpus_session(loaded: Verified, root_text: str) -> Iterator[tuple[Any, dict[str, Any]]]:
+    """The host path over the pinned corpus with the root's descriptor as the workspace `pom.xml`: a workspace root from its
+    verified descriptor, else the root's captured Central POM, whose captured `.sha1` must match it and whose identity must
+    be the named root."""
+    from context_engine.maven_model import parse_coordinate, project_pom
+    from optimus_security.dependency_policy import parse_policy
+
+    root = parse_coordinate(root_text)
+    if root_text in loaded.roots:
+        descriptor = loaded.roots[root_text]
+        body: bytes | None = descriptor
+        sidecar: bytes | None = hashlib.sha1(descriptor).hexdigest().encode()  # noqa: S324 (its digest is the pinned index's)
+    else:
+        rows = {row["url"]: row for row in loaded.index["exchanges"] if row.get("method") == "GET" and row.get("body_path")}
+        pom, sha1 = rows.get(m5a1._pom_url(root)), rows.get(m5a1._pom_url(root) + ".sha1")
+        body = None if pom is None else loaded.bodies[pom["body_sha256"]]
+        sidecar = None if sha1 is None else loaded.bodies[sha1["body_sha256"]]
+    if body is None or sidecar is None:
+        raise Refused("the root's POM or its .sha1 sidecar is not in the corpus")
+    if sidecar.decode("ascii", "replace").split()[:1] != [hashlib.sha1(body).hexdigest()]:  # noqa: S324 (Central's own checksum)
+        raise Refused("the root's POM does not match its captured .sha1 sidecar")
+    model = project_pom(body)
+    group = model.group or (model.parent.group if model.parent else None)
+    version = model.version or (model.parent.version if model.parent else None)
+    if (group, model.artifact, version) != (root.group, root.artifact, root.version):
+        raise Refused("the root's POM names another identity")
+    policy = parse_policy(dict(m5a1._APPROVED_POLICY))
+    with _session(loaded, {"pom.xml": body}, corpus_exchanges(loaded), policy, "m5a2-evaluate-corpus") as (session, record):
+        record["root_pom_sha256"] = sha256(body)
+        yield session, record
 
 
 def rehearsal(loaded: Verified) -> dict[str, Any]:
@@ -314,4 +508,4 @@ if __name__ == "__main__":
     sys.exit(main())
 
 
-__all__ = ["Refused", "Verified", "canonical", "load", "main", "rehearsal"]
+__all__ = ["Refused", "Unprojected", "Verified", "canonical", "corpus_session", "load", "main", "mirror_session", "rehearsal"]
