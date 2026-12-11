@@ -36,6 +36,8 @@ MAX_PARENT_DEPTH = 24
 _EXPRESSION = re.compile(r"\$\{([^${}]+)\}")
 _RUNTIME_SCOPES = ("compile", "runtime")
 _DYNAMIC = ("LATEST", "RELEASE")
+# A note names how an unselected profile would turn on (`Profile.activation`); every kind still marks the walk incomplete
+_ACTIVATION_KIND = {"none": "inactive", "default": "default", "conditional": "conditional"}
 
 Key = tuple[str, str, str, str]  # group, artifact, type, classifier
 
@@ -222,10 +224,16 @@ class _Walker:
             for profile in model.profiles:
                 if profile.id in profiles:
                     properties.update(profile.properties)
-                else:  # the contract's note rule: every profile outside the explicitly selected build, even one that changes no edge
-                    notes.append(f"non_explicit_profile:{model_identity}:{profile.id}")
+                    continue
+                # the contract's note rule: every profile outside the explicitly selected build, even one that changes no edge
+                place = f"{model_identity}:{profile.id}"
+                notes.append(f"profile_{_ACTIVATION_KIND[profile.activation]}:{place}")
+                if profile.properties or profile.dependencies or profile.dependency_management:
+                    notes.append(f"profile_inputs:{place}")
+                if profile.declares_repositories:
+                    notes.append(f"profile_repositories:{place}")
             if model.declares_repositories:
-                notes.append(f"declares_repositories:{model_identity}")
+                notes.append(f"repositories:{model_identity}")
         child = chain[0][1]
         properties.update(
             {

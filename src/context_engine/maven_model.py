@@ -142,6 +142,7 @@ class Profile:
     dependency_management: tuple[Dependency, ...]
     dependencies: tuple[Dependency, ...]
     modules: tuple[str, ...]
+    declares_repositories: bool = False  # the profile's own <repositories>; pluginRepositories resolve plugins only
 
 
 @dataclass(frozen=True)
@@ -156,7 +157,7 @@ class PomModel:
     dependencies: tuple[Dependency, ...]
     modules: tuple[str, ...]
     profiles: tuple[Profile, ...]
-    declares_repositories: bool
+    declares_repositories: bool  # top-level <repositories>; pluginRepositories resolve plugins, never project dependencies
     relocated: bool  # distributionManagement/relocation: the artifact moved, so it is no complete leaf
 
 
@@ -318,6 +319,7 @@ def _profile(reader: _Reader, element: object) -> Profile:
         dependency_management=_managed(reader, element),
         dependencies=_dependencies(reader, element),
         modules=_modules(reader, element),
+        declares_repositories=reader.single(element, "repositories") is not None,
     )
 
 
@@ -347,7 +349,7 @@ def project_pom(data: bytes) -> PomModel:
             version=reader.identity(parent_element, "version", required=True),  # type: ignore[arg-type]
             relative_path=reader.text(parent_element, "relativePath"),
         )
-    repositories = reader.single(root, "repositories") is not None or reader.single(root, "pluginRepositories") is not None
+    repositories = reader.single(root, "repositories") is not None
     return PomModel(
         group=reader.identity(root, "groupId", required=False),
         artifact=reader.identity(root, "artifactId", required=True),  # type: ignore[arg-type]

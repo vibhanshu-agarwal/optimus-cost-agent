@@ -1173,6 +1173,26 @@ def test_the_note_gate_scores_exact_subjects_and_kinds_and_is_unrun_without_a_re
         ev.product_notes(["implicit_activation:dev.x:a:1"])
 
 
+def test_the_historical_evaluator_reads_plan_12_18_note_kinds_as_the_markers_they_succeed() -> None:
+    # #871 split the two markers; M5a-1's scoring must not move: a profile kind names its POM, never the profile
+    kinds = [
+        "profile_inactive:dev.x:a:1:p1",
+        "profile_default:dev.x:a:1:p2",
+        "profile_conditional:dev.x:a:1:p3",
+        "profile_inputs:dev.x:a:1:p3",
+        "profile_repositories:dev.x:c:1:spring",
+        "repositories:dev.x:b:1",
+    ]
+    assert ev.product_notes(kinds) == {
+        "dev.x:a:1": frozenset({"non_explicit_profile"}),
+        "dev.x:c:1": frozenset({"declares_repositories"}),
+        "dev.x:b:1": frozenset({"declares_repositories"}),
+    }
+    for unknown in ("limit", "unresolved_management:dev.x:a:1", "profile:dev.x:a:1:p"):
+        with pytest.raises(ev.Unprojected):
+            ev.product_notes([unknown])
+
+
 def test_input_identity_covers_root_profiles_overrides_workspace_and_models_only() -> None:
     files, models = {"pom.xml": b"<project/>"}, {"dev.x:a:1": "hex:aa"}
     same = ev.input_identity("dev.x:r:1", workspace=files, models=models)

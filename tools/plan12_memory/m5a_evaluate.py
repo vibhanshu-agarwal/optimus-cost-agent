@@ -69,6 +69,27 @@ GRAPH_GATES: Final = {
     "encoding": "encoding",
 }
 NOTE_KEYS: Final = {"non_explicit_profile": "non_explicit_profiles", "declares_repositories": "repositories"}
+# Plan 12.18 (#871) split the product's two note markers into kinds; this historical evaluator reads each kind as the marker it
+# succeeds, so its scoring is unchanged. Profile kinds name `<POM>:<profile>`, the others the POM.
+LEGACY_MARKER: Final = {
+    "non_explicit_profile": "non_explicit_profile",
+    "declares_repositories": "declares_repositories",
+    "profile_inactive": "non_explicit_profile",
+    "profile_default": "non_explicit_profile",
+    "profile_conditional": "non_explicit_profile",
+    "profile_inputs": "non_explicit_profile",
+    "profile_repositories": "declares_repositories",
+    "repositories": "declares_repositories",
+}
+
+
+def legacy_note(note: str) -> tuple[str, str] | None:
+    """A product note as (M5a-1 marker, subject POM identity), or None for a marker M5a-1 has no place for."""
+    kind, _, rest = note.partition(":")
+    marker = LEGACY_MARKER.get(kind)
+    if marker is None:
+        return None
+    return marker, rest.rsplit(":", 1)[0] if kind.startswith(("non_explicit_profile", "profile_")) else rest
 
 
 class Refused(SystemExit):
@@ -378,10 +399,10 @@ def project_graph(replay: GraphReplay, target: str | None, encoding: str) -> dic
     edges = sorted([at[str(e.source)], at[str(e.target)], e.scope] for e in result.edges)
     notes: dict[str, set[str]] = {}
     for note in result.notes:
-        marker, _, rest = note.partition(":")
-        if marker not in NOTE_KEYS:
-            raise Unprojected(f"a note the shape has no place for: {marker}")
-        subject = rest.rsplit(":", 1)[0] if marker == "non_explicit_profile" else rest
+        legacy = legacy_note(note)
+        if legacy is None:
+            raise Unprojected(f"a note the shape has no place for: {note.partition(':')[0]}")
+        marker, subject = legacy
         notes.setdefault(NOTE_KEYS[marker], set()).add(subject)
     if result.frontier or result.conflicts:
         raise Unprojected("a frontier or conflict: its shape comes with the round-150 case shapes")
@@ -1793,10 +1814,10 @@ def product_notes(notes: Iterable[str]) -> dict[str, frozenset[str]]:
     """The product's notes by subject POM identity, as note-kind codes. A marker with no code raises Unprojected."""
     out: dict[str, set[str]] = {}
     for note in notes:
-        marker, _, rest = note.partition(":")
-        if marker not in codec.WORDS["note_kind"]:
+        legacy = legacy_note(note)
+        if legacy is None or legacy[0] not in codec.WORDS["note_kind"]:
             raise Unprojected("a note the codec has no kind for")
-        subject = rest.rsplit(":", 1)[0] if marker == "non_explicit_profile" else rest
+        marker, subject = legacy
         out.setdefault(subject, set()).add(marker)
     return {subject: frozenset(codes) for subject, codes in out.items()}
 

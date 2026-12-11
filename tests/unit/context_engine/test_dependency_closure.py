@@ -403,18 +403,34 @@ def test_parent_and_import_cycles_and_identity_mismatch_stop() -> None:
     assert [stop.reason for stop in walk(liar, "org.asked:a:1").frontier] == ["identity_mismatch"]
 
 
-def test_non_explicit_profiles_and_declared_repositories_mark_the_result_incomplete() -> None:
+def test_each_unselected_profile_and_declared_repository_is_a_note_of_its_kind() -> None:
     profile = (
         "<profiles><profile><id>os</id><activation><os><family>unix</family></os></activation><dependencies>"
         + dep("org.n:n:1")
         + "</dependencies></profile></profiles>"
     )
     repo = Repo(pom("org.app:app:1", extra=profile), pom("org.r:r:1", extra="<repositories/>"))
-    assert walk(repo, "org.app:app:1").notes == ("non_explicit_profile:org.app:app:1:os",)
-    assert walk(repo, "org.r:r:1").notes == ("declares_repositories:org.r:r:1",)
+    app = walk(repo, "org.app:app:1")
+    assert app.notes == ("profile_conditional:org.app:app:1:os", "profile_inputs:org.app:app:1:os")
+    assert not app.complete
+    assert walk(repo, "org.r:r:1").notes == ("repositories:org.r:r:1",)
     # the case contract's note rule (Task 6 rehearsal): a profile that is never activated and changes nothing is still noted
     inert = Repo(pom("org.i:i:1", extra="<profiles><profile><id>release</id></profile></profiles>"))
-    assert walk(inert, "org.i:i:1").notes == ("non_explicit_profile:org.i:i:1:release",)
+    assert walk(inert, "org.i:i:1").notes == ("profile_inactive:org.i:i:1:release",)
+    assert not walk(inert, "org.i:i:1").complete  # every kind still marks the answer incomplete until Task 7's native check
+
+
+def test_repositories_inside_a_profile_are_noted_and_plugin_repositories_are_not() -> None:
+    # #871: the Spring Cloud BOMs declare their repositories only inside a profile; the ee4j parents inside default ones
+    cloud = "<profiles><profile><id>spring</id><repositories><repository><id>s</id><url>https://repo.spring.io/milestone</url></repository></repositories></profile></profiles>"
+    default = "<profiles><profile><id>staging</id><activation><activeByDefault>true</activeByDefault></activation><repositories/></profile></profiles>"
+    plugins_only = "<pluginRepositories><pluginRepository><id>p</id><url>https://p.example</url></pluginRepository></pluginRepositories>"
+    repo = Repo(pom("org.c:c:1", extra=cloud), pom("org.e:e:1", extra=default), pom("org.p:p:1", extra=plugins_only))
+    assert walk(repo, "org.c:c:1").notes == ("profile_inactive:org.c:c:1:spring", "profile_repositories:org.c:c:1:spring")
+    assert walk(repo, "org.e:e:1").notes == ("profile_default:org.e:e:1:staging", "profile_repositories:org.e:e:1:staging")
+    # Maven's POM reference: pluginRepositories are where Maven finds plugins, never project dependencies
+    assert walk(repo, "org.p:p:1").notes == ()
+    assert walk(repo, "org.p:p:1").complete
 
 
 def test_every_identity_read_comes_from_a_root_parent_import_or_edge() -> None:
