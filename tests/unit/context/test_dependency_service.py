@@ -1342,3 +1342,48 @@ def test_a_gradle_selector_on_a_maven_module_says_the_build_is_missing(online: W
     result = online.session(workspace(tmp_path)).inventory("gradle:.", phase="explicit")
     assert (result.status, result.reason) == ("failed", "gradle_build_missing")
     assert online.sent() == []
+
+
+SETTINGS = b"rootProject.name = 'shop'\ninclude 'core'\n"
+
+
+def test_a_lookup_never_sends_a_local_gradle_project_name(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 2: Gradle project names are local names too; their group is unknown, so they are local in every group."""
+    session = online.session(workspace(tmp_path, {"settings.gradle": SETTINGS, **GRADLE_FILES}))
+    for artifact in ("core", "shop"):
+        result = session.lookup("org.x", artifact, phase="explicit")
+        assert result.status == "failed" and "dependency.origin_unknown" in (result.reason or ""), artifact
+    assert online.sent() == []
+    session.lookup("org.x", "lib", phase="explicit")  # a public name still leaves
+    assert any("org/x/lib" in sent for sent in online.sent())
+    assert session.name_reads["settings.gradle"] == hashlib.sha256(SETTINGS).hexdigest()  # bound into every receipt
+
+
+def test_a_gradle_root_without_settings_is_named_after_its_folder(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path / "shopfront", GRADLE_FILES))
+    result = session.lookup("org.x", "shopfront", phase="explicit")
+    assert result.status == "failed" and "dependency.origin_unknown" in (result.reason or "")
+    assert online.sent() == []
+
+
+def test_gradle_settings_whose_names_cannot_be_read_stop_every_public_lookup(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, {"settings.gradle": b"include(*dirs)\n", **GRADLE_FILES}))
+    assert "dependency.workspace_names_unknown" in (session.lookup("org.x", "lib", phase="explicit").reason or "")
+    assert online.sent() == []
+
+
+def test_gradle_advisories_never_query_a_local_project_name(tmp_path: Path) -> None:
+    reply = {"results": [{}, {}, {}]}
+    row = (
+        "POST",
+        "https://api.osv.dev/v1/querybatch",
+        osv_request("org.x:a:1", "org.x:b:1", "org.x:lib:2"),
+        200,
+        json.dumps(reply).encode(),
+    )
+    lock = GRADLE_LOCK.replace(b"empty=", b"org.x:core:1=runtimeClasspath\nempty=")
+    for rig in world([*controls(), row]):
+        session = rig.session(workspace(tmp_path, {"settings.gradle": SETTINGS, **GRADLE_FILES, "gradle.lockfile": lock}))
+        result = session.advisories(phase="explicit")
+        assert "org.x:core:1: not_queried dependency.not_looked_up" in result.rows
+        assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]

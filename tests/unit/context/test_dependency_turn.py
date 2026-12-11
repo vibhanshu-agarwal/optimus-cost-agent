@@ -99,11 +99,13 @@ def test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing(online:
     turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
     text, lookup = turn.run("lookup org.x:a")
     # a lookup binds the workspace files that decided which names are local (CP2 Fable review of 4a3a9bb, 2)
-    assert lookup is not None and lookup.operation == "lookup" and set(lookup.inputs) == {"pom.xml"} and lookup.text == text
+    # and the Gradle settings and build files, which name Gradle projects (Plan 12.18 Task 2)
+    names = {"pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"}
+    assert lookup is not None and lookup.operation == "lookup" and set(lookup.inputs) == names and lookup.text == text
     _, why = turn.run("why org.x:a")
     # a module block also binds the Gradle build paths that made it a Maven module (Plan 12.18 Task 2)
     assert why is not None and why.phase == "explicit" and why.module == "com.acme:app:1"
-    assert set(why.inputs) == {"pom.xml", "build.gradle", "build.gradle.kts"}
+    assert set(why.inputs) == names
     sent = len(online.sent())
     for argument in ("install org.x:a", "lookup ../etc/passwd", "why org.x:a extra", "diff org.x:a", "why org.x:a prerelease",
                      "lookup org.x:a module=app", "lookup " + "g" * 121 + ":a", "diff org.x:a " + "1" * 49):  # fmt: skip

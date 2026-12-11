@@ -20,6 +20,7 @@ from context_engine.gradle_dependency import (
     native_only_result,
     parse_catalog,
     parse_lockfile,
+    parse_settings,
     scan_build,
 )
 
@@ -370,3 +371,24 @@ def test_a_catalog_plugin_alias_pins_boot() -> None:
 def test_an_unpinned_or_convention_baseline_stays_unknown(data: bytes) -> None:
     base = gradle_baseline(scan_build("build.gradle", data))
     assert (base.boot, base.java) == (None, None)
+
+
+def test_settings_name_the_root_project_and_literal_includes() -> None:
+    settings = parse_settings(b"rootProject.name = 'shop'\ninclude 'core', ':web:api'\ninclude(\"tools\")\n// include 'hidden'\n")
+    assert (settings.root, settings.projects, settings.unknown) == ("shop", ("core", "web:api", "tools"), None)
+    assert settings.names("ignored") == ("shop", "core", "web", "api", "tools")  # `web:api` also creates `web`
+    assert parse_settings(b"include 'core'\n").names("checkout") == ("checkout", "core")  # the root defaults to its folder
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b"include(*dirs)\n", "dynamic_include"),
+        (b'include "$name"\n', "dynamic_include"),
+        (b"includeBuild '../lib'\n", "included_build"),
+        (b"project(':core').name = 'renamed'\n", "renamed_project"),
+        (b"rootProject.name = name\n", "dynamic_root_name"),
+    ],
+)
+def test_settings_a_name_cannot_be_read_from_are_unknown(data: bytes, reason: str) -> None:
+    assert parse_settings(data).unknown == reason

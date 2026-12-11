@@ -70,6 +70,7 @@ from context_engine.gradle_dependency import (
     native_only_result,
     parse_catalog,
     parse_lockfile,
+    parse_settings,
     scan_build,
 )
 from context_engine.maven_model import (
@@ -103,6 +104,7 @@ _PENDING = "dependency.pending"
 GRADLE_BUILDS = ("build.gradle", "build.gradle.kts")
 GRADLE_CATALOG = "gradle/libs.versions.toml"  # the standard catalog, beside the root settings
 GRADLE_LOCK = "gradle.lockfile"
+GRADLE_SETTINGS = ("settings.gradle", "settings.gradle.kts")
 ECOSYSTEMS = ("gradle", "maven")  # a selector's optional prefix: `gradle:<dir>` or `maven:<dir>`
 NATIVE_ONLY_GRAPH = "graph coverage unknown: needs a matching approved Gradle resolution report [basis: native-only]"
 
@@ -208,7 +210,9 @@ class DependencyService:
             run = self._client.open_run(session_id=session_id, mode=mode, outer_deadline=outer_deadline, stop_requested=stop_requested)
         except DependencyStop as stop:
             return stop.reason
-        return DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
+        session = DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
+        session.root_name = self._policy.root.name  # a Gradle root project without a set name is named after its folder
+        return session
 
     def clock(self) -> float:
         """The monotonic clock run deadlines use: a `/deps` command fixes its deadline on it before it is queued."""
@@ -259,6 +263,7 @@ class DependencySession:
         self._name_stops: tuple[tuple[str, str], ...] = ()  # the files the name inventory could not use
         # every workspace file the name inventory read: content sha256 or "reason:<code>", bound into every block (Task 4, A2)
         self.name_reads: Mapping[str, str] = {}
+        self.root_name = ""
         # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
         self._scan_lock = threading.Lock()
         self._scans_started = 0
@@ -638,6 +643,10 @@ class DependencySession:
 
     def _osv(self, components: list[Coordinate], phase: Phase) -> OperationResult:
         """Query OSV for the admitted components, in sorted batches; every other component is counted as not queried."""
+        try:
+            self._register_first(phase)  # local names are registered before admission (a Gradle lock has no estimate walk)
+        except DependencyStop as stop:
+            return advisories_result(AdvisoryCoverage(tuple(AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in components)))
         items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
         admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
         outcomes: list[AdvisoryOutcome] = []
@@ -720,24 +729,53 @@ class DependencySession:
                     return self._read_file(path)
 
                 if self._names == "ok":
-                    if workspace_names(read)[3] != self.name_reads:
+                    if self._inventory(read)[4] != self.name_reads:
                         self._names = "dependency.workspace_changed"
                 else:
-                    descriptors, stops, root, self.name_reads = workspace_names(read)
+                    descriptors, stops, root, gradle, self.name_reads = self._inventory(read)
                     self._name_stops = tuple(stop for stop in stops if stop[1] != "missing")
-                    if root == "root_missing":
-                        self._names = "ok"  # no workspace POM: no local name to protect
+                    if gradle is None:
+                        self._names = "dependency.workspace_names_unknown"  # a Gradle project name could not be read
+                    elif root == "root_missing":
+                        self.run.register_local_names(gradle)
+                        self._names = "ok"  # no workspace POM: only Gradle names, if any, to protect
                     elif any(reason != "missing" for _, reason in stops):
                         # a file that could not be used may hold a local-only name; a declared module with no POM holds none
                         self._names = "dependency.workspace_names_unknown"
                     else:
                         self.run.register_closure((), descriptors, check=check)  # each parse inside the allowance too
+                        self.run.register_local_names(gradle)
                         self._names = "ok"
         except DependencyStop as stop:
             if stop.reason == "dependency.deadline":
                 return stop.reason  # the phase's time ran out: nothing is cached, nothing is sent
             self._names = stop.reason
         return None if self._names == "ok" else self._names
+
+    def _inventory(
+        self, read: Callable[[str], bytes]
+    ) -> tuple[dict[Coordinate, bytes], tuple[tuple[str, str], ...], str | None, tuple[str, ...] | None, dict[str, str]]:
+        """`workspace_names` plus the root's Gradle project names (None when they cannot be read), with every file read."""
+        descriptors, stops, root, reads = workspace_names(read)
+        gradle_reads: dict[str, str] = {}
+        data: dict[str, bytes] = {}
+        for path in (*GRADLE_SETTINGS, *GRADLE_BUILDS):
+            try:
+                data[path] = read(path)
+                gradle_reads[path] = hashlib.sha256(data[path]).hexdigest()
+            except WorkspaceUnavailable as error:
+                gradle_reads[path] = f"reason:{error.reason}"
+        present = [path for path in (*GRADLE_SETTINGS, *GRADLE_BUILDS) if gradle_reads[path] != "reason:missing"]
+        settings = [path for path in GRADLE_SETTINGS if path in present]
+        gradle: tuple[str, ...] | None = ()
+        if len(settings) > 1 or any(path not in data for path in settings):
+            gradle = None  # two settings files, or one that could not be read
+        elif settings:
+            parsed = parse_settings(data[settings[0]])
+            gradle = None if parsed.unknown is not None else parsed.names(self.root_name)
+        elif present:
+            gradle = (self.root_name,)  # a Gradle build with no settings: one project, named after its folder
+        return descriptors, stops, root, gradle, {**reads, **gradle_reads}
 
     # --- refreshable facts ------------------------------------------------------------------------------------------
 

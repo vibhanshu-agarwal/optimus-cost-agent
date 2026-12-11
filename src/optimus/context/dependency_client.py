@@ -345,6 +345,11 @@ class DependencyRun:
         with self._lock:
             self._provenance.register(roots, local)
 
+    def register_local_names(self, names: tuple[str, ...]) -> None:
+        """Register Gradle project names (Plan 12.18 Task 2): each is a local-only artifact name in every group."""
+        with self._lock:
+            self._provenance.register_names(names)
+
     def grant_direct(self, action: str, fields: Mapping[str, Any]) -> str:
         """A one-use grant for the strict `/deps` command's one parsed action and selector (Task 5 issues it)."""
         if not self._binding.policy.allow_direct_coordinate:
@@ -629,6 +634,7 @@ class _Provenance:
     def __init__(self) -> None:
         self._roots: tuple[Coordinate, ...] = ()
         self._local: dict[Coordinate, PomModel] = {}
+        self._local_names: frozenset[str] = frozenset()  # Gradle project names: their group is unknown, so local in every group
         self._verified: dict[Coordinate, PomModel] = {}
         self._session = ClosureSession(self._read, retry=_RETRY)
         self._public = ClosureSession(self._read_verified, retry=_RETRY)  # local bytes are invisible here, so they name nothing
@@ -655,6 +661,9 @@ class _Provenance:
         self._local.update(local)
         self._session = ClosureSession(self._read, retry=_RETRY)  # local descriptors changed what earlier reads would have returned
         self._stale = True
+
+    def register_names(self, names: tuple[str, ...]) -> None:
+        self._local_names |= frozenset(names)
 
     def add(self, identity: Coordinate, model: PomModel) -> None:
         if identity not in self._verified:
@@ -693,8 +702,8 @@ class _Provenance:
         return identity in self._local
 
     def local_artifact(self, group: str, artifact: str) -> bool:
-        """Whether a local workspace module has this group and artifact, at any version."""
-        return any(identity.group == group and identity.artifact == artifact for identity in self._local)
+        """Whether a local workspace module has this group and artifact, at any version, or a Gradle project this name."""
+        return artifact in self._local_names or any(identity.group == group and identity.artifact == artifact for identity in self._local)
 
     def private_artifact(self, group: str, artifact: str) -> bool:
         """A local module's group and artifact that no verified public bytes name: private at every version. When public
