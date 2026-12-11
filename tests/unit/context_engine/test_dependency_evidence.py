@@ -487,3 +487,12 @@ def test_render_keeps_whole_rows_and_says_what_it_cut() -> None:
     assert "shown " in cut and " of 200 rows" in cut
     assert "of 200 rows" not in render(OperationResult("inventory", "ok", result.rows[:3]), 8192)
     assert render(result, 40).startswith("deps.inventory: ok")
+
+
+@pytest.mark.parametrize("body", [b"not json", b"{}", b'{"versions": {"not a version": "available"}}', b'{"versions": []}'])
+def test_a_pypi_summary_that_cannot_be_read_is_unknown_never_unpublished(body: bytes) -> None:
+    """#334 site: a malformed Gateway summary says "publication unknown", never that nothing is published."""
+    from context_engine.dependency_evidence import Observed, pypi_lookup_result
+
+    result = pypi_lookup_result("idna", Observed(status="observed", observed_utc="2026-12-11T00:00:00Z", body=body))
+    assert result.status == "failed" and result.reason == "publication unknown (pypi_summary_malformed)"

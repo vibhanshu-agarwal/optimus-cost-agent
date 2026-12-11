@@ -328,3 +328,43 @@ def test_this_repository_s_own_lock_projects_without_a_false_stale_reading() -> 
     )
     assert projected.stale == () and projected.frontier == ()
     assert {"packaging", "pytest", "redis"} <= {node.name for node in projected.nodes}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'[project]\nname = "app"\ndependencies = ["requests >>> 2"]\n',
+        b'[project]\nname = "-app-"\n',
+        b'[project]\nname = "app"\nrequires-python = "=>3.11"\n',
+        b'[project]\nname = "app"\n[tool.uv.sources]\n"not a name!" = { path = "x" }\n',
+    ],
+    ids=["requirement", "name", "requires_python", "source_name"],
+)
+def test_a_pyproject_packaging_cannot_read_is_refused_by_its_fixed_reason(data: bytes) -> None:
+    """#334 sites: packaging's own errors become the fixed `pyproject_malformed`, never a raw exception or a guess."""
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(data)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (b"marker = \"sys_platform == 'win32'\"", b'marker = "sys_platform ==="'),
+        (b'specifier = ">=2"', b'specifier = ">>>2"'),
+        (b'name = "urllib3"', b'name = "-urllib3-"'),
+        (b'specifier = ">=2"', b"specifier = 2"),  # not a string: TypeError, which only the inner handler takes
+    ],
+    ids=["marker", "specifier", "name", "specifier_type"],
+)
+def test_a_lock_packaging_cannot_read_is_refused_by_its_fixed_reason(old: bytes, new: bytes) -> None:
+    assert old in LOCK
+    with pytest.raises(UvRejected, match="lock_malformed"):
+        parse_uv_lock(LOCK.replace(old, new))
+
+
+def test_a_marker_the_target_cannot_decide_stays_on_the_frontier() -> None:
+    """#334 site: an undecidable comparison is not followed and not dropped silently: it is a frontier stop."""
+    lock = LOCK.replace(b"marker = \"sys_platform == 'win32'\"", b"marker = \"python_version ~= 'abc'\"", 1)
+    projected = graph(lock=lock)
+    assert "colorama==0.4.6" not in names(projected)
+    assert any("colorama" in line and "python_version ~=" in line for line in projected.frontier)

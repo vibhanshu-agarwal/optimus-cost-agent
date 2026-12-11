@@ -799,3 +799,12 @@ def test_a_python_identity_needs_public_pypi_lock_provenance_and_no_local_name()
     assert not provenance.pypi_public("app", "1.0")  # the workspace POM's own artifact name
     provenance.register_pypi({"idna"}, ())
     assert not provenance.pypi_public("idna", "3.10")
+
+
+def test_a_python_identity_packaging_cannot_read_is_refused_without_a_send(rig: Rig) -> None:
+    """#334 site: a name outside the grammar or an unreadable version is simply not admissible; nothing raises or leaves."""
+    run = _open(_client(rig))
+    sent = len(rig.transport.calls)
+    bad = [{"name": "Bad_Name", "version": "1.0"}, {"name": "idna", "version": "not a version"}, {"name": "idna", "version": 3}]
+    assert run.pypi_admissible(bad) == []
+    assert len(rig.transport.calls) == sent
