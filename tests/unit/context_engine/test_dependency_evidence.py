@@ -401,7 +401,9 @@ def test_coverage_counts_and_the_fixed_notice() -> None:
     }
     assert not coverage.complete and "INCOMPLETE: 2 not covered" in coverage.notice()
     result = advisories_result(coverage)
-    assert result.status == "partial" and result.rows[0] == coverage.notice() and result.citations[0].observed_utc == at
+    assert (
+        result.status == "partial" and result.rows[0] == coverage.notice() + " [basis: estimate]" and result.citations[0].observed_utc == at
+    )
     complete = AdvisoryCoverage(coverage.outcomes[:2])
     assert complete.complete and "INCOMPLETE" not in complete.notice()
 
@@ -425,11 +427,11 @@ def closure(frontier: tuple[FrontierStop, ...] = (), conflicts: tuple[Conflict, 
 
 def test_why_reports_direct_multi_hop_and_multiple_paths() -> None:
     direct = why_result(closure(), "x", "a")
-    assert direct.status == "ok" and direct.rows == ("direct: r:app:1 > x:a:1 [compile]",)
+    assert direct.status == "ok" and direct.rows == ("direct: r:app:1 > x:a:1 [compile] [basis: estimate]",)
     multi = why_result(closure(), "x", "lib")
     assert multi.rows[:2] == (
-        "2 hops: r:app:1 > x:a:1 [compile] > x:lib:2 [compile]",
-        "2 hops: r:app:1 > x:b:1 [runtime] > x:lib:2 [runtime]",
+        "2 hops: r:app:1 > x:a:1 [compile] > x:lib:2 [compile] [basis: estimate]",
+        "2 hops: r:app:1 > x:b:1 [runtime] > x:lib:2 [runtime] [basis: estimate]",
     )
     assert "more than one path" in multi.rows[-1]
     stopped = closure(frontier=(FrontierStop("not_found", "y:gone:1", ("r:app:1",)),))
@@ -443,7 +445,7 @@ def test_conflicts_keep_paths_and_an_unknown_winner() -> None:
     stop = FrontierStop("unmanaged_conflict", "x:lib:3", ())
     result = conflicts_result(closure(frontier=(stop,), conflicts=(conflict,)))
     assert result.status == "partial" and "winner unknown (static)" in result.rows[0] and len(result.rows) == 3
-    assert conflicts_result(closure()).rows == ("no unmanaged version conflict in the estimate",)
+    assert conflicts_result(closure()).rows == ("no unmanaged version conflict in the estimate [basis: estimate]",)
 
 
 def test_diff_marks_changes_and_carries_both_frontiers() -> None:
@@ -452,7 +454,11 @@ def test_diff_marks_changes_and_carries_both_frontiers() -> None:
         base.roots, (*base.nodes[:3], c("x:lib:3"), c("x:new:1")), base.edges, (), (FrontierStop("not_found", "x:deep:1", ()),), (), ()
     )
     result = diff_result(base, candidate, "set x:lib to 3")
-    assert result.rows == ("change: set x:lib to 3", "changed x:lib: 2 -> 3", "added x:new:1")
+    assert result.rows == (
+        "change: set x:lib to 3 [basis: declared]",
+        "changed x:lib: 2 -> 3 [basis: estimate]",
+        "added x:new:1 [basis: estimate]",
+    )
     assert result.status == "partial" and result.frontier == ("candidate stop not_found: x:deep:1",)
 
 
@@ -461,10 +467,10 @@ def test_lookup_offers_stable_by_default_and_unknown_on_failure() -> None:
         "observed", "2026-12-04T18:57:00Z", metadata("org.springframework.cloud", "spring-cloud-dependencies", *CLOUD_VERSIONS)
     )
     result = lookup_result(("org.springframework.cloud", "spring-cloud-dependencies"), observed)
-    assert result.rows[0] == "org.springframework.cloud:spring-cloud-dependencies: latest stable 2025.1.5"
-    assert "version 2026.0.0-RC1 (prerelease)" not in result.rows
+    assert result.rows[0] == "org.springframework.cloud:spring-cloud-dependencies: latest stable 2025.1.5 [basis: published]"
+    assert "version 2026.0.0-RC1 (prerelease) [basis: published]" not in result.rows
     assert (
-        "version 2026.0.0-RC1 (prerelease)"
+        "version 2026.0.0-RC1 (prerelease) [basis: published]"
         in lookup_result(("org.springframework.cloud", "spring-cloud-dependencies"), observed, allow_prerelease=True).rows
     )
     down = lookup_result(("a", "b"), Observed("unknown", reason="http_503"))

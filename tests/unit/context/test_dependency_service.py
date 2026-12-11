@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -415,11 +416,11 @@ def test_why_and_conflicts_come_from_the_same_estimate(online: World, tmp_path: 
     session = online.session(workspace(tmp_path))
     why = session.why("org.x", "lib", phase="explicit")
     assert why.rows[:2] == (
-        "2 hops: com.acme:app:1 > org.x:a:1 [compile] > org.x:lib:2 [compile]",
-        "2 hops: com.acme:app:1 > org.x:b:1 [runtime] > org.x:lib:2 [runtime]",
+        "2 hops: com.acme:app:1 > org.x:a:1 [compile] > org.x:lib:2 [compile] [basis: estimate]",
+        "2 hops: com.acme:app:1 > org.x:b:1 [runtime] > org.x:lib:2 [runtime] [basis: estimate]",
     )
     sends = len(online.sent())
-    assert session.conflicts(phase="explicit").rows == ("no unmanaged version conflict in the estimate",)
+    assert session.conflicts(phase="explicit").rows == ("no unmanaged version conflict in the estimate [basis: estimate]",)
     assert len(online.sent()) == sends  # one estimate per run
 
 
@@ -440,7 +441,7 @@ def test_an_initializr_outage_falls_back_to_the_snapshot_and_central_and_says_so
     result = session.advice(phase="explicit", starters=("cloud-config-client",))
     assert (
         FALLBACK_LABEL in result.labels
-        and "advice: recommended org.springframework.cloud:spring-cloud-dependencies:2025.1.5" in result.rows
+        and "advice: recommended org.springframework.cloud:spring-cloud-dependencies:2025.1.5 [basis: published]" in result.rows
     )
     assert not any("spring-cloud-starter-config" in row for row in result.rows)  # no Initializr map: nothing invented
 
@@ -449,9 +450,15 @@ def test_advisories_count_matched_no_match_and_incomplete_separately(online: Wor
     session = online.session(workspace(tmp_path))
     result = session.advisories(phase="explicit")
     # the three components that were not looked up stay visible as not queried (the coverage gap)
-    assert result.rows[0] == "Advisories (OSV): 1 matched, 2 no match; INCOMPLETE: 4 not covered, 0 with more pages not read."
-    assert "com.acme:internal:1: not_queried dependency.not_looked_up" in result.rows
-    assert "org.x:a:1: matched GHSA-test-0001" in result.rows and "org.x:lib:2: failed continuation_only" in result.rows
+    assert (
+        result.rows[0]
+        == "Advisories (OSV): 1 matched, 2 no match; INCOMPLETE: 4 not covered, 0 with more pages not read. [basis: estimate]"
+    )
+    assert "com.acme:internal:1: not_queried dependency.not_looked_up [basis: estimate]" in result.rows
+    assert (
+        "org.x:a:1: matched GHSA-test-0001 [basis: estimate]" in result.rows
+        and "org.x:lib:2: failed continuation_only [basis: estimate]" in result.rows
+    )
     # the matched advisory, then the batch query itself with its time (CP2: a no-match answer is cited too)
     assert [c.source for c in result.citations] == ["https://osv.dev/vulnerability/GHSA-test-0001", "https://osv.dev (batch query)"]
     assert "evil.test" not in render(result, 8192)  # upstream references never reach the result
@@ -474,10 +481,12 @@ def test_a_stale_or_undated_osv_answer_is_never_current_coverage(
 
     monkeypatch.setattr(session.run, "call", call)
     result = session.advisories(phase="explicit")
-    assert f"org.x:b:1: failed {reason}" in result.rows and "INCOMPLETE" in result.rows[0]  # the notice the host appends
+    assert f"org.x:b:1: failed {reason} [basis: estimate]" in result.rows and "INCOMPLETE" in result.rows[0]  # the notice the host appends
     assert result.coverage["no_match"] == 0
     if reason == "stale_answer":
-        assert result.rows[0].endswith("1 matched only in a stale answer.") and all(c.stale for c in result.citations), result.citations
+        assert result.rows[0].endswith("1 matched only in a stale answer. [basis: estimate]") and all(c.stale for c in result.citations), (
+            result.citations
+        )
 
 
 def test_advisory_batches_are_sent_in_sorted_identity_order_and_each_slot_names_its_own_component(
@@ -504,7 +513,7 @@ def test_advisory_batches_are_sent_in_sorted_identity_order_and_each_slot_names_
     result = session.advisories(phase="explicit")
     assert sent == [["org.x:a:1", "org.x:a-b:1", "org.x:b:1"], ["org.x:lib:2", "org.y:named:1"]], sent
     for name in ("org.x:a:1", "org.x:a-b:1", "org.x:b:1", "org.x:lib:2", "org.y:named:1"):
-        assert f"{name}: matched ID-{name.replace(':', '.')}" in result.rows, result.rows
+        assert f"{name}: matched ID-{name.replace(':', '.')} [basis: estimate]" in result.rows, result.rows
 
 
 def test_a_standalone_lookup_never_sends_a_local_only_artifact_name(online: World, tmp_path: Path) -> None:
@@ -1070,7 +1079,7 @@ def test_a_graph_walk_never_sends_another_modules_local_parent(online: World, tm
 def test_diff_reads_the_candidate_version_and_keeps_the_current_estimate(online: World, tmp_path: Path) -> None:
     session = online.session(workspace(tmp_path))
     result = session.diff("org.x", "lib", "3", phase="explicit")
-    assert "changed org.x:lib: 2 -> 3" in result.rows
+    assert "changed org.x:lib: 2 -> 3 [basis: estimate]" in result.rows
     assert session.diff("org.x", "lib", "../3", phase="explicit").reason == "change_outside_the_coordinate_grammar"
 
 
@@ -1248,9 +1257,9 @@ def test_gradle_advisories_query_admitted_lock_identities_and_keep_graph_coverag
     for rig in world([*controls(), row]):
         session = rig.session(workspace(tmp_path, GRADLE_FILES))
         result = session.advisories(phase="explicit")
-        assert "org.x:a:1: matched GHSA-test-0002" in result.rows
-        assert "com.acme:internal:1: not_queried dependency.not_looked_up" in result.rows  # private: never sent
-        assert "org.y:named:1: not_queried dependency.not_looked_up" in result.rows  # neither listed nor resolved
+        assert "org.x:a:1: matched GHSA-test-0002 [basis: lock]" in result.rows
+        assert "com.acme:internal:1: not_queried dependency.not_looked_up [basis: lock]" in result.rows  # private: never sent
+        assert "org.y:named:1: not_queried dependency.not_looked_up [basis: lock]" in result.rows  # neither listed nor resolved
         assert any(line.endswith("[basis: native-only]") for line in result.frontier)
         assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
 
@@ -1386,7 +1395,7 @@ def test_gradle_advisories_never_query_a_local_project_name(tmp_path: Path) -> N
     for rig in world([*controls(), row]):
         session = rig.session(workspace(tmp_path, {"settings.gradle": SETTINGS, **GRADLE_FILES, "gradle.lockfile": lock}))
         result = session.advisories(phase="explicit")
-        assert "org.x:core:1: not_queried dependency.not_looked_up" in result.rows
+        assert "org.x:core:1: not_queried dependency.not_looked_up [basis: lock]" in result.rows
         assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
 
 
@@ -1614,11 +1623,11 @@ def test_uv_advisories_send_only_listed_public_pypi_lock_identities_and_keep_slo
     assert len([url for url in pypi_online.sent() if "osv" in url]) == 1
     assert result.status == "partial" and UV_LABEL in result.labels
     assert "GHSA-9wx4-h78v-vm56" in _row(result, "requests==2.32.3")
-    assert _row(result, "urllib3==2.2.2") == "urllib3==2.2.2: failed continuation_only"  # incomplete is never "no match"
+    assert _row(result, "urllib3==2.2.2") == "urllib3==2.2.2: failed continuation_only [basis: lock]"  # incomplete is never "no match"
     assert _row(result, "idna==3.10").startswith("idna==3.10: no_match")
     for label in ("corp-billing==1.0", "acme-tool==1.0"):
-        assert _row(result, label) == f"{label}: not_queried dependency.not_looked_up"
-    assert _row(result, "internal-lib==2.0") == "internal-lib==2.0: not_queried dependency.uv_source_not_pypi"
+        assert _row(result, label) == f"{label}: not_queried dependency.not_looked_up [basis: lock]"
+    assert _row(result, "internal-lib==2.0") == "internal-lib==2.0: not_queried dependency.uv_source_not_pypi [basis: lock]"
     assert not any("colorama" in row or "app==" in row for row in result.rows)
     inventory = pypi_online.session(workspace(tmp_path / "again", PYPI_FILES)).inventory(UV_LINUX, phase="explicit")
     assert "s3cret" not in repr(result) + repr(inventory) and "registry:pkgs.corp.example" in "".join(inventory.rows)
@@ -1627,7 +1636,7 @@ def test_uv_advisories_send_only_listed_public_pypi_lock_identities_and_keep_slo
 def test_without_pypi_listed_no_python_identity_is_sent(online: World, tmp_path: Path) -> None:
     result = online.session(workspace(tmp_path, PYPI_FILES)).advisories(UV_LINUX, phase="explicit")
     assert online.sent() == [] and result.status == "partial"
-    assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up"
+    assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up [basis: lock]"
 
 
 def test_a_local_name_of_any_ecosystem_blocks_the_same_python_name(tmp_path: Path) -> None:
@@ -1635,7 +1644,7 @@ def test_a_local_name_of_any_ecosystem_blocks_the_same_python_name(tmp_path: Pat
     files = {**PYPI_FILES, "pom.xml": pom("com.acme:idna:1")}
     for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
         result = live.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
-        assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up"
+        assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up [basis: lock]"
         assert "requests==2.32.3: " in "".join(result.rows) and len(live.sent()) == 1
 
 
@@ -1646,13 +1655,13 @@ def test_a_uv_lock_changed_after_the_estimate_sends_nothing(pypi_online: World, 
     assert session.inventory(UV_LINUX, phase="explicit").status != "failed"
     (root / "uv.lock").write_bytes(PYPI_LOCK + b"\n")
     result = session.advisories(UV_LINUX, phase="explicit")
-    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed"
+    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
 
 
 def test_an_unusable_root_project_beside_a_selected_uv_project_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
     files = {"svc/pyproject.toml": PYPI_PYPROJECT, "uv.lock": PYPI_LOCK, "pyproject.toml": b"[project\n"}
     result = pypi_online.session(workspace(tmp_path, files)).advisories("uv:svc,python=3.12.4,platform=linux", phase="explicit")
-    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_project_unavailable"
+    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_project_unavailable [basis: lock]"
 
 
 def test_a_python_name_is_never_a_maven_publication_lookup(online: World, tmp_path: Path) -> None:
@@ -1671,7 +1680,7 @@ def test_a_name_the_lock_also_takes_from_another_index_is_never_sent(pypi_online
         b'\n[[package]]\nname = "internal-lib"\nversion = "1.0"\nsource = { registry = "https://pypi.org/simple" }\n'
     )
     result = pypi_online.session(workspace(tmp_path, {**PYPI_FILES, "uv.lock": lock})).advisories(UV_LINUX, phase="explicit")
-    assert _row(result, "internal-lib==1.0") == "internal-lib==1.0: not_queried dependency.not_looked_up"
+    assert _row(result, "internal-lib==1.0") == "internal-lib==1.0: not_queried dependency.not_looked_up [basis: lock]"
     assert len(pypi_online.sent()) == 1  # the same batch as without it
 
 
@@ -1733,7 +1742,7 @@ def test_a_pypi_or_osv_send_needs_its_host_allowed_before_the_gateway_charges(tm
         session = live.session(workspace(tmp_path, PYPI_FILES))
         assert session.lookup("pypi", "requests", phase="explicit").reason == "not looked up (dependency.origin_unknown)"
         advisories = session.advisories(UV_LINUX, phase="explicit")
-        assert _row(advisories, "requests==2.32.3") == "requests==2.32.3: not_queried dependency.not_looked_up"
+        assert _row(advisories, "requests==2.32.3") == "requests==2.32.3: not_queried dependency.not_looked_up [basis: lock]"
         assert live.sent() == []
 
 
@@ -1776,7 +1785,7 @@ def test_a_root_project_that_appears_after_a_nested_estimate_sends_nothing(pypi_
     assert session.inventory(selector, phase="explicit").status != "failed"
     (root / "pyproject.toml").write_bytes(b'[project]\nname = "idna"\n')
     result = session.advisories(selector, phase="explicit")
-    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed"
+    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
 
 
 PYPI_DIRECT_POLICY = parse_policy(
@@ -1830,7 +1839,7 @@ def test_a_nested_gradle_builds_own_project_names_are_never_queried(tmp_path: Pa
     for rig in world([*controls(), row]):
         files = {**nested, "services/x/settings.gradle": b"include 'inner'\n"}
         result = rig.session(workspace(tmp_path / "ok", files)).advisories("gradle:services/x", phase="explicit")
-        assert "org.x:inner:1: not_queried dependency.not_looked_up" in result.rows
+        assert "org.x:inner:1: not_queried dependency.not_looked_up [basis: lock]" in result.rows
         assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
     for rig in world(controls()):
         files = {**nested, "services/x/settings.gradle": b"include(*dirs)\n"}
@@ -1852,5 +1861,30 @@ def test_a_gradle_lock_entry_too_long_to_send_is_counted_not_dropped(tmp_path: P
     lock = GRADLE_LOCK.replace(b"empty=", f"{long_entry}=runtimeClasspath\nempty=".encode())
     for rig in world([*controls(), row]):
         result = rig.session(workspace(tmp_path, {**GRADLE_FILES, "gradle.lockfile": lock})).advisories(phase="explicit")
-        assert f"{long_entry}: not_queried dependency.identity_too_long" in result.rows
+        assert f"{long_entry}: not_queried dependency.identity_too_long [basis: lock]" in result.rows
         assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
+
+
+BASIS = re.compile(r" \[basis: (declared|estimate|lock|published|native|native-only)\]$")
+
+
+def test_every_maven_row_carries_its_basis(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 design (Fable CP1 Major 5): every item carries a basis in the typed result, the text and `/deps`."""
+    session = online.session(workspace(tmp_path))
+    results = {
+        "inventory": session.inventory(phase="explicit"),
+        "why": session.why("org.x", "lib", phase="explicit"),
+        "conflicts": session.conflicts(phase="explicit"),
+        "diff": session.diff("org.x", "lib", "3", phase="explicit"),
+        "compatibility": session.compatibility(phase="explicit"),
+        "advice": session.advice(phase="explicit", starters=("cloud-config-client",)),
+        "advisories": session.advisories(phase="explicit"),
+    }
+    for operation, result in results.items():
+        assert result.rows, operation
+        unlabelled = [row for row in result.rows if not BASIS.search(row)]
+        assert unlabelled == [], (operation, unlabelled)
+    assert results["why"].rows[0].endswith("[basis: estimate]")
+    assert results["inventory"].rows[0].endswith("[basis: declared]")
+    assert results["advice"].rows[0].endswith("[basis: declared]")  # the baseline is what the build declares
+    assert all(row.endswith("[basis: estimate]") for row in results["advisories"].rows)  # identities from the estimate

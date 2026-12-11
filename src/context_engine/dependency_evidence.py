@@ -651,6 +651,14 @@ class OperationResult:
     coverage: Mapping[str, int] = field(default_factory=dict)
 
 
+Basis = Literal["declared", "estimate", "lock", "published", "native", "native-only"]
+
+
+def based(row: str, basis: Basis) -> str:
+    """A row with its basis label, as the plan's operation table assigns it (Plan 12.18 design, Fable CP1 Major 5)."""
+    return f"{row} [basis: {basis}]"
+
+
 def failed(operation: Operation, reason: str, *, options: tuple[str, ...] = ()) -> OperationResult:
     return OperationResult(operation, "ambiguous" if options else "failed", reason=reason, options=options, labels=())
 
@@ -665,9 +673,9 @@ def _graph_coverage(result: ClosureResult) -> dict[str, int]:
 
 
 def inventory_result(inventory: Inventory, module: str) -> OperationResult:
-    rows = [f"module {module or '.'}: {inventory.root}"]
-    rows += [f"parent {identity}" for identity in inventory.parents]
-    rows += [f"bom {identity}" for identity in inventory.boms]
+    rows = [based(f"module {module or '.'}: {inventory.root}", "declared")]
+    rows += [based(f"parent {identity}", "declared") for identity in inventory.parents]
+    rows += [based(f"bom {identity}", "declared") for identity in inventory.boms]
     for item in inventory.declarations:
         name = (
             f"{item.group}:{item.artifact}"
@@ -675,7 +683,7 @@ def inventory_result(inventory: Inventory, module: str) -> OperationResult:
             + (f":{item.classifier}" if item.classifier else "")
         )
         if item.stop:
-            rows.append(f"dep {name} [{item.scope or '?'}] unread ({item.stop})")
+            rows.append(based(f"dep {name} [{item.scope or '?'}] unread ({item.stop})", "declared"))
             continue
         how = (
             f"override of managed {item.managed_version} ({item.managed_by})"
@@ -686,7 +694,7 @@ def inventory_result(inventory: Inventory, module: str) -> OperationResult:
             if item.declared_version
             else "no version"
         )
-        rows.append(f"dep {name}:{item.version or '?'} [{item.scope}{', optional' if item.optional else ''}] {how}")
+        rows.append(based(f"dep {name}:{item.version or '?'} [{item.scope}{', optional' if item.optional else ''}] {how}", "estimate"))
     frontier = tuple(f"note {note}" for note in inventory.notes)
     unread = any(item.stop for item in inventory.declarations)
     status: Literal["ok", "partial"] = "partial" if frontier or unread else "ok"
@@ -722,10 +730,10 @@ def why_result(result: ClosureResult, group: str, artifact: str) -> OperationRes
     rows: list[str] = []
     for path in _paths(result, targets):
         hops = " > ".join(f"{edge.target} [{edge.scope}]" for edge in path)
-        rows.append(f"{'direct' if len(path) == 1 else f'{len(path)} hops'}: {path[0].source} > {hops}")
+        rows.append(based(f"{'direct' if len(path) == 1 else f'{len(path)} hops'}: {path[0].source} > {hops}", "estimate"))
     for conflict in result.conflicts:
         if conflict.key == (group, artifact):
-            rows += [f"conflict path: {' > '.join(path)}" for path in conflict.paths]
+            rows += [based(f"conflict path: {' > '.join(path)}", "estimate") for path in conflict.paths]
     stopped = tuple(text for text in _frontier_lines(result) if f"{group}:{artifact}:" in text)
     if not rows:
         reason = "below_frontier" if stopped or result.frontier else "not_in_estimate"
@@ -738,7 +746,7 @@ def why_result(result: ClosureResult, group: str, artifact: str) -> OperationRes
         )
     multiple = len({path[-1].source for path in _paths(result, targets)}) > 1
     if multiple:
-        rows.append(f"{group}:{artifact} is requested along more than one path")
+        rows.append(based(f"{group}:{artifact} is requested along more than one path", "estimate"))
     status: Literal["ok", "partial"] = "partial" if stopped or any(c.key == (group, artifact) for c in result.conflicts) else "ok"
     return OperationResult("why", status, tuple(rows), frontier=stopped, coverage=_graph_coverage(result))
 
@@ -746,13 +754,14 @@ def why_result(result: ClosureResult, group: str, artifact: str) -> OperationRes
 def conflicts_result(result: ClosureResult) -> OperationResult:
     rows = []
     for conflict in result.conflicts:
-        rows.append(f"conflict {conflict.key[0]}:{conflict.key[1]}: versions {', '.join(conflict.versions)}; winner unknown (static)")
-        rows += [f"  path {' > '.join(path)}" for path in conflict.paths]
+        versions = ", ".join(conflict.versions)
+        rows.append(based(f"conflict {conflict.key[0]}:{conflict.key[1]}: versions {versions}; winner unknown (static)", "estimate"))
+        rows += [based(f"  path {' > '.join(path)}", "estimate") for path in conflict.paths]
     status: Literal["ok", "partial"] = "partial" if result.frontier or result.notes else "ok"
     return OperationResult(
         "conflicts",
         status,
-        tuple(rows) or ("no unmanaged version conflict in the estimate",),
+        tuple(rows) or (based("no unmanaged version conflict in the estimate", "estimate"),),
         frontier=_frontier_lines(result),
         coverage=_graph_coverage(result),
     )
@@ -769,16 +778,16 @@ def diff_result(base: ClosureResult, candidate: ClosureResult, change: str) -> O
         return found
 
     before, after = by_key(base), by_key(candidate)
-    rows = [f"change: {change}"]
+    rows = [based(f"change: {change}", "declared")]  # the change asked for
     for key in sorted(set(before) | set(after)):
         old, new = before.get(key, set()), after.get(key, set())
         name = f"{key[0]}:{key[1]}"
         if not old:
-            rows.append(f"added {name}:{', '.join(sorted(new))}")
+            rows.append(based(f"added {name}:{', '.join(sorted(new))}", "estimate"))
         elif not new:
-            rows.append(f"removed {name}:{', '.join(sorted(old))}")
+            rows.append(based(f"removed {name}:{', '.join(sorted(old))}", "estimate"))
         elif old != new:
-            rows.append(f"changed {name}: {', '.join(sorted(old))} -> {', '.join(sorted(new))}")
+            rows.append(based(f"changed {name}: {', '.join(sorted(old))} -> {', '.join(sorted(new))}", "estimate"))
     frontier = tuple(f"current {text}" for text in _frontier_lines(base)) + tuple(
         f"candidate {text}" for text in _frontier_lines(candidate)
     )
@@ -797,25 +806,33 @@ def facts_result(operation: Literal["compatibility", "advice"], advice: Advice) 
         + (f" ({base.java_property})" if base.java_property else "")
         + (f", Spring Cloud {base.cloud}" if base.cloud else "")
     ]
-    rows.append(f"{operation}: {advice.status}" + (f" {advice.candidate}" if advice.candidate else ""))
-    rows += [f"{name}: {fact.status}: {fact.detail}" for name, fact in advice.facts]
+    rows = [based(rows[0], "declared")]
+    # the verdict and every fact but the baseline rest on published evidence: support rows, Initializr, Central
+    rows.append(based(f"{operation}: {advice.status}" + (f" {advice.candidate}" if advice.candidate else ""), "published"))
+    rows += [
+        based(f"{name}: {fact.status}: {fact.detail}", "declared" if name == "baseline" else "published") for name, fact in advice.facts
+    ]
     if operation == "advice":
-        rows += [f"declare: {text}" for text in advice.declarations]
+        rows += [based(f"declare: {text}", "published") for text in advice.declarations]
     if advice.status != "recommended" and advice.alternates:
-        rows.append(f"official trains for Boot {line(base.boot or '') or '?'}: {', '.join(advice.alternates)}")
+        rows.append(based(f"official trains for Boot {line(base.boot or '') or '?'}: {', '.join(advice.alternates)}", "published"))
     citations = merged_citations(c for _, fact in advice.facts for c in fact.citations)
     status: Literal["ok", "partial"] = "ok" if advice.status == "recommended" else "partial"
     return OperationResult(operation, status, tuple(rows), citations=citations, labels=advice.labels)
 
 
-def advisories_result(coverage: AdvisoryCoverage) -> OperationResult:
+def advisories_result(coverage: AdvisoryCoverage, basis: Basis = "estimate") -> OperationResult:
+    """OSV coverage; ``basis`` is where the queried identities came from: the estimate (Maven) or a lock (Gradle, uv)."""
     rows = []
     for outcome in coverage.outcomes:
         detail = ", ".join(outcome.ids) if outcome.ids else outcome.reason or ""
         rows.append(
-            f"{outcome.identity}: {outcome.status}"
-            + (f" {detail}" if detail else "")
-            + (" (more pages not read)" if outcome.incomplete else "")
+            based(
+                f"{outcome.identity}: {outcome.status}"
+                + (f" {detail}" if detail else "")
+                + (" (more pages not read)" if outcome.incomplete else ""),
+                basis,
+            )
         )
     citations = tuple(
         Citation("OSV", url, outcome.observed_utc or "", outcome.stale) for outcome in coverage.outcomes for url in outcome.citations
@@ -824,7 +841,8 @@ def advisories_result(coverage: AdvisoryCoverage) -> OperationResult:
     queried = dict.fromkeys((outcome.observed_utc, outcome.stale) for outcome in coverage.outcomes if outcome.observed_utc)
     citations += tuple(Citation("OSV", OSV_QUERY, when, stale) for when, stale in queried)
     status: Literal["ok", "partial"] = "ok" if coverage.complete else "partial"
-    return OperationResult("advisories", status, (coverage.notice(), *rows), citations=citations, labels=(), coverage=coverage.counts())
+    rows = [based(coverage.notice(), basis), *rows]
+    return OperationResult("advisories", status, tuple(rows), citations=citations, labels=(), coverage=coverage.counts())
 
 
 def lookup_result(identity: tuple[str, str], observed: Observed, *, allow_prerelease: bool = False) -> OperationResult:
@@ -838,9 +856,12 @@ def lookup_result(identity: tuple[str, str], observed: Observed, *, allow_prerel
     except EvidenceInvalid as error:
         return failed("lookup", f"publication unknown ({error.reason})")
     offered = [v for v in versions if allow_prerelease or stability(v) == "stable"]
-    rows = [f"{group}:{artifact}: latest {'' if allow_prerelease else 'stable '}{offered[0] if offered else 'none listed'}"]
+    rows = [
+        based(f"{group}:{artifact}: latest {'' if allow_prerelease else 'stable '}{offered[0] if offered else 'none listed'}", "published")
+    ]
     rows += [
-        f"version {v}" + ("" if stability(v) == "stable" else f" ({stability(v)})") for v in (versions if allow_prerelease else offered)
+        based(f"version {v}" + ("" if stability(v) == "stable" else f" ({stability(v)})"), "published")
+        for v in (versions if allow_prerelease else offered)
     ]
     citation = Citation("Central", f"{CENTRAL_SITE}/{group}/{artifact}", observed.observed_utc or "", observed.stale)
     return OperationResult(
@@ -868,8 +889,8 @@ def pypi_lookup_result(name: str, observed: Observed, *, allow_prerelease: bool 
         return failed("lookup", "publication unknown (pypi_summary_malformed)")
     offered = [(parsed, v, s) for parsed, v, s in ordered if allow_prerelease or not parsed.is_prerelease]
     latest = next((v for _, v, s in offered if s == "available"), None)
-    rows = [f"pypi:{name}: latest {'' if allow_prerelease else 'stable '}{latest or 'none listed'} [basis: published]"]
-    rows += [f"version {v}" + ("" if s == "available" else f" ({s})") + " [basis: published]" for _, v, s in offered]
+    rows = [based(f"pypi:{name}: latest {'' if allow_prerelease else 'stable '}{latest or 'none listed'}", "published")]
+    rows += [based(f"version {v}" + ("" if s == "available" else f" ({s})"), "published") for _, v, s in offered]
     frontier = (f"{summary.get('dropped')} version(s) outside the canonical grammar not shown",) if summary.get("dropped") else ()
     citation = Citation("PyPI", f"https://pypi.org/project/{name}/", observed.observed_utc or "", observed.stale)
     return OperationResult(

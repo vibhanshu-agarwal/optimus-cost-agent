@@ -40,6 +40,7 @@ from context_engine.dependency_evidence import (
     AdvisoryCoverage,
     AdvisoryOutcome,
     Baseline,
+    Basis,
     Citation,
     EvidenceInvalid,
     Observed,
@@ -814,7 +815,7 @@ class DependencySession:
             except CoordinateRejected:  # each part passed; the whole is longer than any egress identity may be
                 too_long.add(f"{entry.group}:{entry.artifact}:{entry.version}")
         unsent = tuple(AdvisoryOutcome(label, "not_queried", reason="dependency.identity_too_long") for label in sorted(too_long))
-        result = self._osv(sorted(components), phase, unsent)  # counted, never dropped (Fable CP1 minor 5)
+        result = self._osv(sorted(components), phase, unsent, "lock")  # counted, never dropped (Fable CP1 minor 5)
         return replace(result, frontier=(*result.frontier, NATIVE_ONLY_GRAPH), labels=(GRADLE_LABEL,))
 
     def _uv_advisories(self, estimate: UvEstimate, phase: Phase) -> OperationResult:
@@ -830,7 +831,7 @@ class DependencySession:
         items: list[Mapping[str, Any]] = [{"name": n.name, "version": n.version} for n in nodes if n.public and n.version is not None]
         if (reason := self._uv_register(estimate, phase)) is not None:
             failed_all = (*outcomes, *(_pypi_outcome(i, "failed", reason) for i in items))
-            return _with_graph(advisories_result(AdvisoryCoverage(failed_all)), estimate)
+            return _with_graph(advisories_result(AdvisoryCoverage(failed_all), "lock"), estimate)
         admitted = self.run.pypi_admissible(items)
         outcomes += [_pypi_outcome(item, "not_queried", NOT_LOOKED_UP) for item in items if item not in admitted]
         queue = sorted(admitted, key=lambda item: (item["name"], item["version"]))
@@ -853,7 +854,7 @@ class DependencySession:
                 outcome_from_slot(_pypi_label(item), slot, observed_utc=observed, empty_qualified=True, stale=stale)
                 for item, slot in zip(batch, slots, strict=True)
             ]
-        return _with_graph(advisories_result(AdvisoryCoverage(tuple(outcomes))), estimate)
+        return _with_graph(advisories_result(AdvisoryCoverage(tuple(outcomes)), "lock"), estimate)
 
     def _uv_register(self, estimate: UvEstimate, phase: Phase) -> str | None:
         """Register the workspace's names and the lock's Python names with the run, or the reason nothing may be sent."""
@@ -904,13 +905,15 @@ class DependencySession:
             return pypi_lookup_result(name, Observed(status, reason=stop.reason))  # type: ignore[arg-type]
         return pypi_lookup_result(name, _observed(reply), allow_prerelease=allow_prerelease)
 
-    def _osv(self, components: list[Coordinate], phase: Phase, unsent: tuple[AdvisoryOutcome, ...] = ()) -> OperationResult:
+    def _osv(
+        self, components: list[Coordinate], phase: Phase, unsent: tuple[AdvisoryOutcome, ...] = (), basis: Basis = "estimate"
+    ) -> OperationResult:
         """Query OSV for the admitted components, in sorted batches; every other component is counted as not queried."""
         try:
             self._register_first(phase)  # local names are registered before admission (a Gradle lock has no estimate walk)
         except DependencyStop as stop:
             return advisories_result(
-                AdvisoryCoverage((*unsent, *(AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in components)))
+                AdvisoryCoverage((*unsent, *(AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in components))), basis
             )
         items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
         admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
@@ -944,7 +947,7 @@ class DependencySession:
                 outcome_from_slot(str(n), slot, observed_utc=observed, empty_qualified=True, stale=stale)
                 for n, slot in zip(batch, slots, strict=True)
             ]
-        return advisories_result(AdvisoryCoverage(tuple(outcomes)))
+        return advisories_result(AdvisoryCoverage(tuple(outcomes)), basis)
 
     def lookup(
         self, group: str, artifact: str, *, phase: Phase, grant: str | None = None, allow_prerelease: bool = False
