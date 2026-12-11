@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.client
 import json
@@ -22,7 +23,7 @@ from optimus_gateway.models import GatewayServiceConfig
 from optimus_gateway.server import serve_gateway
 from optimus_security import dependency_attestation as da
 from optimus_security import gateway_identity as gi
-from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, DependencyPolicy, parse_policy
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_ROUTE, DependencyPolicy, parse_policy
 
 SHARED_SECRET = "dep-route-secret"  # pragma: allowlist secret - synthetic test fixture
 KEY = b"k" * 32
@@ -30,7 +31,7 @@ NOW_MS = 1_800_000_000_000
 POLICY = parse_policy(
     {
         "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
-        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
         "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot",
         "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
@@ -459,7 +460,17 @@ def test_osv_replies_keep_only_validated_ids_and_continuations() -> None:
 
 def test_no_action_names_a_probe_only_host() -> None:
     assert {dr.CENTRAL, dr.INITIALIZR, dr.OSV}.isdisjoint({"spring.io", "docs.spring.io"})
-    assert set(dr._ACTIONS) == {"open", "cancel", "publication", "model", "spring", "osv_batch", "osv_query", "osv_batch_pypi"}
+    assert set(dr._ACTIONS) == {
+        "open",
+        "cancel",
+        "publication",
+        "model",
+        "spring",
+        "osv_batch",
+        "osv_query",
+        "osv_batch_pypi",
+        "pypi_publication",
+    }
 
 
 def test_composition_is_independent_of_the_legacy_allowlist() -> None:
@@ -892,4 +903,68 @@ def test_an_osv_pypi_batch_is_bounded_and_an_osv_pypi_action_is_not_a_maven_rout
     assert _pypi_batch(rig, [{"name": "idna", "version": "3.10"}] * (dr.MAX_OSV_BATCH + 1))[1]["rule_id"] == "batch_malformed"
     body = {"action": "osv_batch_pypi", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "identities": []}
     assert rig.post(MAVEN_ROUTE, body)[1]["rule_id"] == "action_malformed"
+    assert rig.transport.calls == []
+
+
+def pypi_page(name: str = "requests", **releases: list[dict[str, object]]) -> bytes:
+    """A PyPI JSON page in the legacy shape the plan's seam reads; each file carries what PyPI's does, URL included."""
+    files = {version.replace("_", "."): entries for version, entries in releases.items()}
+    return json.dumps({"info": {"name": name, "version": "x"}, "releases": files, "urls": [], "vulnerabilities": []}).encode()
+
+
+def pypi_file(*, yanked: bool = False) -> dict[str, object]:
+    return {"filename": "x.whl", "url": "https://files.pythonhosted.org/x.whl", "yanked": yanked, "yanked_reason": "secret why"}
+
+
+def test_a_pypi_publication_returns_only_versions_and_their_state(rig: Rig) -> None:
+    """Fable M4: a version is yanked only when it has files and all are; no file, URL or yank reason leaves the Gateway;
+    a version outside the canonical grammar is counted, never shown."""
+    page = pypi_page(
+        **{
+            "2_32_3": [pypi_file(), pypi_file(yanked=True)],
+            "2_32_0": [pypi_file(yanked=True)],
+            "2_0_0": [],
+            "1.0-beta": [pypi_file()],
+        }
+    )
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)], label="pypi")
+    assert rig.open()[0] == 200
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "name": "requests"}
+    for _ in range(2):
+        status, answer = rig.post(PYPI_ROUTE, body)
+        summary = json.loads(base64.b64decode(answer["body_b64"]))
+        assert status == 200 and summary == {
+            "name": "requests",
+            "versions": {"2.32.3": "available", "2.32.0": "yanked", "2.0.0": "no_files"},
+            "dropped": 1,
+        }
+        assert "pythonhosted" not in json.dumps(answer) and "secret why" not in json.dumps(answer)
+    assert len(rig.transport.calls) == 1  # the second is the `pypi` cache kind
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        pypi_page("urllib3", **{"1_0": [pypi_file()]}),  # another project's page
+        b'{"info": {"name": "requests"}, "releases": []}',
+        b"<html>not json</html>",
+    ],
+)
+def test_a_pypi_page_that_is_not_this_projects_is_unknown_and_never_cached(rig: Rig, page: bytes) -> None:
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)] * 2, label="pypi")
+    assert rig.open()[0] == 200
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "name": "requests"}
+    for _ in range(2):
+        status, answer = rig.post(PYPI_ROUTE, body)
+        assert (status, answer["status"], answer["reason"]) == (200, "unknown", "invalid_reply")
+    assert len(rig.transport.calls) == 2
+
+
+def test_a_pypi_publication_repeats_the_name_grammar_and_the_per_name_deny(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DependencyPolicy, "private_denies", lambda self, group: group == "pypi.corp-billing")
+    assert rig.open()[0] == 200
+    common = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000)}
+    assert rig.post(PYPI_ROUTE, {**common, "name": "corp-billing"})[1]["rule_id"] == "private_group"
+    assert rig.post(PYPI_ROUTE, {**common, "name": "Requests"})[1]["rule_id"] == "coordinate_rejected"
+    assert rig.post(MAVEN_ROUTE, {**common, "name": "requests"})[1]["rule_id"] == "action_malformed"
     assert rig.transport.calls == []

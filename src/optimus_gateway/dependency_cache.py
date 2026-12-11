@@ -26,7 +26,7 @@ from typing import Any, Protocol
 from optimus_gateway.tool_state import _fail_closed
 
 PREFIX = "odeps:v1:"
-CEILINGS_MS = {"publication": 24 * 3_600_000, "spring": 24 * 3_600_000, "osv": 6 * 3_600_000}
+CEILINGS_MS = {"publication": 24 * 3_600_000, "pypi": 24 * 3_600_000, "spring": 24 * 3_600_000, "osv": 6 * 3_600_000}
 QUARANTINE_MS = 24 * 3_600_000
 
 

@@ -76,8 +76,9 @@ MAX_REPLY_BYTES = 4 * 1024 * 1024  # a spring reply carries two documents of up 
 MAX_SELECTOR_DEPTH = 8
 Origin = Literal["listed", "verified_central", "direct"]
 _IDENTITY_ACTIONS = frozenset({"model", "publication", "osv_batch", "osv_query"})
-_PYPI_ACTIONS = frozenset({"osv_batch_pypi"})  # admitted by `_admit_pypi`; no direct grant ever names one
+_PYPI_ACTIONS = frozenset({"osv_batch_pypi", "pypi_publication"})  # admitted by `_admit_pypi`; never by a direct grant
 OSV_HOST = "api.osv.dev"
+PYPI_HOST = "pypi.org"
 _OSV_BATCH_MAX = 24
 BOOT_GROUP = "org.springframework.boot"  # the implicit group of Initializr's boot_version
 _AWAITED = "dependency.awaiting_verified_model"
@@ -428,9 +429,30 @@ class DependencyRun:
     def _admit_pypi(self, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
         if grant is not None or origin == "direct":
             raise DependencyStop("dependency.origin_unknown")  # no grant names a Python identity
+        if set(fields) == {"name"}:  # pypi_publication
+            if not self._pypi_name_known(fields["name"]):
+                raise DependencyStop("dependency.origin_unknown")
+            return
         items = fields.get("identities")
         if not isinstance(items, list) or not 1 <= len(items) <= _OSV_BATCH_MAX or not all(self._pypi_known(item) for item in items):
             raise DependencyStop("dependency.origin_unknown")
+
+    def pypi_name_admissible(self, name: str) -> bool:
+        """Whether this run may ask PyPI for ``name``'s publication list."""
+        return self._pypi_name_known(name)
+
+    def _pypi_name_known(self, value: object) -> bool:
+        """As `_pypi_known`, for a name: PyPI is an allowed host, `pypi.<name>` is listed, a lock this run read records the
+        name from public PyPI at some version, and no local name of any ecosystem is this name (Fable B2)."""
+        try:
+            name = check_pypi_name(value)
+        except NameRejected:
+            return False
+        policy = self._binding.policy
+        if PYPI_HOST not in policy.hosts or not policy.publicly_listed(pypi_group(name)):
+            return False
+        with self._lock:
+            return self._provenance.pypi_public_name(name)
 
     def osv_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
         """The identities of a prospective OSV batch this run may send: well-formed, not private, and listed or resolved."""
@@ -731,6 +753,9 @@ class _Provenance:
     def register_pypi(self, local: Iterable[str], public: Iterable[tuple[str, str]]) -> None:
         self._pypi_local |= frozenset(local)
         self._pypi_public |= frozenset(public)
+
+    def pypi_public_name(self, name: str) -> bool:
+        return any(self.pypi_public(name, version) for public, version in self._pypi_public if public == name)
 
     def pypi_public(self, name: str, version: str) -> bool:
         """Recorded from public PyPI and local in no ecosystem: a Maven, Gradle or Python local name with the same

@@ -60,6 +60,8 @@ MAX_OSV_BATCH = 24
 CENTRAL = "repo1.maven.org"
 INITIALIZR = "start.spring.io"
 OSV = "api.osv.dev"
+PYPI = "pypi.org"
+MAX_PYPI_VERSIONS = 5_000
 INITIALIZR_JSON = "application/vnd.initializr.v2.2+json"
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _OSV_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
@@ -73,6 +75,7 @@ _FIELDS: Mapping[str, frozenset[str]] = {
     "osv_batch": _COMMON | {"identities"},
     "osv_query": _COMMON | {"identity"},
     "osv_batch_pypi": _COMMON | {"identities"},
+    "pypi_publication": _COMMON | {"name"},
 }
 # A canonical PEP 440 public version: no local segment; the host sends only `str(Version(v)) == v` (Fable m3).
 _N = r"(?:0|[1-9][0-9]*)"
@@ -335,6 +338,57 @@ def _publication(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _pypi_publication(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
+    """The versions PyPI publishes for one normalized name, and whether each is yanked (Plan 12.18 Task 3). Only versions
+    and flags leave: never a URL, a file name or a yank reason (Fable M4)."""
+    try:
+        name = check_pypi_name(body["name"])
+    except NameRejected:
+        raise _Refused(400, "invalid_request", "coordinate_rejected") from None
+    if run.routes.policy.private_denies(pypi_group(name)):
+        raise _Refused(403, "dependency_denied", "private_group")
+    run.check()
+    run.charge()
+    path = f"/pypi/{name}/json"
+    observed = _observed(
+        run,
+        "pypi",
+        path.encode("ascii"),
+        lambda: run.fetch(method="GET", host=PYPI, path=path, accept="application/json"),
+        lambda data: _pypi_summary(data, name) is not None,
+    )
+    if observed["status"] == "observed":
+        summary = _pypi_summary(base64.b64decode(observed["body_b64"]), name)
+        observed["body_b64"] = base64.b64encode(json.dumps(summary, sort_keys=True, separators=(",", ":")).encode()).decode()
+    return observed
+
+
+def _pypi_summary(data: bytes, name: str) -> dict[str, Any] | None:
+    """`{name, versions: {version: available|yanked|no_files}, dropped}` from a PyPI JSON page naming exactly ``name``, or
+    None. A version is yanked only when it has files and every one is yanked; a version outside the canonical grammar is
+    counted, never shown."""
+    parsed = _json_object(data)
+    info = parsed.get("info") if parsed else None
+    releases = parsed.get("releases") if parsed else None
+    if not isinstance(info, dict) or not isinstance(info.get("name"), str) or not isinstance(releases, dict):
+        return None
+    if re.sub(r"[-_.]+", "-", info["name"]).lower() != name or len(releases) > MAX_PYPI_VERSIONS:
+        return None
+    versions: dict[str, str] = {}
+    dropped = 0
+    for version, files in releases.items():
+        if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
+            return None
+        if not isinstance(version, str) or len(version) > 48 or not _PYPI_VERSION.fullmatch(version):
+            dropped += 1
+            continue
+        if not files:
+            versions[version] = "no_files"
+        else:
+            versions[version] = "yanked" if all(item.get("yanked") is True for item in files) else "available"
+    return {"name": name, "versions": versions, "dropped": dropped}
+
+
 def _maven_metadata(data: bytes, group: str, artifact: str) -> bool:
     """Whether ``data`` is a `maven-metadata.xml` naming exactly this group and artifact (an error page is not)."""
     try:
@@ -481,6 +535,7 @@ _ACTIONS: Mapping[str, Callable[[_Run, dict[str, Any]], dict[str, Any]]] = {
     "osv_batch": _osv_batch,
     "osv_query": _osv_query,
     "osv_batch_pypi": _osv_batch_pypi,
+    "pypi_publication": _pypi_publication,
 }
 
 

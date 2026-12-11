@@ -1530,7 +1530,7 @@ def test_a_pyproject_without_a_uv_lock_leaves_a_maven_module_alone(online: World
 PYPI_POLICY = parse_policy(
     {
         "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
-        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
         "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
         "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme,pypi.corp-billing",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
@@ -1654,11 +1654,12 @@ def test_an_unusable_root_project_beside_a_selected_uv_project_sends_nothing(pyp
     assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_project_unavailable"
 
 
-def test_a_python_name_is_never_a_maven_publication_lookup(pypi_online: World, tmp_path: Path) -> None:
-    """Fable M2: `/deps lookup pypi:<name>` never reaches Central; the PyPI publication lookup is held."""
-    session = pypi_online.session(workspace(tmp_path, PYPI_FILES))
-    result = session.lookup("pypi", "requests", phase="explicit")
-    assert pypi_online.sent() == [] and "pypi_publication_unavailable" in repr(result)
+def test_a_python_name_is_never_a_maven_publication_lookup(online: World, tmp_path: Path) -> None:
+    """Fable M2 and m2: `/deps lookup pypi:<name>` never reaches Central, and nothing goes to PyPI unless it is allowed."""
+    session = online.session(workspace(tmp_path, PYPI_FILES))
+    for group in ("pypi", "pypi.requests"):
+        assert session.lookup(group, "requests", phase="explicit").reason.startswith("not looked up")
+    assert online.sent() == []
 
 
 def test_a_name_the_lock_also_takes_from_another_index_is_never_sent(pypi_online: World, tmp_path: Path) -> None:
@@ -1671,3 +1672,63 @@ def test_a_name_the_lock_also_takes_from_another_index_is_never_sent(pypi_online
     result = pypi_online.session(workspace(tmp_path, {**PYPI_FILES, "uv.lock": lock})).advisories(UV_LINUX, phase="explicit")
     assert _row(result, "internal-lib==1.0") == "internal-lib==1.0: not_queried dependency.not_looked_up"
     assert len(pypi_online.sent()) == 1  # the same batch as without it
+
+
+def pypi_lookup_world(page: bytes) -> Iterator[World]:
+    yield from world([*controls(), ("GET", "https://pypi.org/pypi/requests/json", None, 200, page)], PYPI_POLICY)
+
+
+def test_a_pypi_lookup_lists_versions_for_a_listed_name_the_lock_takes_from_pypi(tmp_path: Path) -> None:
+    """Plan 12.18 Task 3: a yanked version is listed and never the latest; a pre-release only when asked for."""
+    from tests.unit.optimus_gateway.test_dependency_routes import pypi_file, pypi_page
+
+    page = pypi_page(**{"2_32_3": [pypi_file()], "2_32_4": [pypi_file(yanked=True)], "2_33_0rc1": [pypi_file()]})
+    for live in pypi_lookup_world(page):
+        session = live.session(workspace(tmp_path, PYPI_FILES))
+        result = session.lookup("pypi", "Requests", phase="explicit")  # normalized before any comparison
+        assert result.status == "ok" and result.rows[0] == "pypi:requests: latest stable 2.32.3"
+        assert "version 2.32.4 (yanked)" in result.rows and not any("rc1" in row for row in result.rows)
+        assert any("2.33.0rc1" in row for row in session.lookup("pypi", "requests", phase="explicit", allow_prerelease=True).rows)
+        assert result.citations[0].source == "https://pypi.org/project/requests/" and len(live.sent()) == 1
+
+
+@pytest.mark.parametrize("name", ["corp-billing", "app", "acme-tool", "internal-lib", "numpy"])
+def test_a_pypi_lookup_never_sends_a_denied_local_or_unlocked_name(pypi_online: World, tmp_path: Path, name: str) -> None:
+    """Fable B2: a per-name private entry, the project, a uv source, a name from another index, and a name no lock read
+    this run takes from public PyPI are each not looked up."""
+    result = pypi_online.session(workspace(tmp_path, PYPI_FILES)).lookup("pypi", name, phase="explicit")
+    assert result.reason == "not looked up (dependency.origin_unknown)" and pypi_online.sent() == []
+
+
+def test_a_pypi_page_over_the_cap_is_unknown_never_unpublished(tmp_path: Path) -> None:
+    """Fable M5: the plan keeps 1 MiB; a larger page (most binary-wheel projects) is unknown, never "not published"."""
+    from tests.unit.optimus_gateway.test_dependency_routes import pypi_file, pypi_page
+
+    page = pypi_page(**{f"1_{i}": [pypi_file()] * 40 for i in range(300)})
+    assert len(page) > 1024 * 1024
+    for live in pypi_lookup_world(page):
+        result = live.session(workspace(tmp_path, PYPI_FILES)).lookup("pypi", "requests", phase="explicit")
+        assert result.status == "failed" and result.reason.startswith("publication unknown (") and "too_large" in result.reason
+
+
+def test_a_pypi_or_osv_send_needs_its_host_allowed_before_the_gateway_charges(tmp_path: Path) -> None:
+    """Fable m2: with `pypi` listed but neither PyPI nor OSV an allowed host, the host refuses; the Gateway never charges
+    and refuses the destination."""
+    policy = parse_policy(
+        {
+            "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+            "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
+            "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io",
+            "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
+            "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
+            "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "200",
+            "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "400",
+        }
+    )
+    assert isinstance(policy, DependencyPolicy)
+    for live in pypi_world(policy=policy):
+        session = live.session(workspace(tmp_path, PYPI_FILES))
+        assert session.lookup("pypi", "requests", phase="explicit").reason == "not looked up (dependency.origin_unknown)"
+        advisories = session.advisories(UV_LINUX, phase="explicit")
+        assert _row(advisories, "requests==2.32.3") == "requests==2.32.3: not_queried dependency.not_looked_up"
+        assert live.sent() == []

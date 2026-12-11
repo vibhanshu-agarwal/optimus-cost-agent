@@ -44,17 +44,19 @@ MAX_SENDS_PER_RUN = "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN"
 POLICY_NAMES = (ALLOW_DIRECT_COORDINATE, ALLOWED_HOSTS, ENABLED, MAX_CALLS_PER_RUN, MAX_SENDS_PER_RUN, PRIVATE_GROUPS, PUBLIC_GROUPS)
 
 # The closed destination set. The configured hosts may name only a subset; nothing else is ever a destination.
-CLOSED_HOSTS = frozenset({"repo1.maven.org", "start.spring.io", "api.osv.dev", "spring.io", "docs.spring.io"})
+CLOSED_HOSTS = frozenset({"repo1.maven.org", "start.spring.io", "api.osv.dev", "spring.io", "docs.spring.io", "pypi.org"})
 # The plan's hard ceilings (CP1 caps); the configured values may be lower, never higher.
 MAX_CALLS_CEILING = 320
 MAX_SENDS_CEILING = 800
 
 MAVEN_ROUTE = "/v1/tools/dependency/maven"
 ADVISORY_ROUTE = "/v1/tools/dependency/advisory"
+PYPI_ROUTE = "/v1/tools/dependency/pypi"
 # Every action name is unique across routes: both sides dispatch and admit by action (Plan 12.18 Task 3, Fable B1).
 ROUTE_OPERATIONS: Mapping[str, frozenset[str]] = {
     MAVEN_ROUTE: frozenset({"open", "cancel", "publication", "model", "spring"}),
     ADVISORY_ROUTE: frozenset({"osv_batch", "osv_query", "osv_batch_pypi"}),
+    PYPI_ROUTE: frozenset({"pypi_publication"}),
 }
 # Python names share the group policy as `pypi.<PEP 503 name>`: listing `pypi` opts PyPI in, `pypi.<name>` denies one name.
 # The `pypi` subtree is never a Maven group (Plan 12.18 Task 3, Fable M1 and M2).

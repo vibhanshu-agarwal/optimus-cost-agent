@@ -8177,6 +8177,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus_gateway.dependency_routes:_pypi_publication:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the typed PyPI summary (a checked normalized name, canonical versions and fixed state words) returned to the host; no URL, file name or yank reason is kept, and nothing is persisted from it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_pypi_publication_returns_only_versions_and_their_state",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_security.dependency_attestation:build_request:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: serializes only the fixed versioned identity challenge (version and nonce) sent to this launch's Gateway.",

@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
+from packaging.version import InvalidVersion, Version
 
 from context_engine.dependency import ClosureResult, Edge, Inventory
 from context_engine.maven_model import Coordinate, CoordinateRejected, check_version, coordinate
@@ -849,6 +850,36 @@ def lookup_result(identity: tuple[str, str], observed: Observed, *, allow_prerel
         citations=(citation,),
         labels=(),
         coverage={"versions": len(versions)},
+    )
+
+
+def pypi_lookup_result(name: str, observed: Observed, *, allow_prerelease: bool = False) -> OperationResult:
+    """PyPI's publication list for one normalized name (Plan 12.18 Task 3). A page too large or unreadable is unknown,
+    never "not published"; a yanked version is listed and never the latest."""
+    if observed.status == "not_looked_up":
+        return failed("lookup", f"not looked up ({observed.reason or observed.status})")
+    if observed.status != "observed" or observed.body is None:
+        return failed("lookup", f"publication unknown ({observed.reason or observed.status})")
+    try:
+        summary = json.loads(observed.body)
+        states = summary["versions"]
+        ordered = sorted(((Version(v), v, state) for v, state in states.items()), reverse=True)
+    except ValueError, KeyError, TypeError, AttributeError, InvalidVersion:
+        return failed("lookup", "publication unknown (pypi_summary_malformed)")
+    offered = [(parsed, v, s) for parsed, v, s in ordered if allow_prerelease or not parsed.is_prerelease]
+    latest = next((v for _, v, s in offered if s == "available"), None)
+    rows = [f"pypi:{name}: latest {'' if allow_prerelease else 'stable '}{latest or 'none listed'}"]
+    rows += [f"version {v}" + ("" if s == "available" else f" ({s})") for _, v, s in offered]
+    frontier = (f"{summary.get('dropped')} version(s) outside the canonical grammar not shown",) if summary.get("dropped") else ()
+    citation = Citation("PyPI", f"https://pypi.org/project/{name}/", observed.observed_utc or "", observed.stale)
+    return OperationResult(
+        "lookup",
+        "ok" if observed.current and not frontier else "partial",
+        tuple(rows),
+        frontier=frontier,
+        citations=(citation,),
+        labels=(),
+        coverage={"versions": len(ordered)},
     )
 
 
