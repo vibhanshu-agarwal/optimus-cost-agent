@@ -18,6 +18,7 @@ import base64
 import binascii
 import hashlib
 import os
+import posixpath
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -58,6 +59,17 @@ from context_engine.dependency_evidence import (
     stability,
     why_result,
 )
+from context_engine.gradle_dependency import (
+    GRADLE_LABEL,
+    GradleLock,
+    GradleRejected,
+    GradleScan,
+    gradle_inventory_result,
+    native_only_result,
+    parse_catalog,
+    parse_lockfile,
+    scan_build,
+)
 from context_engine.maven_model import (
     Coordinate,
     CoordinateRejected,
@@ -68,7 +80,13 @@ from context_engine.maven_model import (
     coordinate,
     project_pom,
 )
-from context_engine.maven_workspace import WorkspaceSelection, WorkspaceUnavailable, select_module, workspace_names
+from context_engine.maven_workspace import (
+    WorkspaceSelection,
+    WorkspaceUnavailable,
+    normalize_selector,
+    select_module,
+    workspace_names,
+)
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
 from optimus.context.dependency_turn import DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
@@ -80,6 +98,11 @@ OSV_BATCH = 24
 NOT_LOOKED_UP = "dependency.not_looked_up"
 REACTOR = "reactor_module"
 _PENDING = "dependency.pending"
+GRADLE_BUILDS = ("build.gradle", "build.gradle.kts")
+GRADLE_CATALOG = "gradle/libs.versions.toml"  # the standard catalog, beside the root settings
+GRADLE_LOCK = "gradle.lockfile"
+ECOSYSTEMS = ("gradle", "maven")  # a selector's optional prefix: `gradle:<dir>` or `maven:<dir>`
+NATIVE_ONLY_GRAPH = "graph coverage unknown: needs a matching approved Gradle resolution report [basis: native-only]"
 
 
 def workspace_reader(policy: FilePolicy) -> Callable[[str], bytes]:
@@ -125,6 +148,16 @@ class Estimate:
     def root(self) -> Coordinate:
         assert self.selection.module is not None
         return self.selection.module.identity
+
+
+@dataclass(frozen=True)
+class GradleEstimate:
+    """One Gradle module's declared and locked facts (Plan 12.18 Task 2). The graph is native-only: never estimated."""
+
+    module: str  # the module directory, "" for the root
+    scan: GradleScan
+    lock: GradleLock | None
+    limits: tuple[str, ...]  # catalog and lock files that could not be used, with their reasons
 
 
 @dataclass
@@ -231,17 +264,120 @@ class DependencySession:
         self._scan_reason: str | None = None
         # every module selection's file reads, by selector, for the approval receipt (Task 4); kept even when nothing is selected
         self.selection_reads: dict[str | None, Mapping[str, str]] = {}
+        # each selector's ecosystem decision: the Maven selector and None, or the Gradle estimate or why there is none
+        self._routes: dict[str | None, tuple[str | None, GradleEstimate | OperationResult | None]] = {}
+        self._probe_reads: dict[str | None, Mapping[str, str]] = {}  # the build files the decision read, bound like the rest
 
     # --- the estimate -----------------------------------------------------------------------------------------------
 
-    def estimate(self, selector: str | None = None, *, phase: Phase, profiles: frozenset[str] = frozenset()) -> Estimate | OperationResult:
-        key = (selector, profiles)
+    def estimate(
+        self, selector: str | None = None, *, phase: Phase, profiles: frozenset[str] = frozenset()
+    ) -> Estimate | GradleEstimate | OperationResult:
+        plain, gradle = self._route(selector, phase)
+        if gradle is not None:
+            return gradle
+        key = (plain, profiles)
         if key in self._estimates:
-            return self._estimates[key]
-        estimate = self._estimate(selector, phase, profiles)
-        if not (isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"):
-            self._estimates[key] = estimate  # a phase that ran out of time leaves a later phase its own attempt (Fable 4)
+            estimate = self._estimates[key]
+        else:
+            estimate = self._estimate(plain, phase, profiles)
+            if not (isinstance(estimate, OperationResult) and estimate.reason == "dependency.deadline"):
+                self._estimates[key] = estimate  # a phase that ran out of time leaves a later phase its own attempt (Fable 4)
+        # the receipt binds the build files that made this a Maven module too: a Gradle build added later changes the answer
+        self.selection_reads[selector] = {**self.selection_reads.get(plain, {}), **self._probe_reads.get(selector, {})}
         return estimate
+
+    def _route(self, selector: str | None, phase: Phase) -> tuple[str | None, GradleEstimate | OperationResult | None]:
+        """Which ecosystem answers ``selector``: (the Maven selector, None), or (selector, the Gradle estimate or a failure).
+
+        A module directory with a Gradle build and no POM is Gradle; with both it needs `gradle:<dir>` or `maven:<dir>`.
+        The decision's reads are bound into the receipt, and a decision that ran out of time is not kept."""
+        if selector in self._routes:
+            return self._routes[selector]
+        prefix, sep, rest = (selector or "").partition(":")
+        forced = prefix if sep and prefix in ECOSYSTEMS else None
+        plain = (rest or None) if forced else selector
+        directory = normalize_selector(plain or ".")
+        if directory is None:  # an unusable plain selector keeps the Maven selection's own refusal
+            return plain, failed("inventory", "module_unavailable") if forced == "gradle" else None
+        reads: dict[str, str] = {}
+        try:
+            with self.run.charged(phase) as check:
+
+                def read(path: str) -> bytes | None:
+                    check()
+                    try:
+                        data = self._read_file(path)
+                    except WorkspaceUnavailable as error:
+                        reads[path] = f"reason:{error.reason}"
+                        return None
+                    reads[path] = hashlib.sha256(data).hexdigest()
+                    return data
+
+                builds = {path: read(path) for path in (posixpath.join(directory, name) for name in GRADLE_BUILDS)}
+                pom = posixpath.join(directory, "pom.xml")
+                read(pom)
+                present = [path for path in builds if reads[path] != "reason:missing"]
+                route: tuple[str | None, GradleEstimate | OperationResult | None]
+                if forced == "maven" or (forced is None and not present):
+                    route = plain, None
+                elif forced is None and reads[pom] != "reason:missing":
+                    shown = directory or "."
+                    route = selector, failed("inventory", "ecosystem_ambiguous", options=(f"gradle:{shown}", f"maven:{shown}"))
+                else:
+                    route = selector, self._gradle(directory, builds, read, check, reads)
+        except DependencyStop as stop:
+            if stop.reason == "dependency.deadline":
+                return selector, failed("inventory", stop.reason)
+            route = selector, failed("inventory", stop.reason)
+        self._probe_reads[selector] = reads
+        if route[1] is not None:
+            self.selection_reads[selector] = reads
+        self._routes[selector] = route
+        return route
+
+    def _gradle(
+        self,
+        directory: str,
+        builds: Mapping[str, bytes | None],
+        read: Callable[[str], bytes | None],
+        check: Callable[[], None],
+        reads: Mapping[str, str],
+    ) -> GradleEstimate | OperationResult:
+        """One Gradle module from its build file, the root catalog and its lock; nothing is looked up."""
+        usable = {path: data for path, data in builds.items() if data is not None}
+        if len(usable) > 1:
+            return failed("inventory", "gradle_build_files_ambiguous")
+        if not usable:  # none there, or present but the file policy would not read it
+            missing = all(reads[path] == "reason:missing" for path in builds)
+            return failed("inventory", "gradle_build_missing" if missing else "gradle_build_unavailable")
+        ((path, data),) = usable.items()
+        limits: list[str] = []
+        catalog, raw = None, read(GRADLE_CATALOG)
+        if raw is not None:
+            check()
+            try:
+                catalog = parse_catalog(raw)
+            except GradleRejected as error:
+                limits.append(f"catalog {GRADLE_CATALOG}: {error.reason}")
+        elif reads[GRADLE_CATALOG] != "reason:missing":  # present but unusable: a visible limit, never silence
+            limits.append(f"catalog {GRADLE_CATALOG}: {reads[GRADLE_CATALOG].removeprefix('reason:')}")
+        lock, lock_path = None, posixpath.join(directory, GRADLE_LOCK)
+        raw = read(lock_path)
+        if raw is not None:
+            check()
+            try:
+                lock = parse_lockfile(raw)
+            except GradleRejected as error:
+                limits.append(f"lock {lock_path}: {error.reason}")
+        elif reads[lock_path] != "reason:missing":
+            limits.append(f"lock {lock_path}: {reads[lock_path].removeprefix('reason:')}")
+        check()
+        try:
+            scan = scan_build(path, data, catalog)
+        except GradleRejected as error:
+            return failed("inventory", error.reason)
+        return GradleEstimate(directory, scan, lock, tuple(limits))
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
         try:
@@ -363,6 +499,9 @@ class DependencySession:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return estimate
+        if isinstance(estimate, GradleEstimate):
+            result = gradle_inventory_result(estimate.module, estimate.scan, estimate.lock)
+            return replace(result, frontier=(*result.frontier, *estimate.limits))
         if isinstance(estimate.inventory, FrontierStop):
             return failed("inventory", estimate.inventory.reason)
         assert estimate.selection.module is not None
@@ -372,12 +511,16 @@ class DependencySession:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation="why")
+        if isinstance(estimate, GradleEstimate):
+            return native_only_result("why")
         return why_result(estimate.closure, group, artifact)
 
     def conflicts(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation="conflicts")
+        if isinstance(estimate, GradleEstimate):
+            return native_only_result("conflicts")
         return conflicts_result(estimate.closure)
 
     def diff(self, group: str, artifact: str, version: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
@@ -385,6 +528,8 @@ class DependencySession:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation="diff")
+        if isinstance(estimate, GradleEstimate):
+            return native_only_result("diff")
         try:
             check_version(version)
             coordinate(group, artifact, version)
@@ -435,6 +580,8 @@ class DependencySession:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation=operation)
+        if isinstance(estimate, GradleEstimate):
+            return failed(operation, "dependency.gradle_baseline_not_projected")  # Spring baselines are read from POMs only
         if isinstance(estimate.inventory, FrontierStop):
             return failed(operation, estimate.inventory.reason)
         base = baseline(estimate.inventory)
@@ -466,8 +613,26 @@ class DependencySession:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation="advisories")
+        if isinstance(estimate, GradleEstimate):
+            return self._gradle_advisories(estimate, phase)
         workspace = set(estimate.selection.descriptors)
-        components = [node for node in estimate.closure.nodes if node not in workspace]
+        return self._osv([node for node in estimate.closure.nodes if node not in workspace], phase)
+
+    def _gradle_advisories(self, estimate: GradleEstimate, phase: Phase) -> OperationResult:
+        """OSV coverage for a Gradle module's lock identities; its graph coverage stays native-only."""
+        if estimate.lock is None:
+            return failed("advisories", "dependency.gradle_lock_missing")
+        components = set()
+        for entry in estimate.lock.entries:
+            try:
+                components.add(coordinate(entry.group, entry.artifact, entry.version))
+            except CoordinateRejected:
+                continue  # each part passed; the whole is longer than any egress identity may be
+        result = self._osv(sorted(components), phase)
+        return replace(result, frontier=(*result.frontier, NATIVE_ONLY_GRAPH), labels=(GRADLE_LABEL,))
+
+    def _osv(self, components: list[Coordinate], phase: Phase) -> OperationResult:
+        """Query OSV for the admitted components, in sorted batches; every other component is counted as not queried."""
         items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
         admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
         outcomes: list[AdvisoryOutcome] = []

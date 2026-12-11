@@ -270,7 +270,7 @@ class _Scanner:
             return "constraints"
         return "convention"
 
-    def open(self, header: str, line: int) -> None:
+    def enter(self, header: str, line: int) -> None:
         if len(self.stack) >= MAX_NESTING:
             self.limit(line, "nesting_limit")
             self.truncated = True
@@ -297,7 +297,7 @@ class _Scanner:
             return
         self.stack.append(name)
 
-    def close(self) -> None:
+    def leave(self) -> None:
         if self.stack:
             self.stack.pop()
 
@@ -446,9 +446,9 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
         if scanner.truncated:
             break
         if kind == "open":
-            scanner.open(segment, line)
+            scanner.enter(segment, line)
         elif kind == "close":
-            scanner.close()
+            scanner.leave()
         elif segment:
             scanner.statement(segment, line)
     return GradleScan(tuple(scanner.declarations), tuple(scanner.unresolved), scanner.truncated)

@@ -28,7 +28,7 @@ from optimus.context.dependency_turn import (
 from optimus.guardrails.file_policy import FilePolicy
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_gateway import dependency_routes as dr
-from tests.unit.context.test_dependency_service import TODAY, World, controls, dep, pom, workspace, world
+from tests.unit.context.test_dependency_service import APP, GRADLE_FILES, TODAY, World, controls, dep, pom, workspace, world
 from tests.unit.optimus_gateway.test_dependency_routes import NOW_MS
 
 NOW = datetime.fromtimestamp(NOW_MS / 1000, tz=UTC)  # the fixture Gateway's wall clock: every observation carries it
@@ -101,7 +101,9 @@ def test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing(online:
     # a lookup binds the workspace files that decided which names are local (CP2 Fable review of 4a3a9bb, 2)
     assert lookup is not None and lookup.operation == "lookup" and set(lookup.inputs) == {"pom.xml"} and lookup.text == text
     _, why = turn.run("why org.x:a")
-    assert why is not None and why.phase == "explicit" and set(why.inputs) == {"pom.xml"} and why.module == "com.acme:app:1"
+    # a module block also binds the Gradle build paths that made it a Maven module (Plan 12.18 Task 2)
+    assert why is not None and why.phase == "explicit" and why.module == "com.acme:app:1"
+    assert set(why.inputs) == {"pom.xml", "build.gradle", "build.gradle.kts"}
     sent = len(online.sent())
     for argument in ("install org.x:a", "lookup ../etc/passwd", "why org.x:a extra", "diff org.x:a", "why org.x:a prerelease",
                      "lookup org.x:a module=app", "lookup " + "g" * 121 + ":a", "diff org.x:a " + "1" * 49):  # fmt: skip
@@ -130,6 +132,35 @@ def test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline(online
     assert svc.verify(receipt) is None and len(online.sent()) == sent  # after the run ended, with no Gateway call
     (root / "pom.xml").write_bytes(pom("com.acme:app:1", deps=dep("org.x:a:2")))
     assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_gradle_build_added_after_a_maven_block_needs_fresh_planning(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 2: the ecosystem decision is bound, so a module that became ambiguous is never approved as Maven."""
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a")
+    assert why is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "build.gradle").write_bytes(b"dependencies {}\n")
+    assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_deps_line_selects_the_gradle_module_and_binds_its_files(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 2: `module=gradle:.` passes the shared grammar; its block binds the build, catalog and lock."""
+    turn = service(online, workspace(tmp_path, {**GRADLE_FILES, "pom.xml": APP})).turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, ambiguous = turn.run("inventory")
+    assert ambiguous is not None and "ecosystem_ambiguous" in text and "gradle:." in text
+    text, block = turn.run("inventory module=gradle:.")
+    assert block is not None and "[basis: lock]" in text and "[basis: native-only]" in text
+    for path in ("build.gradle", "gradle/libs.versions.toml", "gradle.lockfile"):
+        assert block.inputs[path] == hashlib.sha256(GRADLE_FILES[path]).hexdigest()
+    assert block.module is None and block.models == {}  # no Maven estimate stands behind a Gradle block
+    _, why = turn.run("why org.x:a module=gradle:.")
+    assert why is not None and why.text.startswith("deps.why: failed")
+    assert online.sent() == []
 
 
 def test_an_input_no_dispatched_block_read_never_refuses(online: World, tmp_path: Path) -> None:

@@ -1166,3 +1166,158 @@ def test_the_workspace_reader_keeps_the_file_policy_reasons(tmp_path: Path) -> N
     with pytest.raises(Exception) as denied:
         read(".env")
     assert getattr(denied.value, "reason", "").startswith("deny.")
+
+
+# --- Plan 12.18 Task 2: Gradle modules through the shared service ---------------------------------------------------
+
+GRADLE_BUILD = b"""dependencies {
+    implementation 'org.x:a:1'
+    runtimeOnly libs.lib
+    implementation 'com.acme:internal:1'
+    implementation "org.x:b:$bVersion"
+}
+"""
+GRADLE_KTS = b"""dependencies {
+    implementation("org.x:a:1")
+    runtimeOnly(libs.lib)
+    implementation("com.acme:internal:1")
+    implementation("org.x:b:$bVersion")
+}
+"""
+GRADLE_CATALOG = b'[libraries]\nlib = "org.x:lib:2"\n'
+GRADLE_LOCK = b"""com.acme:internal:1=runtimeClasspath
+org.x:a:1=compileClasspath,runtimeClasspath
+org.x:b:1=runtimeClasspath
+org.x:lib:2=runtimeClasspath
+org.y:named:1=runtimeClasspath
+empty=
+"""
+GRADLE_FILES = {"build.gradle": GRADLE_BUILD, "gradle/libs.versions.toml": GRADLE_CATALOG, "gradle.lockfile": GRADLE_LOCK}
+
+
+def _gradle_rows(result: OperationResult) -> list[str]:
+    return [row.replace("build.gradle.kts:", "build.gradle:") for row in result.rows]
+
+
+def test_a_gradle_module_inventory_is_declared_and_locked_and_sends_nothing(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, GRADLE_FILES))
+    result = session.inventory(phase="explicit")
+    assert result.status == "partial" and result.operation == "inventory"
+    assert "declared module org.x:a:1 in implementation at build.gradle:2 [basis: declared]" in result.rows
+    assert "declared module org.x:lib:2 in runtimeOnly at build.gradle:3 via libs.lib [basis: declared]" in result.rows
+    assert "lock org.x:b:1 in runtimeClasspath [basis: lock]" in result.rows
+    assert result.rows[-1].endswith("[basis: native-only]")
+    assert result.frontier == ("unresolved interpolation at build.gradle:5",)
+    assert STATIC_LABEL not in result.labels  # never the Maven estimate's label
+    assert online.sent() == []  # a local projection: nothing leaves
+    reads = session.selection_reads[None]
+    for path in ("build.gradle", "gradle/libs.versions.toml", "gradle.lockfile"):
+        assert reads[path] == hashlib.sha256(GRADLE_FILES[path]).hexdigest()
+    assert reads["build.gradle.kts"] == "reason:missing" and reads["pom.xml"] == "reason:missing"
+
+
+def test_groovy_and_kotlin_builds_answer_the_same_inventory(online: World, tmp_path: Path) -> None:
+    groovy = online.session(workspace(tmp_path / "g", GRADLE_FILES)).inventory(phase="explicit")
+    kotlin_files = {**GRADLE_FILES, "build.gradle.kts": GRADLE_KTS}
+    del kotlin_files["build.gradle"]
+    kotlin = online.session(workspace(tmp_path / "k", kotlin_files)).inventory(phase="explicit")
+    assert _gradle_rows(groovy) == _gradle_rows(kotlin)
+
+
+@pytest.mark.parametrize("operation", ["why", "conflicts", "diff"])
+def test_gradle_graph_answers_are_unknown_without_a_native_report(online: World, tmp_path: Path, operation: str) -> None:
+    session = online.session(workspace(tmp_path, GRADLE_FILES))
+    kwargs: dict[str, Any] = {"why": {"group": "org.x", "artifact": "a"}, "diff": {"group": "org.x", "artifact": "a", "version": "2"}}.get(
+        operation, {}
+    )
+    result = getattr(session, operation)(phase="explicit", **kwargs)
+    assert (result.operation, result.status, result.reason) == (operation, "failed", "dependency.native_report_required")
+    assert online.sent() == []
+
+
+def test_gradle_advisories_query_admitted_lock_identities_and_keep_graph_coverage_unknown(tmp_path: Path) -> None:
+    reply = {"results": [{"vulns": [{"id": "GHSA-test-0002"}]}, {}, {}]}
+    row = (
+        "POST",
+        "https://api.osv.dev/v1/querybatch",
+        osv_request("org.x:a:1", "org.x:b:1", "org.x:lib:2"),
+        200,
+        json.dumps(reply).encode(),
+    )
+    for rig in world([*controls(), row]):
+        session = rig.session(workspace(tmp_path, GRADLE_FILES))
+        result = session.advisories(phase="explicit")
+        assert "org.x:a:1: matched GHSA-test-0002" in result.rows
+        assert "com.acme:internal:1: not_queried dependency.not_looked_up" in result.rows  # private: never sent
+        assert "org.y:named:1: not_queried dependency.not_looked_up" in result.rows  # neither listed nor resolved
+        assert any(line.endswith("[basis: native-only]") for line in result.frontier)
+        assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
+
+
+def test_gradle_advisories_without_a_lock_query_nothing_and_say_why(online: World, tmp_path: Path) -> None:
+    files = {"build.gradle": GRADLE_BUILD, "gradle/libs.versions.toml": GRADLE_CATALOG}
+    result = online.session(workspace(tmp_path, files)).advisories(phase="explicit")
+    assert (result.status, result.reason) == ("failed", "dependency.gradle_lock_missing")
+    assert online.sent() == []
+
+
+def test_a_module_with_both_a_pom_and_a_gradle_build_needs_an_ecosystem(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, {**GRADLE_FILES, "pom.xml": APP}))
+    result = session.inventory(phase="explicit")
+    assert (result.status, result.reason, result.options) == ("ambiguous", "ecosystem_ambiguous", ("gradle:.", "maven:."))
+    assert online.sent() == []
+    gradle = session.inventory("gradle:.", phase="explicit")
+    assert "lock org.x:b:1 in runtimeClasspath [basis: lock]" in gradle.rows
+    maven = session.inventory("maven:.", phase="explicit")
+    assert any(row.startswith("module .: com.acme:app:1") for row in maven.rows)
+    assert "build.gradle" in session.selection_reads["maven:."]  # a later build file change invalidates the receipt
+
+
+def test_both_gradle_build_files_in_one_module_are_refused(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, {**GRADLE_FILES, "build.gradle.kts": GRADLE_KTS}))
+    result = session.inventory(phase="explicit")
+    assert (result.status, result.reason) == ("failed", "gradle_build_files_ambiguous")
+
+
+def test_a_gradle_subproject_is_selected_by_its_directory(online: World, tmp_path: Path) -> None:
+    files = {"app/build.gradle": GRADLE_BUILD, "gradle/libs.versions.toml": GRADLE_CATALOG, "app/gradle.lockfile": GRADLE_LOCK}
+    session = online.session(workspace(tmp_path, files))
+    result = session.inventory("app", phase="explicit")
+    assert result.rows[0] == "module app"
+    assert "declared module org.x:lib:2 in runtimeOnly at app/build.gradle:3 via libs.lib [basis: declared]" in result.rows
+
+
+def test_a_broken_catalog_or_lock_is_a_visible_limit_not_a_failure(online: World, tmp_path: Path) -> None:
+    files = {"build.gradle": GRADLE_BUILD, "gradle/libs.versions.toml": b"[libraries\n", "gradle.lockfile": b"nonsense\n"}
+    result = online.session(workspace(tmp_path, files)).inventory(phase="explicit")
+    assert "catalog gradle/libs.versions.toml: catalog_malformed" in result.frontier
+    assert "lock gradle.lockfile: lockfile_malformed" in result.frontier
+    assert "unresolved no_catalog at build.gradle:3" in result.frontier
+
+
+@pytest.mark.parametrize("operation", ["compatibility", "advice"])
+def test_gradle_spring_advice_is_not_projected_yet(online: World, tmp_path: Path, operation: str) -> None:
+    result = getattr(online.session(workspace(tmp_path, GRADLE_FILES)), operation)(phase="explicit")
+    assert (result.operation, result.status, result.reason) == (operation, "failed", "dependency.gradle_baseline_not_projected")
+    assert online.sent() == []
+
+
+def test_a_catalog_present_but_unreadable_is_a_visible_limit(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, GRADLE_FILES))
+    inner = session._read_file
+
+    def read(path: str) -> bytes:
+        if path == "gradle/libs.versions.toml":
+            raise WorkspaceUnavailable("unreadable")
+        return inner(path)
+
+    session._read_file = read
+    result = session.inventory(phase="explicit")
+    assert "catalog gradle/libs.versions.toml: unreadable" in result.frontier
+    assert session.selection_reads[None]["gradle/libs.versions.toml"] == "reason:unreadable"
+
+
+def test_a_gradle_selector_on_a_maven_module_says_the_build_is_missing(online: World, tmp_path: Path) -> None:
+    result = online.session(workspace(tmp_path)).inventory("gradle:.", phase="explicit")
+    assert (result.status, result.reason) == ("failed", "gradle_build_missing")
+    assert online.sent() == []
