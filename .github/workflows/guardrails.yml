@@ -74,6 +74,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-extras
 
+      # #862: a warning in the job summary only. A calendar date must never turn a pull request red.
+      - name: Spring support snapshot age
+        run: uv run python tools/refresh_spring_support.py --check-age
+
       - name: "optimus-check: noneditable-package"
         run: |
           uv build --wheel --out-dir dist/plan99
