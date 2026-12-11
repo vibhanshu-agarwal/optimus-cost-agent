@@ -1479,7 +1479,8 @@ def test_uv_graph_answers_use_the_pypi_group_and_keep_resolver_history_unknown(o
     assert session.why("org.x", "urllib3", UV_LINUX, phase="explicit").reason == "dependency.uv_names_use_the_pypi_group"
     conflicts = session.conflicts(UV_LINUX, phase="explicit")
     assert conflicts.status == "partial" and "resolver history unknown" in conflicts.rows[0]
-    assert session.diff("pypi", "requests", "3.0", UV_LINUX, phase="explicit").reason == "dependency.uv_relock_required"
+    diff = session.diff("pypi", "requests", "3.0", UV_LINUX, phase="explicit")  # an unlocked graph: `unknown` (Fable CP1 m8)
+    assert (diff.reason, diff.labels) == ("dependency.uv_relock_required", ("unknown: a changed version needs a relock",))
     compat = session.compatibility(UV_LINUX, phase="explicit")
     assert "declared requires-python >=3.11 [basis: declared]" in compat.rows
     assert "target python 3.12.4 is within requires-python [basis: declared]" in compat.rows
@@ -1686,8 +1687,10 @@ def test_a_pypi_lookup_lists_versions_for_a_listed_name_the_lock_takes_from_pypi
     for live in pypi_lookup_world(page):
         session = live.session(workspace(tmp_path, PYPI_FILES))
         result = session.lookup("pypi", "Requests", phase="explicit")  # normalized before any comparison
-        assert result.status == "ok" and result.rows[0] == "pypi:requests: latest stable 2.32.3"
-        assert "version 2.32.4 (yanked)" in result.rows and not any("rc1" in row for row in result.rows)
+        assert result.status == "ok" and result.rows[0] == "pypi:requests: latest stable 2.32.3 [basis: published]"
+        assert (
+            "version 2.32.4 (yanked) [basis: published]" in result.rows
+        )  # Fable CP1 Major 5 and not any("rc1" in row for row in result.rows)
         assert any("2.33.0rc1" in row for row in session.lookup("pypi", "requests", phase="explicit", allow_prerelease=True).rows)
         assert result.citations[0].source == "https://pypi.org/project/requests/" and len(live.sent()) == 1
 
@@ -1744,3 +1747,110 @@ def test_the_session_exposes_its_verified_models_read_only(online: World, tmp_pa
     with pytest.raises(TypeError):
         models[parent] = models[parent]  # type: ignore[index]
     assert dict(models) == {identity: entry[0] for identity, entry in session._reads.verified.items()}
+
+
+def test_uv_advisories_without_a_target_say_which_edges_were_not_followed(pypi_online: World, tmp_path: Path) -> None:
+    """Fable CP1 Major 2: a marker-conditional edge the lock cannot decide without a target is never queried, so the answer is
+    partial and names the gap, even when every queried identity has no match."""
+    result = pypi_online.session(workspace(tmp_path, PYPI_FILES)).advisories("uv:.", phase="explicit")
+    assert result.status == "partial"
+    assert any(line.startswith("target_unknown: ") and "colorama" in line for line in result.frontier)
+
+
+def test_a_nested_uv_project_with_no_root_project_still_gets_advisories(pypi_online: World, tmp_path: Path) -> None:
+    """Fable CP1 Major 3: a missing root `pyproject.toml` holds no name, so it does not stop a nested project's sends; one
+    that appears after the estimate does (the read is re-checked before every send)."""
+    files = {f"services/api/{name}": data for name, data in PYPI_FILES.items()}
+    selector = "uv:services/api,python=3.12.4,platform=linux"
+    result = pypi_online.session(workspace(tmp_path, files)).advisories(selector, phase="explicit")
+    assert len([url for url in pypi_online.sent() if "osv" in url]) == 1
+    assert _row(result, "idna==3.10").startswith("idna==3.10: no_match")
+
+
+def test_a_root_project_that_appears_after_a_nested_estimate_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
+    """Fable CP1 Major 3, the other half: the missing root read is re-checked before the send, so a root project created
+    after the estimate (whose name may be local) stops it."""
+    root = workspace(tmp_path, {f"services/api/{name}": data for name, data in PYPI_FILES.items()})
+    session = pypi_online.session(root)
+    selector = "uv:services/api,python=3.12.4,platform=linux"
+    assert session.inventory(selector, phase="explicit").status != "failed"
+    (root / "pyproject.toml").write_bytes(b'[project]\nname = "idna"\n')
+    result = session.advisories(selector, phase="explicit")
+    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed"
+
+
+PYPI_DIRECT_POLICY = parse_policy(
+    {
+        "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme,pypi.corp-billing",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "true",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "200",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "400",
+    }
+)
+
+
+@pytest.mark.parametrize(("name", "sent"), [("requests", 1), ("app", 0)])
+def test_deps_lookup_of_a_python_name_takes_the_listed_path_even_with_direct_coordinates_on(tmp_path: Path, name: str, sent: int) -> None:
+    """Fable CP1 Major 4: no direct grant names a Python name, so `/deps lookup pypi:<name>` with direct coordinates allowed
+    runs the listed lookup: a listed public-PyPI name is looked up, the project's own name is not."""
+    from optimus.context import deps_command as dc
+    from tests.unit.optimus_gateway.test_dependency_routes import pypi_file, pypi_page
+
+    page = pypi_page(**{"2_32_3": [pypi_file()]})
+    rows = [*controls(), ("GET", "https://pypi.org/pypi/requests/json", None, 200, page)]
+    for live in world(rows, PYPI_DIRECT_POLICY):
+        support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
+        service = DependencyService(
+            client=live.client, policy=FilePolicy(workspace(tmp_path, PYPI_FILES)), support=support, today=lambda: TODAY
+        )
+        command = dc.parse(f"/deps lookup pypi:{name}", attachments=False)
+        assert isinstance(command, dc.DepsCommand) and command.direct == ("pypi", name)
+        answer = dc.DepsRun(service, session_id="s", mode=ExecutionMode.AGENT, command=command).execute()
+        assert len([url for url in live.sent() if "pypi.org" in url]) == sent
+        assert ("latest stable 2.32.3" in answer) is (sent == 1), answer
+
+
+def test_a_nested_gradle_builds_own_project_names_are_never_queried(tmp_path: Path) -> None:
+    """Fable CP1 minor 1: a selected nested build's own settings name local projects too; settings it cannot read refuse
+    the estimate rather than leave them unprotected."""
+    reply = {"results": [{}, {}, {}]}
+    row = (
+        "POST",
+        "https://api.osv.dev/v1/querybatch",
+        osv_request("org.x:a:1", "org.x:b:1", "org.x:lib:2"),
+        200,
+        json.dumps(reply).encode(),
+    )
+    lock = GRADLE_LOCK.replace(b"empty=", b"org.x:inner:1=runtimeClasspath\nempty=")
+    nested = {f"services/x/{name}": data for name, data in GRADLE_FILES.items()}
+    nested["services/x/gradle.lockfile"] = lock
+    for rig in world([*controls(), row]):
+        files = {**nested, "services/x/settings.gradle": b"include 'inner'\n"}
+        result = rig.session(workspace(tmp_path / "ok", files)).advisories("gradle:services/x", phase="explicit")
+        assert "org.x:inner:1: not_queried dependency.not_looked_up" in result.rows
+        assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
+    for rig in world(controls()):
+        files = {**nested, "services/x/settings.gradle": b"include(*dirs)\n"}
+        result = rig.session(workspace(tmp_path / "unknown", files)).advisories("gradle:services/x", phase="explicit")
+        assert (result.status, result.reason) == ("failed", "gradle_nested_settings_dynamic_include") and rig.sent() == []
+
+
+def test_a_gradle_lock_entry_too_long_to_send_is_counted_not_dropped(tmp_path: Path) -> None:
+    """Fable CP1 minor 5: an entry whose parts pass but whose whole exceeds the egress identity stays visible as not queried."""
+    reply = {"results": [{}, {}, {}]}
+    row = (
+        "POST",
+        "https://api.osv.dev/v1/querybatch",
+        osv_request("org.x:a:1", "org.x:b:1", "org.x:lib:2"),
+        200,
+        json.dumps(reply).encode(),
+    )
+    long_entry = f"org.{'g' * 112}:{'a' * 64}:{'1' * 48}"  # each part within its limit, the whole over 200
+    lock = GRADLE_LOCK.replace(b"empty=", f"{long_entry}=runtimeClasspath\nempty=".encode())
+    for rig in world([*controls(), row]):
+        result = rig.session(workspace(tmp_path, {**GRADLE_FILES, "gradle.lockfile": lock})).advisories(phase="explicit")
+        assert f"{long_entry}: not_queried dependency.identity_too_long" in result.rows
+        assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]

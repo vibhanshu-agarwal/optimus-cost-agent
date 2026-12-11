@@ -37,6 +37,7 @@ MAX_LOCK_BYTES = 4 * 1024 * 1024
 MAX_DECLARATIONS = 4096
 MAX_LOCK_ENTRIES = 20_000
 MAX_NESTING = 64
+MAX_UNRESOLVED = 1024  # then one `unresolved_limit` row and the scan stops (Fable CP1 minor 6)
 
 GRADLE_LABEL = "Gradle: declared and locked versions only; the dependency graph is unknown"
 NATIVE_ONLY_LABEL = "unknown: needs a matching approved Gradle resolution report"
@@ -266,6 +267,8 @@ def _versioned(group: str, artifact: str, version: str | None) -> CatalogLibrary
 _INCLUDE = re.compile(r"(include|includeFlat)\b\s*\(?(.*?)\)?\s*$", re.S)
 _ROOT_NAME = re.compile(r"rootProject\s*\.\s*name\s*=\s*(.+)$", re.S)
 _QUOTED = re.compile(r"""(['"])([^'"$\\]*)\1""")
+# Anything else that could add or rename a project (Fable CP1 minor 1): `settings.include`, `rootProject.setName`, `apply from`.
+_NAMING = re.compile(r"\binclude|\brootProject\b|\bapply\s*\(?\s*from\b")
 
 
 @dataclass(frozen=True)
@@ -296,7 +299,11 @@ def parse_settings(data: bytes) -> GradleSettings:
     root: str | None = None
     projects: list[str] = []
     for kind, segment, _line in _segments(text):
+        if kind == "close":
+            continue
         if kind != "statement" and not segment.startswith(("include", "project(")):
+            if _NAMING.search(segment):
+                return GradleSettings(None, (), "unrecognized_settings_form")
             continue
         if segment.startswith("includeBuild"):
             return GradleSettings(None, (), "included_build")  # a composite build brings projects named elsewhere
@@ -313,6 +320,8 @@ def parse_settings(data: bytes) -> GradleSettings:
             if not all(literals):
                 return GradleSettings(None, (), "dynamic_include")
             projects += [literal.group(2).lstrip(":") for literal in literals if literal is not None]
+        elif _NAMING.search(segment):
+            return GradleSettings(None, (), "unrecognized_settings_form")
     return GradleSettings(root, tuple(dict.fromkeys(projects)), None)
 
 
@@ -367,6 +376,10 @@ class _Scanner:
     facts: list[BaselineFact] = field(default_factory=list)
 
     def limit(self, line: int, reason: str) -> None:
+        if self.truncated:
+            return
+        if len(self.unresolved) >= MAX_UNRESOLVED - 1:
+            reason, self.truncated = "unresolved_limit", True
         self.unresolved.append(Unresolved(f"{self.path}:{line}", reason))
 
     def context(self) -> str:

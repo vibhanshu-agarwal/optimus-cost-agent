@@ -868,8 +868,8 @@ def pypi_lookup_result(name: str, observed: Observed, *, allow_prerelease: bool 
         return failed("lookup", "publication unknown (pypi_summary_malformed)")
     offered = [(parsed, v, s) for parsed, v, s in ordered if allow_prerelease or not parsed.is_prerelease]
     latest = next((v for _, v, s in offered if s == "available"), None)
-    rows = [f"pypi:{name}: latest {'' if allow_prerelease else 'stable '}{latest or 'none listed'}"]
-    rows += [f"version {v}" + ("" if s == "available" else f" ({s})") for _, v, s in offered]
+    rows = [f"pypi:{name}: latest {'' if allow_prerelease else 'stable '}{latest or 'none listed'} [basis: published]"]
+    rows += [f"version {v}" + ("" if s == "available" else f" ({s})") + " [basis: published]" for _, v, s in offered]
     frontier = (f"{summary.get('dropped')} version(s) outside the canonical grammar not shown",) if summary.get("dropped") else ()
     citation = Citation("PyPI", f"https://pypi.org/project/{name}/", observed.observed_utc or "", observed.stale)
     return OperationResult(

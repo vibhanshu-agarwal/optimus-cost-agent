@@ -192,7 +192,8 @@ def test_the_module_uses_only_the_stdlib_and_packaging() -> None:
     tree = ast.parse(Path(uv_module.__file__).read_text(encoding="utf-8"))
     roots = {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
     roots |= {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    assert roots <= {"__future__", "dataclasses", "re", "tomllib", "collections", "typing", "packaging", "context_engine"}
+    stdlib = {"__future__", "dataclasses", "functools", "re", "tomllib", "collections", "typing"}
+    assert roots <= stdlib | {"packaging", "context_engine"}
 
 
 def test_pyproject_reads_requirements_extras_groups_and_the_workspace() -> None:
@@ -362,9 +363,53 @@ def test_a_lock_packaging_cannot_read_is_refused_by_its_fixed_reason(old: bytes,
         parse_uv_lock(LOCK.replace(old, new))
 
 
-def test_a_marker_the_target_cannot_decide_stays_on_the_frontier() -> None:
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "python_version ~= 'abc'",
+        "platform_release == ''",  # Fable CP1 minor 7: the target names no kernel release or OS build, so neither decides
+        "platform_version != '10.0.26100'",
+    ],
+)
+def test_a_marker_the_target_cannot_decide_stays_on_the_frontier(marker: str) -> None:
     """#334 site: an undecidable comparison is not followed and not dropped silently: it is a frontier stop."""
-    lock = LOCK.replace(b"marker = \"sys_platform == 'win32'\"", b"marker = \"python_version ~= 'abc'\"", 1)
+    lock = LOCK.replace(b"marker = \"sys_platform == 'win32'\"", f'marker = "{marker}"'.encode(), 1)
     projected = graph(lock=lock)
     assert "colorama==0.4.6" not in names(projected)
-    assert any("colorama" in line and "python_version ~=" in line for line in projected.frontier)
+    assert any("colorama" in line and marker.split()[0] in line for line in projected.frontier)
+
+
+DEEP_MARKER = "(" * 1000 + "python_version > '3'" + ")" * 1000
+
+
+def test_input_nested_past_the_parser_stack_is_refused_by_its_fixed_reason() -> None:
+    """Fable CP1 minor 2: a long include-group chain, or a marker nested past packaging's recursive parser, is malformed
+    input, never a RecursionError that escapes the service."""
+    chain = "".join(f'g{i} = [{{include-group = "g{i + 1}"}}]\n' for i in range(1100)) + 'g1100 = ["ruff"]\n'
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(b'[project]\nname = "app"\n[dependency-groups]\n' + chain.encode())
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(f'[project]\nname = "app"\ndependencies = ["a; {DEEP_MARKER}"]\n'.encode())
+    with pytest.raises(UvRejected, match="lock_malformed"):
+        parse_uv_lock(LOCK.replace(b"marker = \"sys_platform == 'win32'\"", f'marker = "{DEEP_MARKER}"'.encode(), 1))
+
+
+# Real `uv lock --offline` output (uv 0.11.29, 2026-12-11) for two probe projects: uv omits the
+# metadata of a project with no dependencies and rewrites python_version markers into python_full_version forms.
+PROBES = Path(__file__).resolve().parents[2] / "fixtures" / "context_engine" / "uv_lock_probes"
+
+
+@pytest.mark.parametrize("probe", ["empty", "markers"])
+def test_a_lock_uv_wrote_for_the_project_as_it_stands_is_not_stale(probe: str) -> None:
+    """Fable CP1 minor 3: uv's own spelling of the same requirements is not a change."""
+    project = parse_pyproject((PROBES / f"{probe}.pyproject.toml").read_bytes())
+    lock = parse_uv_lock((PROBES / f"{probe}.uv.lock").read_bytes())
+    projected = project_lock(lock, project, member="probe", target=target_environment(python="3.12.4", platform="linux"))
+    assert projected.stale == ()
+
+
+def test_a_marker_that_decides_differently_is_still_stale() -> None:
+    project = parse_pyproject((PROBES / "markers.pyproject.toml").read_bytes().replace(b"!= '3.13'", b"!= '3.14'"))
+    lock = parse_uv_lock((PROBES / "markers.uv.lock").read_bytes())
+    projected = project_lock(lock, project, member="probe", target=target_environment(python="3.12.4", platform="linux"))
+    assert projected.stale == ("requires_dist_changed",)

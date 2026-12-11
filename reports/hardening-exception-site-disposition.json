@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:5c1d7eff2b168638d03a6c52a7a73ce2e9b05ddfd8d880d8086233b4de298597",
+  "source_sha256": "sha256:8f9bb3496da561a349f9e4bf9087ef7db4126f4cc4127432258a9d1ee7640b7c",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6346,7 +6346,7 @@
       "path": "src/optimus/context/dependency_client.py",
       "symbol": "optimus.context.dependency_client.DependencyRun.cancel",
       "kind": "except",
-      "line": 599,
+      "line": 600,
       "column": 9,
       "fingerprint": "sha256:7a41765699bf9f0e98e0d2358e7a83e8de3e294da453d9bb7f56d429353c0f15",
       "occurrence": 1,
@@ -10682,6 +10682,17 @@
       "added_rows": 0,
       "retired_with_no_successor": 0,
       "branch_scope": "Plan 12.18 Tasks 1-4 (Gradle, uv, PyPI and OSV egress, Maven repairs) on top of the source pin. Rows moved by line only; no site added or retired. Task 3 added packaging, so the config digest changed and the verifier now resolves packaging's exception classes: the nine new narrow catches of them (each with a test and a revert check) are not sites."
+    },
+    {
+      "checkpoint": "Plan 12.18 checkpoint 1 Fable fixes refresh",
+      "source_pin": "git-sha1:b7ce51b3e2b582157c45a413eb87f975bf9b4f76",
+      "previous_report_sha256": "sha256:a0e5afcff21c95a5b74481f5ff63bab080b4a38556026b0d80b395ecfc4b24d8",
+      "preserved_rows": 396,
+      "relocated_rows": 1,
+      "reviewed_successor_rows": 0,
+      "added_rows": 0,
+      "retired_with_no_successor": 0,
+      "branch_scope": "Plan 12.18 checkpoint 1 Fable review fixes on top of the source pin. Rows moved by line only; no site added or retired. The new catches (RecursionError from packaging's recursive parser, a known marker error when comparing lock metadata) are narrow catches of known exceptions, each with a test and a revert check, so they are not sites."
     }
   ]
 }

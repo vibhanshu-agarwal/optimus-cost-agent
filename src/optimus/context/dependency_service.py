@@ -105,6 +105,7 @@ from context_engine.uv_dependency import (
     target_environment,
     uv_conflicts_result,
     uv_failed,
+    uv_frontier,
     uv_inventory_result,
     uv_why_result,
 )
@@ -457,6 +458,8 @@ class DependencySession:
             missing = all(reads[path] == "reason:missing" for path in builds)
             return failed("inventory", "gradle_build_missing" if missing else "gradle_build_unavailable")
         ((path, data),) = usable.items()
+        if directory and (refused := self._nested_settings(directory, read, reads)) is not None:
+            return failed("inventory", refused)
         limits: list[str] = []
         catalog, raw = None, read(GRADLE_CATALOG)
         if raw is not None:
@@ -483,6 +486,22 @@ class DependencySession:
         except GradleRejected as error:
             return failed("inventory", error.reason)
         return GradleEstimate(directory, scan, lock, tuple(limits))
+
+    def _nested_settings(self, directory: str, read: Callable[[str], bytes | None], reads: Mapping[str, str]) -> str | None:
+        """A nested build's own settings name local projects too (Fable CP1 minor 1): register them before any send, or the
+        reason the estimate is refused when they cannot be read."""
+        paths = [posixpath.join(directory, name) for name in GRADLE_SETTINGS]
+        data = {settings: read(settings) for settings in paths}
+        present = [settings for settings in paths if reads[settings] != "reason:missing"]
+        if not present:
+            return None
+        if len(present) > 1 or data[present[0]] is None:
+            return "gradle_nested_settings_unavailable"
+        parsed = parse_settings(data[present[0]] or b"")
+        if parsed.unknown is not None:
+            return f"gradle_nested_settings_{parsed.unknown}"
+        self.run.register_local_names(parsed.names(posixpath.basename(directory)))
+        return None
 
     def _uv(
         self,
@@ -687,7 +706,8 @@ class DependencySession:
         if isinstance(estimate, GradleEstimate):
             return native_only_result("diff")
         if isinstance(estimate, UvEstimate):
-            return failed("diff", "dependency.uv_relock_required")  # a changed version is an unlocked graph: nothing is resolved here
+            # a changed version is an unlocked graph: nothing is resolved here, so the answer is `unknown` (plan operation table)
+            return replace(failed("diff", "dependency.uv_relock_required"), labels=("unknown: a changed version needs a relock",))
         try:
             check_version(version)
             coordinate(group, artifact, version)
@@ -787,13 +807,14 @@ class DependencySession:
         """OSV coverage for a Gradle module's lock identities; its graph coverage stays native-only."""
         if estimate.lock is None:
             return failed("advisories", "dependency.gradle_lock_missing")
-        components = set()
+        components, too_long = set(), set()
         for entry in estimate.lock.entries:
             try:
                 components.add(coordinate(entry.group, entry.artifact, entry.version))
-            except CoordinateRejected:
-                continue  # each part passed; the whole is longer than any egress identity may be
-        result = self._osv(sorted(components), phase)
+            except CoordinateRejected:  # each part passed; the whole is longer than any egress identity may be
+                too_long.add(f"{entry.group}:{entry.artifact}:{entry.version}")
+        unsent = tuple(AdvisoryOutcome(label, "not_queried", reason="dependency.identity_too_long") for label in sorted(too_long))
+        result = self._osv(sorted(components), phase, unsent)  # counted, never dropped (Fable CP1 minor 5)
         return replace(result, frontier=(*result.frontier, NATIVE_ONLY_GRAPH), labels=(GRADLE_LABEL,))
 
     def _uv_advisories(self, estimate: UvEstimate, phase: Phase) -> OperationResult:
@@ -808,7 +829,8 @@ class DependencySession:
         ]
         items: list[Mapping[str, Any]] = [{"name": n.name, "version": n.version} for n in nodes if n.public and n.version is not None]
         if (reason := self._uv_register(estimate, phase)) is not None:
-            return advisories_result(AdvisoryCoverage((*outcomes, *(_pypi_outcome(i, "failed", reason) for i in items))))
+            failed_all = (*outcomes, *(_pypi_outcome(i, "failed", reason) for i in items))
+            return _with_graph(advisories_result(AdvisoryCoverage(failed_all)), estimate)
         admitted = self.run.pypi_admissible(items)
         outcomes += [_pypi_outcome(item, "not_queried", NOT_LOOKED_UP) for item in items if item not in admitted]
         queue = sorted(admitted, key=lambda item: (item["name"], item["version"]))
@@ -831,13 +853,16 @@ class DependencySession:
                 outcome_from_slot(_pypi_label(item), slot, observed_utc=observed, empty_qualified=True, stale=stale)
                 for item, slot in zip(batch, slots, strict=True)
             ]
-        result = advisories_result(AdvisoryCoverage(tuple(outcomes)))
-        return replace(result, labels=(*result.labels, UV_LABEL))
+        return _with_graph(advisories_result(AdvisoryCoverage(tuple(outcomes))), estimate)
 
     def _uv_register(self, estimate: UvEstimate, phase: Phase) -> str | None:
         """Register the workspace's names and the lock's Python names with the run, or the reason nothing may be sent."""
-        if any(digest.startswith("reason:") for digest in estimate.reads.values()):
-            return "dependency.uv_project_unavailable"  # a project or lock that could not be used may hold a local name
+        # A project or lock that could not be used may hold a local name. A missing root project holds none (Fable CP1 Major
+        # 3); `_uv_ready` stops the send if one appears after the estimate.
+        if any(
+            digest.startswith("reason:") and (path, digest) != (UV_PROJECT, "reason:missing") for path, digest in estimate.reads.items()
+        ):
+            return "dependency.uv_project_unavailable"
         try:
             self._register_first(phase)
         except DependencyStop as stop:
@@ -879,15 +904,17 @@ class DependencySession:
             return pypi_lookup_result(name, Observed(status, reason=stop.reason))  # type: ignore[arg-type]
         return pypi_lookup_result(name, _observed(reply), allow_prerelease=allow_prerelease)
 
-    def _osv(self, components: list[Coordinate], phase: Phase) -> OperationResult:
+    def _osv(self, components: list[Coordinate], phase: Phase, unsent: tuple[AdvisoryOutcome, ...] = ()) -> OperationResult:
         """Query OSV for the admitted components, in sorted batches; every other component is counted as not queried."""
         try:
             self._register_first(phase)  # local names are registered before admission (a Gradle lock has no estimate walk)
         except DependencyStop as stop:
-            return advisories_result(AdvisoryCoverage(tuple(AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in components)))
+            return advisories_result(
+                AdvisoryCoverage((*unsent, *(AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in components)))
+            )
         items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
         admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
-        outcomes: list[AdvisoryOutcome] = []
+        outcomes: list[AdvisoryOutcome] = list(unsent)
         # sorted, so the batch request is the same for any closure order (Plan 12.17 Task 6 P2)
         queue = sorted(
             (n for n in components if (n.group, n.artifact, n.version) in admitted), key=lambda n: (n.group, n.artifact, n.version)
@@ -1111,6 +1138,14 @@ def _verified_model(identity: Coordinate, reply: Mapping[str, Any]) -> tuple[Pom
     if (group, model.artifact, version) != (identity.group, identity.artifact, identity.version) or reply.get("sha256") != sha256:
         return "dependency.reply_unusable"
     return model, sha256, str(reply.get("source"))
+
+
+def _with_graph(result: OperationResult, estimate: UvEstimate) -> OperationResult:
+    """A uv advisory answer carries what its graph could not follow or found stale (Fable CP1 Major 2): an identity behind
+    an undecided edge was never queried, so the answer is partial and says so."""
+    graph = estimate.graph
+    status = "partial" if graph.frontier or graph.stale else result.status
+    return replace(result, status=status, frontier=(*result.frontier, *uv_frontier(graph)), labels=(*result.labels, UV_LABEL))
 
 
 def _pypi_label(item: Mapping[str, Any]) -> str:

@@ -23,7 +23,7 @@ from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.usage import savings_report
 from optimus.usage.savings_report import ReportTransportError, gateway_post
 from optimus_security import dependency_attestation as da
-from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PolicyOff, parse_policy
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_ROUTE, PolicyOff, parse_policy
 from tests.unit.optimus_gateway import test_dependency_routes as routes_test
 from tests.unit.optimus_gateway.test_dependency_routes import KEY, POLICY, SHARED_SECRET, Rig, _run
 
@@ -808,3 +808,70 @@ def test_a_python_identity_packaging_cannot_read_is_refused_without_a_send(rig: 
     bad = [{"name": "Bad_Name", "version": "1.0"}, {"name": "idna", "version": "not a version"}, {"name": "idna", "version": 3}]
     assert run.pypi_admissible(bad) == []
     assert len(rig.transport.calls) == sent
+
+
+def test_host_admission_for_python_and_direct_osv_matches_the_gateway(rig: Rig) -> None:
+    """Fable CP1 minor 4: a PyPI action is admitted by its own rule whatever fields it carries, and a direct OSV grant never
+    names the reserved `pypi` subtree; both are refused before anything is sent."""
+    run = _open(_client(rig))
+    sent = len(rig.transport.calls)
+    hosts = POLICY.hosts | {dc.OSV_HOST, dc.PYPI_HOST}
+    run._binding = replace(run._binding, policy=replace(POLICY, hosts=hosts, public_groups=(*POLICY.public_groups, "pypi.idna")))
+    run._provenance.register_pypi((), {("idna", "3.10")})  # `idna` is a known public Python name in this run
+    assert run.pypi_name_admissible("idna") and run.pypi_admissible([{"name": "idna", "version": "3.10"}])
+    for action, fields in (
+        ("pypi_publication", {"identities": [{"name": "idna", "version": "3.10"}]}),  # another action's fields
+        ("osv_batch_pypi", {"name": "idna"}),
+        ("pypi_publication", {"name": "idna", "version": "3.10"}),
+    ):
+        with pytest.raises(dc.DependencyStop, match="origin_unknown"):
+            run.call(PYPI_ROUTE if action == "pypi_publication" else ADVISORY_ROUTE, action, fields, phase="explicit")
+    run._binding = replace(
+        run._binding, policy=replace(run._binding.policy, allow_direct_coordinate=True)
+    )  # the signed literal is unchanged
+    fields = {"identities": [{"group": "pypi.idna", "artifact": "idna", "version": "3.10"}]}
+    grant = run.grant_direct("osv_batch", fields)
+    with pytest.raises(dc.DependencyStop, match="origin_unknown"):
+        run.call(ADVISORY_ROUTE, "osv_batch", fields, phase="explicit", origin="direct", grant=grant)
+    assert len(rig.transport.calls) == sent
+
+
+PYPI_VERSION_CORPUS = [
+    "1.0",
+    "1.0.0",
+    "01.0",
+    "1.00",
+    "0",
+    "2026.12.11",
+    "1!2.0",
+    "1.0a1",
+    "1.0.a1",
+    "1.0rc1",
+    "1.0c1",
+    "1.0A1",
+    "1.0-1",
+    "1.0.post1",
+    "1.0post1",
+    "1.0.dev0",
+    "1.0-dev",
+    "1.0a1.post2.dev3",
+    "1.0+local",
+    "v1.0",
+    "1.0.0-rc.1",
+    " 1.0",
+    "1.0 ",
+    "1.0.0.0.0",
+    "1.0b2.post0",
+    "1.0alpha1",
+    "",
+    "1..0",
+    "1.0.",
+]
+
+
+@pytest.mark.parametrize("version", PYPI_VERSION_CORPUS)
+def test_the_hosts_canonical_python_version_is_the_gateways(version: str) -> None:
+    """Fable CP1 minor 10: what the host sends and what the Gateway admits are one grammar."""
+    from optimus_gateway.dependency_routes import _PYPI_VERSION
+
+    assert dc.canonical_pypi_version(version) == bool(_PYPI_VERSION.fullmatch(version))

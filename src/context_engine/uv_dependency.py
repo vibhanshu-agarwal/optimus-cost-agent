@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections import deque
-from collections.abc import Mapping
+from collections import Counter, deque
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any, Literal
 
 from packaging.markers import InvalidMarker, Marker, UndefinedComparison, UndefinedEnvironmentName, default_environment
@@ -136,6 +137,13 @@ def _groups(raw: object) -> dict[str, tuple[Requirement, ...]]:
 
 
 def parse_pyproject(data: bytes) -> UvProject:
+    try:
+        return _parse_pyproject(data)
+    except RecursionError as error:  # an include-group chain or a marker nested past packaging's recursive parser (Fable CP1 m2)
+        raise UvRejected("pyproject_malformed") from error
+
+
+def _parse_pyproject(data: bytes) -> UvProject:
     document = _toml(data, MAX_PYPROJECT_BYTES, "pyproject")
     project = document.get("project")
     if not isinstance(project, dict) or not isinstance(project.get("name"), str):
@@ -320,6 +328,13 @@ def _metadata(raw: object) -> tuple[tuple[tuple[str, ...], ...] | None, dict[str
 
 
 def parse_uv_lock(data: bytes) -> UvLock:
+    try:
+        return _parse_uv_lock(data)
+    except RecursionError as error:  # a marker nested past packaging's recursive parser (Fable CP1 minor 2)
+        raise UvRejected("lock_malformed") from error
+
+
+def _parse_uv_lock(data: bytes) -> UvLock:
     document = _toml(data, MAX_LOCK_BYTES, "lock")
     if document.get("version") != 1:
         raise UvRejected("unsupported_lock_version")
@@ -400,11 +415,15 @@ class UvGraph:
     forks: tuple[str, ...] = ()  # reached names the lock holds at several versions, for different targets
 
 
+# A target names no kernel release or OS build, so a marker on either is not decided by it (Fable CP1 minor 7).
+_UNKNOWN_TO_TARGET = re.compile(r"\bplatform_(?:release|version)\b")
+
+
 def _decide(marker: Marker | None, target: Environment | None) -> bool | None:
     """Whether an edge applies to the target: None when there is no target to decide a marker against."""
     if marker is None:
         return True
-    if target is None:
+    if target is None or _UNKNOWN_TO_TARGET.search(str(marker)):
         return None
     try:
         return marker.evaluate({**target, "extra": ""})
@@ -420,12 +439,59 @@ def _stale(root: LockPackage, project: UvProject, lock: UvLock) -> tuple[str, ..
         reasons.append("requires_python_changed")
     dist = [_declared_key(requirement, "") for requirement in project.dependencies]
     dist += [_declared_key(requirement, extra) for extra, values in project.optional.items() for requirement in values]
-    if root.requires_dist is None or tuple(sorted(dist)) != root.requires_dist:
+    python = lock.requires_python
+    if not _same(dist, root.requires_dist or (), python):  # uv omits the metadata of a project with no dependencies
         reasons.append("requires_dist_changed")
-    dev = {name: tuple(sorted(_declared_key(requirement, "") for requirement in values)) for name, values in project.groups.items()}
-    if (root.requires_dev or {}) != dev:
+    dev = {name: [_declared_key(requirement, "") for requirement in values] for name, values in project.groups.items()}
+    locked_dev = root.requires_dev or {}
+    if set(dev) != set(locked_dev) or any(not _same(dev[name], locked_dev[name], python) for name in dev):
         reasons.append("requires_dev_changed")
     return tuple(reasons)
+
+
+def _same(declared: Iterable[tuple[str, ...]], locked: Iterable[tuple[str, ...]], python: SpecifierSet | None) -> bool:
+    """The same requirements, where a marker counts by what it decides, not how it is spelled (Fable CP1 minor 3): uv
+    rewrites ``python_version`` forms and simplifies markers against requires-python when it writes the lock."""
+    declared, locked = sorted(declared), sorted(locked)
+    if declared == locked:
+        return True
+    decides = [(*key[:3], key[4], _decisions(key[3], str(python) if python is not None else "")) for key in declared]
+    locked_decides = [(*key[:3], key[4], _decisions(key[3], str(python) if python is not None else "")) for key in locked]
+    return Counter(decides) == Counter(locked_decides)
+
+
+@cache
+def _grid() -> tuple[Environment, ...]:
+    """Targets to compare markers on: Python 2.7 and 3.0-3.20 (two patch levels each), three platforms, four machine names,
+    two implementations."""
+    versions = ["2.7.0", "2.7.18", *(f"3.{minor}.{patch}" for minor in range(21) for patch in (0, 1))]
+    return tuple(
+        target_environment(python=version, platform=platform, machine=machine, implementation=implementation)
+        for version in versions
+        for platform in ("linux", "win32", "darwin")
+        for machine in ("x86_64", "AMD64", "aarch64", "arm64")
+        for implementation in ("cpython", "pypy")
+    )
+
+
+@cache
+def _decisions(marker: str, python: str) -> tuple[bool, ...] | str:
+    """What a marker decides on every grid target the lock's requires-python admits; the text itself when it cannot be
+    evaluated (so it matches only an identical marker)."""
+    if not marker:
+        return ()
+    if _UNKNOWN_TO_TARGET.search(marker):
+        return marker  # no grid target decides it either
+    allowed = SpecifierSet(python) if python else None
+    try:
+        parsed = Marker(marker)
+        return tuple(
+            parsed.evaluate({**target, "extra": ""})
+            for target in _grid()
+            if allowed is None or allowed.contains(target["python_full_version"], prereleases=True)
+        )
+    except InvalidMarker, UndefinedComparison, UndefinedEnvironmentName:
+        return marker
 
 
 def _declared_key(requirement: Requirement, extra: str) -> tuple[str, ...]:
@@ -556,7 +622,8 @@ def _choose(
 # --- results --------------------------------------------------------------------------------------------------------
 
 
-def _frontier(graph: UvGraph) -> tuple[str, ...]:
+def uv_frontier(graph: UvGraph) -> tuple[str, ...]:
+    """What the graph could not decide or follow, its coverage notes and its stale readings: every uv answer carries them."""
     return (*graph.frontier, *graph.notes, *(f"lock stale: {reason}; answers follow the lock, not the project" for reason in graph.stale))
 
 
@@ -572,7 +639,7 @@ def uv_inventory_result(graph: UvGraph) -> OperationResult:
         reach = "direct" if node.name in graph.direct else "transitive"
         rows.append(f"dep {node.label} from {node.source} ({reach}) [basis: lock]")
     coverage = {"nodes": len(graph.nodes), "edges": len(graph.edges), "frontier": len(graph.frontier), "stale": len(graph.stale)}
-    return OperationResult("inventory", _status(graph), tuple(rows), frontier=_frontier(graph), labels=(UV_LABEL,), coverage=coverage)
+    return OperationResult("inventory", _status(graph), tuple(rows), frontier=uv_frontier(graph), labels=(UV_LABEL,), coverage=coverage)
 
 
 def uv_why_result(graph: UvGraph, name: str) -> OperationResult:
@@ -593,14 +660,14 @@ def uv_why_result(graph: UvGraph, name: str) -> OperationResult:
     status: Literal["ok", "partial"] = "ok" if rows and _status(graph) == "ok" else "partial"
     if not rows:
         rows.append(f"{target} is not reached for {graph.target} [basis: lock]")
-    return OperationResult("why", status, tuple(rows), frontier=_frontier(graph), labels=(UV_LABEL,))
+    return OperationResult("why", status, tuple(rows), frontier=uv_frontier(graph), labels=(UV_LABEL,))
 
 
 def uv_conflicts_result(graph: UvGraph) -> OperationResult:
     """uv.lock keeps only the chosen versions, so competing requests are unknown; forks are listed."""
     rows = ["resolver history unknown: uv.lock records only the chosen versions [basis: lock]"]
     rows += [f"fork {name}: several versions in the lock for different targets [basis: lock]" for name in graph.forks]
-    return OperationResult("conflicts", "partial", tuple(rows), frontier=_frontier(graph), labels=(UV_LABEL,))
+    return OperationResult("conflicts", "partial", tuple(rows), frontier=uv_frontier(graph), labels=(UV_LABEL,))
 
 
 def uv_diff_result(base: UvGraph, candidate: UvGraph) -> OperationResult:
@@ -614,7 +681,7 @@ def uv_diff_result(base: UvGraph, candidate: UvGraph) -> OperationResult:
         for name in sorted(before.keys() & after.keys())
         if before[name].version != after[name].version
     ]
-    frontier = tuple(dict.fromkeys((*_frontier(base), *_frontier(candidate))))
+    frontier = tuple(dict.fromkeys((*uv_frontier(base), *uv_frontier(candidate))))
     status: Literal["ok", "partial"] = "ok" if _status(base) == _status(candidate) == "ok" else "partial"
     return OperationResult("diff", status, tuple(rows), frontier=frontier, labels=(UV_LABEL,))
 

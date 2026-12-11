@@ -576,6 +576,19 @@ def test_a_cancel_during_the_turns_open_returns_at_once_and_the_late_open_is_wit
 def test_the_turns_stop_flag_reaches_the_real_open(online: World, tmp_path: Path) -> None:
     """#859: `DependencyService.turn` passes the flag into `open_run`, whose last checks refuse before the open is sent."""
     turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    factory, posts = online.client._post_factory, []
+
+    def recording(settings: Any, **options: Any) -> Any:
+        post = factory(settings, **options)
+
+        def sent(raw: bytes, **kwargs: Any) -> Any:
+            posts.append(options.get("path"))  # every Gateway post sent: the attestation, then the signed open
+            return post(raw, **kwargs)
+
+        return sent
+
+    online.client._post_factory = recording  # type: ignore[method-assign]
     stopped = turn._start(lambda: True)
     assert isinstance(stopped, str) and stopped.startswith("dependency.")
+    assert posts == [] and online.sent() == []  # refused before the attestation's transport (Fable CP1 minor 10)
     assert not isinstance(turn._start(lambda: False), str)  # the same start opens when nothing asked it to stop

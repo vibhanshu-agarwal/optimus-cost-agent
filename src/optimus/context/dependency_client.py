@@ -376,6 +376,8 @@ class DependencyRun:
         """A one-use grant for the strict `/deps` command's one parsed action and selector (Task 5 issues it)."""
         if not self._binding.policy.allow_direct_coordinate:
             raise DependencyStop("dependency.direct_disabled")
+        if reserved_for_pypi(str(fields.get("group", ""))):
+            raise DependencyStop("dependency.direct_disabled")  # no direct grant names a Python name; the listed path runs
         token = secrets.token_hex(16)
         with self._lock:
             self._grants[token] = (action, _selector(action, fields))
@@ -415,10 +417,9 @@ class DependencyRun:
             return False
         try:
             name = check_pypi_name(item["name"])
-            version = Version(item["version"]) if isinstance(item["version"], str) else None
-        except NameRejected, InvalidVersion:
+        except NameRejected:
             return False
-        if version is None or version.local is not None or str(version) != item["version"] or len(item["version"]) > 48:
+        if not canonical_pypi_version(item["version"]) or len(item["version"]) > 48:
             return False
         policy = self._binding.policy
         if OSV_HOST not in policy.hosts or not policy.publicly_listed(pypi_group(name)):
@@ -426,14 +427,14 @@ class DependencyRun:
         with self._lock:
             return self._provenance.pypi_public(name, item["version"])
 
-    def _admit_pypi(self, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
+    def _admit_pypi(self, action: str, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
         if grant is not None or origin == "direct":
             raise DependencyStop("dependency.origin_unknown")  # no grant names a Python identity
-        if set(fields) == {"name"}:  # pypi_publication
-            if not self._pypi_name_known(fields["name"]):
+        if action == "pypi_publication":  # each action by its own rule and fields, as the Gateway does (Fable CP1 minor 4)
+            if set(fields) != {"name"} or not self._pypi_name_known(fields["name"]):
                 raise DependencyStop("dependency.origin_unknown")
             return
-        items = fields.get("identities")
+        items = fields.get("identities") if set(fields) == {"identities"} else None
         if not isinstance(items, list) or not 1 <= len(items) <= _OSV_BATCH_MAX or not all(self._pypi_known(item) for item in items):
             raise DependencyStop("dependency.origin_unknown")
 
@@ -463,7 +464,7 @@ class DependencyRun:
             self._admit_spring(fields, origin, grant)
             return
         if action in _PYPI_ACTIONS:
-            self._admit_pypi(fields, origin, grant)
+            self._admit_pypi(action, fields, origin, grant)
             return
         if action not in _IDENTITY_ACTIONS:
             raise DependencyStop("dependency.action_unclassified")  # an action no rule admits is never sent (Fable B1)
@@ -568,7 +569,7 @@ class DependencyRun:
             identity = coordinate(item["group"], item["artifact"], item["version"])
         except CoordinateRejected, TypeError:
             return False
-        return not self._binding.policy.private_denies(identity.group)
+        return not reserved_for_pypi(identity.group) and not self._binding.policy.private_denies(identity.group)
 
     def _remember(self, action: str, fields: Mapping[str, Any], reply: dict[str, Any]) -> dict[str, Any]:
         if action == "model" and reply.get("status") == "verified" and isinstance(reply.get("body_b64"), str):
@@ -696,6 +697,15 @@ def _within_depth(value: object, limit: int) -> bool:
             return False
         pending.extend((child, depth + 1) for child in children)
     return True
+
+
+def canonical_pypi_version(value: object) -> bool:
+    """A canonical PEP 440 public version, `str(Version(v)) == v` with no local segment: the Gateway's grammar too."""
+    try:
+        version = Version(value) if isinstance(value, str) else None
+    except InvalidVersion:
+        return False
+    return version is not None and version.local is None and str(version) == value
 
 
 def _selector(action: str, fields: Mapping[str, Any]) -> str:

@@ -14,6 +14,7 @@ import pytest
 
 from context_engine.gradle_dependency import (
     MAX_BUILD_BYTES,
+    MAX_UNRESOLVED,
     GradleRejected,
     gradle_baseline,
     gradle_inventory_result,
@@ -278,6 +279,10 @@ def test_inputs_are_bounded() -> None:
     deep = b"dependencies {\n" + b"a {\n" * 80 + b"}\n" * 81
     scan = scan_build("build.gradle", deep)
     assert "nesting_limit" in _reasons(scan)
+    # Fable CP1 minor 6: a megabyte of unmodeled statements stays a bounded list that says it stopped
+    many = b"dependencies {\n" + b"if (x) { implementation 'a:b:1' }\n" * 30_000 + b"}\n"
+    scan = scan_build("build.gradle", many)
+    assert len(scan.unresolved) <= MAX_UNRESOLVED and scan.truncated and scan.unresolved[-1].reason == "unresolved_limit"
 
 
 def test_non_utf8_build_file_is_rejected() -> None:
@@ -388,6 +393,12 @@ def test_settings_name_the_root_project_and_literal_includes() -> None:
         (b"includeBuild '../lib'\n", "included_build"),
         (b"project(':core').name = 'renamed'\n", "renamed_project"),
         (b"rootProject.name = name\n", "dynamic_root_name"),
+        (b"settings.include('extra')\n", "unrecognized_settings_form"),  # Fable CP1 minor 1
+        (b"rootProject.setName('other')\n", "unrecognized_settings_form"),
+        (b"apply from: 'more-settings.gradle'\n", "unrecognized_settings_form"),
+        (b'apply(from = "more.settings.gradle.kts")\n', "unrecognized_settings_form"),
+        (b'if (ci) {\n  settings.include("ci-tools")\n}\n', "unrecognized_settings_form"),
+        (b"rootProject.children.each {\n  it.buildFileName = 'x.gradle'\n}\n", "unrecognized_settings_form"),
     ],
 )
 def test_settings_a_name_cannot_be_read_from_are_unknown(data: bytes, reason: str) -> None:

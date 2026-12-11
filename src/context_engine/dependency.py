@@ -640,8 +640,10 @@ def _conflicts(
     edges: list[tuple[Coordinate, Coordinate]],
 ) -> tuple[Conflict, ...]:
     """Unmanaged version disagreements, shallowest first. A request counts when its requester is reachable from the root over
-    the walk's edges without crossing an earlier accepted conflict's key, whatever path first reached it (#866); each
-    requester is listed with its shortest such path, ties broken by the walk's own order."""
+    the walk's edges without crossing an earlier accepted conflict's key, whatever path first reached it (#866). A conflict
+    is kept only if it still holds once every accepted conflict's subtree is pruned, its own key included (Fable CP1 Major
+    1): one that does not is dropped and the pass repeats without it. Each requester is listed with its shortest path over
+    the kept edges, ties broken by the walk's own order."""
     candidates = sorted(
         (key for key, versions in wanted.items() if len(versions) > 1),
         key=lambda key: (min(len(path) for paths in wanted[key].values() for path in paths), key),
@@ -649,20 +651,39 @@ def _conflicts(
     outgoing: dict[Coordinate, list[Coordinate]] = {}
     for source, target in edges:
         outgoing.setdefault(source, []).append(target)
-    accepted: dict[tuple[str, str], Conflict] = {}
-    witness = _witnesses(root, outgoing, set())
-    for key in candidates:
-        live: dict[str, list[tuple[Coordinate, ...]]] = {}
-        for version, paths in wanted[key].items():
-            requesters = dict.fromkeys(path[-2] for path in paths)
-            found = {(*witness[r], paths[0][-1]) for r in requesters if r in witness and (r == root or r.key not in accepted)}
-            if found:
-                live[version] = sorted(found, key=lambda path: (len(path), _names(path)))
-        if len(live) > 1:
-            versions = tuple(sorted(live))
-            accepted[key] = Conflict(key, versions, tuple(_names(path) for version in versions for path in live[version]))
-            witness = _witnesses(root, outgoing, set(accepted))
-    return tuple(accepted[key] for key in sorted(accepted))
+    dropped: set[tuple[str, str]] = set()
+    while True:
+        accepted: list[tuple[str, str]] = []
+        witness = _witnesses(root, outgoing, set())
+        for key in candidates:
+            if key not in dropped and len(_live(wanted[key], root, witness, set(accepted))) > 1:
+                accepted.append(key)
+                witness = _witnesses(root, outgoing, set(accepted))
+        final = {key: _live(wanted[key], root, witness, set(accepted)) for key in accepted}
+        failing = {key for key, live in final.items() if len(live) < 2}
+        if not failing:
+            return tuple(
+                Conflict(key, versions, tuple(_names(path) for version in versions for path in final[key][version]))
+                for key in sorted(final)
+                for versions in [tuple(sorted(final[key]))]
+            )
+        dropped |= failing  # grows every round, so the loop ends within len(candidates) rounds
+
+
+def _live(
+    requests: Mapping[str, list[tuple[Coordinate, ...]]],
+    root: Coordinate,
+    witness: Mapping[Coordinate, tuple[Coordinate, ...]],
+    blocked: set[tuple[str, str]],
+) -> dict[str, list[tuple[Coordinate, ...]]]:
+    """Each requested version whose requester is reached and not blocked, with its sorted shortest paths."""
+    live: dict[str, list[tuple[Coordinate, ...]]] = {}
+    for version, paths in requests.items():
+        requesters = dict.fromkeys(path[-2] for path in paths)
+        found = {(*witness[r], paths[0][-1]) for r in requesters if r in witness and (r == root or r.key not in blocked)}
+        if found:
+            live[version] = sorted(found, key=lambda path: (len(path), _names(path)))
+    return live
 
 
 def _witnesses(

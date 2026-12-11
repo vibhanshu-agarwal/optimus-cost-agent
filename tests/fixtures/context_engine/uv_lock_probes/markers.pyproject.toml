@@ -1,0 +1,12 @@
+[project]
+name = "probe"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "packaging; python_version == '3.12'",
+  "packaging; python_version > '3.12'",
+  "packaging; python_version <= '3.11'",
+  "packaging; python_version != '3.13'",
+  "packaging; python_version < '3.14' and sys_platform == 'linux'",
+  "packaging; python_version ~= '3.12'",
+]

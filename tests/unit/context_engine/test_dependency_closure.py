@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from context_engine.dependency import ModelUnavailable, walk_maven_closure
@@ -485,3 +487,47 @@ def test_root_management_comes_first_in_declared_scope_on_root_and_transitive_ed
     )
     scopes = _scopes(walk(repo, "org.app:app:1"))
     assert scopes["app->x"] == ("compile", "runtime") and scopes["a->x"] == ("compile", "runtime")
+
+
+def _requester_under_a_later_conflict() -> Repo:
+    """Fable CP1 Major 1: q is accepted first (a tie with w, broken by key), through w:1; w is accepted next, so w:1 is never
+    expanded. A root declaration would govern q, so q:1 comes in through a."""
+    return Repo(
+        pom("org.app:app:1", deps=dep("org.a:a:1") + dep("org.c:c:1") + dep("org.d:d:1")),
+        pom("org.a:a:1", deps=dep("org.q:q:1")),
+        pom("org.c:c:1", deps=dep("org.w:w:1")),
+        pom("org.w:w:1", deps=dep("org.q:q:2")),
+        pom("org.d:d:1", deps=dep("org.f:f:1")),
+        pom("org.f:f:1", deps=dep("org.g:g:1")),
+        pom("org.g:g:1", deps=dep("org.w:w:2")),
+        pom("org.q:q:1"),
+        pom("org.q:q:2"),
+        pom("org.w:w:2"),
+    )
+
+
+def _requester_of_its_own_key() -> Repo:
+    """Fable CP1 Major 1: q:1 asks for q:2, so accepting q would block its own requester."""
+    return Repo(
+        pom("org.app:app:1", deps=dep("org.a:a:1")),
+        pom("org.a:a:1", deps=dep("org.q:q:1")),
+        pom("org.q:q:1", deps=dep("org.q:q:2")),
+        pom("org.q:q:2"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("repo", "keys"),
+    [(_requester_under_a_later_conflict, [("org.w", "w")]), (_requester_of_its_own_key, [])],
+    ids=["later_conflict", "own_key"],
+)
+def test_every_accepted_conflict_holds_in_the_kept_graph(repo: Callable[[], Repo], keys: list[tuple[str, str]]) -> None:
+    """A conflict is kept only if two of its versions are still requested over kept edges once every accepted conflict's
+    subtree is pruned; each listed path runs over kept edges only (the case 6 C4 check)."""
+    result = walk(repo(), "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == keys
+    kept = {(str(e.source), str(e.target)) for e in result.edges}
+    for conflict in result.conflicts:
+        assert len(conflict.versions) > 1
+        for path in conflict.paths:
+            assert all(hop in kept for hop in zip(path, path[1:], strict=False)), path
