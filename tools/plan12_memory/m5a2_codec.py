@@ -223,11 +223,24 @@ _CASE1: Final[Mapping[str, Rule]] = {
         "scored", "support", "derived by case1_gate from the record's own fields; a gate that disagrees with them fails", "words:case_gate"
     ),
 }
+# Slice 4 (Fable 5.2 review 4, finding 2): each projected case carries its operation's row bases, so the operation-table gate
+# fires on the product's own rows; case 6 gains its leaf with its projection.
+_LABEL_RULES: Final[Mapping[str, Rule]] = {
+    f"{case}:$.labels[]": Rule(
+        "scored",
+        "labels",
+        "the distinct answer kinds and bases of the operation's rendered rows (inventory, why, advisories, conflicts)",
+        "'<answer|unknown|unlabelled> [basis: <basis>]', distinct and sorted; each basis is judged against the case's cell",
+    )
+    for case in ("4", "5", "7", "8")
+}
+
 RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds that)
     **{k: r for k, r in m5a1.RULES.items() if ".note_" not in k and k != "1:$.current_support"},
     **_REPLACED,
     **_NOTE_RULES,
     **_CASE1,
+    **_LABEL_RULES,
 }
 
 # Slice 4 (Fable 5.2 review 4, finding 3): the case shapes are derived from the rule paths, so the codec the author receives is
@@ -237,8 +250,10 @@ _LEAF_TYPES: Final = {"2:$.cloud_support.location|0": "string", "2:$.cloud_suppo
 _TOKEN: Final = re.compile(r"\.\w+|\[\d*\]|\{key\}|\{\}|\|\d+")
 
 
-def shape_from_paths(case: str, paths: Iterable[str]) -> dict[str, Any]:
-    """The shape spec whose leaves (`m5a_codec.leaves`) are exactly `paths`."""
+def shape_from_paths(case: str, paths: Iterable[str], descriptive: Iterable[str] = ()) -> dict[str, Any]:
+    """The shape spec whose leaves (`m5a_codec.leaves`) are exactly `paths`. A named field whose leaves are all `descriptive`
+    (the author's own prose, never scored or produced by the product) is optional; every other named field is required."""
+    paths, prose = list(paths), set(descriptive)
     tree: dict[str, Any] = {}
     for path in paths:
         tokens = _TOKEN.findall(path[1:])
@@ -270,8 +285,15 @@ def shape_from_paths(case: str, paths: Iterable[str]) -> dict[str, Any]:
             return {"type": "map", "values": build(node["{}"], f"{path}{{}}")}
         spec: dict[str, Any] = {"type": "object"}
         named = {k[1:]: build(child, f"{path}{k}") for k, child in node.items() if k.startswith(".")}
-        if named:
-            spec["required"] = named
+
+        def under(field: str) -> list[str]:
+            return [q for q in paths if q == field or q.startswith(field) and q[len(field)] in ".[{|"]
+
+        optional = {name for name in named if all(q in prose for q in under(f"{path}.{name}"))}
+        if set(named) - optional:
+            spec["required"] = {name: sub for name, sub in named.items() if name not in optional}
+        if optional:
+            spec["optional"] = {name: sub for name, sub in named.items() if name in optional}
         if "{}" in node:
             spec["rest"] = build(node["{}"], f"{path}{{}}")
         return spec
@@ -280,6 +302,10 @@ def shape_from_paths(case: str, paths: Iterable[str]) -> dict[str, Any]:
 
 
 SHAPES: Final[Mapping[str, dict[str, Any]]] = {
-    case: shape_from_paths(case, [key.partition(":")[2] for key in RULES if key.partition(":")[0] == case])
+    case: shape_from_paths(
+        case,
+        [key.partition(":")[2] for key in RULES if key.partition(":")[0] == case],
+        [key.partition(":")[2] for key, rule in RULES.items() if key.partition(":")[0] == case and rule.cls == "descriptive"],
+    )
     for case in sorted({key.partition(":")[0] for key in RULES})
 }

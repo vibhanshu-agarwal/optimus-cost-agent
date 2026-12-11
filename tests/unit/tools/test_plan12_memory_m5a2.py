@@ -241,7 +241,7 @@ def test_the_cli_refuses_to_qualify_and_reports_held_cases(tmp_path: Path, monke
     assert ev2.main([*args, "--phase", "rehearsal", "--output", str(tmp_path / "r.json")]) == 1  # slices still to come
     report = json.loads((tmp_path / "r.json").read_bytes())
     assert report["gold_opened"] is False and report["cases"]["3"] == f"HELD: {codec2.HELD['3']}"
-    assert report["cases"]["4"].startswith("UNRUN: 4: projections")
+    assert report["cases"]["4"] == f"UNRUN: {ev2.PENDING_SLICES[0]}"
     with pytest.raises(ev2.Refused, match="exists"):
         ev2.main([*args, "--phase", "rehearsal", "--output", str(tmp_path / "r.json")])
 
@@ -525,6 +525,7 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     bases = {"1:$", "2:$", "4:$", "5:$", "6:$.managed", "6:$.unmanaged", "7:$", "8:$"}
     added = {f"{base}.notes[].{leaf}" for base in bases for leaf in ("subject", "kind", "profile")}
     added |= {f"1:$.{name}" for name in ("java_compatibility", "boot_support", "cloud_support", "publication", "recommendation")}
+    added |= {f"{case}:$.labels[]" for case in ("4", "5", "7", "8")}  # slice 4: the operation's row bases
     assert set(codec2.RULES) - set(codec1.RULES) == added
     assert all(codec2.RULES[k].cls == "scored" for k in added)
     for key, rule in codec2.RULES.items():
@@ -837,6 +838,8 @@ def test_the_case_shapes_are_derived_from_the_codecs_rule_paths() -> None:
     location = codec2.SHAPES["2"]["required"]["cloud_support"]["required"]["location"]
     assert [branch["type"] for branch in location["any_of"]] == ["string", "null"]
     assert "rest" in codec2.SHAPES["1"]["required"]["managed_syntax"] and "rest" not in codec2.SHAPES["4"]
+    assert set(codec2.SHAPES["4"]["optional"]) == {"encoding"}  # descriptive prose: the author's, never the product's
+    assert "remaining_controls" in codec2.SHAPES["7"]["optional"] and "root" in codec2.SHAPES["4"]["required"]
 
 
 def test_paths_that_give_one_node_two_kinds_have_no_shape() -> None:
@@ -880,6 +883,184 @@ def test_case_3_stays_pending_on_task_8() -> None:
     """Fable review 4, finding 9: case 3's release-note projection is Task 8's; slice 4 does not clear that entry."""
     assert "3" in codec2.HELD
     assert any("Task 8" in entry and "case 3" in entry for entry in ev2.PENDING_SLICES)
+
+
+# --- slice 4a-ii: mirror projections for cases 4, 5, 7 and 8 and their controls (Fable 5.2 review 4) ---------------------
+
+WS = "dev.test.alpha.workspace:root:1.0.0"
+GEAR = "dev.test.alpha:gear:1.0.0"
+COG = "dev.test.alpha:cog:1.0.0"
+BOUND = ev2.binding_sha256({"conventions": codec2.CONVENTIONS, "operation_table": codec2.OPERATION_TABLE})
+PROFILE = (
+    "<profiles><profile><id>dev</id><dependencies><dependency><groupId>dev.test.alpha</groupId>"
+    "<artifactId>cog</artifactId><version>1.0.0</version></dependency></dependencies></profile></profiles></project>"
+)
+FORM = {"inputs": {"controls": ["reader", "models"]}, "conventions_sha256": BOUND}
+
+
+def _controls_for(readers: dict[str, dict[str, str]], models: dict[str, tuple[str, ...]]) -> dict[str, dict[str, Any]]:
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": AT}
+    payload = []
+    for gav, deps in models.items():
+        body = _pom(gav, deps)
+        payload += [
+            {**row, "url": _url(gav), "reply_body": body.decode()},
+            {**row, "url": _url(gav) + ".sha1", "reply_body": hashlib.sha1(body).hexdigest()},
+        ]
+    out = {"models": {"schema": ev1.CONTROL_SCHEMA, "kind": "transport", "name": "models", "payload": payload}}
+    for name, files in readers.items():
+        out[name] = {"schema": ev1.CONTROL_SCHEMA, "kind": "reader", "name": name, "payload": {"files": files}}
+    return out
+
+
+def _mirror_world(tmp: Path, workspace: str | None = None, **readers: dict[str, str]) -> ev2.Verified:
+    files = {"reader": {"pom.xml": workspace or _pom(WS, (GEAR, COG)).decode()}, **readers}
+    repo, kit, _ = _world(tmp, control_files=_controls_for(files, {GEAR: (), COG: (GEAR,)}))
+    return _load(repo, kit)
+
+
+def _forms45(loaded: ev2.Verified) -> dict[str, dict[str, Any]]:
+    four = {**FORM, "mirrors": "4"}
+    four.update(ev2.project_form(loaded, four, {}))
+    five = {**FORM, "mirrors": "5", "coordinates_ref": "cases.c4.coordinates"}
+    five["paths"] = {"multiple_path_target": four["coordinates"].index(GEAR)}
+    five.update(ev2.project_form(loaded, five, {"c4": four}))
+    return {"c4": four, "c5": five}
+
+
+def test_cases_4_and_5_project_through_the_successor_session_in_their_shapes(tmp_path: Path) -> None:
+    loaded = _mirror_world(tmp_path)
+    forms = _forms45(loaded)
+    for name, case in (("c4", "4"), ("c5", "5")):
+        record = ev2.project_form(loaded, forms[name], forms)
+        assert ev2.conforms(record, codec2.SHAPES[case]) == [], (case, ev2.conforms(record, codec2.SHAPES[case]))
+        assert record["notes"] == [] and record["labels"] == sorted(set(record["labels"]))
+        assert ev2.evaluate_form(loaded, name, forms[name], forms)["status"] == "PASS"
+    assert "answer [basis: estimate]" in forms["c4"]["labels"] and "answer [basis: declared]" in forms["c4"]["labels"]
+    assert len(forms["c5"]["paths"]["all_for_target"]) == 2  # gear directly and through cog
+
+
+def test_the_session_record_carries_the_raw_rows_and_the_matched_requests(tmp_path: Path) -> None:
+    """Fable review 4, finding 4: case 6 and 7 projections read each matched row's raw time, body and request."""
+    loaded = _mirror_world(tmp_path)
+    with ev2.mirror_session(loaded, ["reader", "models"]) as (session, record):
+        session.estimate(phase="explicit")
+    assert record["matched"] and set(record["matched"]) <= set(record["rows"])
+    first = record["rows"][record["matched"][0]]
+    assert first["observed_utc"] == AT and first["request"] is None and first["body"]
+
+
+def test_profile_notes_reach_the_successor_notes_and_mark_the_answer_incomplete(tmp_path: Path) -> None:
+    loaded = _mirror_world(tmp_path, _pom(WS, (GEAR,)).decode().replace("</project>", PROFILE))
+    record = ev2.project_form(loaded, {**FORM, "mirrors": "4"}, {})
+    assert record["notes"] == ev2.note_entries((f"profile_inactive:{WS}:dev", f"profile_inputs:{WS}:dev"), WS)
+    assert record["coverage"] == ev1.codec.word("coverage", "incomplete_with_notes")
+
+
+def test_an_unresolved_management_note_reaches_the_successor_notes() -> None:
+    """Fable review 4, finding 5: M5a-1's note path has no place for it, so it is kept out of that path and added after."""
+    raw = (f"unresolved_management:{WS}", f"profile_inactive:{WS}:dev", "limit")
+    assert ev2.projectable(raw) == (f"profile_inactive:{WS}:dev", "limit")  # `limit` stays: it is a cut in cases 4 and 5
+    record = ev2.successor_notes({"note_subjects": {}, "note_scope": "x", "coverage": "complete", "a": 1}, raw[:1], WS)
+    assert record == {
+        "a": 1,
+        "coverage": ev1.codec.word("coverage", "incomplete_with_notes"),
+        "notes": [{"subject": WS, "kind": "unresolved_management", "profile": ""}],
+    }
+
+
+def test_an_unreadable_managed_version_reaches_the_successor_notes_through_a_real_session(tmp_path: Path) -> None:
+    managed = (
+        "<dependencyManagement><dependencies><dependency><groupId>dev.test.alpha</groupId><artifactId>cog</artifactId>"
+        "<version>${nope}</version></dependency></dependencies></dependencyManagement></project>"
+    )
+    loaded = _mirror_world(tmp_path, _pom(WS, (GEAR,)).decode().replace("</project>", managed))
+    record = ev2.project_form(loaded, {**FORM, "mirrors": "4"}, {})
+    assert record["notes"] == [{"subject": WS, "kind": "unresolved_management", "profile": ""}]
+    assert record["coverage"] == ev1.codec.word("coverage", "incomplete_with_notes")
+
+
+def test_a_control_whose_mutation_does_not_fail_is_reported_as_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded = _mirror_world(tmp_path)
+    forms = _forms45(loaded)
+    monkeypatch.setattr(ev1, "_graph_rejections", lambda base: [("unchanged", dict(base), "graph")])
+    report = ev2.regression_controls(loaded, {"c4": forms["c4"]})
+    assert report["c4:unchanged"].startswith("FAIL")
+
+
+def test_labels_are_the_distinct_kinds_and_bases_of_the_rows() -> None:
+    rows = ["dep a [basis: estimate]", "dep b [basis: estimate]", "graph unknown: x [basis: native-only]", "plain row"]
+    assert ev2.row_labels(rows) == ["answer [basis: estimate]", "unknown [basis: native-only]", "unlabelled [basis: none]"]
+
+
+def test_a_native_relabel_or_a_native_only_answer_fails_labels_even_when_both_sides_agree(tmp_path: Path) -> None:
+    """Fable review 4, finding 2: the operation-table gate fires on the product's projected row bases."""
+    loaded = _mirror_world(tmp_path)
+    forms = _forms45(loaded)
+    product = ev2.project_form(loaded, forms["c4"], forms)
+    for bad in ("answer [basis: native]", "answer [basis: native-only]", "unlabelled [basis: none]"):
+        record = {**product, "labels": sorted([*product["labels"], bad])}
+        result = ev2.score("4", {**forms["c4"], **record}, record, codec2.SHAPES["4"], ev2.mirror_cell("4"))
+        assert result["status"] == "FAIL" and "labels" in result["gates"], (bad, result)
+
+
+def _world8(tmp: Path) -> tuple[ev2.Verified, dict[str, Any]]:
+    bare = _pom(WS, ()).decode()
+    loaded = _mirror_world(tmp, bare, static={"pom.xml": bare}, native={"pom.xml": bare, "extra.txt": "x"})
+    return loaded, {"mirrors": "8", "inputs": {"controls": ["static", "native"]}, "conventions_sha256": BOUND}
+
+
+def test_case_8s_native_comparison_equals_nothing_until_task_7(tmp_path: Path) -> None:
+    """Fable review 4, finding 1: an agreed deferred value, or the product's own record, cannot pass case 8."""
+    loaded, form = _world8(tmp_path)
+    record = ev2.project_form(loaded, form, {})
+    assert ev2.conforms(record, codec2.SHAPES["8"]) == []
+    for expected in ({**form, **record}, {**form, **record, "actual_native_comparison": "deferred_to_m5a_2"}):
+        result = ev2.score("8", expected, record, codec2.SHAPES["8"], ev2.mirror_cell("8"))
+        assert result["status"] == "FAIL" and "labels" in result["gates"], result
+        assert "actual_native_comparison" in result["differs"], result
+
+
+def test_case_8_variants_whose_notes_differ_fail_notes() -> None:
+    same = ev2.case8_record({"static": {"labels": ("a",), "notes": ()}, "native": {"labels": ("b",), "notes": ()}}, [], None, WS)
+    assert same["notes"] == []
+    observed = {"static": {"labels": ("a",), "notes": ()}, "native": {"labels": ("b",), "notes": (f"repositories:{WS}",)}}
+    differ = ev2.case8_record(observed, [], None, WS)
+    result = ev2.score("8", differ, differ, codec2.SHAPES["8"], ev2.mirror_cell("8"))
+    assert result["status"] == "FAIL" and "notes" in result["gates"]
+
+
+def test_every_regression_control_fails_its_own_gate(tmp_path: Path) -> None:
+    """Fable review 4, findings 6 and 8: before the author's forms exist, the base is the product's own projection, so these
+    prove the scorer's sensitivity only; slice 5 reruns them on the pilot forms."""
+    loaded = _mirror_world(tmp_path)
+    forms = _forms45(loaded)
+    loaded8, form8 = _world8(tmp_path / "eight")
+    report = {**ev2.regression_controls(loaded, forms), **ev2.regression_controls(loaded8, {"c8": form8})}
+    failing = {label: verdict for label, verdict in report.items() if verdict != "PASS"}
+    assert not failing, failing
+    for wanted in ("c4:note-added", "c4:note-duplicated", "c4:note-profile-on-a-plain-kind", "c4:label-native", "c5:note-added"):
+        assert wanted in report
+    assert {"c8:native-comparison-deferred", "c8:resolved-wording-on-static-evidence", "c8:both-labels-from-one-workspace"} <= set(report)
+    assert {"c4:edge-dropped", "c4:edge-scope-flipped", "c4:node-changed", "c5:path-dropped", "c5:prose-coordinates-ref"} <= set(report)
+    profiled = _mirror_world(tmp_path / "profiled", _pom(WS, (GEAR,)).decode().replace("</project>", PROFILE))
+    noted = ev2.regression_controls(profiled, {"p4": {**FORM, "mirrors": "4"}})
+    assert {"p4:note-removed", "p4:note-kind-changed", "p4:note-order-reversed"} <= set(noted)
+    assert all(verdict == "PASS" for verdict in noted.values()), noted
+
+
+def test_a_form_bound_to_other_conventions_is_refused_before_projection(tmp_path: Path) -> None:
+    loaded = _mirror_world(tmp_path)
+    forms = _forms45(loaded)
+    with pytest.raises(ev2.Refused, match="holds sealing"):
+        ev2.evaluate_form(loaded, "c4", {**forms["c4"], "conventions_sha256": "hex:" + "0" * 64}, forms)
+
+
+def test_case_3_and_case_6_forms_are_not_scored(tmp_path: Path) -> None:
+    loaded = _mirror_world(tmp_path)
+    for kind, match in (("3", "held: Task 8"), ("6", "pending 4b")):
+        with pytest.raises(ev2.Unprojected, match=match):
+            ev2.project_form(loaded, {**FORM, "mirrors": kind}, {})
 
 
 def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:

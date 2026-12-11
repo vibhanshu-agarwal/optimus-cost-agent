@@ -13,7 +13,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
+import dataclasses
+import functools
 import hashlib
+import itertools
 import json
 import re
 import subprocess
@@ -54,7 +58,7 @@ HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m
 
 CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8")
 PENDING_SLICES: Final = (
-    "4: projections for each case over the successor sessions, and the regression controls for cases 3, 7 and 8",
+    "4b: the Gradle and target-specific uv forms; case 6's mirror projection and controls",
     "5: the public pilot with the independent author, with a Gradle and a target-specific uv form",
     "Task 8: case 3's release-note projection and its regression control",
 )
@@ -376,8 +380,11 @@ def corpus_exchanges(loaded: Verified) -> dict[tuple[str, str, str], Any]:
     return out
 
 
-def _control_exchanges(loaded: Verified, names: Sequence[str]) -> tuple[dict[tuple[str, str, str], Any], dict[str, str]]:
-    """The named controls from their verified bytes: transport rows as exchanges, reader files as the workspace."""
+def _control_exchanges(
+    loaded: Verified, names: Sequence[str]
+) -> tuple[dict[tuple[str, str, str], Any], dict[str, str], dict[tuple[str, str, str], dict[str, Any]]]:
+    """The named controls from their verified bytes: transport rows as exchanges, reader files as the workspace, and each row's
+    raw observed string, body and request by its exchange key (Fable 5.2 review 4, finding 4)."""
     from optimus_gateway.dependency_fetch import Reply
     from optimus_gateway.dependency_fixture import _epoch_ms, _request_digest
 
@@ -386,6 +393,7 @@ def _control_exchanges(loaded: Verified, names: Sequence[str]) -> tuple[dict[tup
         raise Unprojected(f"a control the manifest does not pin: {missing}")
     exchanges: dict[tuple[str, str, str], Any] = {}
     files: dict[str, str] = {}
+    raw: dict[tuple[str, str, str], dict[str, Any]] = {}
     for name in names:
         control = loaded.controls[name]
         if control.get("schema") != m5a1.CONTROL_SCHEMA or control.get("name") != name:
@@ -404,7 +412,8 @@ def _control_exchanges(loaded: Verified, names: Sequence[str]) -> tuple[dict[tup
             if key in exchanges:
                 raise Unprojected(f"two control rows answer one request: {row['method']} {row['url']}")
             exchanges[key] = Reply(int(row["status"]), row["reply_body"].encode("utf-8"), _epoch_ms(row["observed_utc"]))
-    return exchanges, files
+            raw[key] = {"observed_utc": row["observed_utc"], "body": row["reply_body"], "request": request}
+    return exchanges, files, raw
 
 
 def _counted(exchanges: Mapping[tuple[str, str, str], Any], label: str) -> Any:
@@ -427,7 +436,12 @@ def _counted(exchanges: Mapping[tuple[str, str, str], Any], label: str) -> Any:
 
 @contextlib.contextmanager
 def _session(
-    loaded: Verified, files: Mapping[str, bytes], exchanges: Mapping[tuple[str, str, str], Any], policy: Any, name: str
+    loaded: Verified,
+    files: Mapping[str, bytes],
+    exchanges: Mapping[tuple[str, str, str], Any],
+    policy: Any,
+    name: str,
+    rows: Mapping[tuple[str, str, str], Mapping[str, Any]] | None = None,
 ) -> Iterator[tuple[Any, dict[str, Any]]]:
     """The host's dependency service over `files` and `exchanges`. A request nothing answers makes the case unprojected
     when the session closes: an unmatched fixture is never a product answer (design D5)."""
@@ -437,6 +451,8 @@ def _session(
         "hits": transport.hits,
         "misses": transport.misses,
         "policy_sha256": sha256(policy.projection().encode("utf-8")),
+        "rows": dict(rows or {}),
+        "matched": transport.hits,  # every request answered, in order (M5a-1's `matched`)
     }
     with m5a1._host_session(loaded, files, transport, policy, start, name, support_rows(loaded)) as session:  # type: ignore[arg-type]
         yield session, record
@@ -450,7 +466,7 @@ def mirror_session(loaded: Verified, controls: Sequence[str], *, direct: bool = 
     only replies, their Central groups listed for this replay alone (mechanism credit, as M5a-1's mirror)."""
     from optimus_security.dependency_policy import parse_policy
 
-    exchanges, files = _control_exchanges(loaded, controls)
+    exchanges, files, rows = _control_exchanges(loaded, controls)
     groups = m5a1._central_groups(url for _method, url, _digest in exchanges)
     captured = m5a1._central_groups(row["url"] for row in loaded.index["exchanges"] if isinstance(row.get("url"), str))
     if set(groups) & set(captured):
@@ -461,7 +477,7 @@ def mirror_session(loaded: Verified, controls: Sequence[str], *, direct: bool = 
     if groups:
         environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(groups)
     encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
-    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror") as (session, record):
+    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows) as (session, record):
         record["synthetic_groups"] = groups
         yield session, record
 
@@ -645,9 +661,15 @@ def score_record(
     return {"status": "PASS" if not differs else "FAIL", "differs": differs, "gates": gates}
 
 
+_NOTHING: Final = itertools.count()
+
+
 def _held(record: Mapping[str, Any], key: str) -> tuple[bool, bytes]:
     """A field as compared: an absent key is not an explicit null (Fable 5.2 review 4, finding 3)."""
-    return (key in record, canonical(record.get(key)))
+    text = canonical(record.get(key))
+    if m5a1._NO_WORD.encode("unicode_escape").replace(b"\\x00", b"\\u0000") in text:
+        return (key in record, text + str(next(_NOTHING)).encode())  # a marker that equals nothing, even itself
+    return (key in record, text)
 
 
 def note_entries(notes: Iterable[str], root: str) -> list[dict[str, str]]:
@@ -743,6 +765,236 @@ def score(
         gates = {*result["gates"], *(g for g, _f in breached)}
         result = {**result, "status": "FAIL", "gates": sorted(gates), "conventions": [f for _g, f in breached]}
     return result
+
+
+# --- slice 4a: mirror projections for cases 4, 5, 7 and 8 and their regression controls (Fable 5.2 review 4) --------------------
+
+MIRROR_OPERATIONS: Final = {"4": "inventory", "5": "why", "7": "advisories", "8": "conflicts"}  # every mirror is a Maven form
+_M5A1_NOTE_KEYS: Final = frozenset(
+    {"note_subjects", "note_subjects_ref", "note_scope", "note_subject_encoding", "note_subject_encoding_ref"}
+)
+_ROW_BASIS: Final = re.compile(r" \[basis: ([^\]]*)\]\s*\Z")
+
+
+def mirror_cell(case: str) -> Sequence[Sequence[str]]:
+    """A mirror's cell: its operation's Maven cell in the pinned table (the contract's table equals it, slice 3)."""
+    return codec2.OPERATION_TABLE[MIRROR_OPERATIONS[case]]["maven"]
+
+
+def row_labels(rows: Iterable[str]) -> list[str]:
+    """The distinct answer kinds and bases of an operation's rendered rows; a row with no basis label is `unlabelled`, whose
+    basis no cell admits (finding 2: the operation-table gate needs the rows' own bases, which the closures do not carry)."""
+    out = set()
+    for row in rows:
+        match = _ROW_BASIS.search(row)
+        if match is None:
+            out.add("unlabelled [basis: none]")
+        else:
+            out.add(f"{'unknown' if _UNKNOWN.search(row[: match.start()]) else 'answer'} [basis: {match.group(1)}]")
+    return sorted(out)
+
+
+def projectable(notes: Iterable[str]) -> tuple[str, ...]:
+    """The notes M5a-1's projections can take (finding 5): an `unresolved_management` note has no M5a-1 place, so it is kept
+    out of that path and reaches `notes` through `successor_notes`; `limit` stays, a cut in cases 4 and 5."""
+    words = m5a1.codec.WORDS["note_kind"]
+    return tuple(n for n in notes if n == "limit" or (m5a1.legacy_note(n) or ("",))[0] in words)
+
+
+def successor_notes(record: Mapping[str, Any], notes: Iterable[str], root: str) -> dict[str, Any]:
+    """M5a-1's record with its note fields replaced by the successor's entries; any note makes the answer incomplete."""
+    raw = tuple(notes)
+    out = {key: value for key, value in record.items() if key not in _M5A1_NOTE_KEYS}
+    out["notes"] = note_entries(raw, root)
+    if raw and "coverage" in out:
+        out["coverage"] = m5a1.codec.word("coverage", "incomplete_with_notes")
+    return out
+
+
+def _filtered(replay: Any) -> Any:
+    return dataclasses.replace(replay, result=dataclasses.replace(replay.result, notes=projectable(replay.result.notes)))
+
+
+def case8_record(observed: Mapping[str, Any], rows: Iterable[str], mode: Any, root: str) -> dict[str, Any]:
+    """Case 8 (finding 1): the native comparison equals nothing until Task 7 pins native reports; each variant's one label;
+    the notes only while both variants agree, else an entry off the convention, so `notes` fails."""
+
+    def label(variant: str) -> Any:
+        labels = observed[variant]["labels"]
+        return labels[0] if len(labels) == 1 else m5a1._NO_WORD
+
+    static, native = (tuple(observed[v]["notes"]) for v in ("static", "native"))
+    off = [{"subject": m5a1._NO_WORD, "kind": m5a1._NO_WORD, "profile": ""}]
+    return {
+        "actual_native_comparison": m5a1._NO_WORD,
+        "labels": row_labels(rows),
+        "notes": note_entries(static, root) if sorted(static) == sorted(native) else off,
+        "static_reader_label": label("static"),
+        "status": mode if isinstance(mode, str) else m5a1._NO_WORD,
+        "synthetic_native_shaped_reader_label": label("native"),
+    }
+
+
+def _observe7(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+    """M5a-1's case 7 observation over the successor session: the advisories batch, then the two direct singletons."""
+    from optimus_security.dependency_policy import ADVISORY_ROUTE
+
+    raw_lo = form.get("live_observations")
+    lo: Mapping[str, Any] = raw_lo if isinstance(raw_lo, dict) else {}
+    singles: dict[str, Any] = {}
+    with mirror_session(loaded, m5a1.mirror_controls(form), direct=True) as (session, record):
+        estimate = session.estimate(phase="explicit")
+        advisories = session.advisories(phase="explicit")
+        for kind, name in (("positive_singleton", "positive_coordinate"), ("empty_singleton", "empty_coordinate")):
+            parts = str(lo.get(name)).split(":")
+            if len(parts) != 3:
+                raise Unprojected(f"a {name} that is not group:artifact:version")
+            fields = {"identity": dict(zip(("group", "artifact", "version"), parts, strict=True))}
+            grant = session.run.grant_direct("osv_query", fields)
+            singles[kind] = session.run.call(ADVISORY_ROUTE, "osv_query", fields, phase="explicit", origin="direct", grant=grant)
+    return {"notes": estimate.closure.notes, "advisories": advisories, "singles": singles, "record": record, "root": str(estimate.root)}
+
+
+def _project7(observed: Mapping[str, Any], form: Mapping[str, Any]) -> dict[str, Any]:
+    record = m5a1.project_case7({**observed, "notes": projectable(observed["notes"])}, form, "mechanism")
+    return {**successor_notes(record, observed["notes"], observed["root"]), "labels": row_labels(observed["advisories"].rows)}
+
+
+def _observe8(loaded: Verified, form: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str, ...], str]:
+    """M5a-1's two reader variants, each in its own session; the static one's conflict rows carry the labels."""
+    controls = m5a1.mirror_controls(form)
+    files = {name: loaded.controls[name]["payload"]["files"] for name in controls if name in loaded.controls}
+    pairs = [(s, n) for s in files for n in files if s != n and files[s].items() < files[n].items()]
+    if len(controls) != 2 or len(pairs) != 1:
+        raise Unprojected("a case 8 mirror without exactly one static and one native-shaped reader")
+    observed, rows, root = {}, (), ""
+    for variant, name in zip(("static", "native"), pairs[0], strict=True):
+        with mirror_session(loaded, [name]) as (session, _record):
+            estimate = session.estimate(phase="explicit")
+            result = session.conflicts(phase="explicit")
+        observed[variant] = {"labels": result.labels, "notes": estimate.closure.notes}
+        if variant == "static":
+            rows, root = tuple(result.rows), str(estimate.root)
+    return observed, rows, root
+
+
+def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The product's record for one mirror form over the successor session: M5a-1's pure projections, the successor's notes and
+    labels. `forms` are the sibling forms a coordinate reference may name. Case 3 is held (Task 8); case 6 is slice 4b's."""
+    kind = str(form.get("mirrors"))
+    if kind in codec2.HELD:
+        raise Unprojected(f"case {kind} is held: {codec2.HELD[kind]}")
+    if kind not in MIRROR_OPERATIONS:
+        raise Unprojected(f"no successor projection for case {kind} yet: pending {PENDING_SLICES[0]}")
+    if kind == "7":
+        return _project7(_observe7(loaded, form), form)
+    if kind == "8":
+        observed, rows, root = _observe8(loaded, form)
+        return case8_record(observed, rows, loaded.contract.get("cases", {}).get("8", {}).get("mode"), root)
+    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
+        estimate = session.estimate(phase="explicit")
+        if kind == "4":
+            result = session.inventory(phase="explicit")
+        else:
+            raw_paths = form.get("paths")
+            paths: Mapping[str, Any] = raw_paths if isinstance(raw_paths, dict) else {}
+            ref = m5a1._COORDINATES_REF.fullmatch(str(form.get("coordinates_ref")))
+            listed = forms.get(ref.group(1), {}).get("coordinates") if ref else form.get("coordinates")
+            [target] = m5a1.decode_indices([paths.get("multiple_path_target")], listed if isinstance(listed, list) else [])
+            group, artifact = str(target).split(":")[:2]
+            result = session.why(group, artifact, phase="explicit")
+    replay = _filtered(m5a1.replay_estimate(estimate))
+    if kind == "4":
+        record = m5a1.project_case4(replay, "mechanism")
+    else:
+        refs = {name: f["coordinates"] for name, f in forms.items() if isinstance(f.get("coordinates"), list)}
+        record = m5a1.project_case5(replay, form, coordinates_of=refs, sharing=None)
+    return {**successor_notes(record, estimate.closure.notes, str(estimate.root)), "labels": row_labels(result.rows)}
+
+
+def evaluate_form(loaded: Verified, name: str, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """One author form: bound to the contract's conventions (else refused, holding sealing), projected, scored."""
+    bind_forms({name: form}, loaded.contract, loaded.manifest_sha256, None)
+    kind = str(form.get("mirrors"))
+    return score(kind, form, project_form(loaded, form, forms), codec2.SHAPES[kind], mirror_cell(kind))
+
+
+def _note_mutations(base: Mapping[str, Any], root: str) -> list[tuple[str, dict[str, Any], str]]:
+    """The successor's note rejections (finding 8), each under `notes`."""
+    notes = list(base.get("notes", []))
+    added = {"subject": root, "kind": "repositories", "profile": ""}
+    out = [
+        ("note-added", {**base, "notes": sorted([*notes, added], key=lambda e: (e["subject"], e["kind"], e["profile"]))}, "notes"),
+        ("note-duplicated", {**base, "notes": [*notes, added, added]}, "notes"),
+        ("note-profile-on-a-plain-kind", {**base, "notes": [{**added, "profile": "dev"}]}, "notes"),
+    ]
+    if notes:
+        out += [
+            ("note-removed", {**base, "notes": notes[1:]}, "notes"),
+            ("note-kind-changed", {**base, "notes": [{**notes[0], "kind": "repositories"}, *notes[1:]]}, "notes"),
+        ]
+    if len(notes) > 1:
+        out.append(("note-order-reversed", {**base, "notes": list(reversed(notes))}, "notes"))
+    return out
+
+
+def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """Each control PASS only when the scorer FAILs it under its own gate. The base is each form with the product's own record
+    (finding 6): before the author's forms exist this proves the scorer's sensitivity only; slice 5 reruns these on the pilot
+    forms. M5a-1's mutation sets carry over, minus its note-key mutations, which the successor's note mutations replace."""
+    out: dict[str, str] = {}
+
+    def judge(label: str, gates: set[str], kind: str, expected: Mapping[str, Any], produce: Any) -> None:
+        try:
+            scored = score(kind, expected, produce(), codec2.SHAPES[kind], mirror_cell(kind))
+        except Unprojected:
+            scored = {"status": "FAIL", "gates": ["unprojected"]}
+        except Refused:
+            scored = {"status": "FAIL", "gates": ["refused"]}
+        tripped = set(scored["gates"])
+        out[label] = "PASS" if scored["status"] == "FAIL" and tripped & gates else f"FAIL: tripped {sorted(tripped)}"
+
+    for name, form in sorted(forms.items()):
+        kind = str(form.get("mirrors"))
+        if kind not in MIRROR_OPERATIONS:
+            continue
+        product = project_form(loaded, form, forms)
+        base = {**form, **product}
+        root = str(product.get("root") or (product["notes"][0]["subject"] if product.get("notes") else "x:x:1"))
+        fixed: Any = functools.partial(dict, product)
+        runs: list[tuple[str, Mapping[str, Any], str]] = list(_note_mutations(base, root))
+        if kind == "4":
+            runs += [r for r in m5a1._graph_rejections(base) if not r[0].startswith("note")]
+        elif kind == "5":
+            runs += [r for r in m5a1._why_rejections(base) if not r[0].startswith("note")]
+        elif kind == "7":
+            runs += [r for r in m5a1._osv_rejections({**base, "note_subjects": {}}) if not r[0].startswith("note")]
+        else:
+            runs += [
+                ("native-comparison-deferred", {**base, "actual_native_comparison": "deferred_to_m5a_2"}, "labels"),
+                ("resolved-wording-on-static-evidence", {**base, "static_reader_label": "resolved build"}, "labels"),
+            ]
+            first = m5a1.mirror_controls(form)[0]
+            same = {**form, "inputs": {**form["inputs"], "controls": [first, first]}}
+            judge(
+                f"{name}:both-labels-from-one-workspace",
+                set(m5a1._REFUSED),
+                kind,
+                base,
+                functools.partial(project_form, loaded, same, forms),
+            )
+        for label, mutated, gate in runs:
+            judge(f"{name}:{label}", {gate}, kind, mutated, fixed)
+        for bad in ("answer [basis: native]", "answer [basis: native-only]"):
+            tampered = {**product, "labels": sorted([*product["labels"], bad])}
+            judge(f"{name}:label-{bad.split(': ')[1][:-1]}", {"labels"}, kind, {**form, **tampered}, functools.partial(dict, tampered))
+        if kind == "7":
+            observed = _observe7(loaded, form)
+            for label, tamper, gate in m5a1._osv_faults(base):
+                copied = {**observed, "record": copy.deepcopy(observed["record"]), "singles": copy.deepcopy(observed["singles"])}
+                tamper(copied)
+                judge(f"{name}:{label}", {gate}, kind, base, functools.partial(_project7, copied, form))
+    return out
 
 
 def rehearsal(loaded: Verified) -> dict[str, Any]:
