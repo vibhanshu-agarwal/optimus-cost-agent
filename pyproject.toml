@@ -14,6 +14,7 @@ dependencies = [
   "opentelemetry-api>=1.44,<2",
   "opentelemetry-exporter-otlp-proto-http>=1.44,<2",
   "opentelemetry-sdk>=1.44,<2",
+  "packaging>=26.3,<27",
   "pathspec==1.1.1",
   "Pillow>=13,<14",
   "psycopg[binary]>=3.2,<4",
