@@ -1387,3 +1387,140 @@ def test_gradle_advisories_never_query_a_local_project_name(tmp_path: Path) -> N
         result = session.advisories(phase="explicit")
         assert "org.x:core:1: not_queried dependency.not_looked_up" in result.rows
         assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
+
+
+UV_PYPROJECT = b"""[project]
+name = "app"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["requests>=2", "colorama; sys_platform == 'win32'"]
+
+[dependency-groups]
+test = ["pytest>=8"]
+"""
+UV_LOCK = b"""version = 1
+revision = 3
+requires-python = ">=3.11"
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "requests" },
+]
+
+[package.dev-dependencies]
+test = [{ name = "pytest" }]
+
+[package.metadata]
+requires-dist = [
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "requests", specifier = ">=2" },
+]
+
+[package.metadata.requires-dev]
+test = [{ name = "pytest", specifier = ">=8" }]
+
+[[package]]
+name = "requests"
+version = "2.32.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [{ name = "urllib3" }]
+
+[[package]]
+name = "urllib3"
+version = "2.2.2"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "colorama"
+version = "0.4.6"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "pytest"
+version = "8.3.0"
+source = { registry = "https://pypi.org/simple" }
+"""
+UV_FILES = {"pyproject.toml": UV_PYPROJECT, "uv.lock": UV_LOCK}
+UV_LINUX = "uv:.,python=3.12.4,platform=linux"
+
+
+def test_a_uv_project_inventory_follows_the_lock_for_the_target_and_sends_nothing(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, UV_FILES))
+    result = session.inventory(UV_LINUX, phase="explicit")
+    assert result.status == "ok" and "dep urllib3==2.2.2 from pypi (transitive) [basis: lock]" in result.rows
+    assert not any("colorama" in row for row in result.rows)
+    windows = session.inventory("uv:.,python=3.12.4,platform=win32,group=test", phase="explicit")
+    assert {"dep colorama==0.4.6 from pypi (direct) [basis: lock]", "dep pytest==8.3.0 from pypi (direct) [basis: lock]"} <= set(
+        windows.rows
+    )
+    assert session.selection_reads[UV_LINUX] == {
+        "pyproject.toml": hashlib.sha256(UV_PYPROJECT).hexdigest(),
+        "uv.lock": hashlib.sha256(UV_LOCK).hexdigest(),
+        **{path: "reason:missing" for path in ("pom.xml", "build.gradle", "build.gradle.kts")},
+    }
+    assert online.sent() == []
+
+
+def test_a_uv_project_with_no_target_answers_with_the_conditional_edges_on_the_frontier(online: World, tmp_path: Path) -> None:
+    result = online.session(workspace(tmp_path, UV_FILES)).inventory(phase="explicit")  # a uv-only workspace needs no prefix
+    assert result.status == "partial" and any("target_unknown" in line and "colorama" in line for line in result.frontier)
+    assert "dep requests==2.32.3 from pypi (direct) [basis: lock]" in result.rows
+
+
+def test_uv_graph_answers_use_the_pypi_group_and_keep_resolver_history_unknown(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, UV_FILES))
+    why = session.why("pypi", "URLLIB3", UV_LINUX, phase="explicit")
+    assert why.status == "ok" and why.rows == ("app 0.1.0 > requests 2.32.3 > urllib3 2.2.2 [basis: lock]",)
+    assert session.why("org.x", "urllib3", UV_LINUX, phase="explicit").reason == "dependency.uv_names_use_the_pypi_group"
+    conflicts = session.conflicts(UV_LINUX, phase="explicit")
+    assert conflicts.status == "partial" and "resolver history unknown" in conflicts.rows[0]
+    assert session.diff("pypi", "requests", "3.0", UV_LINUX, phase="explicit").reason == "dependency.uv_relock_required"
+    compat = session.compatibility(UV_LINUX, phase="explicit")
+    assert "declared requires-python >=3.11 [basis: declared]" in compat.rows
+    assert "target python 3.12.4 is within requires-python [basis: declared]" in compat.rows
+    assert any("no support evidence" in line for line in compat.frontier)
+    advice = session.advice(UV_LINUX, phase="explicit")
+    assert advice.status == "partial" and any("no recommendation" in row for row in advice.rows)
+    assert online.sent() == []
+
+
+def test_a_stale_or_unusable_uv_lock_is_visible(online: World, tmp_path: Path) -> None:
+    stale = online.session(
+        workspace(tmp_path / "stale", {**UV_FILES, "pyproject.toml": UV_PYPROJECT.replace(b"requests>=2", b"requests>=3")})
+    )
+    assert any("lock stale: requires_dist_changed" in line for line in stale.inventory(UV_LINUX, phase="explicit").frontier)
+    broken = online.session(workspace(tmp_path / "broken", {**UV_FILES, "uv.lock": b"version = 7\n"}))
+    assert broken.inventory(UV_LINUX, phase="explicit").reason == "dependency.uv_unsupported_lock_version"
+    missing = online.session(workspace(tmp_path / "missing", {"pyproject.toml": UV_PYPROJECT}))
+    assert missing.inventory("uv:.", phase="explicit").reason == "dependency.uv_lock_missing"
+
+
+@pytest.mark.parametrize(
+    ("selector", "reason"),
+    [
+        ("uv:.,python=3.12", "dependency.uv_target_malformed"),
+        ("uv:.,platform=beos", "dependency.uv_target_malformed"),
+        ("uv:.,colour=blue", "dependency.uv_option_unknown"),
+        ("uv:.,group=nope", "dependency.uv_unknown_group"),
+        ("uv:.,python=3.9.1,platform=linux", "dependency.uv_target_outside_requires_python"),
+    ],
+)
+def test_uv_selector_options_are_checked(online: World, tmp_path: Path, selector: str, reason: str) -> None:
+    assert online.session(workspace(tmp_path, UV_FILES)).inventory(selector, phase="explicit").reason == reason
+
+
+def test_a_workspace_with_a_pom_and_a_uv_project_needs_an_ecosystem(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, {**UV_FILES, "pom.xml": APP}))
+    result = session.inventory(phase="explicit")
+    assert result.status == "ambiguous" and result.reason == "ecosystem_ambiguous" and set(result.options) == {"maven:.", "uv:."}
+    assert session.inventory("maven:.", phase="explicit").status != "ambiguous"
+    assert session.inventory("uv:.", phase="explicit").status == "partial"
+
+
+def test_a_pyproject_without_a_uv_lock_leaves_a_maven_module_alone(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, {"pom.xml": APP, "pyproject.toml": b"[tool.ruff]\n"}))
+    assert session.inventory(phase="explicit").status != "ambiguous"

@@ -19,6 +19,7 @@ import binascii
 import hashlib
 import os
 import posixpath
+import re
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from importlib import resources
 from typing import Any
+
+from packaging.specifiers import SpecifierSet
 
 from context_engine.dependency import ClosureResult, ClosureSession, FrontierStop, Inventory, ModelUnavailable
 from context_engine.dependency_evidence import (
@@ -90,6 +93,19 @@ from context_engine.maven_workspace import (
     select_module,
     workspace_names,
 )
+from context_engine.uv_dependency import (
+    UV_LABEL,
+    UvGraph,
+    UvRejected,
+    parse_pyproject,
+    parse_uv_lock,
+    project_lock,
+    target_environment,
+    uv_conflicts_result,
+    uv_failed,
+    uv_inventory_result,
+    uv_why_result,
+)
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
 from optimus.context.dependency_turn import DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
@@ -105,7 +121,14 @@ GRADLE_BUILDS = ("build.gradle", "build.gradle.kts")
 GRADLE_CATALOG = "gradle/libs.versions.toml"  # the standard catalog, beside the root settings
 GRADLE_LOCK = "gradle.lockfile"
 GRADLE_SETTINGS = ("settings.gradle", "settings.gradle.kts")
-ECOSYSTEMS = ("gradle", "maven")  # a selector's optional prefix: `gradle:<dir>` or `maven:<dir>`
+ECOSYSTEMS = ("gradle", "maven", "uv")  # a selector's optional prefix: `gradle:<dir>`, `maven:<dir>` or `uv:<dir>[,options]`
+UV_PROJECT = "pyproject.toml"
+UV_LOCK = "uv.lock"  # beside the project, else at the workspace root
+UV_GROUP = "pypi"  # Python names travel in the shared group:artifact grammar as `pypi:<name>`
+_UV_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_UV_PYTHON = re.compile(r"[0-9]{1,2}\.[0-9]{1,3}\.[0-9]{1,3}")
+_UV_PLATFORMS = frozenset({"linux", "win32", "darwin"})
+_UV_MACHINE = re.compile(r"[A-Za-z0-9_]{1,16}")
 NATIVE_ONLY_GRAPH = "graph coverage unknown: needs a matching approved Gradle resolution report [basis: native-only]"
 
 
@@ -162,6 +185,49 @@ class GradleEstimate:
     scan: GradleScan
     lock: GradleLock | None
     limits: tuple[str, ...]  # catalog and lock files that could not be used, with their reasons
+
+
+@dataclass(frozen=True)
+class UvEstimate:
+    """One uv project's lock projection for an explicit target (Plan 12.18 Task 3). Nothing is resolved or looked up."""
+
+    module: str  # the project directory, "" for the root
+    graph: UvGraph
+    target: Mapping[str, str] | None
+
+
+@dataclass(frozen=True)
+class _UvOptions:
+    directory: str
+    target: Mapping[str, str] | None
+    extras: tuple[str, ...]
+    groups: tuple[str, ...]
+
+
+def _uv_options(text: str) -> _UvOptions | str:
+    """`<dir>[,python=X.Y.Z,platform=linux|win32|darwin[,machine=M]][,extra=E][,group=G]`, or the refusal reason."""
+    directory, *pairs = text.split(",")
+    found: dict[str, str] = {}
+    extras: list[str] = []
+    groups: list[str] = []
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or key not in {"python", "platform", "machine", "extra", "group"}:
+            return "dependency.uv_option_unknown"
+        if key in {"extra", "group"}:
+            if not _UV_NAME.fullmatch(value):
+                return "dependency.uv_option_malformed"
+            (extras if key == "extra" else groups).append(value)
+        elif key in found:
+            return "dependency.uv_option_malformed"
+        else:
+            found[key] = value
+    if not found:
+        return _UvOptions(directory, None, tuple(extras), tuple(groups))
+    python, platform, machine = found.get("python", ""), found.get("platform", ""), found.get("machine", "x86_64")
+    if not _UV_PYTHON.fullmatch(python) or platform not in _UV_PLATFORMS or not _UV_MACHINE.fullmatch(machine):
+        return "dependency.uv_target_malformed"  # a target is a full Python version and a platform, or none at all
+    return _UvOptions(directory, target_environment(python=python, platform=platform, machine=machine), tuple(extras), tuple(groups))
 
 
 @dataclass
@@ -272,17 +338,17 @@ class DependencySession:
         # every module selection's file reads, by selector, for the approval receipt (Task 4); kept even when nothing is selected
         self.selection_reads: dict[str | None, Mapping[str, str]] = {}
         # each selector's ecosystem decision: the Maven selector and None, or the Gradle estimate or why there is none
-        self._routes: dict[str | None, tuple[str | None, GradleEstimate | OperationResult | None]] = {}
+        self._routes: dict[str | None, tuple[str | None, GradleEstimate | UvEstimate | OperationResult | None]] = {}
         self._probe_reads: dict[str | None, Mapping[str, str]] = {}  # the build files the decision read, bound like the rest
 
     # --- the estimate -----------------------------------------------------------------------------------------------
 
     def estimate(
         self, selector: str | None = None, *, phase: Phase, profiles: frozenset[str] = frozenset()
-    ) -> Estimate | GradleEstimate | OperationResult:
-        plain, gradle = self._route(selector, phase)
-        if gradle is not None:
-            return gradle
+    ) -> Estimate | GradleEstimate | UvEstimate | OperationResult:
+        plain, other = self._route(selector, phase)
+        if other is not None:
+            return other
         key = (plain, profiles)
         if key in self._estimates:
             estimate = self._estimates[key]
@@ -294,19 +360,23 @@ class DependencySession:
         self.selection_reads[selector] = {**self.selection_reads.get(plain, {}), **self._probe_reads.get(selector, {})}
         return estimate
 
-    def _route(self, selector: str | None, phase: Phase) -> tuple[str | None, GradleEstimate | OperationResult | None]:
-        """Which ecosystem answers ``selector``: (the Maven selector, None), or (selector, the Gradle estimate or a failure).
+    def _route(self, selector: str | None, phase: Phase) -> tuple[str | None, GradleEstimate | UvEstimate | OperationResult | None]:
+        """Which ecosystem answers ``selector``: (the Maven selector, None), or (selector, the Gradle or uv estimate or a failure).
 
-        A module directory with a Gradle build and no POM is Gradle; with both it needs `gradle:<dir>` or `maven:<dir>`.
-        The decision's reads are bound into the receipt, and a decision that ran out of time is not kept."""
+        A module directory is Maven with a POM, Gradle with a Gradle build, uv with a `pyproject.toml` and a `uv.lock` beside
+        it or at the root; with more than one it needs an ecosystem prefix. The decision's reads are bound into the receipt,
+        and a decision that ran out of time is not kept."""
         if selector in self._routes:
             return self._routes[selector]
         prefix, sep, rest = (selector or "").partition(":")
         forced = prefix if sep and prefix in ECOSYSTEMS else None
         plain = (rest or None) if forced else selector
-        directory = normalize_selector(plain or ".")
+        options = _uv_options(plain or ".") if forced == "uv" else _UvOptions(plain or ".", None, (), ())
+        if isinstance(options, str):
+            return selector, failed("inventory", options)
+        directory = normalize_selector(options.directory or ".")
         if directory is None:  # an unusable plain selector keeps the Maven selection's own refusal
-            return plain, failed("inventory", "module_unavailable") if forced == "gradle" else None
+            return plain, failed("inventory", "module_unavailable") if forced in ("gradle", "uv") else None
         reads: dict[str, str] = {}
         try:
             with self.run.charged(phase) as check:
@@ -324,13 +394,28 @@ class DependencySession:
                 builds = {path: read(path) for path in (posixpath.join(directory, name) for name in GRADLE_BUILDS)}
                 pom = posixpath.join(directory, "pom.xml")
                 read(pom)
-                present = [path for path in builds if reads[path] != "reason:missing"]
-                route: tuple[str | None, GradleEstimate | OperationResult | None]
-                if forced == "maven" or (forced is None and not present):
-                    route = plain, None
-                elif forced is None and reads[pom] != "reason:missing":
+                project = posixpath.join(directory, UV_PROJECT)
+                locks = tuple(dict.fromkeys((posixpath.join(directory, UV_LOCK), UV_LOCK)))
+                uv_files = {path: read(path) for path in (project, *locks)}
+                present = {
+                    "gradle": any(reads[path] != "reason:missing" for path in builds),
+                    "maven": reads[pom] != "reason:missing",
+                    "uv": reads[project] != "reason:missing" and any(reads[path] != "reason:missing" for path in locks),
+                }
+                chosen = forced or next(iter([name for name in ECOSYSTEMS if present[name]] or ["maven"]))
+                route: tuple[str | None, GradleEstimate | UvEstimate | OperationResult | None]
+                if forced is None and sum(present.values()) > 1:
                     shown = directory or "."
-                    route = selector, failed("inventory", "ecosystem_ambiguous", options=(f"gradle:{shown}", f"maven:{shown}"))
+                    route = (
+                        selector,
+                        failed(
+                            "inventory", "ecosystem_ambiguous", options=tuple(f"{name}:{shown}" for name in ECOSYSTEMS if present[name])
+                        ),
+                    )
+                elif chosen == "maven":
+                    route = plain, None
+                elif chosen == "uv":
+                    route = selector, self._uv(directory, project, locks, uv_files, check, reads, options)
                 else:
                     route = selector, self._gradle(directory, builds, read, check, reads)
         except DependencyStop as stop:
@@ -385,6 +470,39 @@ class DependencySession:
         except GradleRejected as error:
             return failed("inventory", error.reason)
         return GradleEstimate(directory, scan, lock, tuple(limits))
+
+    def _uv(
+        self,
+        directory: str,
+        project_path: str,
+        locks: tuple[str, ...],
+        files: Mapping[str, bytes | None],
+        check: Callable[[], None],
+        reads: Mapping[str, str],
+        options: _UvOptions,
+    ) -> UvEstimate | OperationResult:
+        """One uv project from its own `pyproject.toml` and the nearest `uv.lock`; nothing is resolved or looked up."""
+        project_data = files[project_path]
+        if project_data is None:
+            return failed(
+                "inventory",
+                "dependency.uv_project_missing" if reads[project_path] == "reason:missing" else "dependency.uv_project_unavailable",
+            )
+        lock_path = next((path for path in locks if reads[path] != "reason:missing"), None)
+        if lock_path is None:
+            return failed("inventory", "dependency.uv_lock_missing")
+        lock_data = files[lock_path]
+        if lock_data is None:
+            return failed("inventory", "dependency.uv_lock_unavailable")
+        check()
+        try:
+            project = parse_pyproject(project_data)
+            lock = parse_uv_lock(lock_data)
+            check()
+            graph = project_lock(lock, project, member=project.name, target=options.target, extras=options.extras, groups=options.groups)
+        except UvRejected as error:
+            return uv_failed("inventory", error)
+        return UvEstimate(directory, graph, options.target)
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
         try:
@@ -509,6 +627,8 @@ class DependencySession:
         if isinstance(estimate, GradleEstimate):
             result = gradle_inventory_result(estimate.module, estimate.scan, estimate.lock)
             return replace(result, frontier=(*result.frontier, *estimate.limits))
+        if isinstance(estimate, UvEstimate):
+            return uv_inventory_result(estimate.graph)
         if isinstance(estimate.inventory, FrontierStop):
             return failed("inventory", estimate.inventory.reason)
         assert estimate.selection.module is not None
@@ -520,6 +640,10 @@ class DependencySession:
             return replace(estimate, operation="why")
         if isinstance(estimate, GradleEstimate):
             return native_only_result("why")
+        if isinstance(estimate, UvEstimate):
+            if group != UV_GROUP:
+                return failed("why", "dependency.uv_names_use_the_pypi_group")
+            return uv_why_result(estimate.graph, artifact)
         return why_result(estimate.closure, group, artifact)
 
     def conflicts(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
@@ -528,6 +652,8 @@ class DependencySession:
             return replace(estimate, operation="conflicts")
         if isinstance(estimate, GradleEstimate):
             return native_only_result("conflicts")
+        if isinstance(estimate, UvEstimate):
+            return uv_conflicts_result(estimate.graph)
         return conflicts_result(estimate.closure)
 
     def diff(self, group: str, artifact: str, version: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
@@ -537,6 +663,8 @@ class DependencySession:
             return replace(estimate, operation="diff")
         if isinstance(estimate, GradleEstimate):
             return native_only_result("diff")
+        if isinstance(estimate, UvEstimate):
+            return failed("diff", "dependency.uv_relock_required")  # a changed version is an unlocked graph: nothing is resolved here
         try:
             check_version(version)
             coordinate(group, artifact, version)
@@ -587,6 +715,8 @@ class DependencySession:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation=operation)
+        if isinstance(estimate, UvEstimate):
+            return _uv_support(operation, estimate)
         if isinstance(estimate, GradleEstimate):
             base = gradle_baseline(estimate.scan)  # the build file's own Boot plugin or platform, toolchain and Cloud platform
         elif isinstance(estimate.inventory, FrontierStop):
@@ -625,6 +755,8 @@ class DependencySession:
             return replace(estimate, operation="advisories")
         if isinstance(estimate, GradleEstimate):
             return self._gradle_advisories(estimate, phase)
+        if isinstance(estimate, UvEstimate):
+            return failed("advisories", "dependency.uv_advisories_unavailable")
         workspace = set(estimate.selection.descriptors)
         return self._osv([node for node in estimate.closure.nodes if node not in workspace], phase)
 
@@ -889,6 +1021,23 @@ def _without_pending(result: ClosureResult) -> ClosureResult:
     """A wave limit leaves pending reads: they are reported as not looked up, never as a hidden internal state."""
     frontier = tuple(replace(stop, reason=NOT_LOOKED_UP) if stop.reason == _PENDING else stop for stop in result.frontier)
     return replace(result, frontier=tuple(dict.fromkeys(frontier)))
+
+
+def _uv_support(operation: Any, estimate: UvEstimate) -> OperationResult:
+    """`Requires-Python` is a declared constraint. Support and recommendations need their own evidence (C3), which a uv
+    project does not have here, so neither is claimed."""
+    graph = estimate.graph
+    rows = []
+    if graph.requires_python is not None:
+        rows.append(f"declared requires-python {graph.requires_python} [basis: declared]")
+        if estimate.target is not None:
+            version = estimate.target["python_full_version"]
+            inside = SpecifierSet(graph.requires_python).contains(version, prereleases=True)
+            rows.append(f"target python {version} is {'within' if inside else 'outside'} requires-python [basis: declared]")
+    if operation == "advice":
+        rows.append("no recommendation: Python support evidence is not available [basis: declared]")
+    frontier = ("no support evidence for Python packages: no support or end-of-life claim is made",)
+    return OperationResult(operation, "partial", tuple(rows), frontier=frontier, labels=(UV_LABEL,))
 
 
 def _conflicting(first: Mapping[str, str], second: Mapping[str, str]) -> bool:

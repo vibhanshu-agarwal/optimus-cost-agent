@@ -105,7 +105,7 @@ def test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing(online:
     _, why = turn.run("why org.x:a")
     # a module block also binds the Gradle build paths that made it a Maven module (Plan 12.18 Task 2)
     assert why is not None and why.phase == "explicit" and why.module == "com.acme:app:1"
-    assert set(why.inputs) == names
+    assert set(why.inputs) == names | {"pyproject.toml", "uv.lock"}  # and a uv project's files (Plan 12.18 Task 3)
     sent = len(online.sent())
     for argument in ("install org.x:a", "lookup ../etc/passwd", "why org.x:a extra", "diff org.x:a", "why org.x:a prerelease",
                      "lookup org.x:a module=app", "lookup " + "g" * 121 + ":a", "diff org.x:a " + "1" * 49):  # fmt: skip
@@ -147,6 +147,21 @@ def test_a_gradle_build_added_after_a_maven_block_needs_fresh_planning(online: W
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None and svc.verify(receipt) is None
     (root / "build.gradle").write_bytes(b"dependencies {}\n")
+    assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_uv_project_added_after_a_maven_block_needs_fresh_planning(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 3: a module that became ambiguous with a uv project is never approved as Maven."""
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a")
+    assert why is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "pyproject.toml").write_bytes(b"[project]\nname = 'x'\n")
+    (root / "uv.lock").write_bytes(b"version = 1\n")
     assert svc.verify(receipt) == "dependency.input_changed"
 
 
@@ -491,3 +506,22 @@ def test_the_run_dispatch_and_receipt_check_leave_body_free_trace_rows(online: W
     assert receipt_valid_until(receipt) == min(
         (s["valid_until"] for s in json.loads(receipt)["blocks"][why.digest]["sources"] if s["valid_until"] is not None), default=None
     )
+
+
+def test_a_deps_line_selects_a_uv_project_and_binds_its_files(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 3: `module=uv:.,...` passes the shared grammar, Python names use the `pypi` group, and the block binds
+    the project and its lock, so a changed lock needs fresh planning."""
+    from tests.unit.context.test_dependency_service import UV_FILES, UV_LINUX
+
+    root = workspace(tmp_path, UV_FILES)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, why = turn.run(f"why pypi:urllib3 module={UV_LINUX}")
+    assert why is not None and "requests 2.32.3 > urllib3 2.2.2 [basis: lock]" in text
+    assert why.inputs["uv.lock"] == hashlib.sha256(UV_FILES["uv.lock"]).hexdigest() and why.module is None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "uv.lock").write_bytes(UV_FILES["uv.lock"].replace(b"2.2.2", b"2.2.3"))
+    assert svc.verify(receipt) == "dependency.input_changed"
+    assert online.sent() == []
