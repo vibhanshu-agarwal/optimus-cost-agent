@@ -505,18 +505,176 @@ def test_the_cell_comes_from_the_contracts_operation_table() -> None:
         ev2.cell_for(contract, "5")
 
 
-def test_the_successor_codec_carries_m5a1_minus_its_deferrals() -> None:
+def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_support() -> None:
     """Fable finding 2: no rule is fixed by a deferral, case 8's native comparison and case 4's warm timing are scored, case 3
-    is held by name with no rules, and every other M5a-1 rule is carried unchanged."""
+    is held by name with no rules. Slice 2: M5a-1's note maps and references (#868) and case 1's merged support (#867) are
+    replaced; every other M5a-1 rule is carried unchanged."""
     from tools.plan12_memory import m5a_codec as codec1
 
     deferred = [k for k, r in codec2.RULES.items() if r.cls == "fixed" and re.search(r"defer|unrun|m5a-2|until", r.source, re.I)]
     assert deferred == []
     assert codec2.RULES["8:$.actual_native_comparison"].cls == "scored" and codec2.RULES["4:$.warm_timing"].cls == "scored"
     assert set(codec2.HELD) == {"3"} and not [k for k in codec2.RULES if k.startswith("3:")]
-    replaced = {"8:$.actual_native_comparison", "4:$.warm_timing"}
-    assert {k: r for k, r in codec2.RULES.items() if k not in replaced} == {k: r for k, r in codec1.RULES.items() if k not in replaced}
+    gone = {k for k in codec1.RULES if ".note_" in k} | {"1:$.current_support"}
+    changed = gone | {"8:$.actual_native_comparison", "4:$.warm_timing", "1:$.compatibility", "1:$.full_case_gate"}
+    assert not gone & set(codec2.RULES)
+    assert {k: r for k, r in codec2.RULES.items() if k in codec1.RULES and k not in changed} == {
+        k: r for k, r in codec1.RULES.items() if k not in changed
+    }
+    bases = {"1:$", "2:$", "4:$", "5:$", "6:$.managed", "6:$.unmanaged", "7:$", "8:$"}
+    added = {f"{base}.notes[].{leaf}" for base in bases for leaf in ("subject", "kind", "profile")}
+    added |= {f"1:$.{name}" for name in ("java_compatibility", "boot_support", "cloud_support", "publication", "recommendation")}
+    assert set(codec2.RULES) - set(codec1.RULES) == added
+    assert all(codec2.RULES[k].cls == "scored" for k in added)
+    for key, rule in codec2.RULES.items():
+        for domain in re.findall(r"words:(\w+)", rule.encoding):
+            assert domain in codec2.WORDS, key
+    assert codec2.disjoint() == []
     assert codec2.SCHEMA != codec1.SCHEMA
+
+
+def _fact_statuses(function: str) -> set[str]:
+    import ast
+
+    tree = ast.parse(Path("src/context_engine/dependency_evidence.py").read_text(encoding="utf-8"))
+    [node] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function]
+    return {
+        call.args[0].value
+        for call in ast.walk(node)
+        if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "Fact" and isinstance(call.args[0], ast.Constant)
+    }
+
+
+def test_case_1_vocabularies_are_the_products_own_statuses_plus_absent() -> None:
+    """Fable findings 1 and 7: each case 1 word set is derived from the product, never typed by hand, so a status the product
+    adds (as `listed` was missed) fails here; `absent` is a fact the advice never reached."""
+    import typing
+
+    from context_engine.dependency_evidence import Advice
+
+    expected = {
+        "compatibility": _fact_statuses("cloud_compatibility") | _fact_statuses("java_fact"),
+        "support": _fact_statuses("support_fact"),
+        "publication": _fact_statuses("_publication_fact"),
+        "recommendation": set(typing.get_args(typing.get_type_hints(Advice)["status"])),
+    }
+    assert "listed" in expected["publication"]
+    for domain, statuses in expected.items():
+        assert set(codec2.WORDS[domain]) == statuses | {"absent"}, domain
+
+
+def test_note_kinds_are_exactly_the_products_and_all_mark_the_answer_incomplete() -> None:
+    from context_engine import dependency
+
+    source = Path("src/context_engine/dependency.py").read_text(encoding="utf-8")
+    kinds = set(re.findall(r'notes\.append\(f?"([a-z_]+)[:"]', source)) - {"profile_"}
+    kinds |= {f"profile_{kind}" for kind in dependency._ACTIVATION_KIND.values()}
+    assert set(codec2.NOTE_KINDS) == kinds == set(codec2.WORDS["note_kind"])
+    assert codec2.DEGRADES_COMPLETENESS == dict.fromkeys(codec2.NOTE_KINDS, True)  # Task 7 owns any relaxation
+
+
+def test_note_entries_name_the_declaring_pom_the_kind_and_the_profile() -> None:
+    notes = (
+        "repositories:org.r:r:1",
+        "profile_inactive:org.c:c:1:spring",
+        "profile_repositories:org.c:c:1:spring",
+        "unresolved_management:org.m:m:2",
+        "limit",
+        "limit",
+    )
+    assert ev2.note_entries(notes, "org.app:app:1") == [
+        {"subject": "org.app:app:1", "kind": "limit", "profile": ""},
+        {"subject": "org.c:c:1", "kind": "profile_inactive", "profile": "spring"},
+        {"subject": "org.c:c:1", "kind": "profile_repositories", "profile": "spring"},
+        {"subject": "org.m:m:2", "kind": "unresolved_management", "profile": ""},
+        {"subject": "org.r:r:1", "kind": "repositories", "profile": ""},
+    ]
+    for unknown in ("declares_repositories:org.r:r:1", "profile_inactive:org.c:c:1", "frontier"):
+        with pytest.raises(ev2.Unprojected):
+            ev2.note_entries((unknown,), "org.app:app:1")
+
+
+@pytest.mark.parametrize(
+    ("entries", "fault"),
+    [
+        ([{"subject": "a:a:1", "kind": "repositories", "profile": ""}] * 2, "sorted and duplicate-free"),
+        (
+            [{"subject": "b:b:1", "kind": "repositories", "profile": ""}, {"subject": "a:a:1", "kind": "repositories", "profile": ""}],
+            "sorted and duplicate-free",
+        ),
+        ([{"subject": "a:a:1", "kind": "profile_inactive", "profile": ""}], "names no profile"),
+        ([{"subject": "a:a:1", "kind": "repositories", "profile": "p"}], "names a profile"),
+        ([{"subject": "a:a:1", "kind": "declarations", "profile": ""}], "outside the note kinds"),
+        ([{"subject": "a:a:1", "kind": "repositories"}], "not a subject, kind and profile"),
+        ({"a:a:1": "repositories"}, "not a list"),
+    ],
+)
+def test_a_note_list_off_the_convention_fails_notes_even_when_both_sides_agree(entries: Any, fault: str) -> None:
+    result = ev2.score("n", {"notes": entries}, {"notes": entries}, NOTE_SPEC, [], NOTE_RULES)
+    assert result["status"] == "FAIL" and "notes" in result["gates"]
+    assert any(fault in item for item in result["conventions"]), result
+
+
+def test_a_missed_profile_fails_notes() -> None:
+    """Fable finding 5: two inactive profiles on one POM are two entries; a product that notes only one fails."""
+    two = ev2.note_entries(("profile_inactive:a:a:1:p1", "profile_inactive:a:a:1:p2"), "a:a:1")
+    one = ev2.note_entries(("profile_inactive:a:a:1:p1",), "a:a:1")
+    assert ev2.score("n", {"notes": two}, {"notes": two}, NOTE_SPEC, [], NOTE_RULES)["status"] == "PASS"
+    assert ev2.score("n", {"notes": two}, {"notes": one}, NOTE_SPEC, [], NOTE_RULES)["gates"] == ["notes"]
+
+
+def test_a_note_kind_difference_and_a_one_sided_breach_each_fail_notes() -> None:
+    inactive = ev2.note_entries(("profile_inactive:a:a:1:p",), "a:a:1")
+    default = ev2.note_entries(("profile_default:a:a:1:p",), "a:a:1")
+    assert ev2.score("n", {"notes": inactive}, {"notes": default}, NOTE_SPEC, [], NOTE_RULES)["gates"] == ["notes"]
+    unsorted = list(reversed(ev2.note_entries(("repositories:a:a:1", "repositories:b:b:1"), "a:a:1")))
+    for expected, actual in ((unsorted, sorted(unsorted, key=str)), (sorted(unsorted, key=str), unsorted)):
+        result = ev2.score("n", {"notes": expected}, {"notes": actual}, NOTE_SPEC, [], NOTE_RULES)
+        assert result["status"] == "FAIL" and len(result["conventions"]) == 1
+
+
+CASE1 = {
+    "compatibility": "compatible",
+    "java_compatibility": "compatible",
+    "boot_support": "supported",
+    "cloud_support": "supported",
+    "publication": "published",
+    "recommendation": "recommended",
+    "full_case_gate": "accepted",
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "gate"),
+    [
+        ({}, "accepted"),
+        ({"cloud_support": "ended"}, "unknown"),
+        ({"compatibility": "absent", "recommendation": "absent"}, "unknown"),
+        ({"recommendation": "not_recommended"}, "unknown"),
+    ],
+)
+def test_case_1s_gate_is_derived_from_its_own_fields(change: dict[str, str], gate: str) -> None:
+    record = {**CASE1, **change}
+    assert codec2.case1_gate(record) == gate
+    consistent = {**record, "full_case_gate": gate}
+    assert ev2.conventions("1", consistent) == []
+    wrong = {**record, "full_case_gate": "unknown" if gate == "accepted" else "accepted"}
+    assert any("full_case_gate" in fault for _gate, fault in ev2.conventions("1", wrong))
+
+
+NOTE_SPEC = {
+    "type": "object",
+    "required": {
+        "notes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": {"subject": {"type": "string"}, "kind": {"type": "string"}, "profile": {"type": "string"}},
+            },
+        }
+    },
+}
+NOTE_RULES = {f"n:$.notes[].{leaf}": codec2.RULES[f"4:$.notes[].{leaf}"] for leaf in ("subject", "kind", "profile")}
 
 
 def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:

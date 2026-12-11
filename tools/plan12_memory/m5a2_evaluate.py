@@ -18,7 +18,7 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
@@ -51,7 +51,6 @@ HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m
 
 CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8")
 PENDING_SLICES: Final = (
-    "2: #867 compatibility vs support, #868 subject/kind entries, #871 public-evidence checks",
     "3: the frozen conventions and operation table, the public pilot with the independent author",
     "4: projections for each case over the successor sessions, and the regression controls for cases 3, 7 and 8",
 )
@@ -557,11 +556,8 @@ def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any], rules: 
             return value
         if rule.encoding.startswith("'<subject>: <word>'"):
             subject, sep, word = value.rpartition(": ")
-            return [subject, m5a1.codec.code_for(domains[0], word) or m5a1._NO_WORD] if sep else m5a1._NO_WORD
-        if domains[0] == "note_kind":
-            codes = m5a1.note_codes(value)
-            return m5a1._NO_WORD if codes is None else codes
-        return m5a1.codec.code_for(domains[0], value) or m5a1._NO_WORD
+            return [subject, codec2.code_for(domains[0], word) or m5a1._NO_WORD] if sep else m5a1._NO_WORD
+        return codec2.code_for(domains[0], value) or m5a1._NO_WORD
 
     def walk(value: Any, sub: Mapping[str, Any], path: str) -> Any:
         if "any_of" in sub:
@@ -621,6 +617,69 @@ def score_record(
     return {"status": "PASS" if not differs else "FAIL", "differs": differs, "gates": gates}
 
 
+def note_entries(notes: Iterable[str], root: str) -> list[dict[str, str]]:
+    """The product's notes as the successor's entries (#868): one per (declaring POM, kind, profile), sorted, duplicate-free.
+    `limit` names the root; a marker outside the successor's kinds is Unprojected, never skipped (Fable review 2, finding 6)."""
+    found: set[tuple[str, str, str]] = set()
+    for note in notes:
+        kind, _, rest = note.partition(":")
+        parts = rest.split(":", 3)
+        if kind == "limit" and not rest:
+            found.add((root, kind, ""))
+        elif kind in codec2.PROFILE_KINDS and len(parts) == 4 and all(parts):
+            found.add((":".join(parts[:3]), kind, parts[3]))
+        elif kind in ("repositories", "unresolved_management") and len(parts) == 3 and all(parts):
+            found.add((rest, kind, ""))
+        else:
+            raise Unprojected(f"a note the successor has no entry for: {kind}")
+    return [{"subject": s, "kind": k, "profile": p} for s, k, p in sorted(found)]
+
+
+def _note_faults(entries: Any, path: str) -> list[str]:
+    if not isinstance(entries, list):
+        return [f"{path}: not a list"]
+    faults, keys = [], []
+    for entry in entries:
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"subject", "kind", "profile"}
+            or not all(isinstance(v, str) for v in entry.values())
+        ):
+            faults.append(f"{path}: an entry is not a subject, kind and profile")
+            continue
+        kind = codec2.code_for("note_kind", entry["kind"])
+        if kind is None:
+            faults.append(f"{path}: a kind outside the note kinds")
+        elif kind in codec2.PROFILE_KINDS and not entry["profile"]:
+            faults.append(f"{path}: a profile kind names no profile")
+        elif kind not in codec2.PROFILE_KINDS and entry["profile"]:
+            faults.append(f"{path}: a kind without a profile names a profile")
+        keys.append((entry["subject"], kind or entry["kind"], entry["profile"]))
+    if keys != sorted(set(keys)):
+        faults.append(f"{path}: entries not sorted and duplicate-free")
+    return faults
+
+
+def conventions(case_id: str, record: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """One record's breaches of the successor's frozen conventions, as (gate, fault). They fail whichever side carries them,
+    so a convention both sides break never passes by agreement."""
+    out: list[tuple[str, str]] = []
+
+    def walk(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "notes":
+                    out.extend(("notes", fault) for fault in _note_faults(item, f"{path}.notes"))
+                else:
+                    walk(item, f"{path}.{key}")
+
+    walk(record, "$")
+    gate = record.get("full_case_gate")
+    if case_id == "1" and isinstance(gate, str) and codec2.code_for("case_gate", gate) != codec2.case1_gate(record):
+        out.append(("support", "$.full_case_gate disagrees with the record's own fields"))
+    return out
+
+
 def score(
     case_id: str,
     expected: Mapping[str, Any],
@@ -643,6 +702,10 @@ def score(
         faults.append("the bases differ from the expected form's")
     if faults:
         result = {**result, "status": "FAIL", "gates": sorted({*result["gates"], "labels"}), "labels": faults}
+    breached = [(g, f"expected: {f}") for g, f in conventions(case_id, e)] + [(g, f"product: {f}") for g, f in conventions(case_id, a)]
+    if breached:
+        gates = {*result["gates"], *(g for g, _f in breached)}
+        result = {**result, "status": "FAIL", "gates": sorted(gates), "conventions": [f for _g, f in breached]}
     return result
 
 
