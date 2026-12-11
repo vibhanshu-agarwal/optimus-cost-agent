@@ -1,0 +1,295 @@
+"""Plan 12.18 Task 2: the Gradle literal scanner, version catalog, lock projection and the Gradle operation table.
+
+Gradle answers are never a resolved graph: declarations are `declared`, a lock is `lock` by configuration, and every
+graph answer (why, conflicts, diff, graph coverage) is `unknown` until a matching approved native report exists.
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+
+import pytest
+
+from context_engine.gradle_dependency import (
+    MAX_BUILD_BYTES,
+    GradleRejected,
+    gradle_inventory_result,
+    native_only_result,
+    parse_catalog,
+    parse_lockfile,
+    scan_build,
+)
+
+
+def _decls(scan):
+    return {(d.configuration, d.group, d.artifact, d.version, d.kind) for d in scan.declarations}
+
+
+def _reasons(scan):
+    return {u.reason for u in scan.unresolved}
+
+
+GROOVY = b"""
+plugins { id 'java' }
+dependencies {
+    implementation 'org.springframework:spring-core:6.1.4'
+    runtimeOnly "org.postgresql:postgresql:42.7.3"
+    implementation platform('org.springframework.boot:spring-boot-dependencies:3.2.3')
+    testImplementation group: 'org.junit.jupiter', name: 'junit-jupiter', version: '5.10.2'
+    compileOnly 'org.projectlombok:lombok'
+}
+"""
+
+KOTLIN = b"""
+plugins { java }
+dependencies {
+    implementation("org.springframework:spring-core:6.1.4")
+    runtimeOnly("org.postgresql:postgresql:42.7.3")
+    implementation(platform("org.springframework.boot:spring-boot-dependencies:3.2.3"))
+    testImplementation(group = "org.junit.jupiter", name = "junit-jupiter", version = "5.10.2")
+    compileOnly("org.projectlombok:lombok")
+}
+"""
+
+EXPECTED = {
+    ("implementation", "org.springframework", "spring-core", "6.1.4", "module"),
+    ("runtimeOnly", "org.postgresql", "postgresql", "42.7.3", "module"),
+    ("implementation", "org.springframework.boot", "spring-boot-dependencies", "3.2.3", "platform"),
+    ("testImplementation", "org.junit.jupiter", "junit-jupiter", "5.10.2", "module"),
+    ("compileOnly", "org.projectlombok", "lombok", None, "module"),
+}
+
+
+def test_groovy_and_kotlin_literals_project_identically() -> None:
+    groovy = scan_build("build.gradle", GROOVY)
+    kotlin = scan_build("build.gradle.kts", KOTLIN)
+    assert _decls(groovy) == EXPECTED
+    assert _decls(kotlin) == EXPECTED
+    assert groovy.unresolved == () and kotlin.unresolved == ()
+
+
+def test_sources_name_the_file_and_line() -> None:
+    scan = scan_build("app/build.gradle", GROOVY)
+    sources = {d.artifact: d.source for d in scan.declarations}
+    assert sources["spring-core"] == "app/build.gradle:4"
+    assert sources["lombok"] == "app/build.gradle:8"
+
+
+def test_comments_hide_declarations_and_strings_keep_slashes() -> None:
+    data = b"""
+dependencies {
+    // implementation 'com.example:hidden-line:1.0'
+    /* implementation 'com.example:hidden-block:1.0'
+       implementation 'com.example:hidden-block2:1.0' */
+    implementation 'com.example:kept:1.0' // trailing comment
+    implementation "com.example:slashes:1.0" /* inline */
+}
+"""
+    scan = scan_build("build.gradle", data)
+    assert {d.artifact for d in scan.declarations} == {"kept", "slashes"}
+    assert scan.unresolved == ()
+
+
+@pytest.mark.parametrize(
+    ("line", "reason"),
+    [
+        (b'implementation "org.example:lib:$libVersion"', "interpolation"),
+        (b'implementation("org.example:lib:${libs.versions.x.get()}")', "interpolation"),
+        (b"implementation 'org.example:lib:1.+'", "dynamic_version"),
+        (b"implementation 'org.example:lib:latest.release'", "dynamic_version"),
+        (b"implementation 'org.example:lib:[1.0,2.0)'", "dynamic_version"),
+        (b"implementation project(':core')", "project_dependency"),
+        (b"implementation files('libs/a.jar')", "unsupported_syntax"),
+        (b"implementation deps.someLib", "unsupported_syntax"),
+        (b"implementation 'org.example:lib:1.0:sources'", "unsupported_notation"),
+    ],
+)
+def test_dynamic_and_unsupported_declarations_are_unresolved(line: bytes, reason: str) -> None:
+    scan = scan_build("build.gradle", b"dependencies {\n    " + line + b"\n}\n")
+    assert scan.declarations == ()
+    assert [(u.source, u.reason) for u in scan.unresolved] == [("build.gradle:2", reason)]
+
+
+def test_convention_logic_and_build_tooling_are_coverage_limits() -> None:
+    data = b"""
+buildscript {
+    dependencies { classpath 'com.example:plugin:1.0' }
+}
+dependencies {
+    if (useFast) { implementation 'com.example:fast:1.0' }
+    implementation('com.example:with-closure:1.0') {
+        exclude group: 'commons-logging'
+    }
+}
+"""
+    scan = scan_build("build.gradle", data)
+    assert {d.artifact for d in scan.declarations} == {"with-closure"}
+    assert {"build_tooling", "conditional_logic", "declaration_closure"} <= _reasons(scan)
+
+
+def test_constraints_are_their_own_kind() -> None:
+    data = b"""
+dependencies {
+    constraints {
+        implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.0'
+    }
+    implementation enforcedPlatform('org.example:bom:1.0')
+}
+"""
+    scan = scan_build("build.gradle", data)
+    assert _decls(scan) == {
+        ("implementation", "com.fasterxml.jackson.core", "jackson-databind", "2.17.0", "constraint"),
+        ("implementation", "org.example", "bom", "1.0", "enforced_platform"),
+    }
+
+
+CATALOG = b"""
+[versions]
+spring = "6.1.4"
+rich = { strictly = "[1.0,2.0)" }
+
+[libraries]
+spring-core = { module = "org.springframework:spring-core", version.ref = "spring" }
+spring_web = { group = "org.springframework", name = "spring-web", version.ref = "spring" }
+postgres = "org.postgresql:postgresql:42.7.3"
+lombok = { module = "org.projectlombok:lombok" }
+ranged = { module = "org.example:ranged", version.ref = "rich" }
+boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version = "3.2.3" }
+
+[bundles]
+spring = ["spring-core", "spring-web"]
+"""
+
+
+def test_catalog_aliases_resolve_to_coordinates() -> None:
+    catalog = parse_catalog(CATALOG)
+    data = b"""
+dependencies {
+    implementation(libs.spring.core)
+    implementation libs.spring.web
+    runtimeOnly(libs.postgres)
+    compileOnly libs.lombok
+    implementation(platform(libs.boot.bom))
+    testImplementation(libs.bundles.spring)
+    implementation(libs.ranged)
+    implementation(libs.missing.alias)
+}
+"""
+    scan = scan_build("build.gradle.kts", data, catalog)
+    assert _decls(scan) == {
+        ("implementation", "org.springframework", "spring-core", "6.1.4", "module"),
+        ("implementation", "org.springframework", "spring-web", "6.1.4", "module"),
+        ("runtimeOnly", "org.postgresql", "postgresql", "42.7.3", "module"),
+        ("compileOnly", "org.projectlombok", "lombok", None, "module"),
+        ("implementation", "org.springframework.boot", "spring-boot-dependencies", "3.2.3", "platform"),
+        ("testImplementation", "org.springframework", "spring-core", "6.1.4", "module"),
+        ("testImplementation", "org.springframework", "spring-web", "6.1.4", "module"),
+    }
+    assert {d.via for d in scan.declarations if d.artifact == "postgresql"} == {"libs.postgres"}
+    assert {"rich_version", "unknown_catalog_alias"} <= _reasons(scan)
+
+
+def test_aliases_without_a_catalog_are_unresolved() -> None:
+    scan = scan_build("build.gradle", b"dependencies {\n    implementation libs.spring.core\n}\n")
+    assert scan.declarations == ()
+    assert _reasons(scan) == {"no_catalog"}
+
+
+def test_malformed_catalog_is_rejected() -> None:
+    with pytest.raises(GradleRejected):
+        parse_catalog(b"[libraries\nbroken")
+
+
+LOCK = b"""# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+org.springframework:spring-core:6.1.4=compileClasspath,runtimeClasspath
+org.springframework:spring-jcl:6.1.4=compileClasspath,runtimeClasspath
+org.postgresql:postgresql:42.7.3=runtimeClasspath
+empty=annotationProcessor,testAnnotationProcessor
+"""
+
+
+def test_lockfile_records_versions_by_configuration() -> None:
+    lock = parse_lockfile(LOCK)
+    assert {(e.group, e.artifact, e.version, e.configurations) for e in lock.entries} == {
+        ("org.springframework", "spring-core", "6.1.4", ("compileClasspath", "runtimeClasspath")),
+        ("org.springframework", "spring-jcl", "6.1.4", ("compileClasspath", "runtimeClasspath")),
+        ("org.postgresql", "postgresql", "42.7.3", ("runtimeClasspath",)),
+    }
+    assert lock.empty == ("annotationProcessor", "testAnnotationProcessor")
+
+
+def test_lockfile_with_no_empty_configurations_ends_with_a_bare_empty_line() -> None:
+    lock = parse_lockfile(b"org.postgresql:postgresql:42.7.3=runtimeClasspath\nempty=\n")
+    assert lock.empty == () and len(lock.entries) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [b"not-a-coordinate=compileClasspath", b"g:a:1.0", b"g:a:1.0=", b"g:a:1.0=bad config", b"g:a:${v}=compileClasspath"],
+)
+def test_malformed_lockfile_lines_are_rejected(line: bytes) -> None:
+    with pytest.raises(GradleRejected):
+        parse_lockfile(line + b"\n")
+
+
+def test_lock_only_inventory_is_labelled_lock_and_graph_unknown() -> None:
+    result = gradle_inventory_result("app", None, parse_lockfile(LOCK))
+    assert result.operation == "inventory"
+    assert result.status == "partial"
+    lock_rows = [row for row in result.rows if row.startswith("lock ")]
+    assert lock_rows and all(row.endswith("[basis: lock]") for row in lock_rows)
+    assert "lock org.postgresql:postgresql:42.7.3 in runtimeClasspath [basis: lock]" in result.rows
+    assert any(row.startswith("graph unknown") and row.endswith("[basis: native-only]") for row in result.rows)
+    assert not any("resolved" in label for label in result.labels)
+
+
+def test_declared_inventory_keeps_declarations_and_frontier() -> None:
+    scan = scan_build("build.gradle", b"dependencies {\n    implementation 'g.x:a:1.0'\n    implementation \"g.x:b:$v\"\n}\n")
+    result = gradle_inventory_result("app", scan, None)
+    assert "declared module g.x:a:1.0 in implementation at build.gradle:2 [basis: declared]" in result.rows
+    assert result.frontier == ("unresolved interpolation at build.gradle:3",)
+    assert result.coverage["declarations"] == 1 and result.coverage["unresolved"] == 1
+
+
+def test_unknown_configuration_scope_is_flagged() -> None:
+    scan = scan_build("build.gradle", b"dependencies {\n    myCustomConf 'g.x:a:1.0'\n}\n")
+    result = gradle_inventory_result("app", scan, None)
+    assert any(row.startswith("declared module g.x:a:1.0 in myCustomConf (scope unknown)") for row in result.rows)
+
+
+@pytest.mark.parametrize("operation", ["why", "conflicts", "diff"])
+def test_native_only_operations_are_unknown_without_a_report(operation: str) -> None:
+    result = native_only_result(operation)
+    assert result.operation == operation
+    assert result.status == "failed"
+    assert result.reason == "dependency.native_report_required"
+    assert result.rows == () and result.labels == ("unknown: needs a matching approved Gradle resolution report",)
+
+
+def test_inputs_are_bounded() -> None:
+    with pytest.raises(GradleRejected):
+        scan_build("build.gradle", b"x" * (MAX_BUILD_BYTES + 1))
+    deep = b"dependencies {\n" + b"a {\n" * 80 + b"}\n" * 81
+    scan = scan_build("build.gradle", deep)
+    assert "nesting_limit" in _reasons(scan)
+
+
+def test_non_utf8_build_file_is_rejected() -> None:
+    with pytest.raises(GradleRejected):
+        scan_build("build.gradle", b"dependencies {\n implementation '\xff\xfe'\n}\n")
+
+
+def test_scanner_imports_only_stdlib_and_the_engine() -> None:
+    """The plan adds no grammar wheels: the scanner is stdlib plus the engine's own modules."""
+    source = Path(__file__).resolve().parents[3] / "src" / "context_engine" / "gradle_dependency.py"
+    found = set()
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module.split(".")[0])
+    assert found <= set(sys.stdlib_module_names) | {"context_engine"}, found

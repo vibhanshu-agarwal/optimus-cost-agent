@@ -1,0 +1,572 @@
+"""Gradle dependency facts from admitted build files (Plan 12.18 Task 2; memory design v4 §8).
+
+A bounded literal scanner reads Groovy (`build.gradle`) and Kotlin (`build.gradle.kts`) dependency blocks, the
+standard version catalog (`gradle/libs.versions.toml`) and the dependency lock (`gradle.lockfile`). It never runs a
+build and never evaluates code: literal modules, platforms/BOMs, constraints and catalog aliases become declarations,
+and everything dynamic (interpolation, dynamic or rich versions, conditional or convention logic, project and file
+dependencies, build tooling, unknown syntax) is a named coverage limit.
+
+Every Gradle answer carries its basis. Declarations are `declared`, lock lines are `lock` by configuration, and the
+dependency graph (why, conflicts, diff, graph coverage) is `native-only`: unknown until a matching approved Gradle
+resolution report exists. The Maven walker never runs on Gradle.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass, field
+from typing import Literal
+
+from context_engine.dependency_evidence import Operation, OperationResult, failed
+from context_engine.maven_model import CoordinateRejected, check_artifact, check_group, check_version
+
+MAX_BUILD_BYTES = 1024 * 1024
+MAX_CATALOG_BYTES = 1024 * 1024
+MAX_LOCK_BYTES = 4 * 1024 * 1024
+MAX_DECLARATIONS = 4096
+MAX_LOCK_ENTRIES = 20_000
+MAX_NESTING = 64
+
+GRADLE_LABEL = "Gradle: declared and locked versions only; the dependency graph is unknown"
+NATIVE_ONLY_LABEL = "unknown: needs a matching approved Gradle resolution report"
+NATIVE_REQUIRED = "dependency.native_report_required"
+
+Kind = Literal["module", "platform", "enforced_platform", "constraint"]
+
+# Configurations whose classpath scope is standard; any other name is reported with its scope unknown.
+KNOWN_CONFIGURATIONS = frozenset(
+    {
+        "api",
+        "implementation",
+        "compileOnly",
+        "compileOnlyApi",
+        "runtimeOnly",
+        "annotationProcessor",
+        "developmentOnly",
+        "testImplementation",
+        "testCompileOnly",
+        "testRuntimeOnly",
+        "testAnnotationProcessor",
+        "testFixturesApi",
+        "testFixturesImplementation",
+    }
+)
+_CONTROL_WORDS = frozenset({"if", "else", "for", "when", "while", "try", "catch", "finally", "switch", "do"})
+_CONVENTION_BLOCKS = frozenset({"allprojects", "subprojects", "configure", "project", "configurations"})
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_STATEMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(.*)", re.S)
+_PLATFORM = re.compile(r"(platform|enforcedPlatform)\s*\((.*)\)", re.S)
+_STRING = re.compile(r"""(['"])(.*)\1""", re.S)
+_ALIAS = re.compile(r"libs\.([A-Za-z0-9_.]+)")
+_MAP_PAIR = re.compile(r"""(group|name|version)\s*[:=]\s*(['"])([^'"]*)\2""")
+
+
+class GradleRejected(ValueError):
+    """An input file cannot be read as the supported subset at all; its reason is fixed and safe to show."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class GradleDeclaration:
+    configuration: str
+    group: str
+    artifact: str
+    version: str | None
+    kind: Kind
+    source: str  # "relative/path:line"
+    via: str | None = None  # the catalog accessor, when the declaration came through one
+
+
+@dataclass(frozen=True)
+class Unresolved:
+    source: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class GradleScan:
+    declarations: tuple[GradleDeclaration, ...]
+    unresolved: tuple[Unresolved, ...]
+    truncated: bool = False
+
+
+@dataclass(frozen=True)
+class CatalogLibrary:
+    group: str
+    artifact: str
+    version: str | None
+    rich: bool  # a rich or unknown version: never projected as a literal
+
+
+@dataclass(frozen=True)
+class Catalog:
+    libraries: dict[str, CatalogLibrary] = field(default_factory=dict)  # accessor path ("spring.core") -> library
+    bundles: dict[str, tuple[str, ...]] = field(default_factory=dict)  # accessor path -> library accessor paths
+
+
+@dataclass(frozen=True)
+class LockEntry:
+    group: str
+    artifact: str
+    version: str
+    configurations: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GradleLock:
+    entries: tuple[LockEntry, ...]
+    empty: tuple[str, ...]
+
+
+# --- the version catalog --------------------------------------------------------------------------------------------
+
+
+def _accessor(alias: str) -> str:
+    """Gradle treats `-`, `_` and `.` in an alias as the same separator: `spring-core` is `libs.spring.core`."""
+    return ".".join(part for part in re.split(r"[-_.]", alias) if part)
+
+
+def _checked(group: str, artifact: str) -> tuple[str, str]:
+    try:
+        return check_group(group), check_artifact(artifact)
+    except CoordinateRejected as error:
+        raise GradleRejected("catalog_coordinate") from error
+
+
+def parse_catalog(data: bytes) -> Catalog:
+    if len(data) > MAX_CATALOG_BYTES:
+        raise GradleRejected("catalog_too_large")
+    try:
+        raw = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise GradleRejected("catalog_malformed") from error
+    versions: dict[str, str | None] = {}
+    for name, value in _table(raw, "versions").items():
+        versions[name] = value if isinstance(value, str) else None  # a table is a rich version: strictly, require, prefer
+    libraries: dict[str, CatalogLibrary] = {}
+    for alias, value in _table(raw, "libraries").items():
+        libraries[_accessor(alias)] = _library(value, versions)
+    bundles: dict[str, tuple[str, ...]] = {}
+    for alias, value in _table(raw, "bundles").items():
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise GradleRejected("catalog_malformed")
+        bundles[_accessor(alias)] = tuple(_accessor(item) for item in value)
+    return Catalog(libraries, bundles)
+
+
+def _table(raw: dict[str, object], name: str) -> dict[str, object]:
+    value = raw.get(name, {})
+    if not isinstance(value, dict):
+        raise GradleRejected("catalog_malformed")
+    return value
+
+
+def _library(value: object, versions: dict[str, str | None]) -> CatalogLibrary:
+    if isinstance(value, str):
+        parts = value.split(":")
+        if len(parts) not in (2, 3):
+            raise GradleRejected("catalog_coordinate")
+        group, artifact = _checked(parts[0], parts[1])
+        return _versioned(group, artifact, parts[2] if len(parts) == 3 else None)
+    if not isinstance(value, dict):
+        raise GradleRejected("catalog_malformed")
+    if isinstance(value.get("module"), str):
+        parts = value["module"].split(":")
+        if len(parts) != 2:
+            raise GradleRejected("catalog_coordinate")
+        group, artifact = _checked(parts[0], parts[1])
+    elif isinstance(value.get("group"), str) and isinstance(value.get("name"), str):
+        group, artifact = _checked(value["group"], value["name"])
+    else:
+        raise GradleRejected("catalog_malformed")
+    version = value.get("version")
+    if version is None:
+        return CatalogLibrary(group, artifact, None, rich=False)
+    if isinstance(version, str):
+        return _versioned(group, artifact, version)
+    if isinstance(version, dict) and set(version) == {"ref"} and isinstance(version["ref"], str):
+        resolved = versions.get(version["ref"])
+        return _versioned(group, artifact, resolved) if resolved is not None else CatalogLibrary(group, artifact, None, rich=True)
+    return CatalogLibrary(group, artifact, None, rich=True)
+
+
+def _versioned(group: str, artifact: str, version: str | None) -> CatalogLibrary:
+    if version is None:
+        return CatalogLibrary(group, artifact, None, rich=False)
+    if _dynamic(version):
+        return CatalogLibrary(group, artifact, None, rich=True)
+    try:
+        return CatalogLibrary(group, artifact, check_version(version), rich=False)
+    except CoordinateRejected:
+        return CatalogLibrary(group, artifact, None, rich=True)
+
+
+# --- the dependency lock --------------------------------------------------------------------------------------------
+
+
+def parse_lockfile(data: bytes) -> GradleLock:
+    if len(data) > MAX_LOCK_BYTES:
+        raise GradleRejected("lockfile_too_large")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise GradleRejected("lockfile_malformed") from error
+    entries: list[LockEntry] = []
+    empty: tuple[str, ...] = ()
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        left, sep, right = line.partition("=")
+        configurations = tuple(right.split(",")) if right else ()
+        if not sep or not all(_IDENTIFIER.fullmatch(name) for name in configurations):
+            raise GradleRejected("lockfile_malformed")
+        if left == "empty":  # Gradle writes a bare `empty=` when no configuration is empty
+            empty = configurations
+            continue
+        if not configurations:
+            raise GradleRejected("lockfile_malformed")
+        parts = left.split(":")
+        if len(parts) != 3:
+            raise GradleRejected("lockfile_malformed")
+        try:
+            entries.append(LockEntry(check_group(parts[0]), check_artifact(parts[1]), check_version(parts[2]), configurations))
+        except CoordinateRejected as error:
+            raise GradleRejected("lockfile_malformed") from error
+        if len(entries) > MAX_LOCK_ENTRIES:
+            raise GradleRejected("lockfile_too_large")
+    return GradleLock(tuple(entries), empty)
+
+
+# --- the build-file scanner -----------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Scanner:
+    path: str
+    catalog: Catalog | None
+    declarations: list[GradleDeclaration] = field(default_factory=list)
+    unresolved: list[Unresolved] = field(default_factory=list)
+    stack: list[str] = field(default_factory=list)
+    truncated: bool = False
+
+    def limit(self, line: int, reason: str) -> None:
+        self.unresolved.append(Unresolved(f"{self.path}:{line}", reason))
+
+    def context(self) -> str:
+        if "suppressed" in self.stack:
+            return "suppressed"
+        if not self.stack or self.stack[-1] not in ("dependencies", "constraints"):
+            return "other"
+        if self.stack[0] == "buildscript":
+            return "tooling"
+        if self.stack == ["dependencies"]:
+            return "dependencies"
+        if self.stack == ["dependencies", "constraints"]:
+            return "constraints"
+        return "convention"
+
+    def open(self, header: str, line: int) -> None:
+        if len(self.stack) >= MAX_NESTING:
+            self.limit(line, "nesting_limit")
+            self.truncated = True
+            return
+        context = self.context()
+        if context in ("dependencies", "constraints"):
+            word = _STATEMENT.match(header)
+            if header == "constraints" and context == "dependencies":
+                self.stack.append("constraints")
+                return
+            if word is not None and word.group(1) in _CONTROL_WORDS:
+                self.limit(line, "conditional_logic")
+            elif word is not None and self.statement(header, line, context):
+                self.limit(line, "declaration_closure")  # excludes and other closure content are not modeled
+            self.stack.append("suppressed")
+            return
+        if context in ("tooling", "convention", "suppressed"):
+            self.stack.append("suppressed")
+            return
+        word = _STATEMENT.match(header)
+        name = word.group(1) if word is not None else ""
+        if self.stack and name == "dependencies" and self.stack[-1] in _CONVENTION_BLOCKS | {"sourceSets", "kotlin"}:
+            self.stack.append("dependencies")  # convention: its statements are reported, never projected
+            return
+        self.stack.append(name)
+
+    def close(self) -> None:
+        if self.stack:
+            self.stack.pop()
+
+    def statement(self, text: str, line: int, context: str | None = None) -> bool:
+        """Project one statement; True when it held a declaration. Outside a dependency block it is ignored."""
+        context = context or self.context()
+        if context == "tooling":
+            self.limit(line, "build_tooling")
+            return False
+        if context == "convention":
+            self.limit(line, "convention_logic")
+            return False
+        if context not in ("dependencies", "constraints"):
+            return False
+        match = _STATEMENT.match(text)
+        if match is None:
+            self.limit(line, "unsupported_syntax")
+            return False
+        configuration, rest = match.group(1), match.group(2).strip()
+        if configuration in _CONTROL_WORDS:
+            self.limit(line, "conditional_logic")
+            return False
+        found = self._declarations(configuration, _unwrap(rest), line, "constraint" if context == "constraints" else "module")
+        if isinstance(found, str):
+            self.limit(line, found)
+            return False
+        if len(self.declarations) + len(found) > MAX_DECLARATIONS:
+            self.limit(line, "declaration_limit")
+            self.truncated = True
+            return False
+        self.declarations.extend(found)
+        return True
+
+    def _declarations(self, configuration: str, rest: str, line: int, kind: Kind) -> list[GradleDeclaration] | str:
+        platform = _PLATFORM.fullmatch(rest)
+        if platform is not None:
+            kind = "platform" if platform.group(1) == "platform" else "enforced_platform"
+            rest = platform.group(2).strip()
+        source = f"{self.path}:{line}"
+        if rest.startswith("project(") or rest.startswith("project ("):
+            return "project_dependency"
+        string = _STRING.fullmatch(rest)
+        if string is not None:
+            notation = _notation(string.group(2))
+            if isinstance(notation, str):
+                return notation
+            group, artifact, version = notation
+            return [GradleDeclaration(configuration, group, artifact, version, kind, source)]
+        alias = _ALIAS.fullmatch(rest)
+        if alias is not None:
+            return self._alias(configuration, alias.group(1), kind, source)
+        if "group" in rest and "name" in rest:
+            return _map_notation(configuration, rest, kind, source)
+        return "unsupported_syntax"
+
+    def _alias(self, configuration: str, path: str, kind: Kind, source: str) -> list[GradleDeclaration] | str:
+        if self.catalog is None:
+            return "no_catalog"
+        if path.startswith("bundles."):
+            members = self.catalog.bundles.get(path.removeprefix("bundles."))
+            if members is None:
+                return "unknown_catalog_alias"
+            paths = list(members)
+        else:
+            paths = [path]
+        found: list[GradleDeclaration] = []
+        for member in paths:
+            library = self.catalog.libraries.get(member)
+            if library is None:
+                return "unknown_catalog_alias"
+            if library.rich:
+                return "rich_version"
+            found.append(GradleDeclaration(configuration, library.group, library.artifact, library.version, kind, source, f"libs.{path}"))
+        return found
+
+
+def _unwrap(text: str) -> str:
+    """Strip one pair of call parentheses that encloses the whole text: `(platform("g:a:v"))` -> `platform("g:a:v")`."""
+    if not (text.startswith("(") and text.endswith(")")):
+        return text
+    depth, quote = 0, ""
+    for index, char in enumerate(text):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0 and index != len(text) - 1:
+                return text
+    return text[1:-1].strip()
+
+
+def _dynamic(version: str) -> bool:
+    return "+" in version or version.startswith("latest.") or any(char in version for char in "[](),")
+
+
+def _notation(value: str) -> tuple[str, str, str | None] | str:
+    if "$" in value:
+        return "interpolation"
+    if "@" in value:
+        return "unsupported_notation"
+    parts = value.split(":")
+    if len(parts) not in (2, 3):
+        return "unsupported_notation"
+    try:
+        group, artifact = check_group(parts[0]), check_artifact(parts[1])
+    except CoordinateRejected:
+        return "unsupported_notation"
+    if len(parts) == 2:
+        return group, artifact, None
+    if _dynamic(parts[2]):
+        return "dynamic_version"
+    try:
+        return group, artifact, check_version(parts[2])
+    except CoordinateRejected:
+        return "unsupported_notation"
+
+
+def _map_notation(configuration: str, text: str, kind: Kind, source: str) -> list[GradleDeclaration] | str:
+    if "$" in text:
+        return "interpolation"
+    pairs = {name: value for name, _, value in _MAP_PAIR.findall(text)}
+    if _MAP_PAIR.sub("", text).replace(",", "").strip() or "group" not in pairs or "name" not in pairs:
+        return "unsupported_syntax"
+    version = pairs.get("version")
+    notation = _notation(f"{pairs['group']}:{pairs['name']}" + (f":{version}" if version is not None else ""))
+    if isinstance(notation, str):
+        return notation
+    group, artifact, checked = notation
+    return [GradleDeclaration(configuration, group, artifact, checked, kind, source)]
+
+
+def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> GradleScan:
+    """Scan one admitted Groovy or Kotlin build file; `path` is workspace-relative and names every source line."""
+    if len(data) > MAX_BUILD_BYTES:
+        raise GradleRejected("build_file_too_large")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise GradleRejected("build_file_not_utf8") from error
+    scanner = _Scanner(path, catalog)
+    for kind, segment, line in _segments(text):
+        if scanner.truncated:
+            break
+        if kind == "open":
+            scanner.open(segment, line)
+        elif kind == "close":
+            scanner.close()
+        elif segment:
+            scanner.statement(segment, line)
+    return GradleScan(tuple(scanner.declarations), tuple(scanner.unresolved), scanner.truncated)
+
+
+def _segments(text: str) -> list[tuple[Literal["open", "close", "statement"], str, int]]:
+    """Split source into statements, block openings and closings, skipping comments and keeping strings whole.
+
+    A newline or `;` ends a statement only outside parentheses; braces count only outside strings and parentheses.
+    Each segment carries the line of its first non-blank character.
+    """
+    out: list[tuple[Literal["open", "close", "statement"], str, int]] = []
+    buffer: list[str] = []
+    start = 0
+    line, depth, index, size = 1, 0, 0, len(text)
+
+    def flush(kind: Literal["open", "statement"]) -> None:
+        nonlocal start
+        segment = " ".join("".join(buffer).split())
+        if segment or kind == "open":
+            out.append((kind, segment, start or line))
+        buffer.clear()
+        start = 0
+
+    def put(chunk: str) -> None:
+        nonlocal start
+        if not start and chunk.strip():
+            start = line
+        buffer.append(chunk)
+
+    while index < size:
+        char = text[index]
+        pair = text[index : index + 2]
+        if pair == "//":
+            while index < size and text[index] != "\n":
+                index += 1
+            continue
+        if pair == "/*":
+            end = text.find("*/", index + 2)
+            end = size if end < 0 else end + 2
+            line += text.count("\n", index, end)
+            index = end
+            put(" ")
+            continue
+        if char in "'\"":
+            quote = text[index : index + 3] if text[index : index + 3] in ("'''", '"""') else char
+            end = index + len(quote)
+            while end < size and text[end : end + len(quote)] != quote:
+                end += 2 if text[end] == "\\" else 1
+            end = min(size, end + len(quote))
+            literal = text[index:end]
+            put(literal)
+            line += literal.count("\n")
+            index = end
+            continue
+        if char == "\n":
+            if depth == 0:
+                flush("statement")
+            else:
+                put(" ")
+            line += 1
+        elif char == ";" and depth == 0:
+            flush("statement")
+        elif char == "(":
+            depth += 1
+            put(char)
+        elif char == ")":
+            depth = max(0, depth - 1)
+            put(char)
+        elif char == "{" and depth == 0:
+            flush("open")
+        elif char == "}" and depth == 0:
+            flush("statement")
+            out.append(("close", "", line))
+        else:
+            put(char)
+        index += 1
+    flush("statement")
+    return out
+
+
+# --- operation results ----------------------------------------------------------------------------------------------
+
+
+def _row(declaration: GradleDeclaration) -> str:
+    identity = f"{declaration.group}:{declaration.artifact}"
+    identity = f"{identity}:{declaration.version}" if declaration.version is not None else f"{identity} (no version)"
+    scope = "" if declaration.configuration in KNOWN_CONFIGURATIONS else " (scope unknown)"
+    kind = declaration.kind.replace("_", " ")
+    via = f" via {declaration.via}" if declaration.via else ""
+    return f"declared {kind} {identity} in {declaration.configuration}{scope} at {declaration.source}{via} [basis: declared]"
+
+
+def gradle_inventory_result(module: str, scan: GradleScan | None, lock: GradleLock | None) -> OperationResult:
+    """One module's Gradle inventory: its declarations and its lock by configuration. Never a resolved graph."""
+    if scan is None and lock is None:
+        return failed("inventory", "gradle_inputs_missing")
+    rows = [f"module {module or '.'}"]
+    frontier: list[str] = []
+    if scan is not None:
+        rows += [_row(declaration) for declaration in scan.declarations]
+        frontier += [f"unresolved {item.reason} at {item.source}" for item in scan.unresolved]
+    if lock is not None:
+        rows += [
+            f"lock {entry.group}:{entry.artifact}:{entry.version} in {', '.join(entry.configurations)} [basis: lock]"
+            for entry in sorted(lock.entries, key=lambda entry: (entry.group, entry.artifact, entry.version))
+        ]
+        if lock.empty:
+            rows.append(f"lock empty in {', '.join(lock.empty)} [basis: lock]")
+    rows.append("graph unknown: needs a matching approved Gradle resolution report [basis: native-only]")
+    coverage = {
+        "declarations": len(scan.declarations) if scan is not None else 0,
+        "unresolved": len(scan.unresolved) if scan is not None else 0,
+        "lock_entries": len(lock.entries) if lock is not None else 0,
+    }
+    return OperationResult("inventory", "partial", tuple(rows), frontier=tuple(frontier), labels=(GRADLE_LABEL,), coverage=coverage)
+
+
+def native_only_result(operation: Operation) -> OperationResult:
+    """A Gradle graph answer without a matching approved native report: `unknown`, whatever else is shown beside it."""
+    return OperationResult(operation, "failed", reason=NATIVE_REQUIRED, labels=(NATIVE_ONLY_LABEL,))
