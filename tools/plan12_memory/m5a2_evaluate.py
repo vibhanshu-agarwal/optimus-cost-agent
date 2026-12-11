@@ -38,8 +38,10 @@ CODEC_PATH: Final = "tools/plan12_memory/m5a2_codec.py"
 # Closed key sets (Fable finding 7): anything else refuses, at every level the loader reads.
 MANIFEST_REQUIRED: Final = frozenset({"schema", "codec", "contract", "corpus_index", "frontier_witness", "support", "controls"})
 MANIFEST_OPTIONAL: Final = frozenset({"pilot", "gold", "native_reports"})
-CONTRACT_REQUIRED: Final = frozenset({"schema", "corpus_index_sha256", "operation_table", "evaluation_date_utc", "cutoff_utc"})
-CONTRACT_OPTIONAL: Final = frozenset({"gold_sha256", "conventions", "cases"})
+CONTRACT_REQUIRED: Final = frozenset(
+    {"schema", "corpus_index_sha256", "operation_table", "conventions", "evaluation_date_utc", "cutoff_utc"}
+)
+CONTRACT_OPTIONAL: Final = frozenset({"gold_sha256", "cases"})
 REPO_ENTRY: Final = frozenset({"path", "sha256"})
 KIT_ENTRY: Final = frozenset({"kit_path", "sha256"})
 
@@ -160,6 +162,29 @@ def _contract_shape(contract: Any, manifest: Mapping[str, Any]) -> None:
         raise Refused("the case contract pins another corpus index than the manifest")
     if contract.get("gold_sha256") != manifest.get("gold", {}).get("sha256"):
         raise Refused("the case contract's gold_sha256 is not the manifest's gold digest")
+    if contract["conventions"] != codec2.CONVENTIONS:
+        raise Refused("the case contract's conventions drift from the pinned codec's")
+    if contract["operation_table"] != codec2.OPERATION_TABLE or codec2.table_faults(contract["operation_table"]):
+        raise Refused("the case contract's operation table drifts from the pinned codec's")
+
+
+def binding_sha256(contract: Mapping[str, Any]) -> str:
+    """The digest an author's form carries: the conventions and the operation table together (the author's basis labels follow
+    the table). The gold digest stays outside it, so a gold can name the convention it was written under."""
+    return sha256(canonical({"conventions": contract["conventions"], "operation_table": contract["operation_table"]}))
+
+
+def form_binding(form: Mapping[str, Any], contract: Mapping[str, Any]) -> str:
+    """A custody result for one author form: PASS only when it names this contract's conventions and table."""
+    if form.get("conventions_sha256") == binding_sha256(contract):
+        return "PASS"
+    return "convention mismatch: holds sealing"
+
+
+def bind_forms(forms: Mapping[str, Mapping[str, Any]], contract: Mapping[str, Any], manifest_sha256: str, output: Path | None) -> None:
+    """Every author form must be bound to the contract's conventions; one that is not is refused through the non-scoring
+    refusal record and is never scored (plan Task 9: a mismatch holds sealing)."""
+    _refuse({f"form:{name}": form_binding(form, contract) for name, form in sorted(forms.items())}, manifest_sha256, output)
 
 
 def _read(path: Path, pin: str, label: str, custody: dict[str, str]) -> bytes | None:
@@ -473,7 +498,7 @@ def corpus_session(loaded: Verified, root_text: str) -> Iterator[tuple[Any, dict
 
 # --- labels: the basis gate (slice 1c; Fable findings 3 and 4) -----------------------------------------------------------------
 
-BASES: Final = ("declared", "estimate", "lock", "published", "native", "native-only")
+BASES: Final = codec2.BASES
 BASIS: Final = re.compile(r" \[basis: (" + "|".join(re.escape(b) for b in BASES) + r")\]\Z")
 _ANY_BASIS: Final = re.compile(r"\[basis:[^\]]*\]\s*\Z")
 _UNKNOWN: Final = re.compile(r"\bunknown\b")

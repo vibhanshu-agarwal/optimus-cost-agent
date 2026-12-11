@@ -61,7 +61,8 @@ def _world(
     contract = {
         "schema": ev2.CONTRACT_SCHEMA,
         "corpus_index_sha256": _hex(index_bytes),
-        "operation_table": {},
+        "operation_table": json.loads(json.dumps(codec2.OPERATION_TABLE)),
+        "conventions": json.loads(json.dumps(codec2.CONVENTIONS)),
         "evaluation_date_utc": "2026-12-11",
         "cutoff_utc": "2026-12-11T12:00:00+00:00",
     }
@@ -675,6 +676,148 @@ NOTE_SPEC = {
     },
 }
 NOTE_RULES = {f"n:$.notes[].{leaf}": codec2.RULES[f"4:$.notes[].{leaf}"] for leaf in ("subject", "kind", "profile")}
+
+
+def test_the_contract_must_carry_the_codecs_conventions_and_table_exactly(tmp_path: Path) -> None:
+    """Fable review 3, findings 5 and 6: every definition is bound to the pinned codec, so a contract that drifts from the code
+    that scores it refuses before anything is read."""
+    repo, kit, manifest = _world(tmp_path)
+    _load(repo, kit)  # the codec's own conventions and table load
+    contract = json.loads((repo / "fixtures" / "contract.json").read_bytes())
+    reworded = json.loads(json.dumps(contract["conventions"]))
+    reworded["edge_identity"] = reworded["edge_identity"].replace("first and shallowest", "every")
+    recelled = json.loads(json.dumps(contract["operation_table"]))
+    recelled["inventory"]["maven"] = [*recelled["inventory"]["maven"], ["lock", "answer"]]
+    for change, match in (
+        (dict(conventions=reworded), "conventions"),
+        (dict(conventions=contract["conventions"], operation_table=recelled), "operation table"),
+    ):
+        _recontract(repo, manifest, **change)
+        with pytest.raises(ev2.Refused, match=match):
+            _load(repo, kit)
+    del contract["conventions"]
+    manifest["contract"] = {"path": "fixtures/contract.json", **_write(repo / "fixtures" / "contract.json", ev1.canonical(contract))}
+    _write(repo / MANIFEST, ev1.canonical(manifest))
+    with pytest.raises(ev2.Refused, match="closed set"):
+        _load(repo, kit)
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        (lambda t: t["why"]["maven"].append(["native", "answer"]), "native"),
+        (lambda t: t["why"]["gradle"].append(["native-only", "answer"]), "native-only"),
+        (lambda t: t["why"]["uv"].append(["lock", "unknown"]), "duplicate"),
+        (lambda t: t.pop("lookup"), "operations"),
+        (lambda t: t["diff"].pop("uv"), "ecosystems"),
+        (lambda t: t["diff"]["uv"].append(["guessed", "answer"]), "closed"),
+        (lambda t: t["diff"]["uv"].append(["lock", "maybe"]), "closed"),
+    ],
+)
+def test_an_operation_table_off_the_closed_shape_has_faults(change: Any, fault: str) -> None:
+    assert codec2.table_faults(codec2.OPERATION_TABLE) == []
+    table = json.loads(json.dumps(codec2.OPERATION_TABLE))
+    change(table)
+    assert any(fault in item for item in codec2.table_faults(table)), codec2.table_faults(table)
+
+
+# Each product renderer and the operation and ecosystems whose rows it produces (Fable review 3, finding 4's guard).
+RENDERERS = {
+    ("src/context_engine/dependency_evidence.py", "inventory_result"): [("inventory", "maven")],
+    ("src/context_engine/dependency_evidence.py", "why_result"): [("why", "maven")],
+    ("src/context_engine/dependency_evidence.py", "conflicts_result"): [("conflicts", "maven")],
+    ("src/context_engine/dependency_evidence.py", "diff_result"): [("diff", "maven")],
+    ("src/context_engine/dependency_evidence.py", "facts_result"): [
+        (op, eco) for op in ("compatibility", "advice") for eco in ("maven", "gradle")
+    ],
+    ("src/context_engine/dependency_evidence.py", "lookup_result"): [("lookup", "maven"), ("lookup", "gradle")],
+    ("src/context_engine/dependency_evidence.py", "pypi_lookup_result"): [("lookup", "uv")],
+    ("src/context_engine/gradle_dependency.py", "_row"): [("inventory", "gradle")],
+    ("src/context_engine/gradle_dependency.py", "gradle_inventory_result"): [("inventory", "gradle")],
+    ("src/context_engine/uv_dependency.py", "uv_inventory_result"): [("inventory", "uv")],
+    ("src/context_engine/uv_dependency.py", "uv_why_result"): [("why", "uv")],
+    ("src/context_engine/uv_dependency.py", "uv_conflicts_result"): [("conflicts", "uv")],
+    ("src/context_engine/uv_dependency.py", "uv_diff_result"): [("diff", "uv")],
+    ("src/optimus/context/dependency_service.py", "_uv_support"): [("compatibility", "uv"), ("advice", "uv")],
+    ("src/optimus/context/dependency_service.py", "<module>"): [("advisories", "gradle")],  # NATIVE_ONLY_GRAPH
+}
+# advisories_result takes its basis from the caller: Maven's estimate (its default) or a lock (Gradle, uv)
+ADVISORY_BASES = {"maven": "estimate", "gradle": "lock", "uv": "lock"}
+
+
+def _emitted(path: str, name: str) -> set[str]:
+    import ast
+
+    source = Path(path).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    if name == "<module>":
+        return set(
+            re.findall(
+                r"\[basis: ([a-z-]+)\]", "".join(ast.get_source_segment(source, n) or "" for n in tree.body if isinstance(n, ast.Assign))
+            )
+        )
+    found: set[str] = set()
+    for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name):
+        found |= set(re.findall(r"\[basis: ([a-z-]+)\]", ast.get_source_segment(source, fn) or ""))
+        for call in ast.walk(fn):
+            if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "based" and len(call.args) > 1:
+                arg = call.args[1]
+                found |= {arg.value} if isinstance(arg, ast.Constant) else {arg.body.value, arg.orelse.value}  # type: ignore[attr-defined]
+    return found
+
+
+def test_every_basis_a_product_renderer_emits_lies_in_its_frozen_cell() -> None:
+    """Fable review 3, findings 3 and 4: the table is the product's own rows, so a correct answer never fails `labels`. Every row
+    can say unknown; native-only only ever does (a native-only row with an answer fails the basis gate)."""
+    import ast
+
+    for (path, name), cells in RENDERERS.items():
+        bases = _emitted(path, name)
+        assert bases, (path, name)
+        for operation, ecosystem in cells:
+            cell = {tuple(pair) for pair in codec2.OPERATION_TABLE[operation][ecosystem]}
+            for basis in bases:
+                assert (basis, "unknown") in cell, (name, operation, ecosystem, basis)
+    for ecosystem, basis in ADVISORY_BASES.items():
+        assert (basis, "answer") in {tuple(p) for p in codec2.OPERATION_TABLE["advisories"][ecosystem]}
+    # every renderer that emits a basis is mapped: a new one fails here until it has a cell
+    mapped = {name for _path, name in RENDERERS}
+    for path in {path for path, _name in RENDERERS}:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name not in ("based", "advisories_result")):
+            assert fn.name in mapped or not _emitted(path, fn.name), (path, fn.name)
+
+
+def test_the_basis_vocabulary_lives_in_the_pinned_codec() -> None:
+    assert ev2.BASES is codec2.BASES
+    assert codec2.CONVENTIONS["bases"] == list(codec2.BASES)
+    assert codec2.CONVENTIONS["notes"]["kinds"] == list(codec2.NOTE_KINDS)
+    assert codec2.CONVENTIONS["notes"]["degrades_completeness"] == dict(codec2.DEGRADES_COMPLETENESS)
+
+
+def test_a_form_bound_to_other_conventions_or_another_table_is_refused_without_scoring(tmp_path: Path) -> None:
+    """Plan Task 9: inject a convention mismatch and require refusal; a mismatch holds sealing. The digest covers the conventions
+    and the operation table together (the author's basis labels follow the table)."""
+    contract = {"conventions": codec2.CONVENTIONS, "operation_table": codec2.OPERATION_TABLE, "gold_sha256": "hex:" + "0" * 64}
+    bound = ev2.binding_sha256(contract)
+    assert bound == ev2.binding_sha256({**contract, "gold_sha256": "hex:" + "1" * 64})  # the gold digest is outside it
+    assert ev2.form_binding({"conventions_sha256": bound}, contract) == "PASS"
+    reworded = json.loads(json.dumps(codec2.CONVENTIONS))
+    reworded["omissions"] += " "
+    recelled = json.loads(json.dumps(codec2.OPERATION_TABLE))
+    recelled["why"]["maven"].reverse()
+    for form in (
+        {},
+        {"conventions_sha256": ev2.binding_sha256({**contract, "conventions": reworded})},
+        {"conventions_sha256": ev2.binding_sha256({**contract, "operation_table": recelled})},
+    ):
+        assert ev2.form_binding(form, contract) != "PASS"
+    output = tmp_path / "refusal.json"
+    with pytest.raises(ev2.Refused, match="holds sealing"):
+        ev2.bind_forms({"pilot/case-4.json": {}}, contract, "hex:" + "a" * 64, output)
+    record = json.loads(output.read_bytes())
+    assert record["scored"] is False and "holds sealing" in record["custody"]["form:pilot/case-4.json"]
+    ev2.bind_forms({"pilot/case-4.json": {"conventions_sha256": bound}}, contract, "hex:" + "a" * 64, tmp_path / "unused.json")
 
 
 def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:

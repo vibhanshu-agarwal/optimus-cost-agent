@@ -41,6 +41,64 @@ PROFILE_KINDS: Final = frozenset(_PROFILE_KINDS)
 DEGRADES_COMPLETENESS: Final[Mapping[str, bool]] = dict.fromkeys(NOTE_KINDS, True)
 
 
+# Slice 3 (Fable 5.2 round 158 review 3): the closed basis vocabulary, the operation table and the conventions live here, in the
+# pinned codec, and the successor contract must equal them exactly, so no definition can drift from the code that scores it.
+BASES: Final = ("declared", "estimate", "lock", "published", "native", "native-only")
+KINDS: Final = ("answer", "unknown")
+OPERATIONS: Final = ("inventory", "why", "conflicts", "compatibility", "advice", "lookup", "diff", "advisories")
+ECOSYSTEMS: Final = ("maven", "gradle", "uv")
+_NATIVE_ONLY: Final = [["native-only", "unknown"]]
+
+
+def _cell(*answers: str, native_only: bool = False) -> list[list[str]]:
+    """The plan's answer bases, each also admitted as an unknown (an unknown never overclaims); native-only is only unknown."""
+    return [[basis, kind] for basis in answers for kind in KINDS] + (_NATIVE_ONLY if native_only else [])
+
+
+# The plan's operation table, encoded from the rows each product renderer emits (a test reads them from the source). Encoding
+# decisions beyond the plan's words: Maven inventory and diff admit `declared` (their module, parent and BOM rows), uv inventory
+# admits `declared` (requires-python), and compatibility, advice and lookup are declared and published in every ecosystem.
+_ADVICE: Final = {eco: _cell("declared", "published") for eco in ECOSYSTEMS}
+OPERATION_TABLE: Final[Mapping[str, Mapping[str, list[list[str]]]]] = {
+    "inventory": {
+        "maven": _cell("declared", "estimate"),
+        "gradle": _cell("declared", "lock", native_only=True),
+        "uv": _cell("declared", "lock"),
+    },
+    "why": {"maven": _cell("estimate"), "gradle": _cell(native_only=True), "uv": _cell("lock")},
+    "conflicts": {"maven": _cell("estimate"), "gradle": _cell(native_only=True), "uv": _cell("lock")},
+    "compatibility": _ADVICE,
+    "advice": _ADVICE,
+    "lookup": _ADVICE,
+    "diff": {"maven": _cell("declared", "estimate"), "gradle": _cell(native_only=True), "uv": _cell("lock")},
+    "advisories": {"maven": _cell("estimate"), "gradle": _cell("lock", native_only=True), "uv": _cell("lock")},
+}
+
+
+def table_faults(table: Any) -> list[str]:
+    """An operation table's breaches of the closed shape: every operation and ecosystem, closed bases and kinds, no `native`
+    cell (only a pinned native report upgrades a cell), `native-only` only as an unknown, and no duplicate pair."""
+    if not isinstance(table, dict) or set(table) != set(OPERATIONS):
+        return ["the table's operations are not the closed set"]
+    faults = []
+    for operation, row in table.items():
+        if not isinstance(row, dict) or set(row) != set(ECOSYSTEMS):
+            faults.append(f"{operation}: the ecosystems are not maven, gradle and uv")
+            continue
+        for ecosystem, cell in row.items():
+            pairs = [tuple(pair) for pair in cell] if isinstance(cell, list) and all(isinstance(p, list) for p in cell) else None
+            if pairs is None or any(len(p) != 2 or p[0] not in BASES or p[1] not in KINDS for p in pairs):
+                faults.append(f"{operation}/{ecosystem}: a pair outside the closed bases and kinds")
+                continue
+            if any(basis == "native" for basis, _kind in pairs):
+                faults.append(f"{operation}/{ecosystem}: a native cell (only a pinned native report upgrades a cell)")
+            if ("native-only", "answer") in pairs:
+                faults.append(f"{operation}/{ecosystem}: native-only carrying an answer")
+            if len(set(pairs)) != len(pairs):
+                faults.append(f"{operation}/{ecosystem}: a duplicate pair")
+    return faults
+
+
 def _own(*codes: str) -> dict[str, tuple[str, ...]]:
     return {code: (code,) for code in codes}
 
@@ -89,6 +147,59 @@ def case1_gate(record: Mapping[str, Any]) -> str:
     )
     return "accepted" if accepted else "unknown"
 
+
+CONVENTIONS: Final[Mapping[str, Any]] = {
+    "edge_identity": (
+        "An edge is (requesting node, target) for each node the walk expands. Every node is expanded once, at its first and"
+        " shallowest acceptance, and each of its kept declarations (after management, exclusions and scope) is one edge, so a"
+        " target reached from several expanded requesters has one incoming edge from each. A Maven non-verbose tree keeps one"
+        " edge per node: in Task 7's native comparison the node sets must be equal and every tree edge must be a product edge;"
+        " the product's extra requester edges are expected, not a fault (ADR-060)."
+    ),
+    "conflicts": (
+        "An unmanaged version conflict has no static winner. Every competing version is a node with its incoming edges, the"
+        " subtrees below them are absent, the frontier carries an unmanaged_conflict stop, and the winner is unknown until a"
+        " pinned native report."
+    ),
+    "duplicates": (
+        "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow"
+        " nearest-wins, the first declaration winning (#870 option A)."
+    ),
+    "omissions": (
+        "Excluded dependencies, optional dependencies below the root, test and provided dependencies below the root, and the"
+        " subtrees below an unmanaged conflict are absent. An omission is never an edge."
+    ),
+    "identity": (
+        "Maven: group:artifact:version; type and classifier are not part of identity (edges are keyed without them and the first"
+        " declaration wins). Gradle: a lock entry is group:artifact:version with the sorted configurations that lock it. uv: the"
+        " normalized package name and version for the case's target Python version and platform; a marker fork is one node per"
+        " locked version, and an edge carries its extras."
+    ),
+    "references": (
+        "A coordinate reference is a zero-based index into the case's coordinates: the root first, then the others sorted by"
+        " their identity string in code-point order."
+    ),
+    "scope": (
+        "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges whose effective"
+        " scope differs; case 5's paths use the effective scope. A declared scope is source-derived only: no native tree"
+        " corroborates it."
+    ),
+    "notes": {
+        "kinds": list(NOTE_KINDS),
+        "degrades_completeness": dict(DEGRADES_COMPLETENESS),
+        "entry": "subject (the declaring POM; limit names the root), kind, profile (the id for a profile kind, else empty)",
+        "order": "ascending by subject, kind, profile, with no duplicate entry",
+    },
+    "completeness": "An answer is complete only with no frontier stop, no conflict and no note.",
+    "advisories": (
+        "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; coverage"
+        " counts each separately, and an identity never queried is never a no match."
+    ),
+    "provenance": "live only if every assertion rests on corpus exchanges, else mechanism.",
+    "bases": list(BASES),
+    "basis_rule": "native only with a pinned native report; native-only only as an unknown; every row ends in one basis label.",
+    "absent": "case 1: a fact the advice never reached (no Boot baseline or no candidate train).",
+}
 
 _NOTE_BASES: Final = ("1:$", "2:$", "4:$", "5:$", "6:$.managed", "6:$.unmanaged", "7:$", "8:$")
 _NOTE_RULES: Final[Mapping[str, Rule]] = {
