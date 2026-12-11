@@ -926,7 +926,7 @@ def _case6_observed(session: Any, record: Mapping[str, Any], served: frozenset[s
     from context_engine.dependency import FrontierStop, ModelUnavailable
 
     estimate = session.estimate(phase="explicit")
-    models_by_identity = {identity: entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor (#866)
+    models_by_identity = dict(session.verified_models())  # #864 item 3
     verified = {str(identity): model for identity, model in models_by_identity.items()}
     local = dict(estimate.local)
 

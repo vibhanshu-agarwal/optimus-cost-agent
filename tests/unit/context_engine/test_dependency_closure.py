@@ -177,6 +177,56 @@ def test_an_identity_skipped_online_that_is_no_accepted_conflict_stops_as_uncert
     assert not result.complete
 
 
+def _kept_through_another_parent(*, second: bool) -> Repo:
+    """#866: p is first reached below the accepted conflict on c, and kept through x -> y (and a longer m -> n -> o route)."""
+    extra = dep("org.s:s:1") if second else ""
+    return Repo(
+        pom(
+            "org.app:app:1",
+            deps=dep("org.b:b:1") + dep("org.a:a:1") + dep("org.x:x:1") + dep("org.r:r:1") + dep("org.m:m:1") + extra,
+        ),
+        pom("org.b:b:1", deps=dep("org.c:c:1")),
+        pom("org.a:a:1", deps=dep("org.d:d:1")),
+        pom("org.d:d:1", deps=dep("org.c:c:2")),  # c:2 is requested after c:1 expanded
+        pom("org.c:c:1", deps=dep("org.p:p:1")),  # p is first reached below c:1
+        pom("org.c:c:2"),
+        pom("org.x:x:1", deps=dep("org.y:y:1")),
+        pom("org.y:y:1", deps=dep("org.p:p:1")),  # p is also kept through x -> y
+        pom("org.m:m:1", deps=dep("org.n:n:1")),
+        pom("org.n:n:1", deps=dep("org.o:o:1")),
+        pom("org.o:o:1", deps=dep("org.p:p:1")),  # and through a longer route
+        pom("org.p:p:1", deps=dep("org.k:k:1")),
+        pom("org.r:r:1", deps=dep("org.k:k:2")),
+        pom("org.s:s:1", deps=dep("org.k:k:1")),
+        pom("org.k:k:1"),
+        pom("org.k:k:2"),
+    )
+
+
+def test_a_requester_first_reached_below_a_conflict_but_kept_through_another_parent_still_asks() -> None:
+    """#866 / #864 item 1: liveness is reachability over the walk's edges without crossing an earlier accepted conflict, not
+    the requester's first path; the witness is the shortest such path, and the conflict's last hops are the graph's edges."""
+    result = walk(_kept_through_another_parent(second=True), "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.c", "c"), ("org.k", "k")]
+    k = result.conflicts[1]
+    assert k.paths == (
+        ("org.app:app:1", "org.s:s:1", "org.k:k:1"),
+        ("org.app:app:1", "org.x:x:1", "org.y:y:1", "org.p:p:1", "org.k:k:1"),
+        ("org.app:app:1", "org.r:r:1", "org.k:k:2"),
+    )
+    into_k = {(str(e.source), str(e.target)) for e in result.edges if e.target.key == ("org.k", "k")}
+    assert {(path[-2], path[-1]) for path in k.paths} == into_k
+    assert walk(_kept_through_another_parent(second=True), "org.app:app:1").conflicts == result.conflicts  # deterministic
+
+
+def test_without_a_second_requester_the_kept_requester_alone_makes_the_conflict() -> None:
+    """#866: before the fix k was no conflict and one version stopped as uncertain_precedence."""
+    result = walk(_kept_through_another_parent(second=False), "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.c", "c"), ("org.k", "k")]
+    reasons = {(stop.reason, stop.subject) for stop in result.frontier}
+    assert ("unmanaged_conflict", "org.k:k:1") in reasons and not any(r == "uncertain_precedence" for r, _ in reasons)
+
+
 def test_a_governor_for_another_classifier_resolves_nothing() -> None:
     repo = Repo(
         pom(
@@ -262,6 +312,28 @@ def test_each_identity_expands_once_at_its_nearest_path_with_that_paths_exclusio
     result = walk(repo, "org.app:app:1")
     assert "org.y:y:1" not in gavs(result)
     assert len([edge for edge in result.edges if str(edge.target) == "org.x:x:1"]) == 2  # both justified incoming edges stay
+
+
+def test_scope_exclusions_and_children_follow_the_nearest_occurrence_only() -> None:
+    """#870 option A (operator, 2026-12-11): Maven's nearest-wins, which offline Maven 3.9.6 matched on M5a case 4. A farther
+    compile occurrence neither widens the nearest runtime occurrence's edges nor restores what its `*:*` exclusion removed."""
+    repo = Repo(
+        pom(
+            "org.app:app:1",
+            deps=dep("org.h:h:1", scope="runtime") + dep("org.w:w:1", excl="*:*") + dep("org.g:g:1") + dep("org.v:v:1"),
+        ),
+        pom("org.g:g:1", deps=dep("org.h:h:1")),  # a farther compile occurrence of h
+        pom("org.v:v:1", deps=dep("org.w:w:1")),  # a farther occurrence of w without the exclusion
+        pom("org.h:h:1", deps=dep("org.c:c:1")),
+        pom("org.w:w:1", deps=dep("org.s:s:1")),
+        pom("org.c:c:1"),
+        pom("org.s:s:1"),
+    )
+    result = walk(repo, "org.app:app:1")
+    from_h = [edge for edge in result.edges if str(edge.source) == "org.h:h:1"]
+    assert [(str(edge.target), edge.scope) for edge in from_h] == [("org.c:c:1", "runtime")]  # expanded once, at runtime
+    assert not any(str(edge.source) == "org.w:w:1" for edge in result.edges) and "org.s:s:1" not in gavs(result)
+    assert {str(edge.source) for edge in result.edges if str(edge.target) == "org.w:w:1"} == {"org.app:app:1", "org.v:v:1"}
 
 
 def test_last_declaration_wins_within_one_model() -> None:

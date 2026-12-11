@@ -50,6 +50,7 @@ _INTENT = re.compile(
     r"cves?|vulnerabilit(?:y|ies)|advisor(?:y|ies)|classpath)\b"
 )
 # "artifacts" and "starters" also name CI outputs and other things: they count only beside a library or Spring word (Codex CP2 8)
+_DEPEND_ON = re.compile(r"(?i)\bdepends?\s+on\b")  # #865; never with an injection word anywhere in the prompt
 _AMBIGUOUS = re.compile(r"(?i)\b(?:artifacts?|starters?)\b")
 _LIBRARY_CONTEXT = re.compile(r"(?i)\b(?:spring|jars?|librar(?:y|ies)|upgrade|bump|versions?)\b")
 # The automatic section's frame. It is part of what the caps and the pack charge measure (Codex CP2 8).
@@ -68,6 +69,8 @@ _SNAPSHOT_VALIDITY = timedelta(days=UNDATED_ROW_DAYS)
 def wants_dependencies(prompt: str) -> bool:
     """An explicit dependency question; a question about dependency injection alone is not one."""
     text = _INJECTION.sub(" ", prompt)
+    if _DEPEND_ON.search(text) is not None and _INJECTION.search(prompt) is None:
+        return True
     return _INTENT.search(text) is not None or (_AMBIGUOUS.search(text) is not None and _LIBRARY_CONTEXT.search(text) is not None)
 
 
@@ -183,18 +186,26 @@ class _Latch:
     blocks: dict[str, EvidenceBlock] = field(default_factory=dict)
 
 
+def _withdraw(session: Any) -> None:
+    session.run.stop()  # nothing queued leaves after this returns; the Gateway is told off this thread
+    threading.Thread(target=session.run.cancel, name="dependency-cancel", daemon=True).start()
+
+
 class DependencyTurn:
     """The dependency evidence of one indexed Chat or Agent turn. ``start`` opens a run on first need and returns a session, or the
-    fixed reason the surface is off."""
+    fixed reason the surface is off; it is given the turn's stop flag, which the open's own last checks read (#859)."""
 
-    def __init__(self, *, start: Callable[[], Any], policy_digest: str, now: Callable[[], datetime] = lambda: datetime.now(tz=UTC)) -> None:
+    def __init__(
+        self, *, start: Callable[[Callable[[], bool]], Any], policy_digest: str, now: Callable[[], datetime] = lambda: datetime.now(tz=UTC)
+    ) -> None:
         self._start = start
         self.policy_digest = policy_digest
         self._now = now
         self._session: Any = None
         self._off: str | None = None
         self._closed = False
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # the state below: held only briefly, never across an open
+        self._open_lock = threading.Lock()  # one open at a time; `cancel` never takes it
         self._auto: tuple[OperationResult, Any] | None = None
         self.section_block: EvidenceBlock | None = None
         self.section_tokens = 0
@@ -204,17 +215,29 @@ class DependencyTurn:
     # --- the run ----------------------------------------------------------------------------------------------------
 
     def _open(self) -> Any:
-        with self._lock:
-            if self._closed:
-                self._off = self._off or "dependency.turn_closed"
-                return None
-            if self._session is None and self._off is None:
-                opened = self._start()
-                if isinstance(opened, str):
+        with self._open_lock:
+            with self._lock:
+                if self._closed:
+                    self._off = self._off or "dependency.turn_closed"
+                    return None
+                if self._session is not None or self._off is not None:
+                    return self._session
+            opened = self._start(self._stop_requested)  # outside the state lock: a cancel meanwhile returns at once (#859)
+            with self._lock:
+                late = self._closed
+                if late:
+                    self._off = "dependency.turn_closed"
+                elif isinstance(opened, str):
                     self._off = opened
                 else:
                     self._session = opened
+            if late and not isinstance(opened, str):
+                _withdraw(opened)  # opened after the cancel returned: nothing more leaves, and the Gateway is told off-thread
             return self._session
+
+    def _stop_requested(self) -> bool:
+        with self._lock:
+            return self._closed
 
     @property
     def started(self) -> bool:
@@ -226,8 +249,7 @@ class DependencyTurn:
             self._closed = True
             session = self._session
         if session is not None:
-            session.run.stop()  # nothing queued leaves after this returns; the Gateway is told off this thread
-            threading.Thread(target=session.run.cancel, name="dependency-cancel", daemon=True).start()
+            _withdraw(session)
 
     # --- the automatic section --------------------------------------------------------------------------------------
 

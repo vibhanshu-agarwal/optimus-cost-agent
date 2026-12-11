@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -63,6 +66,10 @@ def tokens(text: str) -> int:
         ("List the starters in the onboarding doc", False),
         ("Upgrade the Spring starters", True),
         ("Which artifacts does this library pull in?", True),
+        ("Why does this project depend on dev.firgrove.sample:needle?", True),  # #865, the acpx-m5a-4 question
+        ("Which modules depends on spring-web?", True),
+        ("Does the controller depend on an injected service?", False),  # #865: injection still wins
+        ("This class depends on dependency injection", False),
     ],
 )
 def test_only_an_explicit_dependency_question_asks_for_metadata(prompt: str, wanted: bool) -> None:
@@ -260,7 +267,7 @@ def test_an_all_clear_advisory_answer_is_cited_with_its_time_so_it_expires() -> 
     )
     result = advisories_result(coverage)
     assert result.status == "ok" and [(c.label, c.source, c.observed_utc) for c in result.citations] == [("OSV", OSV_QUERY, observed)]
-    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn = DependencyTurn(start=lambda _stop: "dependency.disabled", policy_digest="p")
     from types import SimpleNamespace
 
     session = SimpleNamespace(selection_reads={}, estimate=lambda selector, phase: None)
@@ -303,7 +310,7 @@ class _FaultySession:
         return failed("inventory", "root_missing")
 
 
-def _faulty_start() -> object:
+def _faulty_start(_stop: object) -> object:
     raise OSError("run could not start")
 
 
@@ -313,7 +320,7 @@ def _faulty_start() -> object:
 def test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing(fault: Any, reason: str) -> None:
     """CP2 (Fable 4; Codex 8 for a fault while the run starts): no Maven root, or a fault, puts nothing in the prompt, binds
     nothing and never fails the turn."""
-    start = _faulty_start if fault == "start" else (lambda: _FaultySession(fault))
+    start = _faulty_start if fault == "start" else (lambda _stop: _FaultySession(fault))
     turn = DependencyTurn(start=start, policy_digest="p")
     turn.prepare("Which dependencies does this need?")
     assert turn.fit_section(tokens, 10_000) == 0 and turn.section_text == ""
@@ -395,14 +402,14 @@ class _Unserializable:
 
 @pytest.mark.parametrize("block", [_Unrecordable(), _Unserializable()])
 def test_the_latch_holds_when_the_receipt_cannot_be_produced(block: Any) -> None:
-    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn = DependencyTurn(start=lambda _stop: "dependency.disabled", policy_digest="p")
     turn.dispatched(planning_round=1, attempt=1, blocks=[block])
     assert turn.bound
     assert turn.seal(CONTEXT) == (True, None, None, CONTEXT)  # bound, no receipt: application refuses on the missing receipt
 
 
 def test_nothing_sent_leaves_the_turn_unbound() -> None:
-    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn = DependencyTurn(start=lambda _stop: "dependency.disabled", policy_digest="p")
     turn.dispatched(planning_round=1, attempt=1, blocks=[])
     assert turn.seal(CONTEXT) == (False, None, None, CONTEXT)
     assert turn.run("lookup org.x:a") == ("Refused: dependency.disabled", None)
@@ -525,3 +532,50 @@ def test_a_deps_line_selects_a_uv_project_and_binds_its_files(online: World, tmp
     (root / "uv.lock").write_bytes(UV_FILES["uv.lock"].replace(b"2.2.2", b"2.2.3"))
     assert svc.verify(receipt) == "dependency.input_changed"
     assert online.sent() == []
+
+
+class _HeldRun:
+    def __init__(self) -> None:
+        self.stopped = threading.Event()
+        self.cancelled = threading.Event()
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+
+
+def test_a_cancel_during_the_turns_open_returns_at_once_and_the_late_open_is_withdrawn() -> None:
+    """#859: the stop flag is published outside the open, `start` reads it, and a run that opens after the cancel is stopped
+    and cancelled at the Gateway off the caller's thread."""
+    entered, release = threading.Event(), threading.Event()
+    seen: list[bool] = []
+    run = _HeldRun()
+
+    def start(stop_requested: Callable[[], bool]) -> Any:
+        entered.set()
+        release.wait(5)  # the attestation and open, in flight
+        seen.append(stop_requested())
+        return SimpleNamespace(run=run)
+
+    turn = DependencyTurn(start=start, policy_digest="p")
+    opening = threading.Thread(target=turn.prepare, args=("Which dependencies does this need?",))
+    opening.start()
+    assert entered.wait(5)
+    began = time.monotonic()
+    turn.cancel()  # on the event loop in production: it must not wait for the open
+    assert time.monotonic() - began < 0.5 and opening.is_alive()
+    release.set()
+    opening.join(5)
+    assert seen == [True]  # the open's own last checks see the cancel
+    assert run.stopped.wait(5) and run.cancelled.wait(5)
+    assert not turn.started and "automatic: dependency.turn_closed" in turn.why_facts()["omitted"]
+
+
+def test_the_turns_stop_flag_reaches_the_real_open(online: World, tmp_path: Path) -> None:
+    """#859: `DependencyService.turn` passes the flag into `open_run`, whose last checks refuse before the open is sent."""
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    stopped = turn._start(lambda: True)
+    assert isinstance(stopped, str) and stopped.startswith("dependency.")
+    assert not isinstance(turn._start(lambda: False), str)  # the same start opens when nothing asked it to stop

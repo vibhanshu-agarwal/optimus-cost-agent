@@ -1732,3 +1732,15 @@ def test_a_pypi_or_osv_send_needs_its_host_allowed_before_the_gateway_charges(tm
         advisories = session.advisories(UV_LINUX, phase="explicit")
         assert _row(advisories, "requests==2.32.3") == "requests==2.32.3: not_queried dependency.not_looked_up"
         assert live.sent() == []
+
+
+def test_the_session_exposes_its_verified_models_read_only(online: World, tmp_path: Path) -> None:
+    """#864 item 3: the case 6 evaluator reads verified models through this snapshot, never the session's private reads."""
+    session = online.session(workspace(tmp_path))
+    session.estimate(phase="explicit")
+    models = session.verified_models()
+    parent = parse_coordinate("org.springframework.boot:spring-boot-starter-parent:4.1.3")
+    assert parent in models and models[parent].artifact == "spring-boot-starter-parent"
+    with pytest.raises(TypeError):
+        models[parent] = models[parent]  # type: ignore[index]
+    assert dict(models) == {identity: entry[0] for identity, entry in session._reads.verified.items()}

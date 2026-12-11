@@ -616,7 +616,7 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
             if not (governor and governor.version):
                 wanted.setdefault(target.key, {}).setdefault(target.version, []).append(target_path)
             queue.append((target, edge.scope, excluded | frozenset(exclusions), target_path))
-    conflicts = _conflicts(wanted)
+    conflicts = _conflicts(wanted, root, list(edges))
     stopped = {conflict.key for conflict in conflicts}
     kept_nodes, kept_edges = _prune_below(root, nodes, list(edges.values()), stopped)
     for identity, path in skipped.items():  # skipped online, yet not an accepted conflict: its precedence is unknown
@@ -636,23 +636,50 @@ def _names(path: tuple[Coordinate, ...]) -> tuple[str, ...]:
 
 def _conflicts(
     wanted: Mapping[tuple[str, str], Mapping[str, list[tuple[Coordinate, ...]]]],
+    root: Coordinate,
+    edges: list[tuple[Coordinate, Coordinate]],
 ) -> tuple[Conflict, ...]:
-    """Unmanaged version disagreements, shallowest first; a request reached only through an earlier conflict does not count."""
+    """Unmanaged version disagreements, shallowest first. A request counts when its requester is reachable from the root over
+    the walk's edges without crossing an earlier accepted conflict's key, whatever path first reached it (#866); each
+    requester is listed with its shortest such path, ties broken by the walk's own order."""
     candidates = sorted(
         (key for key, versions in wanted.items() if len(versions) > 1),
         key=lambda key: (min(len(path) for paths in wanted[key].values() for path in paths), key),
     )
+    outgoing: dict[Coordinate, list[Coordinate]] = {}
+    for source, target in edges:
+        outgoing.setdefault(source, []).append(target)
     accepted: dict[tuple[str, str], Conflict] = {}
+    witness = _witnesses(root, outgoing, set())
     for key in candidates:
-        live = {
-            version: [path for path in paths if not any(step.key in accepted for step in path[:-1])]
-            for version, paths in wanted[key].items()
-        }
-        live = {version: paths for version, paths in live.items() if paths}
+        live: dict[str, list[tuple[Coordinate, ...]]] = {}
+        for version, paths in wanted[key].items():
+            requesters = dict.fromkeys(path[-2] for path in paths)
+            found = {(*witness[r], paths[0][-1]) for r in requesters if r in witness and (r == root or r.key not in accepted)}
+            if found:
+                live[version] = sorted(found, key=lambda path: (len(path), _names(path)))
         if len(live) > 1:
             versions = tuple(sorted(live))
             accepted[key] = Conflict(key, versions, tuple(_names(path) for version in versions for path in live[version]))
+            witness = _witnesses(root, outgoing, set(accepted))
     return tuple(accepted[key] for key in sorted(accepted))
+
+
+def _witnesses(
+    root: Coordinate, outgoing: Mapping[Coordinate, list[Coordinate]], blocked: set[tuple[str, str]]
+) -> dict[Coordinate, tuple[Coordinate, ...]]:
+    """The shortest path from the root to each node, breadth first in edge order, never expanding a node of a blocked key."""
+    found: dict[Coordinate, tuple[Coordinate, ...]] = {root: (root,)}
+    pending = deque([root])
+    while pending:
+        node = pending.popleft()
+        if node != root and node.key in blocked:
+            continue
+        for target in outgoing.get(node, []):
+            if target not in found:
+                found[target] = (*found[node], target)
+                pending.append(target)
+    return found
 
 
 def _resolve_edge(

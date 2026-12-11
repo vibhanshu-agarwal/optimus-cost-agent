@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from importlib import resources
+from types import MappingProxyType
 from typing import Any
 
 from packaging.specifiers import SpecifierSet
@@ -297,7 +298,11 @@ class DependencyService:
 
     def turn(self, *, session_id: str | None, mode: ExecutionMode) -> DependencyTurn:
         """One indexed turn's dependency evidence; its run opens only when the turn needs one (Task 4)."""
-        return DependencyTurn(start=lambda: self.start(session_id=session_id, mode=mode), policy_digest=self.policy_digest, now=self._now)
+        return DependencyTurn(
+            start=lambda stop: self.start(session_id=session_id, mode=mode, stop_requested=stop),
+            policy_digest=self.policy_digest,
+            now=self._now,
+        )
 
     def verify(self, receipt: str) -> str | None:
         """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2)."""
@@ -344,6 +349,10 @@ class DependencySession:
         # each selector's ecosystem decision: the Maven selector and None, or the Gradle estimate or why there is none
         self._routes: dict[str | None, tuple[str | None, GradleEstimate | UvEstimate | OperationResult | None]] = {}
         self._probe_reads: dict[str | None, Mapping[str, str]] = {}  # the build files the decision read, bound like the rest
+
+    def verified_models(self) -> Mapping[Coordinate, PomModel]:
+        """A read-only snapshot of the models this session verified from Central, by identity (#864 item 3)."""
+        return MappingProxyType({identity: entry[0] for identity, entry in self._reads.verified.items()})
 
     # --- the estimate -----------------------------------------------------------------------------------------------
 
