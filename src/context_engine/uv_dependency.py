@@ -34,7 +34,7 @@ PUBLIC_PYPI = "https://pypi.org/simple"
 UV_LABEL = "uv: the lock's versions for the stated target; not checked against an installed environment"
 _LOCAL_SOURCES = frozenset({"editable", "virtual", "directory"})
 _OTHER_SOURCES = frozenset({"registry", "git", "url", "path"})
-_HOST = re.compile(r"https?://([^/:?#]+)")
+_HOST = re.compile(r"https?://(?:[^/@?#]*@)?([^/:?#@]+)")  # never the userinfo: a label is printed (Fable m5)
 _EXTRA_CLAUSE = re.compile(r"""(?:^|\s+and\s+)extra\s*==\s*['"]([^'"]+)['"]\s*$""")
 
 Environment = Mapping[str, str]
@@ -85,6 +85,7 @@ class UvProject:
     optional: Mapping[str, tuple[Requirement, ...]]
     groups: Mapping[str, tuple[Requirement, ...]]
     workspace_members: tuple[str, ...]
+    sources: tuple[str, ...] = ()  # normalized names `[tool.uv.sources]` takes from somewhere other than an index's default
 
     @property
     def extras(self) -> tuple[str, ...]:
@@ -158,7 +159,15 @@ def parse_pyproject(data: bytes) -> UvProject:
     members = workspace.get("members", []) if isinstance(workspace, dict) else []
     if not isinstance(members, list) or not all(isinstance(member, str) for member in members):
         raise UvRejected("pyproject_malformed")
-    return UvProject(name, requires_python, _requirements(project.get("dependencies", [])), optional, groups, tuple(members))
+    sources = tool.get("sources", {}) if isinstance(tool, dict) else {}
+    if not isinstance(sources, dict):
+        raise UvRejected("pyproject_malformed")
+    try:
+        named = tuple(sorted({str(canonicalize_name(key, validate=True)) for key in sources}))
+    except InvalidName as error:
+        raise UvRejected("pyproject_malformed") from error
+    dependencies = _requirements(project.get("dependencies", []))
+    return UvProject(name, requires_python, dependencies, optional, groups, tuple(members), named)
 
 
 # --- uv.lock --------------------------------------------------------------------------------------------------------

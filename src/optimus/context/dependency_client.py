@@ -27,6 +27,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, Final, Literal
 
+from packaging.version import InvalidVersion, Version
+
 from context_engine.dependency import ClosureSession, ModelUnavailable
 from context_engine.maven_model import (
     Coordinate,
@@ -51,7 +53,17 @@ from optimus_security.dependency_attestation import (
     build_request,
     format_utc,
 )
-from optimus_security.dependency_policy import MAVEN_ROUTE, DependencyPolicy, PolicyOff, is_closed_route, parse_policy
+from optimus_security.dependency_policy import (
+    MAVEN_ROUTE,
+    DependencyPolicy,
+    PolicyOff,
+    check_pypi_name,
+    is_closed_route,
+    parse_policy,
+    pypi_group,
+    reserved_for_pypi,
+)
+from optimus_security.dependency_policy import CoordinateRejected as NameRejected
 
 AUTOMATIC_SECONDS = 5.0
 EXPLICIT_SECONDS = 30.0
@@ -64,11 +76,18 @@ MAX_REPLY_BYTES = 4 * 1024 * 1024  # a spring reply carries two documents of up 
 MAX_SELECTOR_DEPTH = 8
 Origin = Literal["listed", "verified_central", "direct"]
 _IDENTITY_ACTIONS = frozenset({"model", "publication", "osv_batch", "osv_query"})
+_PYPI_ACTIONS = frozenset({"osv_batch_pypi"})  # admitted by `_admit_pypi`; no direct grant ever names one
+OSV_HOST = "api.osv.dev"
+_OSV_BATCH_MAX = 24
 BOOT_GROUP = "org.springframework.boot"  # the implicit group of Initializr's boot_version
 _AWAITED = "dependency.awaiting_verified_model"
 _RETRY: Final = frozenset({_AWAITED})  # every awaited import of a view is admitted in the same wave as the first
 Phase = Literal["automatic", "explicit"]
 _RULE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def _pep503(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 class DependencyStop(Exception):
@@ -282,6 +301,8 @@ class DependencyRun:
         so a caller that changes its mapping while the request waits for a slot cannot change what is sent."""
         if action in {"open", "cancel"}:
             raise DependencyStop("dependency.action_reserved")
+        if not is_closed_route((route, action)):  # an action belongs to one route; both sides dispatch by action (Fable B1)
+            raise DependencyStop("dependency.route_mismatch")
         if not _within_depth(dict(fields), MAX_SELECTOR_DEPTH):  # PR #872 Linux CI: never left to the C stack
             raise DependencyStop("dependency.selector_malformed")
         try:
@@ -374,6 +395,43 @@ class DependencyRun:
                 return "verified_central"
         return "listed" if self._binding.policy.publicly_listed(fields["group"]) else None
 
+    def register_pypi(self, local: Iterable[str], public: Iterable[tuple[str, str]]) -> None:
+        """Python names this run read as local (workspace, path, git, URL, another index, a project name, a uv source) and
+        the (name, version) pairs a lock this run read records from public PyPI (Plan 12.18 Task 3)."""
+        with self._lock:
+            self._provenance.register_pypi(local, public)
+
+    def pypi_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+        """The Python identities of a prospective OSV batch this run may send."""
+        return [item for item in identities if self._pypi_known(item)]
+
+    def _pypi_known(self, item: object) -> bool:
+        """Sendable only when all hold (Fable B2, M1, m2, m3): a normalized name and canonical public version; OSV is an
+        allowed host; `pypi.<name>` is listed and not denied; a lock this run read records exactly this pair from public
+        PyPI; and no local name of any ecosystem is this name. Lock provenance is workspace content: necessary, never
+        sufficient, so the operator's listing is what admits the send."""
+        if not isinstance(item, dict) or set(item) != {"name", "version"}:
+            return False
+        try:
+            name = check_pypi_name(item["name"])
+            version = Version(item["version"]) if isinstance(item["version"], str) else None
+        except NameRejected, InvalidVersion:
+            return False
+        if version is None or version.local is not None or str(version) != item["version"] or len(item["version"]) > 48:
+            return False
+        policy = self._binding.policy
+        if OSV_HOST not in policy.hosts or not policy.publicly_listed(pypi_group(name)):
+            return False
+        with self._lock:
+            return self._provenance.pypi_public(name, item["version"])
+
+    def _admit_pypi(self, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
+        if grant is not None or origin == "direct":
+            raise DependencyStop("dependency.origin_unknown")  # no grant names a Python identity
+        items = fields.get("identities")
+        if not isinstance(items, list) or not 1 <= len(items) <= _OSV_BATCH_MAX or not all(self._pypi_known(item) for item in items):
+            raise DependencyStop("dependency.origin_unknown")
+
     def osv_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
         """The identities of a prospective OSV batch this run may send: well-formed, not private, and listed or resolved."""
         return [item for item in identities if self._osv_known(item)]
@@ -382,8 +440,11 @@ class DependencyRun:
         if action == "spring":
             self._admit_spring(fields, origin, grant)
             return
-        if action not in _IDENTITY_ACTIONS:
+        if action in _PYPI_ACTIONS:
+            self._admit_pypi(fields, origin, grant)
             return
+        if action not in _IDENTITY_ACTIONS:
+            raise DependencyStop("dependency.action_unclassified")  # an action no rule admits is never sent (Fable B1)
         if grant is not None or origin == "direct":
             self._spend_grant(action, fields, grant)  # refuses unless this grant names exactly this action and selector
             if action in {"osv_batch", "osv_query"} or self._selector_ok(action, fields):
@@ -449,7 +510,7 @@ class DependencyRun:
                 coordinate(group, fields["artifact"], fields.get("version"))  # type: ignore[arg-type]
         except CoordinateRejected, TypeError:
             return False
-        return not self._binding.policy.private_denies(group)
+        return not reserved_for_pypi(group) and not self._binding.policy.private_denies(group)  # `pypi.*` is never Maven (M2)
 
     def _osv_known(self, item: object) -> bool:
         if not isinstance(item, dict) or set(item) != {"group", "artifact", "version"}:
@@ -459,7 +520,7 @@ class DependencyRun:
         except CoordinateRejected, TypeError:
             return False
         policy = self._binding.policy
-        if policy.private_denies(identity.group):
+        if reserved_for_pypi(identity.group) or policy.private_denies(identity.group):
             return False
         with self._lock:
             if self._provenance.workspace(identity):
@@ -635,6 +696,8 @@ class _Provenance:
         self._roots: tuple[Coordinate, ...] = ()
         self._local: dict[Coordinate, PomModel] = {}
         self._local_names: frozenset[str] = frozenset()  # Gradle project names: their group is unknown, so local in every group
+        self._pypi_local: frozenset[str] = frozenset()  # normalized Python names that are local or from a non-public source
+        self._pypi_public: frozenset[tuple[str, str]] = frozenset()  # (name, version) a lock this run read has from PyPI
         self._verified: dict[Coordinate, PomModel] = {}
         self._session = ClosureSession(self._read, retry=_RETRY)
         self._public = ClosureSession(self._read_verified, retry=_RETRY)  # local bytes are invisible here, so they name nothing
@@ -664,6 +727,18 @@ class _Provenance:
 
     def register_names(self, names: tuple[str, ...]) -> None:
         self._local_names |= frozenset(names)
+
+    def register_pypi(self, local: Iterable[str], public: Iterable[tuple[str, str]]) -> None:
+        self._pypi_local |= frozenset(local)
+        self._pypi_public |= frozenset(public)
+
+    def pypi_public(self, name: str, version: str) -> bool:
+        """Recorded from public PyPI and local in no ecosystem: a Maven, Gradle or Python local name with the same
+        normalized name blocks it (Fable m7)."""
+        if (name, version) not in self._pypi_public or name in self._pypi_local:
+            return False
+        others = {*self._local_names, *(identity.artifact for identity in self._local)}
+        return all(_pep503(other) != name for other in others)
 
     def add(self, identity: Coordinate, model: PomModel) -> None:
         if identity not in self._verified:

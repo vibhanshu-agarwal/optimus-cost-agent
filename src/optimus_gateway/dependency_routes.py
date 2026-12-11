@@ -52,7 +52,8 @@ from optimus_gateway.dependency_state import RUN_LIFETIME_MS, DependencyRunState
 from optimus_gateway.models import GatewayServiceConfig
 from optimus_gateway.tool_state import GatewayToolStateUnavailable, RedisGatewayToolStateStore
 from optimus_security.dependency_attestation import ServedAttestation, format_utc
-from optimus_security.dependency_policy import DependencyPolicy, is_closed_route
+from optimus_security.dependency_policy import CoordinateRejected as NameRejected
+from optimus_security.dependency_policy import DependencyPolicy, check_pypi_name, is_closed_route, pypi_group, reserved_for_pypi
 
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_OSV_BATCH = 24
@@ -71,7 +72,11 @@ _FIELDS: Mapping[str, frozenset[str]] = {
     "spring": _COMMON | {"boot_version"},
     "osv_batch": _COMMON | {"identities"},
     "osv_query": _COMMON | {"identity"},
+    "osv_batch_pypi": _COMMON | {"identities"},
 }
+# A canonical PEP 440 public version: no local segment; the host sends only `str(Version(v)) == v` (Fable m3).
+_N = r"(?:0|[1-9][0-9]*)"
+_PYPI_VERSION = re.compile(rf"(?:{_N}!)?{_N}(?:\.{_N})*(?:(?:a|b|rc){_N})?(?:\.post{_N})?(?:\.dev{_N})?")
 
 
 _LOG = logging.getLogger(__name__)
@@ -202,8 +207,27 @@ def _cancel(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _private(run: _Run, group: str) -> None:
+    """The Maven actions' group check: the private deny, and never the `pypi` subtree (Fable M2)."""
+    if reserved_for_pypi(group):
+        raise _Refused(403, "dependency_denied", "reserved_group")
     if run.routes.policy.private_denies(group):
         raise _Refused(403, "dependency_denied", "private_group")
+
+
+def _pypi_identity(run: _Run, item: object) -> tuple[str, str]:
+    """A normalized Python name and canonical version, refused (never normalized) otherwise; then the per-name deny."""
+    if not isinstance(item, dict) or set(item) != {"name", "version"}:
+        raise _Refused(400, "invalid_request", "identity_malformed")
+    version = item["version"]
+    try:
+        name = check_pypi_name(item["name"])
+    except NameRejected:
+        raise _Refused(400, "invalid_request", "coordinate_rejected") from None
+    if not isinstance(version, str) or len(version) > 48 or not _PYPI_VERSION.fullmatch(version):
+        raise _Refused(400, "invalid_request", "coordinate_rejected")
+    if run.routes.policy.private_denies(pypi_group(name)):
+        raise _Refused(403, "dependency_denied", "private_group")
+    return name, version
 
 
 def _model(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
@@ -432,6 +456,16 @@ def _osv_batch(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
     return _osv(run, "/v1/querybatch", {"queries": [_osv_package(*identity) for identity in identities]}, len(identities))
 
 
+def _osv_batch_pypi(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
+    """OSV for Python identities (Plan 12.18 Task 3): the same batch seam, ecosystem `PyPI`."""
+    items = body["identities"]
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_OSV_BATCH:
+        raise _Refused(400, "invalid_request", "batch_malformed")
+    identities = [_pypi_identity(run, item) for item in items]
+    queries = [{"package": {"ecosystem": "PyPI", "name": name}, "version": version} for name, version in identities]
+    return _osv(run, "/v1/querybatch", {"queries": queries}, len(identities))
+
+
 def _osv_query(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
     group, artifact, version = _identity(body["identity"])
     _private(run, group)
@@ -446,6 +480,7 @@ _ACTIONS: Mapping[str, Callable[[_Run, dict[str, Any]], dict[str, Any]]] = {
     "spring": _spring,
     "osv_batch": _osv_batch,
     "osv_query": _osv_query,
+    "osv_batch_pypi": _osv_batch_pypi,
 }
 
 

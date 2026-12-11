@@ -459,7 +459,7 @@ def test_osv_replies_keep_only_validated_ids_and_continuations() -> None:
 
 def test_no_action_names_a_probe_only_host() -> None:
     assert {dr.CENTRAL, dr.INITIALIZR, dr.OSV}.isdisjoint({"spring.io", "docs.spring.io"})
-    assert set(dr._ACTIONS) == {"open", "cancel", "publication", "model", "spring", "osv_batch", "osv_query"}
+    assert set(dr._ACTIONS) == {"open", "cancel", "publication", "model", "spring", "osv_batch", "osv_query", "osv_batch_pypi"}
 
 
 def test_composition_is_independent_of_the_legacy_allowlist() -> None:
@@ -822,3 +822,74 @@ def test_a_refusal_leaves_one_gateway_log_line_with_fixed_codes_only(rig: Rig, c
     lines = [r.getMessage() for r in caplog.records if r.name == "optimus_gateway.dependency_routes"]
     assert lines == ["Dependency request refused: action_malformed (status 400, sends 0)"]
     assert marker not in caplog.text
+
+
+def _pypi_batch(rig: Rig, identities: list[dict[str, object]]):
+    body = {"action": "osv_batch_pypi", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "identities": identities}
+    return rig.post(ADVISORY_ROUTE, body)
+
+
+def _pypi_request(*pairs: tuple[str, str]) -> bytes:
+    queries = [{"package": {"ecosystem": "PyPI", "name": name}, "version": version} for name, version in pairs]
+    return json.dumps({"queries": queries}, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def test_an_osv_pypi_batch_asks_for_the_pypi_ecosystem_and_keeps_empty_and_incomplete_slots_apart(rig: Rig) -> None:
+    """Plan 12.18 Task 3: the same OSV seam, ecosystem `PyPI`; an empty slot, a match and a continuation stay distinct."""
+    upstream = {"results": [{}, {"vulns": [{"id": "GHSA-abcd-1234-wxyz"}]}, {"vulns": [], "next_page_token": "t"}]}
+    request = _pypi_request(("idna", "3.10"), ("requests", "2.32.3"), ("urllib3", "2.2.2"))
+    rig.transport.inner = FixtureTransport.controls(
+        [("POST", "https://api.osv.dev/v1/querybatch", request, 200, json.dumps(upstream).encode())], label="pypi"
+    )
+    assert rig.open()[0] == 200
+    identities: list[dict[str, object]] = [
+        {"name": "idna", "version": "3.10"},
+        {"name": "requests", "version": "2.32.3"},
+        {"name": "urllib3", "version": "2.2.2"},
+    ]
+    for _ in range(2):  # the second answer is the cache: the Maven batch's key never answers it, the ecosystem is in the bytes
+        status, answer = _pypi_batch(rig, identities)
+        assert (status, answer["status"]) == (200, "observed")
+        assert [slot["ids"] for slot in answer["results"]] == [[], ["GHSA-abcd-1234-wxyz"], []]
+        assert [slot["continuation"] for slot in answer["results"]] == [False, False, True]
+    assert len(rig.transport.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("identity", "rule"),
+    [
+        ({"name": "Requests", "version": "2.32.3"}, "coordinate_rejected"),  # refused, never normalized
+        ({"name": "requests_oauthlib", "version": "1.0"}, "coordinate_rejected"),
+        ({"name": "requests", "version": "2.32.3+local"}, "coordinate_rejected"),
+        ({"name": "requests", "version": "02.1"}, "coordinate_rejected"),
+        ({"name": "requests", "version": "1." + "1" * 48}, "coordinate_rejected"),
+        ({"name": "requests", "version": "2.32.3", "group": "x"}, "identity_malformed"),
+    ],
+)
+def test_an_osv_pypi_identity_outside_the_grammar_is_refused_before_any_send(rig: Rig, identity: dict[str, object], rule: str) -> None:
+    assert rig.open()[0] == 200
+    status, reply = _pypi_batch(rig, [identity])
+    assert (status, reply["rule_id"]) == (400, rule) and rig.transport.calls == []
+
+
+def test_the_gateway_repeats_the_per_name_pypi_deny_and_never_takes_the_pypi_subtree_as_a_maven_group(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fable M1 and M2: `pypi.<name>` denies one Python name; `pypi` and `pypi.*` are never Maven groups."""
+    monkeypatch.setattr(DependencyPolicy, "private_denies", lambda self, group: group == "pypi.corp-billing")
+    assert rig.open()[0] == 200
+    status, reply = _pypi_batch(rig, [{"name": "idna", "version": "3.10"}, {"name": "corp-billing", "version": "1.0"}])
+    assert (status, reply["rule_id"]) == (403, "private_group")
+    for group in ("pypi", "pypi.requests"):
+        status, reply = rig.model(group, "requests", "2.32.3")
+        assert (status, reply["rule_id"]) == (403, "reserved_group")
+    assert rig.transport.calls == []
+
+
+def test_an_osv_pypi_batch_is_bounded_and_an_osv_pypi_action_is_not_a_maven_route_action(rig: Rig) -> None:
+    assert rig.open()[0] == 200
+    assert _pypi_batch(rig, [])[1]["rule_id"] == "batch_malformed"
+    assert _pypi_batch(rig, [{"name": "idna", "version": "3.10"}] * (dr.MAX_OSV_BATCH + 1))[1]["rule_id"] == "batch_malformed"
+    body = {"action": "osv_batch_pypi", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "identities": []}
+    assert rig.post(MAVEN_ROUTE, body)[1]["rule_id"] == "action_malformed"
+    assert rig.transport.calls == []

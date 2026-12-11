@@ -51,10 +51,35 @@ MAX_SENDS_CEILING = 800
 
 MAVEN_ROUTE = "/v1/tools/dependency/maven"
 ADVISORY_ROUTE = "/v1/tools/dependency/advisory"
+# Every action name is unique across routes: both sides dispatch and admit by action (Plan 12.18 Task 3, Fable B1).
 ROUTE_OPERATIONS: Mapping[str, frozenset[str]] = {
     MAVEN_ROUTE: frozenset({"open", "cancel", "publication", "model", "spring"}),
-    ADVISORY_ROUTE: frozenset({"osv_batch", "osv_query"}),
+    ADVISORY_ROUTE: frozenset({"osv_batch", "osv_query", "osv_batch_pypi"}),
 }
+# Python names share the group policy as `pypi.<PEP 503 name>`: listing `pypi` opts PyPI in, `pypi.<name>` denies one name.
+# The `pypi` subtree is never a Maven group (Plan 12.18 Task 3, Fable M1 and M2).
+PYPI_GROUP = "pypi"
+PYPI_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_PYPI_NAME_BYTES = 64
+
+
+def pypi_group(name: str) -> str:
+    """The policy group of a normalized Python name."""
+    return f"{PYPI_GROUP}.{name}"
+
+
+def reserved_for_pypi(group: str) -> bool:
+    """Whether a Maven group falls in the `pypi` subtree, which only Python names may use."""
+    return group == PYPI_GROUP or group.startswith(PYPI_GROUP + ".")
+
+
+def check_pypi_name(value: object) -> str:
+    """A PEP 503 normalized name, exactly: nothing is normalized here, so both sides refuse the same input."""
+    if not isinstance(value, str) or len(value) > MAX_PYPI_NAME_BYTES or not PYPI_NAME.fullmatch(value):
+        raise CoordinateRejected("name outside the normalized PyPI grammar")
+    return value
+
+
 ROUTE_PATHS = frozenset(ROUTE_OPERATIONS)
 
 # The launch gate binds the enabled projection under this name; not an environment variable, like "_memory_store_config".
@@ -139,6 +164,9 @@ def _groups(value: str) -> tuple[str, ...]:
     items = value.split(",")
     try:
         groups = tuple(check_group(item) for item in items)
+        for group in groups:  # `pypi.<x>` names exactly one normalized Python name, or a mis-cased entry would never match
+            if reserved_for_pypi(group) and group != PYPI_GROUP:
+                check_pypi_name(group.removeprefix(PYPI_GROUP + "."))
     except CoordinateRejected:
         raise _Malformed from None
     if len(set(groups)) != len(groups):

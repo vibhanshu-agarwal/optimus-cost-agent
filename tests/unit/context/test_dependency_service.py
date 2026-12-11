@@ -24,6 +24,7 @@ from context_engine.dependency import FrontierStop
 from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, OperationResult, load_support, render
 from context_engine.maven_model import parse_coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
+from context_engine.uv_dependency import UV_LABEL
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.context import dependency_client, dependency_service
 from optimus.context.dependency_client import DependencyClient
@@ -197,7 +198,7 @@ class World:
         return list(self.transport.calls)
 
 
-def world(rows: list[tuple[str, str, bytes | None, int, bytes]]) -> Iterator[World]:
+def world(rows: list[tuple[str, str, bytes | None, int, bytes]], policy: DependencyPolicy = POLICY) -> Iterator[World]:
     clock = [NOW_MS]
     identity = routes_test._identity()
     config = GatewayServiceConfig(
@@ -207,14 +208,14 @@ def world(rows: list[tuple[str, str, bytes | None, int, bytes]]) -> Iterator[Wor
         provider="openrouter",
         provider_api_key="sk-or-test",  # pragma: allowlist secret - synthetic test fixture
         base_url="http://127.0.0.1:9/api/v1",
-        dependency_policy=POLICY,
+        dependency_policy=policy,
         local_identity=gi.ServedIdentity(identity, gi.proof_key(KEY)),
-        dependency_attestation=da.ServedAttestation.compose(digest=identity.digest, projection=POLICY.projection(), hmac_key=KEY),
+        dependency_attestation=da.ServedAttestation.compose(digest=identity.digest, projection=policy.projection(), hmac_key=KEY),
     )
     assert config.dependency_attestation is not None
     transport = _Counting(FixtureTransport.controls(rows, label="service controls"))
     routes = dr.DependencyRoutes(
-        policy=POLICY,
+        policy=policy,
         attestation=config.dependency_attestation,
         state=DependencyRunState(client=InMemoryRunScripts(), wall_ms=lambda: clock[0]),
         cache=DependencyCache(client=InMemoryCacheClient(), wall_ms=lambda: clock[0]),
@@ -224,7 +225,7 @@ def world(rows: list[tuple[str, str, bytes | None, int, bytes]]) -> Iterator[Wor
     server, thread = routes_test._serve(routes, config)
     try:
         client = DependencyClient(
-            binding=da.LaunchBinding.compose(identity_digest=routes.attestation.digest, policy=POLICY, hmac_key=KEY),
+            binding=da.LaunchBinding.compose(identity_digest=routes.attestation.digest, policy=policy, hmac_key=KEY),
             settings=OptimusGatewaySettings(
                 gateway_url=f"http://127.0.0.1:{server.server_address[1]}",
                 optimus_api_key=SecretStr(SHARED_SECRET),
@@ -1524,3 +1525,149 @@ def test_a_workspace_with_a_pom_and_a_uv_project_needs_an_ecosystem(online: Worl
 def test_a_pyproject_without_a_uv_lock_leaves_a_maven_module_alone(online: World, tmp_path: Path) -> None:
     session = online.session(workspace(tmp_path, {"pom.xml": APP, "pyproject.toml": b"[tool.ruff]\n"}))
     assert session.inventory(phase="explicit").status != "ambiguous"
+
+
+PYPI_POLICY = parse_policy(
+    {
+        "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme,pypi.corp-billing",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "200",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "400",
+    }
+)
+assert isinstance(PYPI_POLICY, DependencyPolicy)
+PYPI_PYPROJECT = b"""[project]
+name = "app"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["requests>=2", "idna", "corp-billing", "internal-lib", "acme-tool", "colorama; sys_platform == 'win32'"]
+
+[tool.uv.sources]
+acme-tool = { index = "corp" }
+"""
+PYPI_LOCK = (
+    UV_LOCK.replace(
+        b"""    { name = "requests" },
+]
+""",
+        b"""    { name = "requests" },
+    { name = "idna" },
+    { name = "corp-billing" },
+    { name = "internal-lib" },
+    { name = "acme-tool" },
+]
+""",
+        1,
+    )
+    + b"""
+[[package]]
+name = "idna"
+version = "3.10"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "corp-billing"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "internal-lib"
+version = "2.0"
+source = { registry = "https://USERINFO@pkgs.corp.example/simple" }
+
+[[package]]
+name = "acme-tool"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+"""
+)
+PYPI_LOCK = PYPI_LOCK.replace(b"USERINFO", b"bot" + b":" + b"s3cret")  # a synthetic credential the label must never print
+PYPI_FILES = {"pyproject.toml": PYPI_PYPROJECT, "uv.lock": PYPI_LOCK}
+PYPI_SENT = (("idna", "3.10"), ("requests", "2.32.3"), ("urllib3", "2.2.2"))
+PYPI_SLOTS = {"results": [{}, {"vulns": [{"id": "GHSA-9wx4-h78v-vm56"}]}, {"vulns": [], "next_page_token": "t"}]}
+
+
+def pypi_world(*pairs: tuple[str, str], slots: dict | None = None, policy: DependencyPolicy = PYPI_POLICY) -> Iterator[World]:
+    request = routes_test._pypi_request(*(pairs or PYPI_SENT))
+    row = ("POST", "https://api.osv.dev/v1/querybatch", request, 200, json.dumps(slots or PYPI_SLOTS).encode())
+    yield from world([*controls(), row], policy)
+
+
+@pytest.fixture
+def pypi_online() -> Iterator[World]:
+    yield from pypi_world()
+
+
+def _row(result, label: str) -> str:
+    return next(row for row in result.rows if row.startswith(label + ":"))
+
+
+def test_uv_advisories_send_only_listed_public_pypi_lock_identities_and_keep_slots_apart(pypi_online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 3 with Fable B2, M1 and m5: one sorted PyPI batch of the lock's public-PyPI identities. A per-name
+    private entry, a uv source, a non-PyPI index and the project itself are never sent; an empty slot, a match and an
+    incomplete slot stay distinct, and graph coverage stays the lock's."""
+    result = pypi_online.session(workspace(tmp_path, PYPI_FILES)).advisories(UV_LINUX, phase="explicit")
+    assert len([url for url in pypi_online.sent() if "osv" in url]) == 1
+    assert result.status == "partial" and UV_LABEL in result.labels
+    assert "GHSA-9wx4-h78v-vm56" in _row(result, "requests==2.32.3")
+    assert _row(result, "urllib3==2.2.2") == "urllib3==2.2.2: failed continuation_only"  # incomplete is never "no match"
+    assert _row(result, "idna==3.10").startswith("idna==3.10: no_match")
+    for label in ("corp-billing==1.0", "acme-tool==1.0"):
+        assert _row(result, label) == f"{label}: not_queried dependency.not_looked_up"
+    assert _row(result, "internal-lib==2.0") == "internal-lib==2.0: not_queried dependency.uv_source_not_pypi"
+    assert not any("colorama" in row or "app==" in row for row in result.rows)
+    inventory = pypi_online.session(workspace(tmp_path / "again", PYPI_FILES)).inventory(UV_LINUX, phase="explicit")
+    assert "s3cret" not in repr(result) + repr(inventory) and "registry:pkgs.corp.example" in "".join(inventory.rows)
+
+
+def test_without_pypi_listed_no_python_identity_is_sent(online: World, tmp_path: Path) -> None:
+    result = online.session(workspace(tmp_path, PYPI_FILES)).advisories(UV_LINUX, phase="explicit")
+    assert online.sent() == [] and result.status == "partial"
+    assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up"
+
+
+def test_a_local_name_of_any_ecosystem_blocks_the_same_python_name(tmp_path: Path) -> None:
+    """Fable m7: a workspace POM's artifact name is local, so `pypi:idna` is never sent beside it."""
+    files = {**PYPI_FILES, "pom.xml": pom("com.acme:idna:1")}
+    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+        result = live.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+        assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up"
+        assert "requests==2.32.3: " in "".join(result.rows) and len(live.sent()) == 1
+
+
+def test_a_uv_lock_changed_after_the_estimate_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
+    """Fable m1: each send re-reads the project and lock the identities came from."""
+    root = workspace(tmp_path, PYPI_FILES)
+    session = pypi_online.session(root)
+    assert session.inventory(UV_LINUX, phase="explicit").status != "failed"
+    (root / "uv.lock").write_bytes(PYPI_LOCK + b"\n")
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed"
+
+
+def test_an_unusable_root_project_beside_a_selected_uv_project_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
+    files = {"svc/pyproject.toml": PYPI_PYPROJECT, "uv.lock": PYPI_LOCK, "pyproject.toml": b"[project\n"}
+    result = pypi_online.session(workspace(tmp_path, files)).advisories("uv:svc,python=3.12.4,platform=linux", phase="explicit")
+    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_project_unavailable"
+
+
+def test_a_python_name_is_never_a_maven_publication_lookup(pypi_online: World, tmp_path: Path) -> None:
+    """Fable M2: `/deps lookup pypi:<name>` never reaches Central; the PyPI publication lookup is held."""
+    session = pypi_online.session(workspace(tmp_path, PYPI_FILES))
+    result = session.lookup("pypi", "requests", phase="explicit")
+    assert pypi_online.sent() == [] and "pypi_publication_unavailable" in repr(result)
+
+
+def test_a_name_the_lock_also_takes_from_another_index_is_never_sent(pypi_online: World, tmp_path: Path) -> None:
+    """Fable B2 (dependency confusion): a name the lock records from a private index stays local, even when the graph
+    reaches a same-named package on public PyPI."""
+    edge = b'{ name = "internal-lib", version = "1.0", source = { registry = "https://pypi.org/simple" } }'
+    lock = PYPI_LOCK.replace(b'{ name = "internal-lib" }', edge, 1) + (
+        b'\n[[package]]\nname = "internal-lib"\nversion = "1.0"\nsource = { registry = "https://pypi.org/simple" }\n'
+    )
+    result = pypi_online.session(workspace(tmp_path, {**PYPI_FILES, "uv.lock": lock})).advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "internal-lib==1.0") == "internal-lib==1.0: not_queried dependency.not_looked_up"
+    assert len(pypi_online.sent()) == 1  # the same batch as without it

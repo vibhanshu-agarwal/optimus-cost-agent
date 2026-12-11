@@ -23,7 +23,7 @@ from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.usage import savings_report
 from optimus.usage.savings_report import ReportTransportError, gateway_post
 from optimus_security import dependency_attestation as da
-from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, parse_policy
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PolicyOff, parse_policy
 from tests.unit.optimus_gateway import test_dependency_routes as routes_test
 from tests.unit.optimus_gateway.test_dependency_routes import KEY, POLICY, SHARED_SECRET, Rig, _run
 
@@ -758,3 +758,44 @@ def test_a_local_boot_version_is_refused_under_either_origin(rig: Rig) -> None:
         with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
             run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin=origin)
     assert len(rig.transport.calls) == sent
+
+
+def test_every_routed_action_has_one_host_admission_rule_and_one_gateway_handler() -> None:
+    """Fable B1: both sides dispatch by action, so an action name is unique across routes, and an action with no host
+    admission rule is refused rather than sent unchecked."""
+    from optimus_gateway import dependency_routes as dr
+    from optimus_security.dependency_policy import ROUTE_OPERATIONS
+
+    actions = [action for operations in ROUTE_OPERATIONS.values() for action in operations]
+    assert len(actions) == len(set(actions))
+    identity = set(actions) - {"open", "cancel"}
+    assert identity == dc._IDENTITY_ACTIONS | dc._PYPI_ACTIONS | {"spring"}
+    assert identity <= set(dr._ACTIONS) and identity <= set(dr._FIELDS)
+
+
+def test_an_unclassified_or_misrouted_action_is_never_sent(rig: Rig) -> None:
+    run = _open(_client(rig))
+    sent = len(rig.transport.calls)
+    with pytest.raises(dc.DependencyStop, match="route_mismatch"):
+        run.call(MAVEN_ROUTE, "osv_batch_pypi", {"identities": [{"name": "idna", "version": "3.10"}]}, phase="explicit")
+    with pytest.raises(dc.DependencyStop, match="route_mismatch"):
+        run.call(ADVISORY_ROUTE, "publication", {"group": "org.springframework.boot", "artifact": "x"}, phase="explicit")
+    assert len(rig.transport.calls) == sent
+
+
+@pytest.mark.parametrize("entry", ["pypi.Requests", "pypi.requests_x", "pypi.a.b"])
+def test_a_pypi_policy_entry_must_name_exactly_one_normalized_python_name(entry: str) -> None:
+    environ = {**_policy_env(), "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": entry}
+    assert isinstance(parse_policy(environ), PolicyOff)
+    assert not isinstance(parse_policy({**environ, "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "pypi.requests-x"}), PolicyOff)
+
+
+def test_a_python_identity_needs_public_pypi_lock_provenance_and_no_local_name() -> None:
+    """Fable B2: provenance is positive (this exact pair from public PyPI in a lock read this run), and any local name wins."""
+    provenance = _provenance(_app(("org.springframework.boot", "spring-boot-starter-parent", "4.1.3")))
+    provenance.register_pypi((), {("idna", "3.10"), ("app", "1.0")})
+    assert provenance.pypi_public("idna", "3.10")
+    assert not provenance.pypi_public("idna", "3.11") and not provenance.pypi_public("requests", "2.32.3")
+    assert not provenance.pypi_public("app", "1.0")  # the workspace POM's own artifact name
+    provenance.register_pypi({"idna"}, ())
+    assert not provenance.pypi_public("idna", "3.10")

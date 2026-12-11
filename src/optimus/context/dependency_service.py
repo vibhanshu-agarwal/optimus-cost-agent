@@ -110,7 +110,7 @@ from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyCli
 from optimus.context.dependency_turn import DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
-from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, reserved_for_pypi
 
 MAX_WAVES = 64
 OSV_BATCH = 24
@@ -194,6 +194,9 @@ class UvEstimate:
     module: str  # the project directory, "" for the root
     graph: UvGraph
     target: Mapping[str, str] | None
+    local: frozenset[str] = frozenset()  # Python names never sent: projects, members, uv sources, non-PyPI lock packages
+    public: frozenset[tuple[str, str]] = frozenset()  # (name, version) the lock records from public PyPI
+    reads: Mapping[str, str] = field(default_factory=dict)  # the project and lock files this estimate read, by digest
 
 
 @dataclass(frozen=True)
@@ -396,7 +399,7 @@ class DependencySession:
                 read(pom)
                 project = posixpath.join(directory, UV_PROJECT)
                 locks = tuple(dict.fromkeys((posixpath.join(directory, UV_LOCK), UV_LOCK)))
-                uv_files = {path: read(path) for path in (project, *locks)}
+                uv_files = {path: read(path) for path in dict.fromkeys((project, UV_PROJECT, *locks))}
                 present = {
                     "gradle": any(reads[path] != "reason:missing" for path in builds),
                     "maven": reads[pom] != "reason:missing",
@@ -502,7 +505,17 @@ class DependencySession:
             graph = project_lock(lock, project, member=project.name, target=options.target, extras=options.extras, groups=options.groups)
         except UvRejected as error:
             return uv_failed("inventory", error)
-        return UvEstimate(directory, graph, options.target)
+        bound = {path: reads[path] for path in dict.fromkeys((project_path, UV_PROJECT, lock_path))}
+        local = {project.name, *project.sources}
+        if project_path != UV_PROJECT and reads[UV_PROJECT] != "reason:missing":
+            try:  # the root project's names are local too; a root that cannot be used stops every PyPI send
+                root = parse_pyproject(files[UV_PROJECT] or b"")
+                local |= {root.name, *root.sources}
+            except UvRejected:
+                bound[UV_PROJECT] = "reason:unusable"
+        local |= {package.name for package in lock.packages if not package.public}
+        public = {(package.name, package.version) for package in lock.packages if package.public and package.version}
+        return UvEstimate(directory, graph, options.target, frozenset(local), frozenset(public), bound)
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
         try:
@@ -756,7 +769,7 @@ class DependencySession:
         if isinstance(estimate, GradleEstimate):
             return self._gradle_advisories(estimate, phase)
         if isinstance(estimate, UvEstimate):
-            return failed("advisories", "dependency.uv_advisories_unavailable")
+            return self._uv_advisories(estimate, phase)
         workspace = set(estimate.selection.descriptors)
         return self._osv([node for node in estimate.closure.nodes if node not in workspace], phase)
 
@@ -772,6 +785,60 @@ class DependencySession:
                 continue  # each part passed; the whole is longer than any egress identity may be
         result = self._osv(sorted(components), phase)
         return replace(result, frontier=(*result.frontier, NATIVE_ONLY_GRAPH), labels=(GRADLE_LABEL,))
+
+    def _uv_advisories(self, estimate: UvEstimate, phase: Phase) -> OperationResult:
+        """OSV coverage for a uv lock's PyPI identities (Plan 12.18 Task 3). A node from any other source is not queried,
+        with a fixed reason; graph coverage stays the lock's. Every send re-reads the project and lock files it was built
+        from and every workspace name, or nothing is sent (Fable m1)."""
+        nodes = [node for node in estimate.graph.nodes if node is not estimate.graph.root]
+        outcomes = [
+            AdvisoryOutcome(node.label, "not_queried", reason="dependency.uv_source_not_pypi")
+            for node in nodes
+            if not node.public or node.version is None
+        ]
+        items: list[Mapping[str, Any]] = [{"name": n.name, "version": n.version} for n in nodes if n.public and n.version is not None]
+        if any(digest.startswith("reason:") for digest in estimate.reads.values()):
+            reason = "dependency.uv_project_unavailable"  # a project or lock that could not be used may hold a local name
+            return advisories_result(AdvisoryCoverage((*outcomes, *(_pypi_outcome(i, "failed", reason) for i in items))))
+        try:
+            self._register_first(phase)
+        except DependencyStop as stop:
+            return advisories_result(AdvisoryCoverage((*outcomes, *(_pypi_outcome(i, "failed", stop.reason) for i in items))))
+        self.run.register_pypi(estimate.local, estimate.public)
+        admitted = self.run.pypi_admissible(items)
+        outcomes += [_pypi_outcome(item, "not_queried", NOT_LOOKED_UP) for item in items if item not in admitted]
+        queue = sorted(admitted, key=lambda item: (item["name"], item["version"]))
+
+        def ready() -> None:
+            self._check_names(phase)
+            for path, digest in estimate.reads.items():
+                try:
+                    now = hashlib.sha256(self._read_file(path)).hexdigest()
+                except WorkspaceUnavailable as error:
+                    now = f"reason:{error.reason}"
+                if now != digest:
+                    raise DependencyStop("dependency.workspace_changed")
+
+        for start in range(0, len(queue), OSV_BATCH):
+            batch = queue[start : start + OSV_BATCH]
+            try:
+                reply = self.run.call(ADVISORY_ROUTE, "osv_batch_pypi", {"identities": batch}, phase=phase, ready=ready)
+            except DependencyStop as stop:
+                outcomes += [_pypi_outcome(item, "failed", stop.reason) for item in batch]
+                continue
+            slots = reply.get("results") if reply.get("status") == "observed" else None
+            if not isinstance(slots, list) or len(slots) != len(batch):
+                reason = str(reply.get("reason") or "osv_reply_malformed")
+                outcomes += [_pypi_outcome(item, "failed", reason) for item in batch]
+                continue
+            observed = reply.get("observed_utc") if isinstance(reply.get("observed_utc"), str) else None
+            stale = reply.get("stale") is True
+            outcomes += [
+                outcome_from_slot(_pypi_label(item), slot, observed_utc=observed, empty_qualified=True, stale=stale)
+                for item, slot in zip(batch, slots, strict=True)
+            ]
+        result = advisories_result(AdvisoryCoverage(tuple(outcomes)))
+        return replace(result, labels=(*result.labels, UV_LABEL))
 
     def _osv(self, components: list[Coordinate], phase: Phase) -> OperationResult:
         """Query OSV for the admitted components, in sorted batches; every other component is counted as not queried."""
@@ -818,7 +885,10 @@ class DependencySession:
     ) -> OperationResult:
         """A publication list: ``listed`` for a public group, or a direct grant from the strict `/deps` command. A listed lookup
         first checks every local module name (`_publication`), so a local-only artifact name never reaches Central (Codex CP2 2)."""
-        observed = self._publication(group, artifact, phase, grant)
+        if reserved_for_pypi(group):  # a Python name is never a Maven publication (Fable M2); PyPI publication is held
+            observed = Observed("not_looked_up", reason="dependency.pypi_publication_unavailable")
+        else:
+            observed = self._publication(group, artifact, phase, grant)
         return lookup_result((group, artifact), observed, allow_prerelease=allow_prerelease)
 
     def _register_first(self, phase: Phase) -> None:
@@ -1003,6 +1073,14 @@ def _verified_model(identity: Coordinate, reply: Mapping[str, Any]) -> tuple[Pom
     if (group, model.artifact, version) != (identity.group, identity.artifact, identity.version) or reply.get("sha256") != sha256:
         return "dependency.reply_unusable"
     return model, sha256, str(reply.get("source"))
+
+
+def _pypi_label(item: Mapping[str, Any]) -> str:
+    return f"{item['name']}=={item['version']}"
+
+
+def _pypi_outcome(item: Mapping[str, Any], status: str, reason: str) -> AdvisoryOutcome:
+    return AdvisoryOutcome(_pypi_label(item), status, reason=reason)  # type: ignore[arg-type]
 
 
 def _observed(reply: Mapping[str, Any]) -> Observed:
