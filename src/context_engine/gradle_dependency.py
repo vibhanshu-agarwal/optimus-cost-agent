@@ -18,7 +18,17 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Literal
 
-from context_engine.dependency_evidence import Operation, OperationResult, failed
+from context_engine.dependency_evidence import (
+    BOOT_BOM,
+    BOOT_GROUP,
+    CLOUD_BOM,
+    CLOUD_GROUP,
+    Baseline,
+    Operation,
+    OperationResult,
+    failed,
+    java_release,
+)
 from context_engine.maven_model import CoordinateRejected, check_artifact, check_group, check_version
 
 MAX_BUILD_BYTES = 1024 * 1024
@@ -60,6 +70,17 @@ _PLATFORM = re.compile(r"(platform|enforcedPlatform)\s*\((.*)\)", re.S)
 _STRING = re.compile(r"""(['"])(.*)\1""", re.S)
 _ALIAS = re.compile(r"libs\.([A-Za-z0-9_.]+)")
 _MAP_PAIR = re.compile(r"""(group|name|version)\s*[:=]\s*(['"])([^'"]*)\2""")
+# baseline facts, read only from the module's own `plugins` and `java` blocks and top-level assignments
+_BOOT_PLUGIN = re.compile(r"""id\s*\(?\s*(['"])org\.springframework\.boot\1\s*\)?\s*(.*)""", re.S)
+_PLUGIN_ALIAS = re.compile(r"alias\s*\(\s*libs\.plugins\.([A-Za-z0-9_.]+)\s*\)\s*(.*)", re.S)
+_PLUGIN_VERSION = re.compile(r"""version\s*\(?\s*(['"])([^'"]*)\1\s*\)?\s*(.*)""", re.S)
+_TOOLCHAIN = re.compile(
+    r"""(?:java\.toolchain\.)?languageVersion\s*(?:=\s*|\.set\s*\(\s*)JavaLanguageVersion\.of\s*\(\s*['"]?(\d{1,2})['"]?\s*\)\s*\)?"""
+)
+_SOURCE_COMPATIBILITY = re.compile(
+    r"""(?:java\.)?sourceCompatibility\s*=\s*(?:JavaVersion\.VERSION_(\d{1,2}(?:_\d{1,2})?)|(['"]?)(\d{1,2}(?:\.\d{1,2})?)\2)"""
+)
+BOOT_PLUGIN = "org.springframework.boot"
 
 
 class GradleRejected(ValueError):
@@ -88,10 +109,19 @@ class Unresolved:
 
 
 @dataclass(frozen=True)
+class BaselineFact:
+    kind: Literal["boot_plugin", "java_toolchain", "source_compatibility"]
+    value: str
+    source: str  # "relative/path:line"
+    via: str | None = None  # the catalog plugin accessor, when the plugin came through one
+
+
+@dataclass(frozen=True)
 class GradleScan:
     declarations: tuple[GradleDeclaration, ...]
     unresolved: tuple[Unresolved, ...]
     truncated: bool = False
+    facts: tuple[BaselineFact, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -106,6 +136,7 @@ class CatalogLibrary:
 class Catalog:
     libraries: dict[str, CatalogLibrary] = field(default_factory=dict)  # accessor path ("spring.core") -> library
     bundles: dict[str, tuple[str, ...]] = field(default_factory=dict)  # accessor path -> library accessor paths
+    plugins: dict[str, tuple[str, str | None]] = field(default_factory=dict)  # accessor path -> (plugin id, literal version)
 
 
 @dataclass(frozen=True)
@@ -155,7 +186,32 @@ def parse_catalog(data: bytes) -> Catalog:
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise GradleRejected("catalog_malformed")
         bundles[_accessor(alias)] = tuple(_accessor(item) for item in value)
-    return Catalog(libraries, bundles)
+    plugins: dict[str, tuple[str, str | None]] = {}
+    for alias, value in _table(raw, "plugins").items():
+        plugins[_accessor(alias)] = _plugin(value, versions)
+    return Catalog(libraries, bundles, plugins)
+
+
+def _plugin(value: object, versions: dict[str, str | None]) -> tuple[str, str | None]:
+    """A catalog plugin: its id and its literal version, or None for a missing, rich or dynamic one."""
+    if isinstance(value, str):
+        plugin, _, version = value.partition(":")
+        return plugin, _literal(version or None)
+    if not isinstance(value, dict) or not isinstance(value.get("id"), str):
+        raise GradleRejected("catalog_malformed")
+    plugin_version = value.get("version")
+    if isinstance(plugin_version, dict) and set(plugin_version) == {"ref"} and isinstance(plugin_version["ref"], str):
+        return value["id"], _literal(versions.get(plugin_version["ref"]))
+    return value["id"], _literal(plugin_version) if isinstance(plugin_version, str) else None
+
+
+def _literal(version: str | None) -> str | None:
+    if version is None or _dynamic(version):
+        return None
+    try:
+        return check_version(version)
+    except CoordinateRejected:
+        return None
 
 
 def _table(raw: dict[str, object], name: str) -> dict[str, object]:
@@ -253,6 +309,7 @@ class _Scanner:
     unresolved: list[Unresolved] = field(default_factory=list)
     stack: list[str] = field(default_factory=list)
     truncated: bool = False
+    facts: list[BaselineFact] = field(default_factory=list)
 
     def limit(self, line: int, reason: str) -> None:
         self.unresolved.append(Unresolved(f"{self.path}:{line}", reason))
@@ -311,6 +368,8 @@ class _Scanner:
             self.limit(line, "convention_logic")
             return False
         if context not in ("dependencies", "constraints"):
+            if context == "other":
+                self._baseline(text, line)
             return False
         match = _STATEMENT.match(text)
         if match is None:
@@ -330,6 +389,43 @@ class _Scanner:
             return False
         self.declarations.extend(found)
         return True
+
+    def _baseline(self, text: str, line: int) -> None:
+        """Boot plugin and Java facts from the module's own blocks; convention and tooling blocks never reach here."""
+        source = f"{self.path}:{line}"
+        if self.stack == ["plugins"]:
+            if (match := _BOOT_PLUGIN.fullmatch(text)) is not None:
+                self._plugin_version(match.group(2), source, None)
+            elif (alias := _PLUGIN_ALIAS.fullmatch(text)) is not None and self.catalog is not None:
+                plugin = self.catalog.plugins.get(alias.group(1))
+                if plugin is not None and plugin[0] == BOOT_PLUGIN:
+                    if alias.group(2).strip():
+                        self.limit(line, "plugin_not_applied" if "apply" in alias.group(2) else "unsupported_syntax")
+                    elif plugin[1] is None:
+                        self.limit(line, "plugin_version_elsewhere")
+                    else:
+                        self.facts.append(BaselineFact("boot_plugin", plugin[1], source, f"libs.plugins.{alias.group(1)}"))
+        elif self.stack in (["java", "toolchain"], []) and (match := _TOOLCHAIN.fullmatch(text)) is not None:
+            if self.stack or text.startswith("java.toolchain."):
+                self.facts.append(BaselineFact("java_toolchain", match.group(1), source))
+        elif self.stack in ([], ["java"]) and (match := _SOURCE_COMPATIBILITY.fullmatch(text)) is not None:
+            value = match.group(1).replace("_", ".") if match.group(1) else match.group(3)
+            self.facts.append(BaselineFact("source_compatibility", value, source))
+
+    def _plugin_version(self, rest: str, source: str, via: str | None) -> None:
+        line = int(source.rsplit(":", 1)[1])
+        if not rest:
+            self.limit(line, "plugin_version_elsewhere")  # pinned by settings or a parent build: not this file's fact
+            return
+        version = _PLUGIN_VERSION.fullmatch(rest)
+        if version is None or "$" in version.group(2):
+            self.limit(line, "interpolation" if "$" in rest else "unsupported_syntax")
+        elif version.group(3).strip():
+            self.limit(line, "plugin_not_applied" if "apply" in version.group(3) else "unsupported_syntax")
+        elif (literal := _literal(version.group(2))) is None:
+            self.limit(line, "dynamic_version")
+        else:
+            self.facts.append(BaselineFact("boot_plugin", literal, source, via))
 
     def _declarations(self, configuration: str, rest: str, line: int, kind: Kind) -> list[GradleDeclaration] | str:
         platform = _PLATFORM.fullmatch(rest)
@@ -451,7 +547,7 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
             scanner.leave()
         elif segment:
             scanner.statement(segment, line)
-    return GradleScan(tuple(scanner.declarations), tuple(scanner.unresolved), scanner.truncated)
+    return GradleScan(tuple(scanner.declarations), tuple(scanner.unresolved), scanner.truncated, tuple(scanner.facts))
 
 
 def _segments(text: str) -> list[tuple[Literal["open", "close", "statement"], str, int]]:
@@ -565,6 +661,38 @@ def gradle_inventory_result(module: str, scan: GradleScan | None, lock: GradleLo
         "lock_entries": len(lock.entries) if lock is not None else 0,
     }
     return OperationResult("inventory", "partial", tuple(rows), frontier=tuple(frontier), labels=(GRADLE_LABEL,), coverage=coverage)
+
+
+def gradle_baseline(scan: GradleScan) -> Baseline:
+    """The module's Spring baseline as its own build file states it: the Boot plugin, else a Boot platform; the Java
+    toolchain, else `sourceCompatibility`; a Cloud platform. Anything else stays unknown."""
+    facts = {kind: [fact for fact in scan.facts if fact.kind == kind] for kind in ("boot_plugin", "java_toolchain", "source_compatibility")}
+    boot, boot_source = None, None
+    if facts["boot_plugin"]:
+        fact = facts["boot_plugin"][0]
+        via = f" via {fact.via}" if fact.via else ""
+        boot, boot_source = fact.value, f"plugin {BOOT_PLUGIN}{via} at {fact.source}"
+    else:
+        for declaration in scan.declarations:
+            boot_platform = (declaration.group, declaration.artifact) == (BOOT_GROUP, BOOT_BOM) and declaration.kind.endswith("platform")
+            if boot_platform and declaration.version is not None:
+                identity = f"{declaration.group}:{declaration.artifact}:{declaration.version}"
+                boot, boot_source = declaration.version, f"platform {identity} at {declaration.source}"
+                break
+    java, java_property = None, None
+    for kind, label in (("java_toolchain", "java toolchain"), ("source_compatibility", "sourceCompatibility")):
+        if facts[kind] and (found := java_release(facts[kind][0].value)) is not None:
+            java, java_property = found, f"{label} at {facts[kind][0].source}"
+            break
+    cloud = next(
+        (
+            d.version
+            for d in scan.declarations
+            if (d.group, d.artifact) == (CLOUD_GROUP, CLOUD_BOM) and d.kind.endswith("platform") and d.version is not None
+        ),
+        None,
+    )
+    return Baseline(java, java_property, boot, boot_source, cloud)
 
 
 def native_only_result(operation: Operation) -> OperationResult:

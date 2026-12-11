@@ -1295,11 +1295,32 @@ def test_a_broken_catalog_or_lock_is_a_visible_limit_not_a_failure(online: World
     assert "unresolved no_catalog at build.gradle:3" in result.frontier
 
 
-@pytest.mark.parametrize("operation", ["compatibility", "advice"])
-def test_gradle_spring_advice_is_not_projected_yet(online: World, tmp_path: Path, operation: str) -> None:
-    result = getattr(online.session(workspace(tmp_path, GRADLE_FILES)), operation)(phase="explicit")
-    assert (result.operation, result.status, result.reason) == (operation, "failed", "dependency.gradle_baseline_not_projected")
-    assert online.sent() == []
+GRADLE_BOOT = b"""plugins {
+    id 'org.springframework.boot' version '4.1.3'
+}
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+"""
+
+
+def test_gradle_advice_reads_the_boot_plugin_and_toolchain_baseline(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path, {"build.gradle": GRADLE_BOOT}))
+    result = session.advice(phase="explicit", starters=("cloud-config-client",))
+    text = render(result, 8192)
+    assert result.status == "ok", text
+    assert "advice: recommended org.springframework.cloud:spring-cloud-dependencies:2025.1.5" in text
+    assert (
+        "baseline: Boot 4.1.3 (from plugin org.springframework.boot at build.gradle:2), Java 17 (java toolchain at build.gradle:6)" in text
+    )
+    assert STATIC_LABEL not in result.labels and any(label.startswith("Gradle:") for label in result.labels)
+
+
+def test_gradle_compatibility_without_a_pinned_boot_is_unknown_and_says_so(online: World, tmp_path: Path) -> None:
+    result = online.session(workspace(tmp_path, GRADLE_FILES)).compatibility(phase="explicit")
+    assert "baseline: Boot unknown" in render(result, 8192)
 
 
 def test_a_catalog_present_but_unreadable_is_a_visible_limit(online: World, tmp_path: Path) -> None:

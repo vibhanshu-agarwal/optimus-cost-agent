@@ -32,6 +32,7 @@ from context_engine.dependency_evidence import (
     BOOT_GROUP,
     CLOUD_BOM,
     CLOUD_GROUP,
+    STATIC_LABEL,
     AdvisoryCoverage,
     AdvisoryOutcome,
     Baseline,
@@ -64,6 +65,7 @@ from context_engine.gradle_dependency import (
     GradleLock,
     GradleRejected,
     GradleScan,
+    gradle_baseline,
     gradle_inventory_result,
     native_only_result,
     parse_catalog,
@@ -581,10 +583,11 @@ class DependencySession:
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation=operation)
         if isinstance(estimate, GradleEstimate):
-            return failed(operation, "dependency.gradle_baseline_not_projected")  # Spring baselines are read from POMs only
-        if isinstance(estimate.inventory, FrontierStop):
+            base = gradle_baseline(estimate.scan)  # the build file's own Boot plugin or platform, toolchain and Cloud platform
+        elif isinstance(estimate.inventory, FrontierStop):
             return failed(operation, estimate.inventory.reason)
-        base = baseline(estimate.inventory)
+        else:
+            base = baseline(estimate.inventory)
         if boot is not None and boot != base.boot:
             try:
                 base = Baseline(base.java, base.java_property, check_version(boot), None, base.cloud, alternate=True)
@@ -603,6 +606,8 @@ class DependencySession:
             allow_unsupported=unsupported,
         )
         out = facts_result(operation, result)
+        if isinstance(estimate, GradleEstimate):  # never the POM estimate's label on a Gradle answer
+            out = replace(out, labels=tuple(GRADLE_LABEL if label == STATIC_LABEL else label for label in out.labels))
         if isinstance(self._support, str):
             out = replace(out, frontier=(*out.frontier, f"support snapshot unavailable ({self._support})"))
         return out

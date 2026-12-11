@@ -15,6 +15,7 @@ import pytest
 from context_engine.gradle_dependency import (
     MAX_BUILD_BYTES,
     GradleRejected,
+    gradle_baseline,
     gradle_inventory_result,
     native_only_result,
     parse_catalog,
@@ -293,3 +294,79 @@ def test_scanner_imports_only_stdlib_and_the_engine() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             found.add(node.module.split(".")[0])
     assert found <= set(sys.stdlib_module_names) | {"context_engine"}, found
+
+
+GROOVY_BOOT = b"""plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.2.3'
+}
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+dependencies {
+    implementation platform('org.springframework.cloud:spring-cloud-dependencies:2023.0.1')
+}
+"""
+KOTLIN_BOOT = b"""plugins {
+    java
+    id("org.springframework.boot") version "3.2.3"
+}
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    }
+}
+dependencies {
+    implementation(platform("org.springframework.cloud:spring-cloud-dependencies:2023.0.1"))
+}
+"""
+
+
+@pytest.mark.parametrize(("name", "data"), [("build.gradle", GROOVY_BOOT), ("build.gradle.kts", KOTLIN_BOOT)])
+def test_the_baseline_reads_the_boot_plugin_toolchain_and_cloud_platform(name: str, data: bytes) -> None:
+    base = gradle_baseline(scan_build(name, data))
+    assert (base.boot, base.java, base.cloud) == ("3.2.3", 21, "2023.0.1")
+    assert base.boot_source == f"plugin org.springframework.boot at {name}:3"
+    assert base.java_property == f"java toolchain at {name}:7"
+
+
+@pytest.mark.parametrize(
+    ("line", "java"),
+    [
+        (b"sourceCompatibility = '17'", 17),
+        (b"sourceCompatibility = JavaVersion.VERSION_17", 17),
+        (b"java.sourceCompatibility = JavaVersion.VERSION_11", 11),
+        (b"sourceCompatibility = 1.8", 8),
+    ],
+)
+def test_source_compatibility_is_a_java_baseline(line: bytes, java: int) -> None:
+    base = gradle_baseline(scan_build("build.gradle", line + b"\n"))
+    assert base.java == java and base.java_property == "sourceCompatibility at build.gradle:1"
+
+
+def test_a_boot_platform_is_the_baseline_when_no_plugin_pins_it() -> None:
+    data = b"dependencies {\n    implementation platform('org.springframework.boot:spring-boot-dependencies:3.2.3')\n}\n"
+    base = gradle_baseline(scan_build("build.gradle", data))
+    assert (base.boot, base.boot_source) == ("3.2.3", "platform org.springframework.boot:spring-boot-dependencies:3.2.3 at build.gradle:2")
+
+
+def test_a_catalog_plugin_alias_pins_boot() -> None:
+    catalog = parse_catalog(b'[plugins]\nspring-boot = { id = "org.springframework.boot", version = "3.2.3" }\n')
+    base = gradle_baseline(scan_build("build.gradle.kts", b"plugins {\n    alias(libs.plugins.spring.boot)\n}\n", catalog))
+    assert (base.boot, base.boot_source) == ("3.2.3", "plugin org.springframework.boot via libs.plugins.spring.boot at build.gradle.kts:2")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"plugins {\n    id 'org.springframework.boot' version \"$bootVersion\"\n}\n",
+        b"plugins {\n    id 'org.springframework.boot'\n}\n",
+        b"subprojects {\n    java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }\n}\n",
+    ],
+    ids=["interpolated", "versionless", "convention"],
+)
+def test_an_unpinned_or_convention_baseline_stays_unknown(data: bytes) -> None:
+    base = gradle_baseline(scan_build("build.gradle", data))
+    assert (base.boot, base.java) == (None, None)
