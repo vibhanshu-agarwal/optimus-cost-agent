@@ -666,6 +666,20 @@
     "git"
    ]
   },
+  "tools/plan12_memory/m5a2_evaluate.py::_codec_blob": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
+  "tools/plan12_memory/m5a2_evaluate.py::_head_blob": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
   "tools/plan12_memory/m5a_evaluate.py::_git": {
    "launches": 1,
    "verdict": "non_python",

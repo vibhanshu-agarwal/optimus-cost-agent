@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterator, Mapping, Sequence
@@ -22,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
+from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a_evaluate as m5a1
 from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json, write_canonical
 
@@ -48,12 +50,10 @@ HISTORICAL_DIGESTS: Final = frozenset({M5A1_RESEALED_GOLD, *m5a1.RETIRED_GOLD})
 HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m5a1.GOLD_KIT_PATH, *HISTORICAL_DIGESTS})
 
 CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8")
-HELD: Final = {
-    "3": "HELD: Task 8 (the release-note route)",
-}
 PENDING_SLICES: Final = (
-    "1c: the basis gate",
-    "1d: the successor codec and a scorer that takes the rule table",
+    "2: #867 compatibility vs support, #868 subject/kind entries, #871 public-evidence checks",
+    "3: the frozen conventions and operation table, the public pilot with the independent author",
+    "4: projections for each case over the successor sessions, and the regression controls for cases 3, 7 and 8",
 )
 
 
@@ -472,9 +472,183 @@ def corpus_session(loaded: Verified, root_text: str) -> Iterator[tuple[Any, dict
         yield session, record
 
 
+# --- labels: the basis gate (slice 1c; Fable findings 3 and 4) -----------------------------------------------------------------
+
+BASES: Final = ("declared", "estimate", "lock", "published", "native", "native-only")
+BASIS: Final = re.compile(r" \[basis: (" + "|".join(re.escape(b) for b in BASES) + r")\]\Z")
+_ANY_BASIS: Final = re.compile(r"\[basis:[^\]]*\]\s*\Z")
+_UNKNOWN: Final = re.compile(r"\bunknown\b")
+
+
+def split_bases(value: Any) -> tuple[Any, dict[str, tuple[str, str]]]:
+    """`value` with each string's basis suffix removed, and at each concrete location its (basis, remaining text). The suffix
+    is the only carrier: `OperationResult` has no typed basis field, so the plan's "in the typed result" is the row text
+    (recorded for the #875 owner). A suffix outside the closed vocabulary is kept and recorded with the basis `?`."""
+    found: dict[str, tuple[str, str]] = {}
+
+    def walk(item: Any, where: str) -> Any:
+        if isinstance(item, dict):
+            return {key: walk(child, f"{where}.{key}") for key, child in item.items()}
+        if isinstance(item, list):
+            return [walk(child, f"{where}[{i}]") for i, child in enumerate(item)]
+        if isinstance(item, str):
+            match = BASIS.search(item)
+            if match is not None:
+                found[where] = (match.group(1), item[: match.start()])
+                return item[: match.start()]
+            if _ANY_BASIS.search(item):
+                found[where] = ("?", item)
+        return item
+
+    return walk(value, "$"), found
+
+
+def basis_faults(bases: Mapping[str, tuple[str, str]], cell: Sequence[Sequence[str]]) -> list[str]:
+    """Each labelled item against its operation-table cell of allowed (basis, answer-kind) pairs. An item is an `unknown` when
+    its text says so, else an `answer`. `native` fails until Task 7 pins native reports the evaluator itself can match, so no
+    record can supply its own reference; `native-only` is an `unknown` and never carries a graph fact. Locations only: no
+    value leaves the scorer."""
+    allowed = {(str(pair[0]), str(pair[1])) for pair in cell}
+    faults = []
+    for where, (basis, text) in sorted(bases.items()):
+        kind = "unknown" if _UNKNOWN.search(text) else "answer"
+        if basis == "?":
+            faults.append(f"{where}: a basis outside the closed vocabulary")
+        elif basis == "native":
+            faults.append(f"{where}: native with no pinned native report (none is admissible before Task 7)")
+        elif basis == "native-only" and kind != "unknown":
+            faults.append(f"{where}: native-only carrying a graph fact")
+        elif (basis, kind) not in allowed:
+            faults.append(f"{where}: {basis}/{kind} is outside the operation's cell")
+    return faults
+
+
+def cell_for(contract: Mapping[str, Any], case_id: str) -> Sequence[Sequence[str]]:
+    """The case's (operation, ecosystem) cell in the contract's frozen operation table."""
+    case = contract.get("cases", {}).get(case_id)
+    if not isinstance(case, dict):
+        raise Unprojected(f"case {case_id} names no operation and ecosystem in the contract")
+    cell = contract["operation_table"].get(case.get("operation"), {}).get(case.get("ecosystem"))
+    if not isinstance(cell, list) or not cell:
+        raise Unprojected(f"case {case_id}: no operation-table cell for {case.get('operation')}/{case.get('ecosystem')}")
+    return cell
+
+
+# --- the successor scorer (slice 1d; Fable finding 2): M5a-1's two functions with the rule table as a parameter ----------------
+
+
+def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any], rules: Mapping[str, Any]) -> Any:
+    """M5a-1's `canonical_record` over `rules` instead of its module-global table: descriptive leaves dropped, each word leaf
+    replaced by its product code (a word in no set by a marker that equals nothing)."""
+    drop = object()
+
+    def descriptive(path: str) -> bool:
+        rule = rules.get(f"{case_id}:{path}")
+        return rule is not None and rule.cls == "descriptive"
+
+    def leaf(value: Any, path: str) -> Any:
+        rule = rules.get(f"{case_id}:{path}")
+        if rule is None:
+            return value  # an unmapped leaf is compared as is and trips `unmapped:` in the scorer
+        if rule.cls == "descriptive":
+            return drop
+        domains = re.findall(r"words:(\w+)", rule.encoding)
+        if not domains or not isinstance(value, str):
+            return value
+        if rule.encoding.startswith("'<subject>: <word>'"):
+            subject, sep, word = value.rpartition(": ")
+            return [subject, m5a1.codec.code_for(domains[0], word) or m5a1._NO_WORD] if sep else m5a1._NO_WORD
+        if domains[0] == "note_kind":
+            codes = m5a1.note_codes(value)
+            return m5a1._NO_WORD if codes is None else codes
+        return m5a1.codec.code_for(domains[0], value) or m5a1._NO_WORD
+
+    def walk(value: Any, sub: Mapping[str, Any], path: str) -> Any:
+        if "any_of" in sub:
+            for i, branch in enumerate(sub["any_of"]):
+                if m5a1._branch_fits(value, branch):
+                    return walk(value, branch, f"{path}|{i}")
+            return value
+        kind = sub["type"]
+        if kind == "object" and isinstance(value, dict):
+            named = {**sub.get("required", {}), **sub.get("optional", {})}
+            out = {}
+            for key, item in value.items():
+                child, child_path = (named[key], f"{path}.{key}") if key in named else (sub.get("rest"), f"{path}{{}}")
+                done = item if child is None else walk(item, child, child_path)
+                if done is not drop:
+                    out[key] = done
+            return out
+        if kind in ("map", "array") and descriptive(f"{path}{{}}" if kind == "map" else f"{path}[]"):
+            return drop
+        if kind == "map" and isinstance(value, dict):
+            return {key: walk(item, sub["values"], f"{path}{{}}") for key, item in value.items()}
+        if kind == "array" and isinstance(value, list):
+            return [walk(item, sub["items"], f"{path}[]") for item in value]
+        if kind == "tuple" and isinstance(value, list) and len(value) == len(sub["items"]):
+            return [walk(item, s, f"{path}[{i}]") for i, (item, s) in enumerate(zip(value, sub["items"], strict=True))]
+        if kind in ("object", "map", "array", "tuple"):
+            return value
+        return leaf(value, path)
+
+    return walk(record, spec, "$")
+
+
+def score_record(
+    case_id: str, expected: Mapping[str, Any], actual: Mapping[str, Any], spec: Mapping[str, Any], rules: Mapping[str, Any]
+) -> dict[str, Any]:
+    """M5a-1's `score_record` over `rules`: the differing top-level fields and the gates they trip, by name only."""
+    e = m5a1._resolved(canonical_record(case_id, {k: v for k, v in expected.items() if k not in m5a1.ADDED_TWIN_KEYS}, spec, rules))
+    a = m5a1._resolved(canonical_record(case_id, actual, spec, rules))
+    differs = sorted(name for name in set(e) | set(a) if canonical(e.get(name)) != canonical(a.get(name)))
+    paths = [key.partition(":")[2] for key in rules if key.partition(":")[0] == case_id]
+
+    def under(path: str) -> list[str]:
+        return [p for p in paths if p == path or p.startswith(path) and p[len(path)] in ".[{|"]
+
+    def gates_at(path: str, ev: Any, av: Any) -> set[str]:
+        if isinstance(ev, dict) and isinstance(av, dict) and any(p.startswith(path + ".") for p in paths):
+            return {
+                gate
+                for key in set(ev) | set(av)
+                if canonical(ev.get(key)) != canonical(av.get(key))
+                for gate in gates_at(f"{path}.{key}", ev.get(key), av.get(key))
+            }
+        found = {rules[f"{case_id}:{p}"].gate for p in under(path)}
+        return found or {f"unmapped:{path}"}
+
+    gates = sorted({gate for name in differs for gate in gates_at(f"$.{name}", e.get(name), a.get(name))})
+    return {"status": "PASS" if not differs else "FAIL", "differs": differs, "gates": gates}
+
+
+def score(
+    case_id: str,
+    expected: Mapping[str, Any],
+    actual: Mapping[str, Any],
+    spec: Mapping[str, Any],
+    cell: Sequence[Sequence[str]],
+    rules: Mapping[str, Any] = codec2.RULES,
+) -> dict[str, Any]:
+    """One case: no waiver hook, a held case refused, the bases split off and judged under `labels` (the product's against its
+    cell, and the expected form's against the product's), the rest compared as text under each leaf's own gate."""
+    if case_id in codec2.HELD:
+        raise Unprojected(f"case {case_id} is held: {codec2.HELD[case_id]}")
+    if not any(key.partition(":")[0] == case_id for key in rules):
+        raise Unprojected(f"case {case_id} has no codec rule: it cannot be scored")
+    e, expected_bases = split_bases(expected)
+    a, actual_bases = split_bases(actual)
+    result = score_record(case_id, e, a, spec, rules)
+    faults = basis_faults(actual_bases, cell)
+    if {k: b for k, (b, _t) in expected_bases.items()} != {k: b for k, (b, _t) in actual_bases.items()}:
+        faults.append("the bases differ from the expected form's")
+    if faults:
+        result = {**result, "status": "FAIL", "gates": sorted({*result["gates"], "labels"}), "labels": faults}
+    return result
+
+
 def rehearsal(loaded: Verified) -> dict[str, Any]:
     """Slice 1a: custody only. Every case stays unscored until the slices that score it land, so the rehearsal fails."""
-    cases = {case: HELD.get(case, "UNRUN: " + PENDING_SLICES[0]) for case in CASES}
+    cases = {case: f"HELD: {codec2.HELD[case]}" if case in codec2.HELD else f"UNRUN: {PENDING_SLICES[-1]}" for case in CASES}
     return {
         "schema": REHEARSAL_SCHEMA,
         "manifest_sha256": loaded.manifest_sha256,
@@ -508,4 +682,18 @@ if __name__ == "__main__":
     sys.exit(main())
 
 
-__all__ = ["Refused", "Unprojected", "Verified", "canonical", "corpus_session", "load", "main", "mirror_session", "rehearsal"]
+__all__ = [
+    "Refused",
+    "Unprojected",
+    "Verified",
+    "basis_faults",
+    "canonical",
+    "cell_for",
+    "corpus_session",
+    "load",
+    "main",
+    "mirror_session",
+    "rehearsal",
+    "score",
+    "split_bases",
+]

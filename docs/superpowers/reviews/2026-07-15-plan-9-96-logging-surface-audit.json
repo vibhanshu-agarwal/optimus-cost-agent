@@ -8249,6 +8249,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a2_evaluate:_control_exchanges:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a verified control row's JSON request as sorted compact bytes only to compute its exchange-key digest; nothing is logged or written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_sessions_run_from_verified_bytes_with_the_kit_and_fixtures_gone",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_evaluate:_refuse:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: renders the failing custody checks (check names and fixed fault codes) into a Refused message; no input content, path value or body is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_a_refusal_records_every_failing_pin_before_it_stops",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m5a_evaluate:canonical:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: serializes the evaluator's own report (custody verdicts, per-case field names and gate ids, fuzz counts) as sorted-key JSON for the fresh output; no gold value is ever loaded in rehearsal and nothing is logged.",

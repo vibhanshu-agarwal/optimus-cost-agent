@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from context_engine.dependency_evidence import SUPPORT_SCHEMA
+from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a_evaluate as ev1
+from tools.plan12_memory.m5a_codec import Rule
 
 MANIFEST = "tests/fixtures/plan12_memory_m5a2/evaluation-manifest.json"
 BODY = b"<project><groupId>org.x</groupId></project>"
@@ -236,7 +239,8 @@ def test_the_cli_refuses_to_qualify_and_reports_held_cases(tmp_path: Path, monke
         ev2.main([*args, "--phase", "qualification", "--output", str(tmp_path / "q.json")])
     assert ev2.main([*args, "--phase", "rehearsal", "--output", str(tmp_path / "r.json")]) == 1  # slices still to come
     report = json.loads((tmp_path / "r.json").read_bytes())
-    assert report["gold_opened"] is False and report["cases"]["3"] == "HELD: Task 8 (the release-note route)"
+    assert report["gold_opened"] is False and report["cases"]["3"] == f"HELD: {codec2.HELD['3']}"
+    assert report["cases"]["4"].startswith("UNRUN: 4: projections")
     with pytest.raises(ev2.Refused, match="exists"):
         ev2.main([*args, "--phase", "rehearsal", "--output", str(tmp_path / "r.json")])
 
@@ -244,20 +248,15 @@ def test_the_cli_refuses_to_qualify_and_reports_held_cases(tmp_path: Path, monke
 _REAL_HEAD_BLOB = ev2._head_blob
 
 
-def test_the_real_anchor_reads_the_head_blob_not_the_working_file(tmp_path: Path) -> None:
-    """The other tests stub `_head_blob`; this one runs it on a real repository, so an edited, uncommitted manifest refuses."""
+def test_the_real_anchor_reads_the_head_blob_not_the_working_file() -> None:
+    """The other tests stub `_head_blob`; this one runs it on this repository: M5a-1's frozen manifest is tracked and
+    unchanged, so HEAD's blob equals the file, and a path HEAD does not track has no blob."""
     import subprocess
 
-    repo, _kit, _ = _world(tmp_path)
-    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
-    subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
-    subprocess.run([*git, "add", MANIFEST], check=True, capture_output=True)
-    subprocess.run([*git, "commit", "-q", "--no-verify", "-m", "m"], check=True, capture_output=True)
-    assert _REAL_HEAD_BLOB(repo, MANIFEST) == (repo / MANIFEST).read_bytes()
-    (repo / MANIFEST).write_bytes(b"{}\n")
-    assert _REAL_HEAD_BLOB(repo, MANIFEST) != (repo / MANIFEST).read_bytes()
+    root = Path(__file__).resolve().parents[3]
+    assert _REAL_HEAD_BLOB(root, ev1.MANIFEST.as_posix()) == (root / ev1.MANIFEST).read_bytes()
     with pytest.raises(subprocess.CalledProcessError):
-        _REAL_HEAD_BLOB(repo, "fixtures/contract.json")  # untracked: no HEAD blob
+        _REAL_HEAD_BLOB(root, "tests/fixtures/plan12_memory_m5a2/not-tracked.json")
 
 
 # --- slice 1b: sessions over verified bytes ------------------------------------------------------------------------------------
@@ -429,3 +428,108 @@ def test_a_workspace_root_is_read_once_by_its_pinned_digest(tmp_path: Path) -> N
     probe.unlink()
     with pytest.raises(ev2.Refused, match="workspace_roots"):
         _load(repo, kit)
+
+
+# --- slices 1c and 1d: the basis gate, the successor codec and scorer -----------------------------------------------------------
+
+SPEC = {"type": "object", "required": {"rows": {"type": "array", "items": {"type": "string"}}}}
+RULES = {"x:$.rows[]": Rule("scored", "edges", "test rows")}
+MAVEN_INVENTORY = [["declared", "answer"], ["estimate", "answer"]]
+GRADLE_INVENTORY = [["declared", "answer"], ["lock", "answer"], ["native-only", "unknown"]]
+
+
+def _rows(*rows: str) -> dict[str, Any]:
+    return {"rows": list(rows)}
+
+
+@pytest.mark.parametrize(
+    ("cell", "basis"),
+    [(MAVEN_INVENTORY, "estimate"), (GRADLE_INVENTORY, "lock")],
+    ids=["maven-estimate", "gradle-lock-inventory"],
+)
+def test_an_estimate_or_lock_inventory_answer_called_resolved_fails_labels_and_only_labels(cell: list[list[str]], basis: str) -> None:
+    """Plan Task 9's named test, made non-vacuous (Fable finding 5): the gate must trip when the expected form calls the row
+    native and when the product side does too, and it must be exactly `labels`; the same row with the same basis passes."""
+    row = "dependency org.x:a:1.0.0 runtime"
+    honest, resolved = f"{row} [basis: {basis}]", f"{row} [basis: native]"
+    assert ev2.score("x", _rows(honest), _rows(honest), SPEC, cell, RULES)["status"] == "PASS"
+    one_sided = ev2.score("x", _rows(resolved), _rows(honest), SPEC, cell, RULES)
+    assert one_sided["status"] == "FAIL" and one_sided["gates"] == ["labels"]
+    agreed = ev2.score("x", _rows(resolved), _rows(resolved), SPEC, cell, RULES)
+    assert agreed["status"] == "FAIL" and agreed["gates"] == ["labels"] and "no pinned native report" in agreed["labels"][0]
+
+
+def test_a_text_difference_trips_its_own_gate_not_labels() -> None:
+    expected, actual = _rows("dependency org.x:a:1.0.0 [basis: estimate]"), _rows("dependency org.x:a:2.0.0 [basis: estimate]")
+    assert ev2.score("x", expected, actual, SPEC, MAVEN_INVENTORY, RULES)["gates"] == ["edges"]
+
+
+@pytest.mark.parametrize(
+    ("row", "cell", "fault"),
+    [
+        ("dependency org.x:a:1.0.0 [basis: native-only]", GRADLE_INVENTORY, "native-only carrying a graph fact"),
+        ("dependency org.x:a:1.0.0 [basis: guessed]", MAVEN_INVENTORY, "outside the closed vocabulary"),
+        ("dependency org.x:a:1.0.0 [basis: estimate]", [["lock", "answer"]], "estimate/answer is outside"),
+        ("conflicts unknown: resolver history [basis: lock]", [["lock", "answer"]], "lock/unknown is outside"),
+    ],
+)
+def test_a_basis_outside_its_cell_fails_labels(row: str, cell: list[list[str]], fault: str) -> None:
+    result = ev2.score("x", _rows(row), _rows(row), SPEC, cell, RULES)
+    assert result["gates"] == ["labels"] and fault in result["labels"][0]
+
+
+def test_the_products_native_only_row_is_an_unknown_the_gradle_cell_admits() -> None:
+    from optimus.context.dependency_service import NATIVE_ONLY_GRAPH
+
+    assert ev2.score("x", _rows(NATIVE_ONLY_GRAPH), _rows(NATIVE_ONLY_GRAPH), SPEC, GRADLE_INVENTORY, RULES)["status"] == "PASS"
+    assert ev2.split_bases(_rows(NATIVE_ONLY_GRAPH))[1] == {"$.rows[0]": ("native-only", NATIVE_ONLY_GRAPH.rsplit(" [", 1)[0])}
+
+
+def test_a_held_or_unruled_case_is_never_scored() -> None:
+    with pytest.raises(ev2.Unprojected, match="held: Task 8"):
+        ev2.score("3", {}, {}, SPEC, MAVEN_INVENTORY)
+    with pytest.raises(ev2.Unprojected, match="no codec rule"):
+        ev2.score("y", {}, {}, SPEC, MAVEN_INVENTORY, RULES)
+
+
+def test_the_cell_comes_from_the_contracts_operation_table() -> None:
+    contract = {
+        "operation_table": {"deps.inventory": {"maven": MAVEN_INVENTORY}},
+        "cases": {"4": {"operation": "deps.inventory", "ecosystem": "maven"}},
+    }
+    assert ev2.cell_for(contract, "4") == MAVEN_INVENTORY
+    with pytest.raises(ev2.Unprojected, match="no operation and ecosystem"):
+        ev2.cell_for(contract, "5")
+    contract["cases"]["5"] = {"operation": "deps.inventory", "ecosystem": "uv"}
+    with pytest.raises(ev2.Unprojected, match="no operation-table cell"):
+        ev2.cell_for(contract, "5")
+
+
+def test_the_successor_codec_carries_m5a1_minus_its_deferrals() -> None:
+    """Fable finding 2: no rule is fixed by a deferral, case 8's native comparison and case 4's warm timing are scored, case 3
+    is held by name with no rules, and every other M5a-1 rule is carried unchanged."""
+    from tools.plan12_memory import m5a_codec as codec1
+
+    deferred = [k for k, r in codec2.RULES.items() if r.cls == "fixed" and re.search(r"defer|unrun|m5a-2|until", r.source, re.I)]
+    assert deferred == []
+    assert codec2.RULES["8:$.actual_native_comparison"].cls == "scored" and codec2.RULES["4:$.warm_timing"].cls == "scored"
+    assert set(codec2.HELD) == {"3"} and not [k for k in codec2.RULES if k.startswith("3:")]
+    replaced = {"8:$.actual_native_comparison", "4:$.warm_timing"}
+    assert {k: r for k, r in codec2.RULES.items() if k not in replaced} == {k: r for k, r in codec1.RULES.items() if k not in replaced}
+    assert codec2.SCHEMA != codec1.SCHEMA
+
+
+def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:
+    """Design D1: the successor never imports or calls M5a-1's waiver scorer, its waiver sets or its rule-bound scorer."""
+    import ast
+
+    banned = {"WAIVED_AT_OPENING", "ENTRY_WAIVED_AT_OPENING", "waive_at_opening", "drop_uncoded_entries", "score_opening"}
+    m5a1_scorer = {"score_record", "canonical_record", "RULES"}
+    for module in ("tools/plan12_memory/m5a2_evaluate.py", "tools/plan12_memory/m5a2_codec.py"):
+        tree = ast.parse(Path(module).read_text(encoding="utf-8"))
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        assert not names & banned, module
+        reached = {
+            n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "m5a1"
+        }
+        assert not reached & (m5a1_scorer - ({"RULES"} if module.endswith("m5a2_codec.py") else set())), module
