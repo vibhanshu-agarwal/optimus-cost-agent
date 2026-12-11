@@ -1,0 +1,74 @@
+{
+  "schema": "plan12-memory-m5a2.cp1.v1",
+  "plan": "docs/superpowers/plans/2026-12-11-plan-12-18-memory-m5a-2-dependency-intelligence-implementation.md",
+  "plan_sha256": "sha256:11cb3eaf928313eee4d82929358b0d14e671baf6f2b5ef01d213abbfb635644d",
+  "issue": 875,
+  "task": "Task 1 - decisions and prerequisites",
+  "recorded_utc": "2026-12-11",
+  "checkout": {
+    "head": "git:7e498718acd9a739123cbbc36269f757664c4702",
+    "origin_main": "git:7e498718acd9a739123cbbc36269f757664c4702",
+    "branch": "agent/claude/p875-m5a2-cp1",
+    "status_before_record": "untracked: src/context_engine/gradle_dependency.py, tests/unit/context_engine/test_gradle_dependency.py (Task 2 draft, committed after this record)"
+  },
+  "operator_decisions": {
+    "issue_870": {
+      "decision": "option A: nearest-wins for duplicate declarations; option C kept as a later enhancement",
+      "operator_words": "We go with A, but lets keep C as a option to explore later. I don't have the time to study the complexity and utility it will provide. Keep it as a potential enhancement later",
+      "source": "operator chat, session 415aa65e-ae62-47a2-bdba-bad95a82d3b3, 2026-12-11",
+      "recorded_on": ["issue #870 comment 7617750432", "issue #876 (option C enhancement)"],
+      "issue_870_stays_open_until": "Task 4 lands"
+    },
+    "estimate": {
+      "decision": "15-24 working days accepted",
+      "operator_answer": "Accept 15–24 days (Recommended)",
+      "source": "operator chat, session 415aa65e-ae62-47a2-bdba-bad95a82d3b3, 2026-12-11"
+    },
+    "hashes_and_filing": {
+      "decision": "Approve and file",
+      "filed": "PR #877, merged at 7e498718acd9a739123cbbc36269f757664c4702; plan and ADR-061 bytes on main verified against the approved sha256 values"
+    }
+  },
+  "matrix": {
+    "maven": {"version": "3.9.6", "home": "C:/maven/apache-maven-3.9.6", "maven_core_jar_sha256": "sha256:c1327590398759da1918dbf356eb6d63f8fce7192a805cb3c8e336fbb1155dc0", "java_on_path": "25.0.3"},
+    "dependency_plugin": {"pinned": "3.11.0", "basis": "Central maven-metadata.xml release 3.11.0 (lastUpdated 20260528072318); tree JSON output needs 3.7.0 or newer", "local": ["3.2.0", "3.6.1"], "status": "not local: download needs operator release"},
+    "gradle": {
+      "pinned": "9.4.1",
+      "agent_selected": "the plan proposed 8.14.3; 9.4.1 is already in the local wrapper cache and its archive matches Gradle's published checksum, so no Gradle download is needed",
+      "archive_sha256": "sha256:2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb",
+      "official_sha256_source": "https://services.gradle.org/distributions/gradle-9.4.1-bin.zip.sha256 (equal)"
+    },
+    "fixture_jdk": {"pinned": "21.0.11", "home": "C:/Program Files/Java/jdk-21.0.11", "release_file_sha256": "sha256:e7065d30c410ba1102df1a931c989eea04e821716e548f166830d1e748484023", "status": "installed; no download needed"},
+    "uv": {"version": "0.11.29", "interpreter": "Python 3.14.4", "uv_lock": {"version": 1, "revision": 3}},
+    "platform": "Windows 11 Pro 10.0.26300, Git Bash; alternate OS: WSL2 Ubuntu-24.04 (installed, stopped)",
+    "gradle_configurations": ["compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath"],
+    "uv_groups_extras": "pinned per fixture in Task 3",
+    "jar_attempt_timeout": "unpinned: needs a measured cold fetch of the largest released JAR (Central JAR capture release)",
+    "recipe_digests": "unpinned: recipes are built in Task 7",
+    "inputs_kept_distinct": ["development: in-repo unit fixtures", "mirror: Task 6 pilot set", "held-out: Tasks 9-10 fresh set"]
+  },
+  "prerequisites": [
+    {"row": "Dependency plugin 3.7.0 or newer, local", "finding": "only 3.2.0 and 3.6.1 local", "disposition": "merely unauthorized: download of 3.11.0 needs operator release; holds the Maven tree recipe (Task 7)"},
+    {"row": "Gradle distribution", "finding": "9.4.1 cached, archive digest equals the official checksum", "disposition": "satisfied without download"},
+    {"row": "Fixture JDK for Gradle", "finding": "JDK 21.0.11 installed", "disposition": "satisfied without download"},
+    {"row": "uv and frozen Python versions", "finding": "uv 0.11.29, Python 3.14.4, uv.lock version 1 revision 3", "disposition": "satisfied and pinned"},
+    {"row": "Local native artifacts for fixtures", "finding": "fixtures for native runs are chosen in Tasks 6-7", "disposition": "checked when the fixtures are pinned; gaps are recorded unresolved or need a download release"},
+    {"row": "Public development, mirror and held-out inputs", "finding": "development fixtures are in-repo; mirror and held-out sets are not chosen yet", "disposition": "unconfirmed: Tasks 9-10 held until the independent author confirms them"},
+    {"row": "HLD/LLD/Test Strategy conformance", "finding": "HLD v2.27, LLD v2.51 and Test Strategy v1.12 searched for Gradle, uv.lock, dependency intelligence, TEST and shell allowlist statements; none constrains this plan", "limit": "keyword search, not a full read", "disposition": "no conflict found"},
+    {"row": "Plan 11.28 live registry", "finding": "#239 status:blocked; activation in workflows, branch folding and cleanup held", "disposition": "holds preserved"},
+    {"row": "Alternate-OS slot", "finding": "WSL2 Ubuntu-24.04 installed", "disposition": "available; Linux claims carry the WSL label, no Windows-parity inference"},
+    {"row": "Central JARs and .sha1 sidecars", "finding": "HEAD on spring-core 6.1.4: JAR 200 (1880409 B), sidecar 200 (40 B)", "disposition": "reachable; JAR capture and the cold-fetch timing need the Central JAR release"},
+    {"row": "Case 3 release-note source", "finding": "Spring Boot 4.0 Migration Guide (github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) states that several starter POMs were renamed, including spring-boot-starter-web to spring-boot-starter-webmvc", "limit": "the rendered page is 1087888 B, over the 1 MiB route cap; raw wiki source paths returned 404", "disposition": "source named; Task 8 pins a path under the cap or asks for a different note"},
+    {"row": "deps.dev public cohort", "finding": "cohort: org.springframework:spring-core, com.fasterxml.jackson.core:jackson-databind, PyPI packaging, PyPI requests (agent-selected)", "disposition": "capture needs a released collection (Task 8)"},
+    {"row": "Independent gold author", "finding": "default: a fresh read-only Codex session", "disposition": "held: Codex CLI quota exhausted until 2026-12-13 20:28 local"},
+    {"row": "Codex CLI quota", "finding": "usage limit until 2026-12-13 20:28 local", "disposition": "checkpoint Codex gate held until then; no substitute without the operator"},
+    {"row": "Executor for case 8's independent native runs", "finding": "not named", "disposition": "operator names it; Task 10 held until then"},
+    {"row": "Optional Zed trust and GUI", "finding": "no task needs Zed", "disposition": "not applicable"},
+    {"row": "Optional keyring write", "finding": "no task needs a keyring write", "disposition": "not applicable"}
+  ],
+  "needs_operator": [
+    "release: download maven-dependency-plugin 3.11.0 into the local Maven repository (Task 7)",
+    "release: Central JAR capture and one cold fetch of the largest released JAR to pin the attempt timeout (Tasks 5 and 8)",
+    "name the executor for case 8's independent native runs (Task 10)"
+  ]
+}
