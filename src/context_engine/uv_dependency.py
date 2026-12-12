@@ -87,6 +87,15 @@ _GIT_SCHEMES = (*_WEB_SCHEMES, "ssh", "git", "git+http", "git+https", "git+ssh")
 _LIMIT = r"(?:==|!=|<=|>=|~=|<|>) *[0-9A-Za-z.!*+-]{1,18}"  # a longer number may be one that uv does not hold
 _ARCHIVE = r"[0-9A-Za-z._-]+\.(?:whl|zip|tgz|tbz|txz|tlz|tar(?:\.[0-9a-z]+)?)(?![0-9A-Za-z._-])"  # uv takes such a name for a file
 _PLAIN = re.compile(rf"(?!(?i:{_ARCHIVE}))[0-9A-Za-z._-]+(?:\[[^\]]+\])? *(?:{_LIMIT}(?: *, *{_LIMIT})*)?")
+# the build backends that name a package as `[project]` does, and from which release on: before it, setuptools goes by `setup.cfg`
+_BACKENDS = {
+    "hatchling.build": None,
+    "uv_build": None,
+    "pdm.backend": None,
+    "poetry.core.masonry.api": None,  # or as `[tool.poetry]` does, which is read too
+    "setuptools.build_meta": ("setuptools", Version("61")),
+    "flit_core.buildapi": ("flit-core", Version("3.2")),
+}
 _EMPTY = re.compile(r"\s*[0-9A-Za-z._-]+\s*(?:\[[^\]]*\]\s*)?\(\s*\)")
 _LONG = re.compile(r"[0-9]{19}")
 _WINDOWS = default_environment()["os_name"] == "nt"
@@ -170,6 +179,7 @@ class UvProject:
     others: frozenset[tuple[str, str]] = frozenset()  # what its own `[tool.uv.sources]` says of other projects
     loose: bool = False  # uv may stop at a setting that is compared in the workspace root alone
     aliases: frozenset[str] = frozenset()  # its name in Poetry's own table, which an older Poetry builds it under
+    keeps_name: bool = False  # a package built from it surely has the name that this file gives
     bare: bool = False  # it holds nothing that uv might not read: only then is it known to say its folder is no package
 
     def under(self, root: UvProject) -> UvProject:
@@ -347,8 +357,23 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         frozenset(item for item in named.items() if item[0] != name),
         loose,
         aliases,
+        _keeps_name(document.get("build-system")),
         not unread and not (tool.keys() & _TOOL_COMPARED or "dependency-groups" in tool),
     )
+
+
+def _keeps_name(system: object) -> bool:
+    """Whether the build backend is known to take the name `[project]` gives. The oldest release it may be has to be said."""
+    if not isinstance(system, dict) or "backend-path" in system or str(system.get("build-backend")) not in _BACKENDS:
+        return False
+    if (since := _BACKENDS[system["build-backend"]]) is None:
+        return True
+    try:
+        wanted = [Requirement(text) for text in system.get("requires", [])]
+    except InvalidRequirement, TypeError:
+        return False
+    limits = [limit for item in wanted if canonicalize_name(item.name) == since[0] and item.marker is None for limit in item.specifier]
+    return any(limit.operator in (">=", "==", "~=") and Version(limit.version.removesuffix(".*")) >= since[1] for limit in limits)
 
 
 def _ordinary(value: object, depth: int = 0) -> bool:
@@ -1239,8 +1264,10 @@ def project_lock(
     nodes.pop(id(root), None)
     projects, base = ((root, project), *workspace), settled or project
     # uv takes a folder whose file it cannot read for a package, so only a bare file says that it is none (the same review)
-    # and one that does not name its project may be any name here
-    read = {folder: item for folder, item in (beside or {}).items() if item.name and (item.bare or item.installed is not False)}
+    # and one that does not surely name its project may have any name here: nothing builds it, so uv does not compare the two
+    read = {
+        folder: item for folder, item in (beside or {}).items() if item.name and (item.bare if item.installed is False else item.keeps_name)
+    }
     read |= {posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(

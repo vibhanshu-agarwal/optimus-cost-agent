@@ -2451,13 +2451,15 @@ def test_a_local_package_outside_the_workspace_sends_nothing(pypi_online: World,
 
 SPARE = b'[project]\nname = "spare"\nversion = "1"\n'
 VIRTUAL = SPARE + b"[tool.uv]\npackage = false\n"
+BUILT = SPARE + b'[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+OLD = SPARE + b'[build-system]\nrequires = ["setuptools==60.10.0"]\nbuild-backend = "setuptools.build_meta"\n'
 
 
 @pytest.mark.parametrize(
     ("path", "there", "said"),
     [
         ("vendor/spare", VIRTUAL, []),
-        ("vendor/spare", SPARE, ["lock stale: requires_dist_changed"]),
+        ("vendor/spare", BUILT, ["lock stale: requires_dist_changed"]),
         ("vendor/other", VIRTUAL, ["lock stale: requires_dist_changed", "lock not fully checked: outside_packages"]),
         ("vendor/spare", None, ["lock not fully checked: outside_packages"]),
         ("vendor/spare", b"[project\n", ["lock not fully checked: outside_packages"]),
@@ -2485,12 +2487,14 @@ def test_the_file_of_a_path_the_lock_has_no_package_for_is_read(
 
 def test_a_path_the_lock_has_no_package_for_names_itself_or_stops_the_lookup(pypi_online: World, tmp_path: Path) -> None:
     """Codex on the checkpoint 2 follow-ups: uv settles the kind of a Poetry project without a `[project]` table, whose own name this
-    reader does not take, and that name may be one the lock takes from PyPI."""
+    reader does not take, and that name may be one the lock takes from PyPI. An older setuptools takes it from `setup.cfg`."""
     project = PYPI_PYPROJECT.replace(b'"idna", ', b'"idna", "spare; python_version < \'3\'", ', 1) + b'spare = { path = "vendor/spare" }\n'
     row = b'    { name = "spare", marker = "python_full_version < \'3\'", directory = "vendor/spare" },\n'
     lock = PYPI_FILES["uv.lock"].replace(b"requires-dist = [\n", b"requires-dist = [\n" + row, 1)
-    for number, (own, sent) in enumerate(((b'[tool.poetry]\nname = "idna"\nversion = "1"\n', 0), (SPARE, 1))):
+    poetry = b'[tool.poetry]\nname = "idna"\nversion = "1"\n[build-system]\nbuild-backend = "poetry.core.masonry.api"\n'
+    for number, (own, sent) in enumerate(((poetry, 0), (OLD, 0), (SPARE, 0), (BUILT, 1))):
         files = {"pyproject.toml": project, "uv.lock": lock, "vendor/spare/pyproject.toml": own}
+        files["vendor/spare/setup.cfg"] = b"[metadata]\nname = IDNA\n"
         result = pypi_online.session(workspace(tmp_path / str(number), files)).advisories(UV_LINUX, phase="explicit")
         assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == (
             [] if sent else ["lock not fully checked: outside_packages"]
