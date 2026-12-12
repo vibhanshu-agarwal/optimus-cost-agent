@@ -36,6 +36,7 @@ MANIFEST_SCHEMA: Final = "plan12-memory-m5a2.evaluation-manifest.v1"
 CONTRACT_SCHEMA: Final = "plan12-memory-m5a2.case-contract.v1"
 REFUSAL_SCHEMA: Final = "plan12-memory-m5a2.refusal.v1"
 REHEARSAL_SCHEMA: Final = "plan12-memory-m5a2.rehearsal.v1"
+PILOT_SCHEMA: Final = "plan12-memory-m5a2.pilot-forms.v1"
 INDEX_SCHEMA: Final = "plan12-memory-m5a.corpus-index.v1"  # the corpus index format, not a pin: the fresh corpus reuses it
 MANIFEST_HOME: Final = PurePosixPath("tests/fixtures/plan12_memory_m5a2")
 CODEC_PATH: Final = "tools/plan12_memory/m5a2_codec.py"
@@ -63,6 +64,11 @@ PENDING_SLICES: Final = (
     "Task 10: the corpus projections, and the operation-table cells no form scores yet: uv why, conflicts and diff; Gradle and uv"
     " advisories, compatibility, advice and lookup",
 )
+PILOT_KINDS: Final = ("4", "5", "6", "7", "gradle-inventory", "uv-inventory")  # each needs a passing form
+PILOT_NOT_BUILT: Final = (
+    "the support classification forms (case 2)",
+    "one corpus form: case 4 over M5a-1's public corpus, where real Maven's tree is on file",
+)
 FORM_KEYS: Final = frozenset({"conventions_sha256", *m5a1.ADDED_TWIN_KEYS})  # a form's own keys: outside its shape
 
 
@@ -83,6 +89,7 @@ class Verified:
     bodies: Mapping[str, bytes]  # body digest -> bytes, each checked against the pinned index
     custody: Mapping[str, str]
     roots: Mapping[str, bytes] = field(default_factory=dict)  # workspace root name -> descriptor bytes, by the index's digest
+    pilot: Mapping[str, Mapping[str, Any]] | None = None  # the independent author's forms by name, when the manifest pins them
 
 
 def _head_blob(repository: Path, path: str) -> bytes:
@@ -306,8 +313,10 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
     custody: dict[str, str] = {}
     pinned = {
         name: _read(repository / manifest[name]["path"], manifest[name]["sha256"], name, custody)
-        for name in ("contract", "corpus_index", "frontier_witness", "support")
+        for name in ("contract", "corpus_index", "frontier_witness", "support", "pilot")
+        if name in manifest
     }
+    pilot = _json(pinned.get("pilot"), "pilot", custody)
     contract = _json(pinned["contract"], "contract", custody)
     index = _json(pinned["corpus_index"], "corpus_index", custody)
     witness = _json(pinned["frontier_witness"], "frontier_witness", custody)
@@ -328,6 +337,12 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
     manifest_sha256 = sha256(raw)
     _refuse(custody, manifest_sha256, output)
     _contract_shape(contract, manifest)
+    if pilot is not None:
+        forms = pilot.get("forms") if isinstance(pilot, dict) and set(pilot) == {"schema", "forms"} else None
+        if not isinstance(forms, dict) or pilot["schema"] != PILOT_SCHEMA or not all(isinstance(form, dict) for form in forms.values()):
+            raise Refused(f"the pilot forms are not a {PILOT_SCHEMA} record of forms by name")
+        _no_history(pilot, "the pilot forms")
+        pilot = forms
     assert pinned["support"] is not None and index is not None and witness is not None  # every custody result passed
     return Verified(
         repository,
@@ -343,6 +358,7 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
         bodies,
         custody,
         roots,
+        pilot,
     )
 
 
@@ -1285,14 +1301,109 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
     return out
 
 
-def rehearsal(loaded: Verified) -> dict[str, Any]:
-    """Slice 1a: custody only. Every case stays unscored until the slices that score it land, so the rehearsal fails."""
+# --- slice 5a: the public pilot (Fable 5.2's design review, round 160) ----------------------------------------------------------
+
+
+def every_occurrence(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of case 4's record that M5a-1's gold author read another way (ADR-060): every occurrence of a node expanded
+    along its own path, not only the first and shallowest. Like that gold's, the walk stays within the product's nodes."""
+    from context_engine.dependency import _governors, _resolve_edge, _Walker
+    from context_engine.maven_model import project_pom
+
+    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
+        estimate = session.estimate(phase="explicit")
+        models = dict(session.verified_models())
+    root = estimate.root
+    models[root] = project_pom(estimate.selection.descriptors[root])
+    record = m5a1.project_case4(_filtered(m5a1.replay_estimate(estimate)), "mechanism")
+    at = {text: i for i, text in enumerate(record["coordinates"])}
+    walker = _Walker(models.__getitem__)
+    governors = _governors(walker, walker.effective(root))
+    edges: dict[tuple[int, int], str] = {}
+    pairs: set[tuple[int, int]] = set()
+
+    def expand(path: tuple[Any, ...], scope: str, excluded: frozenset[Any]) -> None:
+        effective = walker.effective(path[-1])
+        for dependency in effective.dependencies:
+            resolved = _resolve_edge(walker, effective, dependency, governors, scope, is_root=len(path) == 1)
+            if resolved is None or resolved[0].target in path or str(resolved[0].target) not in at:
+                continue
+            edge, exclusions = resolved
+            if any(rule.matches(edge.target.key) for rule in excluded):
+                continue
+            key = (at[str(path[-1])], at[str(edge.target)])
+            edges.setdefault(key, edge.declared_scope)
+            if edge.declared_scope == "compile" and edge.scope == "runtime":
+                pairs.add(key)
+            if edge.target in models:  # the product reads nothing below a version conflict
+                expand((*path, edge.target), edge.scope, excluded | frozenset(exclusions))
+
+    expand((root,), "compile", frozenset())
+    return {
+        "edges": sorted([*key, declared] for key, declared in edges.items()),
+        "edge_count": len(edges),
+        "runtime_scope_on_compile_edges": sorted(list(key) for key in pairs),
+    }
+
+
+def _unwitnessed(spec: Mapping[str, Any], values: Sequence[Any], path: str) -> Iterator[str]:
+    """The lists under one kind's shape that every given record leaves empty: such a list proves nothing about its gate."""
+    if spec.get("type") == "array" and values:
+        items = [item for value in values for item in value]
+        if items:
+            yield from _unwitnessed(spec["items"], items, f"{path}[]")
+        else:
+            yield path
+    for group in ("required", "optional"):
+        for key, inner in (spec.get(group) or {}).items():
+            yield from _unwitnessed(inner, [value[key] for value in values if key in value], f"{path}.{key}")
+
+
+def pilot(loaded: Verified, output: Path | None) -> dict[str, Any]:
+    """The author's forms scored against the product, and whether they could have shown a mismatch: each kind has a passing
+    form, each list is filled by one, and at least one graph tells ADR-060's two readings apart in every field they change. The
+    controls put the product's record in each form, so they show the scorer's sensitivity on the author's questions; only the
+    scores compare the author's answers."""
+    forms = loaded.pilot or {}
+    bind_forms(forms, loaded.contract, loaded.manifest_sha256, output)
+    scored: dict[str, dict[str, Any]] = {}
+    for name, form in sorted(forms.items()):
+        try:
+            scored[name] = evaluate_form(loaded, name, form, forms)
+        except Unprojected as error:
+            scored[name] = {"status": "FAIL", "gates": ["unprojected"], "reason": str(error)}
+    passing = {name: forms[name] for name, result in scored.items() if result["status"] == "PASS"}
+    by_kind = {kind: [form for form in passing.values() if form["mirrors"] == kind] for kind in PILOT_KINDS}
+    unwitnessed = [f"{kind}:{path}" for kind, held in by_kind.items() for path in _unwitnessed(codec2.SHAPES[kind], held, "$")]
+    shown = []
+    for name, form in passing.items():
+        if form["mirrors"] == "4" and all(form[key] != value for key, value in every_occurrence(loaded, form).items()):
+            shown.append(name)
+    projected = all(result["gates"] != ["unprojected"] for result in scored.values())
+    controls = regression_controls(loaded, forms) if projected else {}
+    missing = [kind for kind, held in by_kind.items() if not held]
+    clean = len(passing) == len(forms) and bool(controls) and set(controls.values()) == {"PASS"}
+    return {
+        "forms": scored,
+        "controls": controls,
+        "kinds_without_a_passing_form": missing,
+        "unwitnessed": unwitnessed,
+        "misreading_shown_by": shown,
+        "not_built": list(PILOT_NOT_BUILT),
+        "passed": clean and not missing and not unwitnessed and bool(shown) and not PILOT_NOT_BUILT,
+    }
+
+
+def rehearsal(loaded: Verified, output: Path | None = None) -> dict[str, Any]:
+    """Custody and, once its forms are pinned, the pilot. Every case stays unscored until the slices that score it land, so the
+    rehearsal fails."""
     cases = {case: f"HELD: {codec2.HELD[case]}" if case in codec2.HELD else f"UNRUN: {PENDING_SLICES[0]}" for case in CASES}
     return {
         "schema": REHEARSAL_SCHEMA,
         "manifest_sha256": loaded.manifest_sha256,
         "custody": dict(sorted(loaded.custody.items())),
         "cases": cases,
+        "pilot": pilot(loaded, output) if loaded.pilot is not None else None,
         "pending_slices": list(PENDING_SLICES),
         "gold_opened": False,
         "passed": False,
@@ -1312,7 +1423,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.phase == "qualification":
         raise Refused("the qualification phase lands in CP3 with cp3.json (Plan 12.18 Task 11); nothing is opened here")
     loaded = load(args.manifest, args.contract, args.kit, Path.cwd(), output=args.output)
-    report = rehearsal(loaded)
+    report = rehearsal(loaded, args.output)
     write_canonical(args.output, report)
     return 0 if report["passed"] else 1
 
@@ -1331,7 +1442,9 @@ __all__ = [
     "corpus_session",
     "load",
     "main",
+    "every_occurrence",
     "mirror_session",
+    "pilot",
     "rehearsal",
     "score",
     "split_bases",

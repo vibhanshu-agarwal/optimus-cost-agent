@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -1384,3 +1385,141 @@ def test_every_case_6_control_fails_its_own_gate(tmp_path: Path) -> None:
     assert {label: verdict for label, verdict in report.items() if verdict != "PASS"} == {}
     wanted = {"c6:winner-named", "c6:conflict-path-off-the-graph", "c6:managed-note-added", "c6:unmanaged-note-added", "c6:label-native"}
     assert wanted <= set(report)
+
+
+# --- slice 5a: the public pilot's runner, on stand-in forms (Fable 5.2's pilot design review, round 160) --------------------
+
+
+def _pilot_world(tmp: Path, *, split: bool = True, profile: str = PROFILE, **pins: Any) -> tuple[ev2.Verified, dict[str, dict[str, Any]]]:
+    """ADR-060's structure and a full set of lists. `first` reaches `shared` under an exclusion of everything, `second` reaches
+    it at the same depth with none, so `shared -> leaf` is an edge only when every occurrence is expanded. Without ``split``
+    that exclusion is absent and the two readings agree. `far -> leaf` is excluded on its only path, so it is an edge in neither. `p` and `q` disagree about `z`, the root has a profile, and
+    `near` (case 5's target: one scope on every path, all its form can say) is both direct and below `p`."""
+    g = "dev.test.alpha"
+    models = {
+        f"{g}:first:1": (f"{g}:shared:1",),
+        f"{g}:second:1": (f"{g}:shared:1", f"{g}:leaf:1"),
+        f"{g}:shared:1": (f"{g}:leaf:1",),
+        f"{g}:leaf:1": (),
+        f"{g}:p:1": (f"{g}:z:1", f"{g}:near:1"),
+        f"{g}:q:1": (f"{g}:z:2", f"{g}:far:1"),
+        f"{g}:far:1": (f"{g}:leaf:1",),
+        f"{g}:near:1": (),
+    }
+    root = _pom(WS, tuple(f"{g}:{name}:1" for name in ("first", "second", "p", "q", "near"))).decode()
+    second = "<artifactId>second</artifactId><version>1</version>"
+    assert root.count(second) == 1
+    root = root.replace(second, second + "<scope>runtime</scope>").replace("</project>", profile)
+    controls = _controls_for({"reader": {"pom.xml": root}}, models)
+    everything = "<exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>"
+    for requester, target in (("first", "shared"), ("q", "far"))[0 if split else 1 :]:
+        declared = f"<artifactId>{target}</artifactId><version>1</version>"
+        for i, row in enumerate(controls["models"]["payload"]):
+            if row["url"] == _url(f"{g}:{requester}:1"):
+                body = row["reply_body"].replace(declared, declared + everything)
+                assert body != row["reply_body"]
+                row["reply_body"] = body
+                controls["models"]["payload"][i + 1]["reply_body"] = hashlib.sha1(body.encode()).hexdigest()
+    repo, kit, _ = _world(tmp, control_files=controls, **pins)
+    loaded = _load(repo, kit)
+    four = {**FORM, "mirrors": "4"}
+    four.update(ev2.project_form(loaded, four, {}))
+    five = {**FORM, "mirrors": "5", "coordinates_ref": "cases.c4.coordinates"}
+    five["paths"] = {"multiple_path_target": four["coordinates"].index(f"{g}:near:1")}
+    five.update(ev2.project_form(loaded, five, {"c4": four}))
+    return loaded, {"c4": four, "c5": five}
+
+
+def _piloted(loaded: ev2.Verified, forms: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    return ev2.pilot(dataclasses.replace(loaded, pilot=forms), None)
+
+
+def test_the_every_occurrence_reading_of_adr_060_is_rebuilt_and_fails_the_edge_gate(tmp_path: Path) -> None:
+    loaded, forms = _pilot_world(tmp_path)
+    four = forms["c4"]
+    misread = ev2.every_occurrence(loaded, four)
+    at = {text.split(":")[1]: i for i, text in enumerate(four["coordinates"])}
+    extra = [at["shared"], at["leaf"]]
+    assert [e for e in misread["edges"] if e not in four["edges"]] == [[*extra, "compile"]]
+    assert misread["edge_count"] == four["edge_count"] + 1
+    assert [p for p in misread["runtime_scope_on_compile_edges"] if p not in four["runtime_scope_on_compile_edges"]] == [extra]
+    product = ev2.project_form(loaded, four, forms)
+    scored = ev2.score("4", {**four, **misread}, product, codec2.SHAPES["4"], ev2.mirror_cell("4"))
+    assert scored["status"] == "FAIL" and "edges" in scored["gates"]
+
+
+def test_the_pilot_passes_only_when_every_check_holds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    loaded, forms = _pilot_world(tmp_path)
+    report = _piloted(loaded, forms)
+    assert {name: form["status"] for name, form in report["forms"].items()} == {"c4": "PASS", "c5": "PASS"}
+    assert set(report["controls"].values()) == {"PASS"} and report["unwitnessed"] == [] and report["misreading_shown_by"] == ["c4"]
+    assert report["kinds_without_a_passing_form"] == ["6", "7", "gradle-inventory", "uv-inventory"]
+    assert report["not_built"] == list(ev2.PILOT_NOT_BUILT) and report["passed"] is False
+    monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5"))
+    assert _piloted(loaded, forms)["passed"] is False  # the support and corpus forms are still to come
+    monkeypatch.setattr(ev2, "PILOT_NOT_BUILT", ())
+    assert _piloted(loaded, forms)["passed"] is True
+    wrong = {**forms, "c4": {**forms["c4"], **ev2.every_occurrence(loaded, forms["c4"])}}
+    failed = _piloted(loaded, wrong)
+    assert failed["passed"] is False and failed["forms"]["c4"]["status"] == "FAIL" and "edges" in failed["forms"]["c4"]["gates"]
+    beside = _piloted(loaded, {**forms, "c4b": wrong["c4"]})  # one wrong form among passing ones
+    assert beside["passed"] is False and beside["kinds_without_a_passing_form"] == [] and beside["unwitnessed"] == []
+    monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5", "6"))
+    assert _piloted(loaded, forms)["passed"] is False
+    monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5"))
+    monkeypatch.setattr(ev2, "regression_controls", lambda loaded, forms: {"c4:edge-dropped": "FAIL: tripped []"})
+    assert _piloted(loaded, forms)["passed"] is False
+
+
+def test_a_pilot_that_cannot_show_the_misreading_does_not_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5"))
+    monkeypatch.setattr(ev2, "PILOT_NOT_BUILT", ())
+    report = _piloted(*_pilot_world(tmp_path, split=False))
+    assert report["misreading_shown_by"] == [] and report["passed"] is False
+
+
+def test_a_list_no_form_fills_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable's pilot review, finding 5: an empty list that both sides share proves nothing about its gate."""
+    monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5"))
+    loaded = _mirror_world(tmp_path)
+    report = _piloted(loaded, _forms45(loaded))
+    assert {"4:$.frontier", "4:$.notes", "4:$.runtime_scope_on_compile_edges", "5:$.notes"} <= set(report["unwitnessed"])
+    assert "4:$.edges" not in report["unwitnessed"] and report["passed"] is False
+    monkeypatch.setattr(ev2, "PILOT_NOT_BUILT", ())
+    bare = _piloted(*_pilot_world(tmp_path / "bare", profile="</project>"))  # nothing is wrong but the empty notes
+    assert bare["unwitnessed"] == ["4:$.notes", "5:$.notes"] and bare["passed"] is False
+    inner = {"type": "array", "items": {"type": "object", "required": {"ids": {"type": "array", "items": {"type": "string"}}}}}
+    assert list(ev2._unwitnessed(inner, [[{"ids": []}], []], "$")) == ["$[].ids"]
+    assert list(ev2._unwitnessed(inner, [[{"ids": []}], [{"ids": ["a"]}]], "$")) == []
+
+
+def test_a_form_that_cannot_be_projected_is_reported_and_the_controls_do_not_run(tmp_path: Path) -> None:
+    loaded, forms = _pilot_world(tmp_path)
+    report = _piloted(loaded, {**forms, "c9": {**FORM, "mirrors": "4", "inputs": {"controls": ["absent"]}}})
+    assert report["forms"]["c9"]["gates"] == ["unprojected"] and "absent" in report["forms"]["c9"]["reason"]
+    assert report["controls"] == {} and report["passed"] is False
+
+
+def test_the_rehearsal_reads_the_pinned_pilot_forms_and_refuses_a_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, forms = _pilot_world(tmp_path / "draft")
+
+    def run(name: str, value: Any) -> tuple[int, Path]:
+        home = tmp_path / name
+        data = ev1.canonical({"schema": ev2.PILOT_SCHEMA, "forms": value})
+        pin = {"path": "fixtures/pilot.json", **_write(home / "repo" / "fixtures" / "pilot.json", data)}
+        _pilot_world(home, pilot=pin)
+        monkeypatch.chdir(home / "repo")
+        out = tmp_path / f"{name}.json"
+        args = ["--manifest", MANIFEST, "--contract", "fixtures/contract.json", "--kit", str(home / "kit"), "--phase", "rehearsal"]
+        return ev2.main([*args, "--output", str(out)]), out
+
+    code, out = run("good", forms)
+    report = json.loads(out.read_bytes())
+    assert code == 1 and report["passed"] is False and report["custody"]["pilot"] == "PASS"  # later slices are still to come
+    assert report["pilot"]["forms"]["c4"]["status"] == "PASS" and report["pilot"]["misreading_shown_by"] == ["c4"]
+    with pytest.raises(ev2.Refused, match="convention mismatch"):
+        run("other", {**forms, "c5": {**forms["c5"], "conventions_sha256": "sha256:" + "0" * 64}})
+    refusal = json.loads((tmp_path / "other.json").read_bytes())
+    assert refusal["schema"] == ev2.REFUSAL_SCHEMA and "pilot" not in refusal  # refused, never scored
+    with pytest.raises(ev2.Refused, match="pilot"):
+        run("shape", ["not", "forms"])

@@ -5873,6 +5873,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a2_evaluate:pilot:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the pilot report keeps an unprojected form's own reason, the evaluator's fixed text with control names and request URLs from pinned public fixtures; no body, credential or workspace content is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_a_form_that_cannot_be_projected_is_reported_and_the_controls_do_not_run",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.probe_child:_write_cursor:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: the P2 feasibility cursor holds the model name, item and batch counts, the next batch index and a running SHA-256 chain; the synthetic corpus is generated in RAM and never written.",
