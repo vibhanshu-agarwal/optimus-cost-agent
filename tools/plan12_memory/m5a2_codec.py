@@ -198,12 +198,17 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     ),
     "conflicts": (
         "An unmanaged version conflict has no static winner. Every competing version is a node with its incoming edges, the"
-        " subtrees below them are absent, the frontier carries an unmanaged_conflict stop, and the winner is unknown until a"
+        " subtrees below them are absent, the frontier carries its stop (`unresolved version requests`), and the winner is unknown until a"
         " pinned native report."
     ),
     "duplicates": (
         "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow"
-        " nearest-wins, the first declaration winning (#870 option A). Inside one POM a repeated key keeps its last declaration."
+        " nearest-wins, the first declaration winning (#870 option A). Inside one POM a repeated key keeps its last declaration. What these"
+        " rules leave out is Maven's own: the management of the root, its parents and the BOMs they import replaces the version a"
+        " transitive dependency asks for, and its scope where the entry gives one, and adds the entry's exclusions; a scope that"
+        " neither the declaration nor management gives is compile, and a scope passes down by Maven's table; a node's children are"
+        " read under the exclusions gathered along the path of its first acceptance. One thing is not Maven's: no profile is applied"
+        " unless the question selects it, whatever its activation; its properties, dependencies and management are left out and only noted."
     ),
     "omissions": (
         "The graph is the root's runtime classpath. Excluded dependencies, test and provided dependencies (the root's own too),"
@@ -218,7 +223,7 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     ),
     "references": (
         "A coordinate reference is a zero-based index into the case's coordinates: the root first, then the others sorted by"
-        " their identity string in code-point order."
+        " their identity string in code-point order. Every sorted list of strings is in that order, versions too: 1.10 comes before 1.9."
     ),
     "scope": (
         "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared"
@@ -229,7 +234,7 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         "kinds": list(NOTE_KINDS),
         "degrades_completeness": dict(DEGRADES_COMPLETENESS),
         "entry": "subject (the declaring POM; limit names the root), kind, profile (the id for a profile kind, else empty)",
-        "read": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import.",
+        "read": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import; each of cases 4 to 8 lists all of them.",
         "meaning": {
             "profile_inactive": "a profile with no activation; each profile has exactly one of the first three kinds",
             "profile_default": "a profile whose only activation is activeByDefault",
@@ -245,7 +250,7 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     "completeness": (
         "An answer is complete only with no frontier stop, no conflict and no note. Gradle: never complete, since its graph is"
         " unknown. uv: complete exactly when `frontier` and `stale` are both empty. `coverage` is the word: `incomplete, with notes`"
-        " when there is any note, else `incomplete` or `complete` (case 7's `coverage` is its provenance instead, see `provenance`)."
+        " when there is any note (an entry of `notes`, never one of `frontier`, `stale` or `unresolved`), else `incomplete` or `complete` (case 7's `coverage` is its provenance instead, see `provenance`)."
     ),
     "frontier": (
         "Maven, one `<subject>: <word>` per stop, sorted. A conflict gives one entry for its group:artifact, `unresolved version"
@@ -254,7 +259,7 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     ),
     "labels": (
         "The distinct `answer [basis: <basis>]` and `unknown [basis: <basis>]` of the operation's rows, sorted. A row is unknown only"
-        " when it says what cannot be known. Maven inventory: declared for the module, its parents and its BOMs, estimate for each"
+        " when it says what cannot be known, and a frontier entry is no row. Maven inventory (case 4 too): declared for the module, its parents and its BOMs, estimate for each"
         " dependency the root declares (declared for one whose own entry could not be read). Maven why: estimate. Maven conflicts:"
         " estimate, as an unknown for each conflict's winner and as an answer for its paths, or as an answer alone when there is no"
         " conflict. Maven advisories: estimate, an answer whatever the slot says. Gradle inventory: declared, and as an unknown too"
@@ -274,20 +279,21 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         " scope_on_all_listed_paths is the last edge's effective scope. frontier is the whole graph's, as in case 4."
     ),
     "conflict_record": (
-        "Case 6, managed: management_source is the POM that declares the governing entry, management_property the property that"
-        " entry's version names, effective_version its value; representative_paths is any non-empty list of real paths from the root"
+        "Case 6, managed: management_source is the POM that declares the governing entry, management_property the bare name of the"
+        " property that entry's version uses, effective_version its value; representative_paths is any non-empty list of real paths from the root"
         " to the key with no repeat; conflict is true when the managed key is itself an unmanaged conflict; frontier is the whole"
         " graph's, as in case 4. managed.notes and unmanaged.notes are both the whole workspace's. Unmanaged: versions are the"
         " requested ones, sorted."
-        " prefixes are the distinct paths from the root to each requester of the key, suffixes_by_version the [requester, occurrence]"
-        " pairs per version, each list sorted. scope_on_all_incoming_paths is the effective scope of the edges into the key."
-        " frontier has one entry per conflict, its candidates as group:artifact:version. The walk is breadth first in declaration"
+        " prefixes are the distinct paths from the root to each requester of the key, suffixes_by_version the [requester, candidate]"
+        " index pairs per version, each list sorted, its indexes compared as numbers. scope_on_all_incoming_paths is the effective scope of the edges into the key."
+        " frontier has one entry per stop; a conflict's entry lists its candidates as group:artifact:version, sorted. A model that could not be read"
+        " has an entry of its own. The walk is breadth first in declaration"
         " order and reads a node's POM when its turn comes, but not a node whose key is already asked for in two versions by then:"
         " expand_candidates is true when it read any candidate. requests_reached_only_below_the_stop are the identities asked for"
         " only below a candidate, sorted. uncaptured_bodies_at_intentional_stop are the candidates' POM and .sha1 URLs no reply"
         " serves, sorted (https://repo1.maven.org/maven2/<group with / for .>/<artifact>/<version>/<artifact>-<version>.pom, and the"
         " same with .sha1 added); missing_required_bodies are those of a model the walk needed and could not read. request_basis gives, for"
-        " `root` and for each requester, hex:<sha256> of its POM's bytes."
+        " `root` and for each other requester by its group:artifact:version, hex:<sha256> of its POM's bytes."
     ),
     "gradle_inventory": {
         "files": "One module's build.gradle or build.gradle.kts, the root's gradle/libs.versions.toml and the module's gradle.lockfile.",
@@ -300,15 +306,15 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
             " inside it. Admitted forms, each on one statement (a newline outside parentheses ends a statement): a configuration and"
             " one literal string group:artifact or group:artifact:version; a configuration and group/name/version literals in map"
             " notation; either of these inside platform(...) or enforcedPlatform(...); a `libs.` alias or `libs.bundles.` bundle of the"
-            " catalog whose versions are literals or absent. `via` is the accessor as written (libs.x.y, or libs.bundles.z on each"
+            " catalog whose versions are literals (one named by version.ref included) or absent. `via` is the accessor as written (libs.x.y, or libs.bundles.z on each"
             " member), else empty. `kind` is module, platform, enforced_platform or constraint. Ordered by source, coordinate,"
             " configuration."
         ),
         "unresolved": (
             "Every other statement in a dependencies block, one entry per line and class, ordered by source, then class. dynamic: a"
-            " version that is interpolated, a range, has a +, starts with `latest.`, or is a rich catalog version. convention: an"
+            " version that is interpolated, a range, has a +, starts with `latest.`, or is a rich catalog version (a version.ref that names no catalog version counts as one). convention: an"
             " if/loop/try inside the block (one entry at its own line, its content not listed), and each statement of a dependencies"
-            " block nested in any other block (allprojects, subprojects, sourceSets, an if). unsupported: any other form, a notation"
+            " block nested in any other block (allprojects, subprojects, sourceSets, an if). unsupported: any form no other class here names, a notation"
             " with @ or other than two or three parts, and a declaration that carries a closure (which is also listed as a"
             " declaration; the closure's content is not listed). tooling: each statement of a buildscript block's dependencies."
             " project: project(...). catalog: no catalog, or an alias or bundle it lacks. plugin: the org.springframework.boot plugin"
@@ -344,19 +350,22 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         ),
         "stale": (
             "Where the project files and the lock disagree, sorted: requires_python_changed; requires_dist_changed (dependencies and"
-            " extras) and requires_dev_changed (dependency groups), each of the project or of another workspace member;"
+            " extras) and requires_dev_changed (dependency groups), each of the project or of another workspace member and"
+            " whatever the target selects;"
             " constraints_changed (the workspace root's overrides, constraints and excludes); settings_changed (a resolution"
-            " setting of the workspace root that the lock does not record, unless it is uv's default); members_changed (the"
+            " setting of the workspace root that the lock does not record, unless it is uv's default; an index or a source is no such setting, and a changed source changes the requirement that uses it); members_changed (the"
             " workspace's members, or a local package's name or version). A marker counts by what it decides, not how it"
-            " is written."
+            " is written. What the product cannot compare with the lock (a setting the lock records and the root does not state alike, an"
+            " index the lock uses and the root does not define, a conditional source, a dynamic requirement, no requires-python, a key"
+            " it does not read) is no word here: such a project has no form answer, and no case holds one."
         ),
     },
     "advisories": (
         "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; an"
         " identity never queried is never a no match. Case 7: one batch asks for every coordinate but the root, sorted by group,"
         " then artifact, then version, and slot_statuses follow it. A slot with a non-empty vulns list is matched; `{}` and an empty"
-        " vulns list are no match; any other (an error, or only a page token) is failed. empty_slot is the batch's slot for"
-        " empty_coordinate; request_started_utc is a reply's observed_utc, response_sha256"
+        " vulns list are no match; any other (an error, or only a page token) is failed. empty_slot is the"
+        " parsed result object in empty_coordinate's slot of the batch reply, not the slot's number; request_started_utc is a reply's observed_utc, response_sha256"
         " hex:<sha256> of its body's bytes, body the parsed body, and positive_ids_in_response_order the ids as the single reply lists"
         " them. citation_template is https://osv.dev/vulnerability/<id>. off_list_reference_example_host is a host a reply names and"
         " the product never shows."

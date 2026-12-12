@@ -1,0 +1,681 @@
+{
+ "forms": {
+  "advisories": {
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "coverage": "mechanism",
+   "inputs": {
+    "controls": [
+     "pilot-stall-reader",
+     "pilot-stall-replies"
+    ]
+   },
+   "labels": [
+    "answer [basis: estimate]"
+   ],
+   "live_observations": {
+    "batch": {
+     "empty_slot": {},
+     "request_started_utc": "2026-12-12T09:30:00.250000Z",
+     "response_sha256": "hex:bb80b0f825a738ef40ec184bb2a13e8f590d5096848e1eb5b07622b7bb2834db",
+     "slot_statuses": [
+      "no match",
+      "failed",
+      "matched",
+      "no match"
+     ]
+    },
+    "citation_template": "https://osv.dev/vulnerability/<id>",
+    "empty_coordinate": "dev.pilot.stall:awning:2.0",
+    "empty_singleton": {
+     "body": {},
+     "request_started_utc": "2026-12-12T09:30:00.250000Z",
+     "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+    },
+    "off_list_reference_example_host": "notice.tarpaulin.invalid",
+    "positive_coordinate": "dev.pilot.stall:cord:0.9",
+    "positive_ids_in_response_order": [
+     "GHSA-pq2v-7w3x-9r4m",
+     "CVE-2026-41007"
+    ],
+    "positive_singleton": {
+     "request_started_utc": "2026-12-12T09:30:00.250000Z",
+     "response_sha256": "hex:b4d07646bb477c4828a9644c69b979d58291b22c293193543b02731a9931a1c0"
+    }
+   },
+   "mirrors": "7",
+   "notes": [
+    {
+     "kind": "profile_conditional",
+     "profile": "rainy",
+     "subject": "dev.pilot.stall.workspace:counter:1.0.0"
+    }
+   ]
+  },
+  "conflict": {
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "coverage": "incomplete, with notes",
+   "inputs": {
+    "controls": [
+     "pilot-orchard-reader",
+     "pilot-orchard-models"
+    ]
+   },
+   "labels": [
+    "answer [basis: estimate]",
+    "unknown [basis: estimate]"
+   ],
+   "managed": {
+    "conflict": false,
+    "coordinates_ref": "cases.graph.coordinates",
+    "effective_version": "2.4",
+    "frontier": [
+     "dev.pilot.orchard:belt: unresolved version requests"
+    ],
+    "key": "dev.pilot.orchard:stamp",
+    "management_property": "stamp.version",
+    "management_source": "dev.pilot.orchard:orchard-bom:5",
+    "notes": [
+     {
+      "kind": "profile_inactive",
+      "profile": "night-shift",
+      "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+     },
+     {
+      "kind": "profile_inputs",
+      "profile": "night-shift",
+      "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+     },
+     {
+      "kind": "repositories",
+      "profile": "",
+      "subject": "dev.pilot.orchard:washer:1.5"
+     }
+    ],
+    "representative_paths": [
+     [
+      0,
+      10,
+      11
+     ],
+     [
+      0,
+      11
+     ]
+    ],
+    "root": "dev.pilot.orchard.workspace:market:1.0.0"
+   },
+   "mirrors": "6",
+   "unmanaged": {
+    "coordinates_ref": "cases.graph.coordinates",
+    "frontier": [
+     {
+      "candidates": [
+       "dev.pilot.orchard:belt:1.0",
+       "dev.pilot.orchard:belt:2.0"
+      ],
+      "expand_candidates": true,
+      "key": "dev.pilot.orchard:belt",
+      "reason": "unresolved version requests"
+     }
+    ],
+    "key": "dev.pilot.orchard:belt",
+    "missing_required_bodies": [],
+    "notes": [
+     {
+      "kind": "profile_inactive",
+      "profile": "night-shift",
+      "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+     },
+     {
+      "kind": "profile_inputs",
+      "profile": "night-shift",
+      "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+     },
+     {
+      "kind": "repositories",
+      "profile": "",
+      "subject": "dev.pilot.orchard:washer:1.5"
+     }
+    ],
+    "prefixes": [
+     [
+      0,
+      5
+     ],
+     [
+      0,
+      10
+     ],
+     [
+      0,
+      12,
+      3
+     ]
+    ],
+    "request_basis": {
+     "root": "hex:0c384d8b4d2bce24c2b9356f33a8ff48dfe0bbf6fe8aeb9096c5483a0ca81458"
+    },
+    "requests_reached_only_below_the_stop": [
+     "dev.pilot.orchard:rivet:1.0"
+    ],
+    "root": "dev.pilot.orchard.workspace:market:1.0.0",
+    "scope_on_all_incoming_paths": "compile",
+    "suffixes_by_version": {
+     "1.0": [
+      [
+       5,
+       1
+      ],
+      [
+       10,
+       1
+      ]
+     ],
+     "2.0": [
+      [
+       3,
+       2
+      ]
+     ]
+    },
+    "uncaptured_bodies_at_intentional_stop": [
+     "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom",
+     "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom.sha1"
+    ],
+    "versions": [
+     "1.0",
+     "2.0"
+    ],
+    "winner": "unknown"
+   }
+  },
+  "gradle": {
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "coverage": "incomplete",
+   "declarations": [
+    {
+     "configuration": "implementation",
+     "coordinate": "org.crumb:pantry-bom:2026.1",
+     "kind": "platform",
+     "source": "ovens/build.gradle:8",
+     "via": ""
+    },
+    {
+     "configuration": "implementation",
+     "coordinate": "org.crumb:yeast-core:4.2",
+     "kind": "module",
+     "source": "ovens/build.gradle:9",
+     "via": "libs.bundles.yeast"
+    },
+    {
+     "configuration": "implementation",
+     "coordinate": "org.crumb:yeast-dry:4.2",
+     "kind": "module",
+     "source": "ovens/build.gradle:9",
+     "via": "libs.bundles.yeast"
+    },
+    {
+     "configuration": "implementation",
+     "coordinate": "org.crumb:timer",
+     "kind": "module",
+     "source": "ovens/build.gradle:10",
+     "via": "libs.timer"
+    },
+    {
+     "configuration": "implementation",
+     "coordinate": "org.crumb:whisk:3.3",
+     "kind": "module",
+     "source": "ovens/build.gradle:11",
+     "via": ""
+    },
+    {
+     "configuration": "runtimeOnly",
+     "coordinate": "org.crumb:thermostat:5.0",
+     "kind": "module",
+     "source": "ovens/build.gradle:16",
+     "via": ""
+    },
+    {
+     "configuration": "testImplementation",
+     "coordinate": "org.crumb:tasting",
+     "kind": "module",
+     "source": "ovens/build.gradle:19",
+     "via": ""
+    },
+    {
+     "configuration": "implementation",
+     "coordinate": "org.crumb:spatula:1.0",
+     "kind": "module",
+     "source": "ovens/build.gradle:20",
+     "via": ""
+    },
+    {
+     "configuration": "implementation",
+     "coordinate": "org.crumb:fuse:1.9",
+     "kind": "constraint",
+     "source": "ovens/build.gradle:23",
+     "via": ""
+    }
+   ],
+   "graph": {
+    "conflicts": "unknown",
+    "diff": "unknown",
+    "why": "unknown"
+   },
+   "inputs": {
+    "controls": [
+     "pilot-gradle"
+    ]
+   },
+   "labels": [
+    "answer [basis: declared]",
+    "answer [basis: lock]",
+    "unknown [basis: native-only]"
+   ],
+   "lock": [
+    {
+     "configurations": [
+      "runtimeClasspath"
+     ],
+     "coordinate": "org.crumb:fuse:1.9"
+    },
+    {
+     "configurations": [
+      "testCompileClasspath",
+      "testRuntimeClasspath"
+     ],
+     "coordinate": "org.crumb:tasting:0.8"
+    },
+    {
+     "configurations": [
+      "runtimeClasspath",
+      "testRuntimeClasspath"
+     ],
+     "coordinate": "org.crumb:thermostat:5.0"
+    },
+    {
+     "configurations": [
+      "compileClasspath",
+      "runtimeClasspath",
+      "testCompileClasspath",
+      "testRuntimeClasspath"
+     ],
+     "coordinate": "org.crumb:timer:2.2"
+    },
+    {
+     "configurations": [
+      "compileClasspath",
+      "runtimeClasspath",
+      "testCompileClasspath",
+      "testRuntimeClasspath"
+     ],
+     "coordinate": "org.crumb:whisk:3.3"
+    },
+    {
+     "configurations": [
+      "compileClasspath",
+      "runtimeClasspath",
+      "testCompileClasspath",
+      "testRuntimeClasspath"
+     ],
+     "coordinate": "org.crumb:yeast-core:4.2"
+    },
+    {
+     "configurations": [
+      "compileClasspath",
+      "runtimeClasspath",
+      "testCompileClasspath",
+      "testRuntimeClasspath"
+     ],
+     "coordinate": "org.crumb:yeast-dry:4.2"
+    }
+   ],
+   "lock_empty": [
+    "annotationProcessor",
+    "testAnnotationProcessor"
+   ],
+   "mirrors": "gradle-inventory",
+   "module": "ovens",
+   "unresolved": [
+    {
+     "class": "dynamic",
+     "source": "ovens/build.gradle:12"
+    },
+    {
+     "class": "dynamic",
+     "source": "ovens/build.gradle:13"
+    },
+    {
+     "class": "project",
+     "source": "ovens/build.gradle:14"
+    },
+    {
+     "class": "catalog",
+     "source": "ovens/build.gradle:15"
+    },
+    {
+     "class": "unsupported",
+     "source": "ovens/build.gradle:16"
+    },
+    {
+     "class": "convention",
+     "source": "ovens/build.gradle:26"
+    }
+   ]
+  },
+  "graph": {
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "coordinates": [
+    "dev.pilot.orchard.workspace:market:1.0.0",
+    "dev.pilot.orchard:belt:1.0",
+    "dev.pilot.orchard:belt:2.0",
+    "dev.pilot.orchard:chute:0.9",
+    "dev.pilot.orchard:crate:1.2",
+    "dev.pilot.orchard:grader:1.1",
+    "dev.pilot.orchard:hinge:0.4",
+    "dev.pilot.orchard:ladder:1.3",
+    "dev.pilot.orchard:nail:1.0",
+    "dev.pilot.orchard:press:2.1",
+    "dev.pilot.orchard:sorter:2.0",
+    "dev.pilot.orchard:stamp:2.4",
+    "dev.pilot.orchard:washer:1.5"
+   ],
+   "coverage": "incomplete, with notes",
+   "edge_count": 15,
+   "edges": [
+    [
+     0,
+     5,
+     "compile"
+    ],
+    [
+     0,
+     7,
+     "runtime"
+    ],
+    [
+     0,
+     9,
+     "compile"
+    ],
+    [
+     0,
+     10,
+     "compile"
+    ],
+    [
+     0,
+     11,
+     "compile"
+    ],
+    [
+     0,
+     12,
+     "compile"
+    ],
+    [
+     3,
+     2,
+     "compile"
+    ],
+    [
+     4,
+     6,
+     "compile"
+    ],
+    [
+     5,
+     1,
+     "compile"
+    ],
+    [
+     7,
+     4,
+     "compile"
+    ],
+    [
+     7,
+     8,
+     "compile"
+    ],
+    [
+     9,
+     4,
+     "compile"
+    ],
+    [
+     10,
+     1,
+     "compile"
+    ],
+    [
+     10,
+     11,
+     "compile"
+    ],
+    [
+     12,
+     3,
+     "compile"
+    ]
+   ],
+   "evidence": "mechanism",
+   "frontier": [
+    "dev.pilot.orchard:belt: unresolved version requests"
+   ],
+   "inputs": {
+    "controls": [
+     "pilot-orchard-reader",
+     "pilot-orchard-models"
+    ]
+   },
+   "labels": [
+    "answer [basis: declared]",
+    "answer [basis: estimate]"
+   ],
+   "mirrors": "4",
+   "notes": [
+    {
+     "kind": "profile_inactive",
+     "profile": "night-shift",
+     "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+    },
+    {
+     "kind": "profile_inputs",
+     "profile": "night-shift",
+     "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+    },
+    {
+     "kind": "repositories",
+     "profile": "",
+     "subject": "dev.pilot.orchard:washer:1.5"
+    }
+   ],
+   "root": "dev.pilot.orchard.workspace:market:1.0.0",
+   "runtime_dependency_count": 12,
+   "runtime_scope_on_compile_edges": [
+    [
+     7,
+     4
+    ],
+    [
+     7,
+     8
+    ]
+   ],
+   "warm_timing": "UNRUN"
+  },
+  "uv-linux": {
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "coordinates": [
+    "ferry==0.3.0",
+    "anchor==1.4",
+    "beacon==2.1",
+    "chain==0.9",
+    "chart==3.2",
+    "deck-plan==0.1.0",
+    "rope==2.0",
+    "whistle==1.0"
+   ],
+   "coverage": "incomplete",
+   "direct": [
+    1,
+    2,
+    5,
+    6,
+    7
+   ],
+   "edges": [
+    [
+     0,
+     1,
+     ""
+    ],
+    [
+     0,
+     2,
+     "extra radio"
+    ],
+    [
+     0,
+     5,
+     ""
+    ],
+    [
+     0,
+     6,
+     ""
+    ],
+    [
+     0,
+     7,
+     "group drill"
+    ],
+    [
+     1,
+     3,
+     ""
+    ],
+    [
+     2,
+     3,
+     ""
+    ],
+    [
+     5,
+     4,
+     ""
+    ],
+    [
+     6,
+     3,
+     ""
+    ]
+   ],
+   "frontier": [
+    {
+     "from": "ferry",
+     "reason": "target_unknown",
+     "to": "sonar"
+    }
+   ],
+   "inputs": {
+    "controls": [
+     "pilot-uv"
+    ]
+   },
+   "labels": [
+    "answer [basis: declared]",
+    "answer [basis: lock]"
+   ],
+   "mirrors": "uv-inventory",
+   "module": ".",
+   "root": "ferry==0.3.0",
+   "sources": [
+    "pypi",
+    "registry:pkgs.harbour.example",
+    "pypi",
+    "pypi",
+    "workspace",
+    "git",
+    "pypi"
+   ],
+   "stale": [
+    "requires_dev_changed",
+    "requires_dist_changed"
+   ],
+   "target": {
+    "extras": [
+     "radio"
+    ],
+    "groups": [
+     "drill"
+    ],
+    "machine": "x86_64",
+    "platform": "linux",
+    "python": "3.12.4"
+   }
+  },
+  "why": {
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "coordinates_ref": "cases.graph.coordinates",
+   "coverage": "incomplete, with notes",
+   "frontier": [
+    "dev.pilot.orchard:belt: unresolved version requests"
+   ],
+   "identity_ambiguity_for_target": false,
+   "inputs": {
+    "controls": [
+     "pilot-orchard-reader",
+     "pilot-orchard-models"
+    ]
+   },
+   "labels": [
+    "answer [basis: estimate]"
+   ],
+   "mirrors": "5",
+   "notes": [
+    {
+     "kind": "profile_inactive",
+     "profile": "night-shift",
+     "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+    },
+    {
+     "kind": "profile_inputs",
+     "profile": "night-shift",
+     "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+    },
+    {
+     "kind": "repositories",
+     "profile": "",
+     "subject": "dev.pilot.orchard:washer:1.5"
+    }
+   ],
+   "paths": {
+    "all_for_target": [
+     [
+      0,
+      10,
+      11
+     ],
+     [
+      0,
+      11
+     ]
+    ],
+    "direct": [
+     0,
+     11
+    ],
+    "multi_hop": [
+     0,
+     10,
+     11
+    ],
+    "multiple_path_target": 11
+   },
+   "scope_on_all_listed_paths": "compile"
+  }
+ },
+ "schema": "plan12-memory-m5a2.pilot-forms.v1"
+}
