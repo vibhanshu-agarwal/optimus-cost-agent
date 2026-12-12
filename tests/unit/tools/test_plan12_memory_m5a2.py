@@ -1106,6 +1106,7 @@ UV_KIT = {
         '[project]\nname = "app"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n'
         'dependencies = ["gear", "winlib; sys_platform == \'win32\'", "kernel; platform_release == \'x\'", "tool"]\n'
         '[project.optional-dependencies]\nfast = ["speed"]\n[dependency-groups]\ntest = ["check"]\n'
+        '[[tool.uv.index]]\nname = "acme"\nurl = "https://pypi.acme.example:8443/simple"\n'
     ),
     "uv.lock": (
         'version = 1\nrequires-python = ">=3.12"\n'

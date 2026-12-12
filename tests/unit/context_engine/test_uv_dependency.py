@@ -43,6 +43,10 @@ lint = ["ruff"]
 
 [tool.uv.workspace]
 members = ["libs/*"]
+
+[[tool.uv.index]]
+name = "acme"
+url = "https://pypi.acme.example/simple"
 """
 
 LOCK = f"""
@@ -658,9 +662,9 @@ def test_a_conditional_source_is_reported_as_unchecked(changed: str) -> None:
         sources = sources.replace('"x"', "\"sys_platform == 'linux'\"")
 
     def projected(requirement: str, locked: str) -> UvGraph:
-        project = f'[project]\nname = "app"\nversion = "1"\ndependencies = ["foo", "{requirement}"]\n{sources}'
+        project = f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["foo", "{requirement}"]\n{sources}'
         lock = (
-            'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n[package.metadata]\n'
+            'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n[package.metadata]\n'
             f'requires-dist = [{{ name = "bar" }}, {{ name = "foo", {locked} }}]\n'
         )
         return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None)
@@ -681,8 +685,11 @@ def test_a_tag_and_a_branch_of_one_name_are_two_sources() -> None:
 
 def test_requirements_kept_outside_the_project_table_are_unchecked() -> None:
     """The class of Codex CP1 re-review 6: a build backend holds them, so nothing here shows whether the lock still fits."""
-    project = b'[project]\nname = "app"\ndynamic = ["version", "dependencies"]\n'
-    lock = b'version = 1\n[[package]]\nname = "app"\nsource = { editable = "." }\n[package.metadata]\nrequires-dist = [{ name = "idna" }]\n'
+    project = b'[project]\nname = "app"\nrequires-python = ">=3.12"\ndynamic = ["version", "dependencies"]\n'
+    lock = (
+        b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nsource = { editable = "." }\n'
+        b'[package.metadata]\nrequires-dist = [{ name = "idna" }]\n'
+    )
     graph_ = project_lock(parse_uv_lock(lock), parse_pyproject(project), member="app", target=None)
     assert (graph_.stale, graph_.unchecked) == ((), ("dynamic_requirements",))
 
@@ -733,8 +740,8 @@ def test_a_diff_shows_a_move_within_one_kind_of_source(before: str, after: str) 
 
 def _fresh(declared: str, locked: str, tool: str = "", lock_head: str = "") -> UvGraph:
     """One project and its lock: a declared requirement beside the lock's record of it, and each side's settings."""
-    project = f'[project]\nname = "app"\nversion = "1"\ndependencies = [{declared}]\n[tool.uv]\n{tool}\n'
-    lock = f'version = 1\n{lock_head}\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
+    project = f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.8"\ndependencies = [{declared}]\n[tool.uv]\n{tool}\n'
+    lock = f'version = 1\nrequires-python = ">=3.8"\n{lock_head}\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
     lock += f"[package.metadata]\nrequires-dist = [{locked}]\n"
     return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None)
 
@@ -812,23 +819,38 @@ def test_no_value_a_marker_names_stands_for_all_the_others(name: str) -> None:
             '[[tool.uv.index]]\nname = "p"\nurl = "https://pypi.org/simple"\nexplicit = true\n',
             True,
         ),
+        # Codex CP1 fourth review, 1: the new default comes first, whatever the older word says
+        (
+            '[tool.uv]\nindex-url = "https://pypi.org/simple"\n[[tool.uv.index]]\nurl = "https://host.example/simple"\ndefault = true\n',
+            True,
+        ),
+        ('[[tool.uv.index]]\nurl = "https://pypi.org/simple"\ndefault = true\nexplicit = true\n', True),
+        ('[[tool.uv.index]]\nurl = "https://host.example/files"\nformat = "flat"\n', True),
     ],
 )
 def test_a_lock_from_pypi_is_unchecked_once_the_project_no_longer_asks_pypi(tool: str, moved: bool) -> None:
     """Codex CP1 third review, answer 2; `uv lock --check` of real uv 0.11.29 fails the same rows."""
     lock = (
-        'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "foo" }]\n'
+        'version = 1\nrequires-python = ">=3.12"\n'
+        '[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "foo" }]\n'
         '[package.metadata]\nrequires-dist = [{ name = "foo" }]\n'
         '[[package]]\nname = "foo"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\n'
     )
-    project = f'[project]\nname = "app"\nversion = "1"\ndependencies = ["foo"]\n{tool}'
+    project = f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["foo"]\n{tool}'
     graph_ = project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None)
     assert (graph_.stale, graph_.unchecked) == ((), ("resolution_settings",) if moved else ())
 
 
+def test_an_explicit_default_index_is_not_read() -> None:
+    """It answers for no plain name, so what uv asks instead depends on an order this reader does not know."""
+    index = '[project]\nname = "app"\n[[tool.uv.index]]\nname = "corp"\nurl = "https://host.example/simple"\nexplicit = true\n'
+    assert parse_pyproject(index.encode()).unread == ()
+    assert parse_pyproject(f"{index}default = true\n".encode()).unread == ("resolution_settings",)
+
+
 def test_a_lock_with_no_pypi_name_is_checked_under_another_index() -> None:
-    project = '[project]\nname = "app"\nversion = "1"\n[tool.uv]\nindex-url = "https://host.example/simple"\n'
-    lock = b'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+    project = '[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n[tool.uv]\nindex-url = "https://host.example/simple"\n'
+    lock = b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
     assert project_lock(parse_uv_lock(lock), parse_pyproject(project.encode()), member="app", target=None).unchecked == ()
 
 
@@ -862,7 +884,166 @@ def test_uvs_spelling_of_an_unchanged_version_is_fresh(declared: str, locked: st
 def test_a_uv_table_of_another_shape_never_breaks_the_reader(table: str) -> None:
     head, rest = (table + "\n", "") if table.startswith("tool") else ("", table)
     project = parse_pyproject(f'{head}[project]\nname = "app"\nversion = "1"\n{rest}\n'.encode())
-    assert project.asks_pypi and project.reads_sources and not project.settings
+    assert project.indexes == {"index https://pypi.org/simple"} and project.unread == ("resolution_settings",) and not project.settings
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize(("address", "moved"), [("https://corp.example/simple/", False), ("https://new.example/simple", True)])
+def test_a_package_of_an_index_the_project_no_longer_names_is_unchecked(address: str, moved: bool, pinned: bool) -> None:
+    """Codex CP1 fourth review, 1: a replaced private index, while PyPI is still asked. An explicit one answers for its name only."""
+    index = (
+        f'[[tool.uv.index]]\nname = "corp"\nurl = "{address}"\n' + 'explicit = true\n[tool.uv.sources]\nfoo = { index = "corp" }' * pinned
+    )
+    also = '\n[[package]]\nname = "foo"\nversion = "1"\nsource = { registry = "https://corp.example/simple" }'
+    locked = '{ name = "foo", index = "https://corp.example/simple" }' if pinned else '{ name = "foo" }'
+    graph_ = _fresh('"foo"', locked, index, also)
+    assert graph_.unchecked == (("resolution_settings",) if moved else ())
+    other = _fresh('"foo"', locked, index, also.replace('"foo"', '"bar"'))
+    assert other.unchecked == (("resolution_settings",) if moved or pinned else ())
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        'find-links = ["./wheels"]', 'index-strategy = "unsafe-best-match"', "no-build = true", "no-binary-package = ['foo']", 'a-new-key = 1',
+        "config-settings = { x = '1' }", 'extra-build-dependencies = { foo = ["bar"] }', 'upgrade-package = ["foo"]', 'torch-backend = "cpu"',
+    ],
+)  # fmt: skip
+def test_a_uv_key_this_reader_does_not_know_is_said(tool: str) -> None:
+    """Codex CP1 fourth review: the keys that are read, or that change nothing in a lock, are listed; every other one is said."""
+    assert _fresh("", "", tool).unchecked == ("resolution_settings",)
+    assert (
+        _fresh(
+            "", "", 'required-version = ">=0.1"\ndefault-groups = []\npreview = true\npackage = true\n[tool.uv.pip]\nno-deps = true'
+        ).unchecked
+        == ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("head", "reason"),
+    [
+        ("new-key = 1", "lock_forms"),
+        ("revision = 4", "lock_forms"),
+        ("revision = 3", None),
+        ("[options]\nnew-key = 1", "lock_forms"),
+        ('[manifest]\nrequirements = [{ name = "foo" }]', "lock_forms"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\nnew-key = 1', "lock_forms"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { virtual = "foo" }\n[package.metadata]\nnew-key = 1', "lock_forms"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?lfs=true#0a" }', "lock_forms"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?path=x%2Ffoo.whl#0a" }', "archive_sources"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { path = "foo-1-py3-none-any.whl" }', "archive_sources"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?subdirectory=x&rev=v1#0a" }', None),
+    ],
+)
+def test_a_lock_form_this_reader_does_not_compare_is_said(head: str, reason: str | None) -> None:
+    """Codex CP1 fourth review, 4: an archive by path can be replaced, and a Git repository can hold several; both Git spellings are
+    real uv 0.11.29's."""
+    assert _fresh("", "", "", head).unchecked == ((reason,) if reason else ())
+
+
+@pytest.mark.parametrize("beside", ['path = "x/foo-1.whl"', "lfs = true"])
+def test_a_source_form_this_reader_does_not_compare_is_said(beside: str) -> None:
+    source = f'[tool.uv.sources]\nfoo = {{ git = "https://h.example/r", {beside} }}'
+    assert _fresh('"foo"', '{ name = "foo", git = "https://h.example/r" }', source).unchecked == ("conditional_sources",)
+
+
+def test_a_group_with_its_own_python_range_is_unchecked() -> None:
+    """Codex CP1 fourth review, 5: uv adds the range to each of the group's requirements, and to those of a group that includes it."""
+    ranged = _fresh("", "", 'dev-dependencies = ["idna"]\n[tool.uv.dependency-groups]\ndev = { requires-python = ">=3.14" }')
+    assert (ranged.stale, ranged.unchecked) == ((), ("group_python",))
+    assert _fresh("", "", "[tool.uv.dependency-groups]").unchecked == ()
+
+
+def test_a_python_range_taken_from_the_interpreter_is_unchecked() -> None:
+    """Codex CP1 fourth review, 3: no project says one, so uv takes it from `.python-version` or the interpreter it finds."""
+    lock = parse_uv_lock(b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n')
+    for range_, unchecked in (("", ("interpreter_python",)), ('requires-python = ">=3.12"', ())):
+        project = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{range_}\n'.encode())
+        graph_ = project_lock(lock, project, member="app", target=None)
+        assert (graph_.stale, graph_.unchecked) == ((), unchecked)
+
+
+@pytest.mark.parametrize(
+    ("root", "locked", "stale"),
+    [
+        ('dev = ["idna"]', 'dev = [{ name = "idna" }]', False),
+        ('dev = ["idna>=3"]', 'dev = [{ name = "idna" }]', True),
+        ('dev = ["idna"]', "", True),
+        ("", 'dev = [{ name = "idna" }]', True),
+        ("empty = []", "", False),  # uv leaves it out
+    ],
+)
+def test_the_groups_of_a_root_that_is_no_project_are_compared(root: str, locked: str, stale: bool) -> None:
+    """Codex CP1 fourth review, 2; the form is real uv 0.11.29's."""
+    lock = f'version = 1\nrequires-python = ">=3.12"\n[manifest]\nmembers = ["app"]\n[manifest.dependency-groups]\n{locked}\n'
+    lock += '[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "app" }\n'
+    project = parse_pyproject(b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n')
+    above = parse_pyproject(f"[dependency-groups]\n{root}\n".encode(), names_only=True)
+    graph_ = project_lock(parse_uv_lock(lock.encode()), project, member="app", target=None, settled=above)
+    assert (graph_.stale, graph_.unchecked) == (("requires_dev_changed",) if stale else (), ())
+
+
+@pytest.mark.parametrize(
+    ("setting", "unchecked"),
+    [
+        ('conflicts = [[{ extra = "old" }, { extra = "new" }]]', ("resolution_settings",)),
+        ('resolution = "lowest"', ()),
+        ("no-index = true", ()),
+    ],
+)
+def test_the_one_setting_uv_reads_in_every_member_is_said(setting: str, unchecked: tuple[str, ...]) -> None:
+    """Fable on the fourth review's fixes, 1: `uv lock --check` of real uv 0.11.29 fails for the first alone."""
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[manifest]\nmembers = ["app", "core"]\n'
+        b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { virtual = "core" }\n'
+    )
+    named = '[project]\nname = "{}"\nversion = "1"\nrequires-python = ">=3.12"\n'
+    app, core = parse_pyproject(named.format("app").encode()), parse_pyproject(f"{named.format('core')}[tool.uv]\n{setting}\n".encode())
+    packages = {package.name: package for package in lock.packages}
+    for asked, own, other, beside in (("app", app, core, "core"), ("core", core, app, "app")):
+        graph_ = project_lock(lock, own, member=asked, target=None, workspace=((packages[beside], other),), settled=app)
+        assert (graph_.stale, graph_.unchecked) == ((), unchecked)
+
+
+def test_what_any_project_file_of_the_workspace_leaves_unread_is_said() -> None:
+    """A member's own file counts, and so does a root that is no project and so no package of the lock."""
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[manifest]\nmembers = ["core"]\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { virtual = "core" }\n'
+    )
+    core, virtual = '[project]\nname = "core"\nversion = "1"\nrequires-python = ">=3.12"\n', '[tool.uv.workspace]\nmembers = ["core"]\n'
+    ranged = '[tool.uv.dependency-groups]\ndev = { requires-python = ">=3.13" }\n'
+    for member, root, unchecked in (
+        (core, virtual, ()),
+        (core + ranged, virtual, ("group_python",)),
+        (core, virtual + ranged, ("group_python",)),
+    ):
+        settled = parse_pyproject(root.encode(), names_only=True)
+        graph_ = project_lock(lock, parse_pyproject(member.encode()), member="core", target=None, settled=settled)
+        assert (graph_.stale, graph_.unchecked) == ((), unchecked)
+
+
+def test_a_lock_from_before_provides_extras_names_its_extras_in_the_requirements() -> None:
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        b'[package.metadata]\nrequires-dist = [{ name = "idna", marker = "extra == \'x\'", specifier = "<4" }]\n'
+    )
+    app = '[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n[project.optional-dependencies]\nx = ["idna<4"]\n'
+    for extra, stale in (("", ()), ("y = []\n", ("requires_dist_changed",))):
+        assert project_lock(lock, parse_pyproject(f"{app}{extra}".encode()), member="app", target=None).stale == stale
+
+
+def test_an_extra_that_asks_for_nothing_is_part_of_the_lock() -> None:
+    """`uv lock --check` of real uv 0.11.29 fails once one is added; it names them all in `provides-extras`."""
+    empty = "[project.optional-dependencies]\nx = []"
+    assert _fresh("", "", empty).stale == ("requires_dist_changed",)
+    lock = (
+        b'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n[package.metadata]\nprovides-extras = ["x"]\n'
+    )
+    project = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{empty}\n'.encode())
+    assert project_lock(parse_uv_lock(lock), project, member="app", target=None).stale == ()
 
 
 @pytest.mark.parametrize("setting", ["no-sources = true", 'no-sources-package = ["foo"]', "managed = false"])
@@ -938,7 +1119,8 @@ def test_a_project_with_another_version_than_its_lock_is_stale() -> None:
         return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None).stale
 
     assert stale('version = "1.0.0-rc1"', 'version = "1.0.0rc1"') == stale('dynamic = ["version"]', "") == ()
-    assert stale('version = "2"', 'version = "1"') == stale('version = "2"', "") == ("members_changed",)
+    changed = [('version = "2"', 'version = "1"'), ('version = "2"', ""), ('dynamic = ["version"]', 'version = "1"')]
+    assert {stale(*pair) for pair in changed} == {("members_changed",)}  # the last: Codex CP1 fourth review, 6
     with pytest.raises(UvRejected, match="pyproject_malformed"):
         parse_pyproject(b'[project]\nname = "app"\nversion = "not a version"\n')
 

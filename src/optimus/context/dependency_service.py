@@ -626,17 +626,10 @@ class DependencySession:
                 above = posixpath.dirname(above)
             check()
             locked = {path for path, package in packages.items() if package.name in lock.members}
-            if base is not None:  # its sources apply to the members of its workspace, its constraints to the whole lock
-                for path, item in projects.items():
-                    own = {**base.sources, **item.sources} if path in locked else item.sources
-                    projects[path] = replace(
-                        item,
-                        sources=own,
-                        constraints=base.constraints,
-                        settings=base.settings,
-                        asks_pypi=base.asks_pypi,
-                        reads_sources=base.reads_sources,
-                    )
+            if base is not None:  # its sources apply to the members of its workspace
+                projects |= {
+                    path: replace(projects[path], sources={**base.sources, **projects[path].sources}) for path in locked & projects.keys()
+                }
             graph = project_lock(
                 lock,
                 projects[project_path],
@@ -647,6 +640,7 @@ class DependencySession:
                 workspace=tuple(
                     (package, projects[path]) for path, package in packages.items() if path in projects and path != project_path
                 ),
+                settled=base,
             )
             local_packages = sum(package.source == "workspace" for package in lock.packages)
             if len(packages) != local_packages or packages.keys() - projects.keys():  # outside the workspace, or not there

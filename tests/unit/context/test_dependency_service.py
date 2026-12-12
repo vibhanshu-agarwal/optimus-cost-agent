@@ -2325,6 +2325,21 @@ def test_a_local_dependency_moved_to_another_folder_of_its_name_sends_nothing(py
         assert [line.partition(";")[0] for line in lines] == ["lock stale: requires_dist_changed"] * stale
 
 
+def test_the_roots_sources_reach_the_members_of_its_workspace(online: World, tmp_path: Path) -> None:
+    """A member asks for `near` and only the root says where it is, as real uv 0.11.29 accepts and records."""
+    root = PYPI_PYPROJECT + b'near = { path = "near" }\n[tool.uv.workspace]\nmembers = ["libs/core"]\n'
+    lock = MEMBER_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app", "core"]\n\n[[package]]', 1)
+    was = b'[package.metadata]\nrequires-dist = [{ name = "idna" }]\n'
+    assert lock.count(was) == 1
+    for recorded, stale in ((b"near", False), (b"elsewhere", True)):
+        now = b'[package.metadata]\nrequires-dist = [{ name = "near", directory = "' + recorded + b'" }]\n'
+        core = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["near"]\n'
+        files = {"pyproject.toml": root, "uv.lock": lock.replace(was, now), "libs/core/pyproject.toml": core}
+        session = online.session(workspace(tmp_path / str(stale), files))
+        lines = [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock ")]
+        assert [line.partition(";")[0] for line in lines] == ["lock stale: requires_dist_changed"] * stale
+
+
 def test_a_local_package_outside_the_workspace_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
     """The class of Codex CP1 re-review 2: its project file cannot be read, so a name it makes local now would go unseen."""
     outside = MEMBER_LOCK.replace(b'"libs/core"', b'"../core"')
@@ -2348,8 +2363,8 @@ def test_a_local_package_whose_project_file_is_gone_sends_nothing(pypi_online: W
 
 def test_a_root_lookup_takes_no_name_from_a_nested_lock(pypi_online: World, tmp_path: Path) -> None:
     """Codex CP1 third review 3: a nested project's own lock listed `idna` earlier in the run; the root lock does not hold it."""
-    bare = b'[project]\nname = "top"\nversion = "1"\n'
-    lock = b'version = 1\n[[package]]\nname = "top"\nversion = "1"\nsource = { virtual = "." }\n'
+    bare = b'[project]\nname = "top"\nversion = "1"\nrequires-python = ">=3.11"\n'
+    lock = b'version = 1\nrequires-python = ">=3.11"\n[[package]]\nname = "top"\nversion = "1"\nsource = { virtual = "." }\n'
     nested = {f"tools/{path}": data for path, data in PYPI_FILES.items()}
     session = pypi_online.session(workspace(tmp_path, {"pyproject.toml": bare, "uv.lock": lock, **nested}))
     session.advisories("uv:tools,python=3.12.4,platform=linux", phase="explicit")
@@ -2378,6 +2393,47 @@ def test_a_conditional_source_sends_nothing(pypi_online: World, tmp_path: Path) 
     assert _row(result, "requests==2.32.3") == "requests==2.32.3: failed dependency.uv_lock_unchecked [basis: lock]"
     assert session.lookup("pypi", "requests", phase="explicit").reason == "not looked up (dependency.uv_lock_unchecked)"
     assert pypi_online.sent() == []
+
+
+FLOOR = b'requires-python = ">=3.11"\n'
+ARCHIVE = b'\n[[package]]\nname = "kit"\nversion = "1"\nsource = { path = "kit-1-py3-none-any.whl" }\n'
+MOVED = {  # what changed since the lock, and how it is said
+    "mixed defaults": (PYPI_PYPROJECT.replace(b"/simple\"\n", b"/simple\"\ndefault = true\n", 1) + b'[tool.uv]\nindex-url = "https://pypi.org/simple"\n',
+                       b"", "not fully checked: resolution_settings"),
+    "private index": (PYPI_PYPROJECT.replace(b'acme-tool = { index = "corp" }', b"").replace(b"pkgs.corp", b"new.corp"), b"", "not fully checked: resolution_settings"),
+    "interpreter": (PYPI_PYPROJECT.replace(FLOOR, b""), b"", "not fully checked: interpreter_python"),
+    "archive": (PYPI_PYPROJECT, ARCHIVE, "not fully checked: archive_sources"),
+    "group range": (PYPI_PYPROJECT + b'[tool.uv.dependency-groups]\ntest = { requires-python = ">=3.14" }\n', b"", "not fully checked: group_python"),
+    "dynamic version": (PYPI_PYPROJECT.replace(b'version = "0.1.0"', b'dynamic = ["version"]'), b"", "stale: members_changed"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("change", MOVED)
+def test_what_changes_how_uv_resolves_sends_nothing(pypi_online: World, tmp_path: Path, change: str) -> None:
+    """Codex CP1 fourth review: real uv 0.11.29 may lock other versions for each."""
+    project, also, said = MOVED[change]
+    assert (project, also) != (PYPI_PYPROJECT, b"")
+    result = pypi_online.session(workspace(tmp_path, {"pyproject.toml": project, "uv.lock": PYPI_LOCK + also})).advisories(
+        UV_LINUX, phase="explicit"
+    )
+    assert any(line.startswith(f"lock {said}") for line in result.frontier), result.frontier
+    assert _row(result, "idna==3.10").startswith("idna==3.10: failed dependency.uv_lock_") and pypi_online.sent() == []
+
+
+@pytest.mark.parametrize("wanted", [b"idna", b"idna>=3"])
+def test_a_changed_group_of_a_root_that_is_no_project_sends_nothing(tmp_path: Path, wanted: bytes) -> None:
+    """Codex CP1 fourth review, 2: the workspace root has no `[project]`, so the lock holds its groups apart from any package."""
+    root = b'[tool.uv.workspace]\nmembers = ["app"]\n[dependency-groups]\ndev = ["%s"]\n' % wanted
+    lock = UV_LOCK.replace(
+        b"[[package]]", b'[manifest]\nmembers = ["app"]\n[manifest.dependency-groups]\ndev = [{ name = "idna" }]\n\n[[package]]', 1
+    )
+    lock = lock.replace(b'= "."', b'= "app"', 1)
+    assert b'"app" }' in lock
+    files = {"pyproject.toml": root, "uv.lock": lock, "app/pyproject.toml": UV_PYPROJECT}
+    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+        result = live.session(workspace(tmp_path, files)).advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
+        stale = [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")]
+        assert (stale, len(live.sent())) == (([], 1) if wanted == b"idna" else (["lock stale: requires_dev_changed"], 0))
 
 
 HOST_INDEX = 'index-url = "https://host.example/simple"\n'

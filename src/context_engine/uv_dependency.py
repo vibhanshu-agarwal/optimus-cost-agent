@@ -58,6 +58,30 @@ _SETTINGS = {  # what the lock was resolved under: the project's word -> the loc
     "conflicts": ("", "conflicts", None),
     "dependency-metadata": ("manifest", "dependency-metadata", None),
 }
+# Codex CP1 fourth review: what uv 0.11.29 reads is bounded here. A key of `[tool.uv]`, of an index or of the lock that is not
+# in these lists, or has another shape, leaves the lock unchecked: a new form is said and stops every send, never passed over.
+_TOOL_COMPARED = frozenset(
+    {*_CONSTRAINTS, *_SETTINGS, "sources", "workspace", "dev-dependencies", "index", "index-url", "extra-index-url", "no-index"}
+)
+_TOOL_WITHOUT_EFFECT = frozenset(  # on what a lock holds: how uv runs, installs and publishes
+    """required-version default-groups package managed pip cache-keys build-backend system-certs native-tls offline no-cache cache-dir
+    preview preview-features python-preference python-downloads concurrent-downloads concurrent-builds concurrent-installs
+    keyring-provider link-mode compile-bytecode reinstall reinstall-package publish-url trusted-publishing check-url add-bounds
+    audit""".split()  # noqa: SIM905
+)
+_INDEX_KEYS = frozenset({"name", "url", "explicit", "default", "authenticate", "publish-url"})
+_SOURCE_KEYS = {  # by the key that names the source: what may stand beside it
+    "workspace": {"editable"},
+    "git": {"rev", "tag", "branch", "subdirectory"},
+    "url": {"subdirectory"},
+    "path": {"editable", "package"},
+    "index": set[str](),
+}
+_LOCK_KEYS = frozenset({"version", "revision", "requires-python", "resolution-markers", "options", "manifest", "package"})
+_LOCK_REVISIONS = frozenset({0, 1, 2, 3})  # uv counts one up when a lock of the same version gains a form
+_PACKAGE_KEYS = frozenset(
+    "name version source resolution-markers dependencies optional-dependencies dev-dependencies metadata sdist wheels".split()  # noqa: SIM905
+)
 _LOCAL_REFERENCES = ("directory", "path", "editable", "virtual")  # a lock requirement's own words for a local reference
 _REVISION = re.compile(r"[?&]((?:rev|tag|branch)=[^&#]+)")  # with its kind: a tag and a branch of one name differ
 _SUBDIRECTORY = re.compile(r"[?&#]subdirectory=([^&#]+)")
@@ -121,8 +145,8 @@ class UvProject:
     dynamic: bool = False  # its requirements are not in this file: a build backend or another tool's table holds them
     version: str = ""  # normalized, or empty when a build backend holds it
     settings: Mapping[str, object] = field(default_factory=dict)  # those in `_SETTINGS` that are written out
-    asks_pypi: bool = True  # whether uv looks for a plain name on public PyPI
-    reads_sources: bool = True  # whether uv locks it at all, and by its `[tool.uv.sources]`
+    indexes: frozenset[str] = frozenset()  # where uv looks for a plain name, spelled as a lock's reference
+    unread: tuple[str, ...] = ()  # why what this file says of the resolution cannot be compared
     configured: bool = False  # it has a `[tool.uv]` table, so uv looks for its settings no further up
 
     @property
@@ -208,9 +232,10 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         raise UvRejected("pyproject_malformed")
     optional = {_canon(extra): _requirements(values) for extra, values in optional_raw.items()}
     groups = _groups(document.get("dependency-groups", {}))
-    tables = document.get("tool")
+    tables = document.get("tool", {})
     configured = isinstance(tables, dict) and "uv" in tables
-    tool = tables["uv"] if isinstance(tables, dict) and isinstance(tables.get("uv"), dict) else {}
+    shaped = isinstance(tables, dict) and isinstance(tables.get("uv", {}), dict)
+    tool = tables.get("uv", {}) if shaped else {}
     legacy = tool.get("dev-dependencies")
     if legacy is not None:  # uv's older spelling of the `dev` group
         groups["dev"] = (*groups.get("dev", ()), *_requirements(legacy))
@@ -225,13 +250,17 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     if not isinstance(sources, dict):
         raise UvRejected("pyproject_malformed")
     try:
-        addresses, asks_pypi = _indexes(tool)
+        addresses, indexes, plain = _indexes(tool)
         named = {str(canonicalize_name(key, validate=True)): _source_reference(entry, addresses, folder) for key, entry in sources.items()}
     except InvalidName as error:
         raise UvRejected("pyproject_malformed") from error
     dependencies = _requirements(project.get("dependencies", []))
     constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()}
     settings = {word: tool[word] for word in _SETTINGS if tool.get(word) not in (None, [])}
+    other = tool.keys() - _TOOL_COMPARED - _TOOL_WITHOUT_EFFECT - {"dependency-groups"}
+    unread = ["resolution_settings"] if other or not plain or not shaped or tool.get("managed") is False else []
+    if tool.get("dependency-groups"):  # a group's own Python range, which uv adds to each of its requirements
+        unread.append("group_python")
     return UvProject(
         name,
         requires_python,
@@ -245,33 +274,35 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         dynamic,
         version,
         settings,
-        asks_pypi,
-        not (tool.get("no-sources") or tool.get("no-sources-package") or tool.get("managed") is False),
+        indexes,
+        tuple(unread),
         configured,
     )
 
 
-def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], bool]:
-    """Each named index's address, and whether a plain name is looked for on public PyPI: another default replaces it, and an
-    explicit index answers only for the names its sources give it (Codex CP1 third review, answer 2)."""
+def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], frozenset[str], bool]:
+    """Each named index's address, where a plain name is looked for, and whether this reader knows every form used: PyPI is
+    asked unless another default replaces it, and an explicit index answers only for the names its sources give it (Codex CP1
+    third review, answer 2, and fourth review, 1)."""
     raw, extra = tool.get("index", []), tool.get("extra-index-url", [])
-    entries = [item for item in raw if isinstance(item, dict) and isinstance(item.get("url"), str)] if isinstance(raw, list) else []
+    raw, extra = (raw if isinstance(raw, list) else [None]), (extra if isinstance(extra, list) else [None])
+    entries = [item for item in raw if isinstance(item, dict) and isinstance(item.get("url"), str)]
     addresses = {str(item["name"]): item["url"] for item in entries if "name" in item}
-    asked = [
-        tool.get("index-url"),
-        *(extra if isinstance(extra, list) else []),
-        *(i["url"] for i in entries if i.get("explicit") is not True),
-    ]
-    replaced = "index-url" in tool or any(item.get("default") is True for item in entries)
-    listed = any(isinstance(url, str) and url.rstrip("/") == PUBLIC_PYPI for url in asked)
-    return addresses, tool.get("no-index") is not True and (listed or not replaced)
+    defaults = [item for item in entries if item.get("default") is True]
+    asked = [*([tool["index-url"]] if "index-url" in tool else []), *extra, *(i["url"] for i in entries if i.get("explicit") is not True)]
+    replaced = "index-url" in tool or defaults
+    known = len(entries) == len(raw) and all(item.keys() <= _INDEX_KEYS for item in entries) and all(isinstance(url, str) for url in asked)
+    # uv's order among several defaults is not read, and neither is a default that answers for no plain name
+    known = known and len(defaults) + ("index-url" in tool) < 2 and all(item.get("explicit") is not True for item in defaults)
+    urls = [] if tool.get("no-index") is True else [*(url for url in asked if isinstance(url, str)), *([] if replaced else [PUBLIC_PYPI])]
+    return addresses, frozenset(map(_index_reference, urls)), known
 
 
 def _source_reference(entry: object, addresses: Mapping[str, str], base: str) -> str:
     # shortcut: uv writes one requirement per condition, and one for the rest; they are not compared but reported as
     # unchecked. Expand them when a project with conditional sources needs a verdict.
-    if not isinstance(entry, dict) or entry.keys() & {"marker", "extra", "group"}:
-        return _CONDITIONAL
+    if not isinstance(entry, dict) or not any(key in entry and entry.keys() - {key} <= beside for key, beside in _SOURCE_KEYS.items()):
+        return _CONDITIONAL  # a condition, or a form that is not read, such as an archive inside a Git repository
     if entry.get("workspace") is True:
         return _WORKSPACE
     text = {key: value for key, value in entry.items() if isinstance(value, str)}
@@ -315,10 +346,15 @@ class LockPackage:
     groups: Mapping[str, tuple[LockEdge, ...]]
     requires_dist: tuple[tuple[str, ...], ...] | None
     requires_dev: Mapping[str, tuple[tuple[str, ...], ...]] | None
+    extras: tuple[str, ...] = ()  # those it offers, an empty one included
 
     @property
     def public(self) -> bool:
         return self.source == "pypi"
+
+    @property
+    def indexed(self) -> bool:
+        return self.source == "pypi" or self.source.startswith("registry:")
 
     @property
     def key(self) -> tuple[str, str | None, str]:
@@ -340,6 +376,8 @@ class UvLock:
     packages: tuple[LockPackage, ...]
     constraints: Mapping[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)  # by the manifest's word
     settings: Mapping[str, object] = field(default_factory=dict)  # by the project's word
+    root_groups: Mapping[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)  # of a root that is no project
+    unread: tuple[str, ...] = ()  # why this lock cannot be compared in full
 
 
 def _source(raw: object) -> tuple[str, str]:
@@ -490,17 +528,44 @@ def _requirement_keys(values: object) -> tuple[tuple[str, ...], ...]:
     return tuple(sorted(map(_requirement_key, values)))
 
 
-def _metadata(raw: object) -> tuple[tuple[tuple[str, ...], ...] | None, dict[str, tuple[tuple[str, ...], ...]] | None]:
-    if raw is None:
-        return None, None
+def _group_keys(raw: object) -> dict[str, tuple[tuple[str, ...], ...]]:
     if not isinstance(raw, dict):
         raise UvRejected("lock_malformed")
-    dist = raw.get("requires-dist")
-    dev = raw.get("requires-dev")
-    if dev is not None and not isinstance(dev, dict):
+    return {_canon(name): _requirement_keys(values) for name, values in raw.items()}
+
+
+def _metadata(
+    raw: object,
+) -> tuple[tuple[tuple[str, ...], ...] | None, dict[str, tuple[tuple[str, ...], ...]] | None, tuple[str, ...]]:
+    if raw is None:
+        return None, None, ()
+    if not isinstance(raw, dict):
         raise UvRejected("lock_malformed")
-    requires_dev = {_canon(name): _requirement_keys(values) for name, values in dev.items()} if dev is not None else None
-    return _requirement_keys(dist) if dist is not None else None, requires_dev
+    dist = _requirement_keys(raw["requires-dist"]) if "requires-dist" in raw else None
+    extras = {*_names(raw.get("provides-extras")), *(key[4] for key in dist or () if key[4])}
+    return dist, _group_keys(raw["requires-dev"]) if "requires-dev" in raw else None, tuple(sorted(extras))
+
+
+def _unread_source(raw: object) -> str | None:
+    """Why a package's own source cannot be compared: an archive by path may hold other requirements than it did, and so may
+    another archive of one Git repository (Codex CP1 fourth review, 4)."""
+    kind, value = next(iter(raw.items())) if isinstance(raw, dict) else ("", "")
+    if kind == "path":
+        return "archive_sources"
+    words = {item.partition("=")[0] for item in value.partition("#")[0].partition("?")[2].split("&")} if kind == "git" else set()
+    return "archive_sources" if "path" in words else "lock_forms" if words - {"", "rev", "tag", "branch", "subdirectory"} else None
+
+
+def _unread_lock(document: Mapping[str, Any], tables: Mapping[str, Mapping[str, Any]], packages: list[Any]) -> tuple[str, ...]:
+    """Why a lock cannot be compared in full: an archive, or a key or a revision this reader does not know."""
+    known = {"": {*_LOCK_KEYS}, "manifest": {"members", "dependency-groups", *_CONSTRAINTS.values()}, "options": set[str]()}
+    for table, key, _ in _SETTINGS.values():
+        known[table] = {*known[table], key}
+    found = [_unread_source(package["source"]) for package in packages]
+    other = document.get("revision", 0) not in _LOCK_REVISIONS or any(tables[table].keys() - keys for table, keys in known.items())
+    other = other or any(package.keys() - _PACKAGE_KEYS for package in packages)
+    other = other or any(package.get("metadata", {}).keys() - {"requires-dist", "requires-dev", "provides-extras"} for package in packages)
+    return tuple(dict.fromkeys([reason for reason in found if reason is not None] + ["lock_forms"] * other))
 
 
 def parse_uv_lock(data: bytes) -> UvLock:
@@ -531,6 +596,7 @@ def _parse_uv_lock(data: bytes) -> UvLock:
         tables = {"": document, "manifest": manifest, "options": document.get("options", {})}
         if not isinstance(tables["options"], dict):
             raise UvRejected("lock_malformed")
+        root_groups = _group_keys(manifest.get("dependency-groups", {}))
         settings = {word: tables[table][key] for word, (table, key, _) in _SETTINGS.items() if key in tables[table]}
         packages: list[LockPackage] = []
         edges = 0
@@ -554,7 +620,7 @@ def _parse_uv_lock(data: bytes) -> UvLock:
             edges += len(dependencies) + sum(map(len, optional.values())) + sum(map(len, groups.values()))
             if edges > MAX_EDGES:
                 raise UvRejected("lock_too_large")
-            requires_dist, requires_dev = _metadata(raw.get("metadata"))
+            requires_dist, requires_dev, extras = _metadata(raw.get("metadata"))
             packages.append(
                 LockPackage(
                     str(canonicalize_name(raw["name"], validate=True)),
@@ -567,11 +633,14 @@ def _parse_uv_lock(data: bytes) -> UvLock:
                     groups,
                     requires_dist,
                     requires_dev,
+                    extras,
                 )
             )
     except (InvalidName, InvalidVersion, InvalidSpecifier) as error:
         raise UvRejected("lock_malformed") from error
-    return UvLock(requires_python, members, tuple(packages), constraints, settings)
+    return UvLock(
+        requires_python, members, tuple(packages), constraints, settings, root_groups, _unread_lock(document, tables, raw_packages)
+    )
 
 
 # --- the projection -------------------------------------------------------------------------------------------------
@@ -617,50 +686,76 @@ def _decide(marker: Marker | None, target: Environment | None) -> bool | None:
         return None
 
 
-def _stale(projects: tuple[tuple[LockPackage, UvProject], ...], lock: UvLock) -> tuple[str, ...]:
-    """Where the project files and the lock disagree; the first project is the one asked about. A lock answers for its whole
-    workspace, and uv records the requirements of every local package in it, so each one read counts."""
+_Projects = tuple[tuple[LockPackage, UvProject], ...]
+
+
+def _ranges(projects: _Projects, lock: UvLock) -> list[SpecifierSet]:
+    """The Python ranges the workspace's members declare."""
+    members = (project for package, project in projects if package.name in lock.members or (not lock.members and package.at_root))
+    return [project.requires_python for project in members if project.requires_python is not None]
+
+
+def _same_groups(
+    groups: Mapping[str, tuple[Requirement, ...]], locked: Mapping[str, tuple[tuple[str, ...], ...]], project: UvProject, lock: UvLock
+) -> bool:
+    if "group_python" in project.unread:  # the lock's markers hold the range too, so they are unchecked, not changed
+        return True
+    dev = {name: [_declared_key(item, "", project.sources) for item in values] for name, values in groups.items()}
+    return set(dev) == set(locked) and all(_same(*_comparable(dev[name], locked[name], project), lock.requires_python) for name in dev)
+
+
+def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
+    """Where the project files and the lock disagree. A lock answers for its whole workspace, and uv records the requirements of
+    every local package in it, so each one read counts; constraints and settings are the workspace root's."""
     reasons = []
     python = lock.requires_python
-    members = [project for package, project in projects if package.name in lock.members or (not lock.members and package.at_root)]
-    if not _same_python([project.requires_python for project in members], python):
+    if not _same_python(_ranges(projects, lock), python):
         reasons.append("requires_python_changed")
-    asked = projects[0][1]
     for word in _CONSTRAINTS.values():
-        sources = asked.sources if word != "excludes" else {}  # an excluded name is only a name
-        declared = [_declared_key(requirement, "", sources) for requirement in asked.constraints.get(word, ())]
-        if not _same(*_comparable(declared, lock.constraints.get(word, ()), asked), python):
+        sources = root.sources if word != "excludes" else {}  # an excluded name is only a name
+        declared = [_declared_key(requirement, "", sources) for requirement in root.constraints.get(word, ())]
+        if not _same(*_comparable(declared, lock.constraints.get(word, ()), root), python):
             reasons.append("constraints_changed")
-    for word, value in asked.settings.items():  # uv's own default, written out, is a choice too (Codex CP1 third review 4)
+    # a root with no `[project]` is no package, so uv keeps its groups with the workspace (Codex CP1 fourth review, 2)
+    if not _same_groups({} if root.name else {name: items for name, items in root.groups.items() if items}, lock.root_groups, root, lock):
+        reasons.append("requires_dev_changed")
+    for word, value in root.settings.items():  # uv's own default, written out, is a choice too (Codex CP1 third review 4)
         usual = _SETTINGS[word][2]
         locked_as = lock.settings.get(word, usual)
         if locked_as is None or usual is not None and locked_as != value:
             reasons.append("settings_changed")
     for package, project in projects:
-        if project.name and project.name != package.name or project.version and project.version != package.version:
+        # a version left to the build backend now is not the one the lock holds (Codex CP1 fourth review, 6)
+        if project.name and project.name != package.name or project.version != (package.version or ""):
             reasons.append("members_changed")
         dist = [_declared_key(item, "", project.sources) for item in project.dependencies]
         dist += [_declared_key(item, extra, project.sources) for extra, values in project.optional.items() for item in values]
         # uv omits the metadata of a project with no dependencies
-        if not project.dynamic and not _same(*_comparable(dist, package.requires_dist or (), project), python):
+        same = project.extras == package.extras and _same(*_comparable(dist, package.requires_dist or (), project), python)
+        if not project.dynamic and not same:
             reasons.append("requires_dist_changed")
-        dev = {name: [_declared_key(item, "", project.sources) for item in values] for name, values in project.groups.items()}
-        locked = package.requires_dev or {}
-        if set(dev) != set(locked) or any(not _same(*_comparable(dev[name], locked[name], project), python) for name in dev):
+        if not _same_groups(project.groups, package.requires_dev or {}, project, lock):
             reasons.append("requires_dev_changed")
     return tuple(dict.fromkeys(reasons))
 
 
-def _unchecked(projects: tuple[UvProject, ...], lock: UvLock) -> tuple[str, ...]:
-    found = []
+def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
+    found = [*lock.unread]
     # shortcut: uv writes a date or a marker its own way and neither is compared, so a project that sets one gets no public
     # lookup; read both spellings when such a project needs one. A setting the project does not hold may come from the user's
-    # own settings or the command line, and so may a lock's PyPI names when the project no longer asks PyPI.
-    asked = projects[0]
-    moved = not asked.asks_pypi and any(package.public for package in lock.packages)
-    if moved or not asked.reads_sources or any(asked.settings.get(word) != value for word, value in lock.settings.items()):
+    # own settings or the command line, and so may an index the project does not ask for a package the lock took from it.
+    taken = {(package.name, _index_reference(package.source_key.partition("=")[2])) for package in lock.packages if package.indexed}
+    named = {item for _, project in (*projects, (None, root)) for item in project.sources.items()}
+    moved = any(index not in root.indexes for _, index in taken - named)
+    if moved or any(root.settings.get(word) != value for word, value in lock.settings.items()):
         found.append("resolution_settings")
-    for project in projects:
+    if not _ranges(projects, lock):  # uv takes the range from the interpreter it finds (Codex CP1 fourth review, 3)
+        found.append("interpreter_python")
+    found += root.unread
+    for _, project in projects:
+        found += project.unread
+        if "conflicts" in project.settings:  # the one setting uv reads in every member (Fable on these fixes, 1)
+            found.append("resolution_settings")
         if _CONDITIONAL in project.sources.values():
             found.append("conditional_sources")
         if project.dynamic:
@@ -668,9 +763,8 @@ def _unchecked(projects: tuple[UvProject, ...], lock: UvLock) -> tuple[str, ...]
     return tuple(dict.fromkeys(found))
 
 
-def _same_python(declared: list[SpecifierSet | None], locked: SpecifierSet | None) -> bool:
+def _same_python(stated: list[SpecifierSet], locked: SpecifierSet | None) -> bool:
     """uv locks the versions every member admits; a workspace that declares none is not compared."""
-    stated = [item for item in declared if item is not None]
     if not stated or locked is None:
         return not stated
     versions = _versions(map(str, (*stated, locked)))
@@ -822,10 +916,12 @@ def project_lock(
     target: Environment | None,
     extras: tuple[str, ...] = (),
     groups: tuple[str, ...] = (),
-    workspace: tuple[tuple[LockPackage, UvProject], ...] = (),
+    workspace: _Projects = (),
+    settled: UvProject | None = None,
 ) -> UvGraph:
     """Follow the lock from ``member`` for ``target`` (None: unknown) with the selected extras and groups. ``workspace`` holds
-    the lock's other local packages whose project files were read: a change in one also makes the lock stale."""
+    the lock's other local packages whose project files were read: a change in one also makes the lock stale. ``settled`` is the
+    workspace root's own file, whose settings the lock was made under; ``project`` when there is no other."""
     root = _root(lock, member)
     extras, groups = tuple(map(canonicalize_name, extras)), tuple(map(canonicalize_name, groups))
     if any(extra not in root.optional for extra in extras):
@@ -876,7 +972,7 @@ def project_lock(
             if package is root:
                 direct.add(child.key)
             edges.append(UvEdge(package, child, context))
-            if child.source not in ("pypi", "workspace") and not child.source.startswith("registry:"):
+            if child.source != "workspace" and not child.indexed:
                 notes.append(f"unsupported_source {child.source}: {child.label}; never looked up publicly")
             fresh = id(child) not in nodes
             nodes.setdefault(id(child), child)
@@ -884,20 +980,21 @@ def project_lock(
             if fresh or unseen:
                 queue.append((child, unseen))
     nodes.pop(id(root), None)
+    read = ((root, project), *workspace)
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(
         root,
         tuple(sorted(nodes.values(), key=lambda node: (node.name, node.version or ""))),
         tuple(edges),
         tuple(dict.fromkeys(frontier)),
-        _stale(((root, project), *workspace), lock),
+        _stale(read, lock, settled or project),
         str(project.requires_python) if project.requires_python is not None and root.name == project.name else None,
         "unknown" if target is None else f"python {target['python_full_version']} on {target['sys_platform']}",
         selection,
         frozenset(direct),
         tuple(dict.fromkeys(notes)),
         tuple(sorted({node.name for node in nodes.values() if len({package.version for package in by_name[node.name]}) > 1})),
-        _unchecked((project, *(item for _, item in workspace)), lock),
+        _unchecked(read, lock, settled or project),
     )
 
 
