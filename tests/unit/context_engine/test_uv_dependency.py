@@ -720,11 +720,33 @@ ADDRESSES = {  # whether it is one of the ordinary forms, each of which real uv 
     ),
     **dict.fromkeys(("https://[::1]/x", "https://[::ffff:1.2.3.4]/x", "https://1.2.3.4/x", "https://h_1/x", "https://h.1a/x"), True),
     **dict.fromkeys(
-        ("https://h.example./x", "https://b\u00fccher.example/x", "https://xn--bcher-kva.example/x", "https://h/a b", "https://a{b/x"), True
+        (
+            "https://h.example./x",
+            "https://b\u00fccher.example/x",
+            "https://xn--bcher-kva.example/x",
+            "https://h/a b",
+            "https://a{b/x",
+            "https://h/a@b",
+            "https://h/a:b",
+        ),
+        True,
     ),
     **dict.fromkeys(("file:///C:/x", "file://localhost/x", "C:/wheels"), True),
     # uv stops at these
-    **dict.fromkeys(("https://", "http:", "https://?a", "https://:80/x", "https://u@/x", "https://h:99999/x", "https://h:x/y"), False),
+    **dict.fromkeys(
+        (
+            "https://",
+            "http:",
+            "https://?a",
+            "https://:80/x",
+            "https://u@/x",
+            "https://h:99999/x",
+            "https://h:x/y",
+            "https://h/a:b@c",
+            "https://h/x#a:b@c",
+        ),
+        False,
+    ),
     **dict.fromkeys(
         (
             "https://[::1/x",
@@ -1433,12 +1455,13 @@ def test_a_folder_pattern_uv_may_refuse_is_said(folders: str) -> None:
 
 
 LOOSE = [  # `packaging` reads each, and real uv 0.11.29 stops at it
-    "foo ()", "foo>=1,", "foo===banana", "foo==99999999999999999999", "foo @ ../foo", "foo @ https://h.example/readme.txt", "foo; extras == 'a'",
+    "foo>=1,", "foo===banana", "foo==99999999999999999999", "foo @ ../foo", "foo @ https://h.example/readme.txt", "foo; extras == 'a'",
+    "foo-1.0.tar.gz", "foo.zip", "foo-1-py3-none-any.whl",
 ]  # fmt: skip
 
 
 @pytest.mark.parametrize("key", ["constraint-dependencies", "override-dependencies", "build-constraint-dependencies"])
-@pytest.mark.parametrize("limit", [*LOOSE, "foo", "Foo.x[a] >= 1.0rc1, <2", "foo==1.*"])
+@pytest.mark.parametrize("limit", [*LOOSE, "foo", "ruamel.yaml", "foo.zipper", "Foo.x[a] >= 1.0rc1, <2", "foo==1.*"])
 def test_a_limit_uv_may_stop_at_is_said_in_a_file_nothing_compares_it_in(key: str, limit: str) -> None:
     """Codex on the checkpoint 2 follow-ups: uv reads its own tables in every local project, and only the workspace root's are compared."""
     text = f'[project]\nname = "core"\nversion = "1"\n[tool.uv]\n{key} = ["{limit}"]\n'
@@ -1627,6 +1650,13 @@ def test_a_setting_that_changes_how_sources_are_read_is_said(setting: str) -> No
         'dynamic = ["version"]',
         'requires-python = ">=3.12,"',
         'requires-python = "===banana"',
+        'requires-python = ">=18446744073709551616"',
+        'dependencies = ["foo ()"]',
+        '[dependency-groups]\ng = ["foo( )"]',
+        '[tool.uv]\noverride-dependencies = ["foo ()"]',
+        "[tool]\npoetry = 1",
+        "[tool.poetry]\nname = 42",
+        '[tool.poetry]\nname = "a b"',
         'optional-dependencies = { "a b" = [] }',
         '[dependency-groups]\n"" = []',
         '[tool.uv]\nexclude-dependencies = ["foo>1"]',
@@ -1650,6 +1680,26 @@ def test_a_named_project_says_where_its_version_is(late: str) -> None:
 def test_a_project_version_is_text() -> None:
     with pytest.raises(UvRejected, match="pyproject_malformed"):
         parse_pyproject(b'[project]\nname = "app"\nversion = 1\n')
+
+
+def test_a_number_uv_cannot_hold_is_no_version() -> None:
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(b'[project]\nname = "app"\nversion = "1.18446744073709551616"\n')
+
+
+@pytest.mark.parametrize(("listed", "dynamic"), [('dependencies = ["foo"]', False), ("", True)])
+def test_a_poetry_table_may_hold_the_requirements(listed: str, dynamic: bool) -> None:
+    """Codex on the checkpoint 2 follow-ups: uv 0.11.29 then asks the build backend for those `[project]` does not list."""
+    project = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{listed}\n[tool.poetry]\nname = "app"\n'.encode())
+    assert project.dynamic is dynamic
+
+
+@pytest.mark.parametrize(("windows", "source"), [(True, "local unsaid a/b"), (False, "conditional")])
+def test_a_backslash_parts_folders_on_windows_alone(monkeypatch: pytest.MonkeyPatch, windows: bool, source: str) -> None:
+    """Codex on the checkpoint 2 follow-ups: elsewhere it is a letter of the folder's name, as uv reads it."""
+    monkeypatch.setattr(uv_module, "_WINDOWS", windows)
+    text = b'[project]\nname = "app"\nversion = "1"\n[tool.uv.sources]\nfoo = { path = \'a\\b\' }\n'
+    assert parse_pyproject(text).sources == {"foo": source}
 
 
 @pytest.mark.parametrize("version", ["true", "1.0"])

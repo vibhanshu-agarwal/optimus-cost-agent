@@ -85,7 +85,10 @@ _NUMBER = re.compile(r"[0-9]+|0[xX][0-9A-Fa-f]*")
 _WEB_SCHEMES = ("http", "https")
 _GIT_SCHEMES = (*_WEB_SCHEMES, "ssh", "git", "git+http", "git+https", "git+ssh")
 _LIMIT = r"(?:==|!=|<=|>=|~=|<|>) *[0-9A-Za-z.!*+-]{1,18}"  # a longer number may be one that uv does not hold
-_PLAIN = re.compile(rf"[0-9A-Za-z._-]+(?:\[[^\]]+\])? *(?:{_LIMIT}(?: *, *{_LIMIT})*)?")
+_ARCHIVE = r"[0-9A-Za-z._-]+\.(?:whl|zip|tgz|tbz|txz|tlz|tar(?:\.[0-9a-z]+)?)(?![0-9A-Za-z._-])"  # uv takes such a name for a file
+_PLAIN = re.compile(rf"(?!(?i:{_ARCHIVE}))[0-9A-Za-z._-]+(?:\[[^\]]+\])? *(?:{_LIMIT}(?: *, *{_LIMIT})*)?")
+_LONG = re.compile(r"[0-9]{19}")
+_WINDOWS = default_environment()["os_name"] == "nt"
 _INDEX_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _LOCK_KEYS = frozenset({"version", "revision", "requires-python", "resolution-markers", "options", "manifest", "package"})
 _LOCK_REVISIONS = range(4)  # uv counts one up when a lock of the same version gains a form
@@ -204,6 +207,8 @@ def _specifiers(value: object) -> SpecifierSet:
 def _requirements(values: object) -> tuple[Requirement, ...]:
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
         raise UvRejected("pyproject_malformed")
+    if any(re.search(r"\(\s*\)", value) for value in values):  # `packaging` passes over an empty list of limits
+        raise UvRejected("pyproject_malformed")
     try:
         return tuple(Requirement(value) for value in values)
     except InvalidRequirement as error:
@@ -265,6 +270,8 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         for limit in requires_python or ():
             Version(limit.version if limit.operator == "===" else "0")  # `packaging` takes any text there
         version = str(Version(project["version"])) if "version" in project else ""
+        if _LONG.search(f"{version} {requires_python}"):
+            raise InvalidVersion("a number uv cannot hold")
     except (InvalidName, InvalidSpecifier, InvalidVersion, TypeError) as error:
         raise UvRejected("pyproject_malformed") from error
     optional = {extra: _requirements(values) for extra, values in _table(project.get("optional-dependencies", {})).items()}
@@ -273,6 +280,10 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     configured = isinstance(tables, dict) and "uv" in tables
     shaped = isinstance(tables, dict) and isinstance(tables.get("uv", {}), dict)
     tool = tables.get("uv", {}) if shaped else {}
+    poetry = tables.get("poetry", {}) if isinstance(tables, dict) else {}
+    if not isinstance(poetry, dict) or not isinstance(poetry.get("name", ""), str):
+        raise UvRejected("pyproject_malformed")
+    _table({poetry["name"]: None} if "name" in poetry else {})  # uv reads this one as a project's name too
     legacy = tool.get("dev-dependencies")
     if legacy is not None:  # uv's older spelling of the `dev` group
         groups["dev"] = (*groups.get("dev", ()), *_requirements(legacy))
@@ -286,6 +297,7 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     if not isinstance(late, list) or not all(isinstance(key, str) for key in late) or not (unnamed or ("version" in late) != bool(version)):
         raise UvRejected("pyproject_malformed")  # a version is here or with the build backend: one of them, never both
     dynamic = unnamed or any(key in late for key in ("dependencies", "optional-dependencies"))
+    dynamic = dynamic or (shaped and "poetry" in tables and "dependencies" not in project)  # uv then asks the build backend for them
     addresses, indexes, plain = _indexes(tool)
     named = {key: _source_reference(entry, addresses, folder) for key, entry in _table(tool.get("sources", {})).items()}
     dependencies = _requirements(project.get("dependencies", []))
@@ -379,7 +391,7 @@ def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], frozenset[str], b
 def _is_address(text: str, schemes: Iterable[str] = _WEB_SCHEMES) -> bool:
     """Whether it is an ordinary address, in a form that real uv 0.11.29 reads: uv stops at one it cannot read, so any other form
     is said (Codex CP1 ninth review, 2 and 3)."""
-    found = re.fullmatch(rf"([a-z+]+)://{_AUTHORITY}(?:[/?#].*)?", text, re.DOTALL)
+    found = re.fullmatch(rf"([a-z+]+)://{_AUTHORITY}(?:[/?#](?!.*:.*@).*)?", text, re.DOTALL)  # uv takes `:...@` for misplaced userinfo
     if found is None or found[1] not in schemes:
         return re.fullmatch(r"file://(localhost)?/.*|[A-Za-z]:(\\|/(?!/)).*", text, re.DOTALL) is not None
     scheme, literal, host, port = found.groups()
@@ -435,6 +447,8 @@ def _source_reference(entry: object, addresses: Mapping[str, str], base: str) ->
     if "url" in text:
         return f"url {text['url']} {folder}"
     if "path" in text:
+        if "\\" in text["path"] and not _WINDOWS:  # a letter of the folder's name there
+            return _CONDITIONAL
         kind = "editable" if entry.get("editable") is True else {None: "unsaid", True: "directory", False: "virtual"}[entry.get("package")]
         return _local_reference(kind, posixpath.join(base, text["path"].replace("\\", "/")))
     return _index_reference(addresses[text["index"]]) if text.get("index") in addresses else _CONDITIONAL
