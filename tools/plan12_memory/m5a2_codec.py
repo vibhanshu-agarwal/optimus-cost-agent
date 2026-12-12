@@ -16,6 +16,7 @@ every field an author can read off the build, project and lock files with the co
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Final
@@ -202,11 +203,12 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     ),
     "duplicates": (
         "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow"
-        " nearest-wins, the first declaration winning (#870 option A)."
+        " nearest-wins, the first declaration winning (#870 option A). Inside one POM a repeated key keeps its last declaration."
     ),
     "omissions": (
-        "Excluded dependencies, optional dependencies below the root, test and provided dependencies below the root, and the"
-        " subtrees below an unmanaged conflict are absent. An omission is never an edge."
+        "The graph is the root's runtime classpath. Excluded dependencies, test and provided dependencies (the root's own too),"
+        " optional dependencies below the root (the root's own are kept), and the subtrees below an unmanaged conflict are absent."
+        " An omission is never an edge."
     ),
     "identity": (
         "Maven: group:artifact:version; type and classifier are not part of identity (edges are keyed without them and the first"
@@ -227,11 +229,65 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         "kinds": list(NOTE_KINDS),
         "degrades_completeness": dict(DEGRADES_COMPLETENESS),
         "entry": "subject (the declaring POM; limit names the root), kind, profile (the id for a profile kind, else empty)",
+        "read": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import.",
+        "meaning": {
+            "profile_inactive": "a profile with no activation; each profile has exactly one of the first three kinds",
+            "profile_default": "a profile whose only activation is activeByDefault",
+            "profile_conditional": "a profile with any other activation",
+            "profile_inputs": "besides, the profile has properties, dependencies or dependencyManagement",
+            "profile_repositories": "besides, the profile has repositories",
+            "repositories": "the POM has repositories outside any profile (pluginRepositories do not count)",
+            "unresolved_management": "the POM manages an entry that uses a property nothing defines",
+            "limit": "the walk reached a bound",
+        },
         "order": "ascending by subject, kind, profile, with no duplicate entry",
     },
     "completeness": (
         "An answer is complete only with no frontier stop, no conflict and no note. Gradle: never complete, since its graph is"
-        " unknown. uv: complete exactly when `frontier` and `stale` are both empty."
+        " unknown. uv: complete exactly when `frontier` and `stale` are both empty. `coverage` is the word: `incomplete, with notes`"
+        " when there is any note, else `incomplete` or `complete` (case 7's `coverage` is its provenance instead, see `provenance`)."
+    ),
+    "frontier": (
+        "Maven, one `<subject>: <word>` per stop, sorted. A conflict gives one entry for its group:artifact, `unresolved version"
+        " requests`. A model the walk could not read gives its own group:artifact:version, `unavailable model`, and the node that"
+        " needed it is absent."
+    ),
+    "labels": (
+        "The distinct `answer [basis: <basis>]` and `unknown [basis: <basis>]` of the operation's rows, sorted. A row is unknown only"
+        " when it says what cannot be known. Maven inventory: declared for the module, its parents and its BOMs, estimate for each"
+        " dependency the root declares (declared for one whose own entry could not be read). Maven why: estimate. Maven conflicts:"
+        " estimate, as an unknown for each conflict's winner and as an answer for its paths, or as an answer alone when there is no"
+        " conflict. Maven advisories: estimate, an answer whatever the slot says. Gradle inventory: declared, and as an unknown too"
+        " when a declaration's configuration is not one of annotationProcessor, api, compileOnly, compileOnlyApi, developmentOnly,"
+        " implementation, runtimeOnly, testAnnotationProcessor, testCompileOnly, testFixturesApi, testFixturesImplementation,"
+        " testImplementation and testRuntimeOnly; lock when the module has a lockfile; and always the unknown native-only graph row."
+        " uv inventory: lock, and declared for requires-python."
+    ),
+    "graph_record": (
+        "Case 4: edges are [requester, target, declared scope], sorted; runtime_dependency_count is the number of coordinates other"
+        " than the root. warm_timing is UNRUN in a form."
+    ),
+    "path_record": (
+        "Case 5: multiple_path_target is the lowest index of the target's group:artifact. all_for_target lists every path from the"
+        " root to it that repeats no node, as index lists, sorted. direct is the path of one edge and multi_hop any listed longer"
+        " one, each empty when there is none. identity_ambiguity_for_target is true when the target has several versions."
+        " scope_on_all_listed_paths is the last edge's effective scope. frontier is the whole graph's, as in case 4."
+    ),
+    "conflict_record": (
+        "Case 6, managed: management_source is the POM that declares the governing entry, management_property the property that"
+        " entry's version names, effective_version its value; representative_paths is any non-empty list of real paths from the root"
+        " to the key with no repeat; conflict is true when the managed key is itself an unmanaged conflict; frontier is the whole"
+        " graph's, as in case 4. managed.notes and unmanaged.notes are both the whole workspace's. Unmanaged: versions are the"
+        " requested ones, sorted."
+        " prefixes are the distinct paths from the root to each requester of the key, suffixes_by_version the [requester, occurrence]"
+        " pairs per version, each list sorted. scope_on_all_incoming_paths is the effective scope of the edges into the key."
+        " frontier has one entry per conflict, its candidates as group:artifact:version. The walk is breadth first in declaration"
+        " order and reads a node's POM when its turn comes, but not a node whose key is already asked for in two versions by then:"
+        " expand_candidates is true when it read any candidate. requests_reached_only_below_the_stop are the identities asked for"
+        " only below a candidate, sorted. uncaptured_bodies_at_intentional_stop are the candidates' POM and .sha1 URLs no reply"
+        " serves, sorted (https://repo1.maven.org/maven2/<group with / for .>/<artifact>/<version>/<artifact>-<version>.pom, and the"
+        " same with .sha1 added); missing_required_bodies are those of a model the walk needed and could not read. request_basis gives, for"
+        " `root` and for each requester, hex:<sha256> of its POM's bytes."
     ),
     "gradle_inventory": {
         "files": "One module's build.gradle or build.gradle.kts, the root's gradle/libs.versions.toml and the module's gradle.lockfile.",
@@ -277,11 +333,13 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         "edges": (
             "[requester, package, context], sorted, with no duplicate. context is empty for a plain dependency, `extra <name>` for"
             " one listed under an extra of the requester, `group <name>` for one listed under a group of the root. Only edges whose"
-            " marker holds for the target."
+            " marker holds for the target. They are read from the lock's package entries alone: a requirement only the project file has"
+            " is no edge and no frontier entry (it makes the lock stale)."
         ),
         "frontier": (
-            "{from, to, reason} by package name, sorted, with no duplicate. target_unknown: a marker on platform_release or"
-            " platform_version, which the target does not state. ambiguous_fork: several versions fit and no resolution marker picks"
+            "{from, to, reason} by package name, sorted, with no duplicate; what only such an entry leads to is no coordinate."
+            " target_unknown: a marker on platform_release or platform_version, which the target does not state."
+            " ambiguous_fork: several versions fit and no resolution marker picks"
             " one. ambiguous_source: one version from several sources fits. missing_package: the lock has no such package."
         ),
         "stale": (
@@ -295,9 +353,18 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     },
     "advisories": (
         "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; an"
-        " identity never queried is never a no match."
+        " identity never queried is never a no match. Case 7: one batch asks for every coordinate but the root, sorted by group,"
+        " then artifact, then version, and slot_statuses follow it. A slot with a non-empty vulns list is matched; `{}` and an empty"
+        " vulns list are no match; any other (an error, or only a page token) is failed. empty_slot is the batch's slot for"
+        " empty_coordinate; request_started_utc is a reply's observed_utc, response_sha256"
+        " hex:<sha256> of its body's bytes, body the parsed body, and positive_ids_in_response_order the ids as the single reply lists"
+        " them. citation_template is https://osv.dev/vulnerability/<id>. off_list_reference_example_host is a host a reply names and"
+        " the product never shows."
     ),
-    "provenance": "live only if every assertion rests on corpus exchanges, else mechanism.",
+    "provenance": (
+        "Case 4's evidence and case 7's coverage: live only if every assertion rests on corpus exchanges, else mechanism (every"
+        " synthetic control)."
+    ),
     "bases": list(BASES),
     "basis_rule": "native only with a pinned native report; native-only only as an unknown; every row ends in one basis label.",
     "absent": "case 1: a fact the advice never reached (no Boot baseline or no candidate train).",
@@ -380,6 +447,7 @@ _UV: Final = _rules(
     ("coverage", "scored", "completeness", "OperationResult.status", "words:coverage"),
 )
 
+_REQUEST_ROOT: Final = "6:$.unmanaged.request_basis.root"
 RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds that)
     **{k: r for k, r in m5a1.RULES.items() if ".note_" not in k and k != "1:$.current_support"},
     **_REPLACED,
@@ -388,6 +456,7 @@ RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds t
     **_LABEL_RULES,
     **_GRADLE,
     **_UV,
+    _REQUEST_ROOT: dataclasses.replace(m5a1.RULES[_REQUEST_ROOT], encoding="hex:<sha256>"),  # M5a-1's rule named another form
 }
 
 # Slice 4 (Fable 5.2 review 4, finding 3): the case shapes are derived from the rule paths, so the codec the author receives is

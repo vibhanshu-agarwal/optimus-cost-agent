@@ -839,7 +839,7 @@ def successor_notes(record: Mapping[str, Any], notes: Iterable[str], root: str) 
     raw = tuple(notes)
     out = {key: value for key, value in record.items() if key not in _M5A1_NOTE_KEYS}
     out["notes"] = note_entries(raw, root)
-    if raw and "coverage" in out:
+    if raw and m5a1.codec.code_for("coverage", str(out.get("coverage"))):  # case 7's coverage is its provenance, not completeness
         out["coverage"] = m5a1.codec.word("coverage", "incomplete_with_notes")
     return out
 
@@ -1346,6 +1346,10 @@ def every_occurrence(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any
     }
 
 
+# a request no reply answers refuses the session, so no form can list a body its own walk needed and lacked
+_NEVER_LISTED: Final = frozenset({"6:$.unmanaged.missing_required_bodies"})
+
+
 def _unwitnessed(spec: Mapping[str, Any], values: Sequence[Any], path: str) -> Iterator[str]:
     """The lists under one kind's shape that every given record leaves empty: such a list proves nothing about its gate."""
     if spec.get("type") == "array" and values:
@@ -1375,6 +1379,7 @@ def pilot(loaded: Verified, output: Path | None) -> dict[str, Any]:
     passing = {name: forms[name] for name, result in scored.items() if result["status"] == "PASS"}
     by_kind = {kind: [form for form in passing.values() if form["mirrors"] == kind] for kind in PILOT_KINDS}
     unwitnessed = [f"{kind}:{path}" for kind, held in by_kind.items() for path in _unwitnessed(codec2.SHAPES[kind], held, "$")]
+    unwitnessed = [path for path in unwitnessed if path not in _NEVER_LISTED]
     shown = []
     for name, form in passing.items():
         if form["mirrors"] == "4" and all(form[key] != value for key, value in every_occurrence(loaded, form).items()):

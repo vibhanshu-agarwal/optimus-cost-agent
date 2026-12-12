@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from context_engine import gradle_dependency
 from context_engine.dependency_evidence import SUPPORT_SCHEMA
 from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
@@ -519,6 +520,9 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     assert set(codec2.HELD) == {"3"} and not [k for k in codec2.RULES if k.startswith("3:")]
     gone = {k for k in codec1.RULES if ".note_" in k} | {"1:$.current_support"}
     changed = gone | {"8:$.actual_native_comparison", "4:$.warm_timing", "1:$.compatibility", "1:$.full_case_gate"}
+    root = "6:$.unmanaged.request_basis.root"  # M5a-1's rule named a coordinate where the product gives the POM's digest
+    assert codec2.RULES[root] == dataclasses.replace(codec1.RULES[root], encoding="hex:<sha256>")
+    changed.add(root)
     assert not gone & set(codec2.RULES)
     assert {k: r for k, r in codec2.RULES.items() if k in codec1.RULES and k not in changed} == {
         k: r for k, r in codec1.RULES.items() if k not in changed
@@ -574,6 +578,27 @@ def test_note_kinds_are_exactly_the_products_and_all_mark_the_answer_incomplete(
     kinds |= {f"profile_{kind}" for kind in dependency._ACTIVATION_KIND.values()}
     assert set(codec2.NOTE_KINDS) == kinds == set(codec2.WORDS["note_kind"])
     assert codec2.DEGRADES_COMPLETENESS == dict.fromkeys(codec2.NOTE_KINDS, True)  # Task 7 owns any relaxation
+    assert set(codec2.CONVENTIONS["notes"]["meaning"]) == kinds  # the author is told what each kind means
+    named = set(re.findall(r"\w+", codec2.CONVENTIONS["labels"].partition("not one of ")[2].partition(";")[0])) - {"and"}
+    assert named == gradle_dependency.KNOWN_CONFIGURATIONS  # every other configuration makes an unknown row
+
+
+def test_the_roots_own_test_dependency_is_absent_and_its_optional_one_is_kept(tmp_path: Path) -> None:
+    """The conventions say so: the graph is the root's runtime classpath."""
+    root = _pom(WS, (GEAR, COG)).decode()
+    for gav, extra in ((GEAR, "<scope>test</scope>"), (COG, "<optional>true</optional>")):
+        name = f"<artifactId>{gav.split(':')[1]}</artifactId><version>1.0.0</version>"
+        assert root.count(name) == 1
+        root = root.replace(name, name + extra)
+    repo, kit, _ = _world(tmp_path, control_files=_controls_for({"reader": {"pom.xml": root}}, {COG: ()}))
+    form = ev2.project_form(_load(repo, kit), {**FORM, "mirrors": "4"}, {})
+    assert form["coordinates"] == [WS, COG] and form["edges"] == [[0, 1, "compile"]]
+
+
+def test_a_note_makes_the_completeness_word_incomplete_and_leaves_case_7s_provenance() -> None:
+    notes = ("repositories:org.r:r:1",)
+    assert ev2.successor_notes({"coverage": "complete"}, notes, "x:x:1")["coverage"] == "incomplete, with notes"
+    assert ev2.successor_notes({"coverage": "mechanism"}, notes, "x:x:1")["coverage"] == "mechanism"
 
 
 def test_note_entries_name_the_declaring_pom_the_kind_and_the_profile() -> None:
@@ -1489,6 +1514,10 @@ def test_a_list_no_form_fills_is_reported(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(ev2, "PILOT_NOT_BUILT", ())
     bare = _piloted(*_pilot_world(tmp_path / "bare", profile="</project>"))  # nothing is wrong but the empty notes
     assert bare["unwitnessed"] == ["4:$.notes", "5:$.notes"] and bare["passed"] is False
+    monkeypatch.setattr(ev2, "PILOT_KINDS", ("6",))
+    six = _piloted(*_world6(tmp_path / "six"))  # `missing_required_bodies` is empty too, and no form could ever fill it
+    assert "6:$.unmanaged.versions" not in six["unwitnessed"] and "6:$.managed.notes" in six["unwitnessed"]
+    assert "6:$.unmanaged.missing_required_bodies" not in six["unwitnessed"]
     inner = {"type": "array", "items": {"type": "object", "required": {"ids": {"type": "array", "items": {"type": "string"}}}}}
     assert list(ev2._unwitnessed(inner, [[{"ids": []}], []], "$")) == ["$[].ids"]
     assert list(ev2._unwitnessed(inner, [[{"ids": []}], [{"ids": ["a"]}]], "$")) == []
