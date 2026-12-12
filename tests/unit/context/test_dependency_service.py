@@ -2053,7 +2053,7 @@ source = { registry = "https://pypi.org/simple" }
     asked = {"libs/core/pyproject.toml": member.replace(b'"idna"', b'"idna", "requests"')}
     assert "requires_dist_changed" in stale("member-changed", asked, "uv:.,python=3.12.4,platform=linux")
     nested = {f"services/api/{name}": data for name, data in UV_FILES.items()}
-    nested["pyproject.toml"] = b'[project]\nname = "top"\n[tool.uv.sources]\nrequests = { path = "../requests" }\n'
+    nested["pyproject.toml"] = b'[project]\nname = "top"\nversion = "1"\n[tool.uv.sources]\nrequests = { path = "../requests" }\n'
     assert stale("nested", nested, "uv:services/api,python=3.12.4,platform=linux") == ""
 
 
@@ -2336,6 +2336,26 @@ def test_a_member_that_appears_while_the_folder_is_read_sends_nothing(pypi_onlin
     assert seen == ["libs", "libs"]  # once for the estimate, once before the send
 
 
+@pytest.mark.parametrize(
+    ("file", "old", "new", "reason"),
+    [
+        ("uv.lock", b'    { name = "corp-billing" },\n', b'    { name = "corp-billing" },\n' * 2, "dependency.uv_lock_malformed"),
+        ("pyproject.toml", b'version = "0.1.0"\n', b"", "dependency.uv_pyproject_malformed"),
+        ("pyproject.toml", b"[tool.uv.sources]\n", b'[tool.uv.sources]\nspare = { url = "https://" }\n', "dependency.uv_lock_unchecked"),
+    ],
+    ids=["edge_twice", "no_version", "address_without_host"],
+)
+def test_a_half_made_edit_sends_nothing(pypi_online: World, tmp_path: Path, file: str, old: bytes, new: bytes, reason: str) -> None:
+    """Codex CP1 eighth review, 2 and 4: each on a project that is looked up as it stands."""
+    assert old in PYPI_FILES[file]
+    edited = {**PYPI_FILES, file: PYPI_FILES[file].replace(old, new, 1)}
+    result = pypi_online.session(workspace(tmp_path / "edited", edited)).advisories(UV_LINUX, phase="explicit")
+    assert reason == result.reason or _row(result, "idna==3.10") == f"idna==3.10: failed {reason} [basis: lock]"
+    assert pypi_online.sent() == []
+    pypi_online.session(workspace(tmp_path / "before", PYPI_FILES)).advisories(UV_LINUX, phase="explicit")
+    assert len(pypi_online.sent()) == 1
+
+
 def test_a_lock_a_merge_damaged_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
     """Codex CP1 seventh review, 5."""
     files = _uv_workspace(b'"libs/*"')
@@ -2587,7 +2607,7 @@ def test_a_lock_for_chosen_platforms_sends_nothing(pypi_online: World, tmp_path:
 
 
 HOST_INDEX = 'index-url = "https://host.example/simple"\n'
-ABOVE = b'[project]\nname = "top"\n[tool.uv]\n' + HOST_INDEX.encode()
+ABOVE = b'[project]\nname = "top"\nversion = "1"\n[tool.uv]\n' + HOST_INDEX.encode()
 
 
 @pytest.mark.parametrize("when", ["before", "after"])

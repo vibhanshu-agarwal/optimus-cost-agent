@@ -169,7 +169,7 @@ source = {PYPI}
 [[package]]
 name = "idna"
 version = "3.7"
-source = {{ git = "https://github.com/kjd/idna?rev=v3.7#abc123" }}
+source = {{ git = "https://github.com/kjd/idna?rev=v3.7#{"a1" * 20}" }}
 
 [[package]]
 name = "orjson"
@@ -367,10 +367,10 @@ def test_this_repository_s_own_lock_projects_without_a_false_stale_reading() -> 
 @pytest.mark.parametrize(
     "data",
     [
-        b'[project]\nname = "app"\ndependencies = ["requests >>> 2"]\n',
+        b'[project]\nname = "app"\nversion = "1"\ndependencies = ["requests >>> 2"]\n',
         b'[project]\nname = "-app-"\n',
-        b'[project]\nname = "app"\nrequires-python = "=>3.11"\n',
-        b'[project]\nname = "app"\n[tool.uv.sources]\n"not a name!" = { path = "x" }\n',
+        b'[project]\nname = "app"\nversion = "1"\nrequires-python = "=>3.11"\n',
+        b'[project]\nname = "app"\nversion = "1"\n[tool.uv.sources]\n"not a name!" = { path = "x" }\n',
     ],
     ids=["requirement", "name", "requires_python", "source_name"],
 )
@@ -422,9 +422,9 @@ def test_input_nested_past_the_parser_stack_is_refused_by_its_fixed_reason() -> 
     input, never a RecursionError that escapes the service."""
     chain = "".join(f'g{i} = [{{include-group = "g{i + 1}"}}]\n' for i in range(1100)) + 'g1100 = ["ruff"]\n'
     with pytest.raises(UvRejected, match="pyproject_malformed"):
-        parse_pyproject(b'[project]\nname = "app"\n[dependency-groups]\n' + chain.encode())
+        parse_pyproject(b'[project]\nname = "app"\nversion = "1"\n[dependency-groups]\n' + chain.encode())
     with pytest.raises(UvRejected, match="pyproject_malformed"):
-        parse_pyproject(f'[project]\nname = "app"\ndependencies = ["a; {DEEP_MARKER}"]\n'.encode())
+        parse_pyproject(f'[project]\nname = "app"\nversion = "1"\ndependencies = ["a; {DEEP_MARKER}"]\n'.encode())
     with pytest.raises(UvRejected, match="lock_malformed"):
         parse_uv_lock(LOCK.replace(b"marker = \"sys_platform == 'win32'\"", f'marker = "{DEEP_MARKER}"'.encode(), 1))
 
@@ -637,6 +637,131 @@ def test_a_path_dependency_is_the_kind_its_source_says_and_else_its_own_file(ask
     assert "requires_dist_changed" in project_lock(elsewhere, app, member="app", target=None).stale
 
 
+@pytest.mark.parametrize(
+    ("root", "own", "says", "kind"),
+    [
+        ("", ", package = true", "[tool.uv]\npackage = false", "directory"),
+        ("", ", package = false", "", "virtual"),
+        ("", ", editable = true", "", "editable"),
+        (", package = true", "", "[tool.uv]\npackage = false", "virtual"),
+        (", package = false", "", "", "directory"),
+        ("", None, "[tool.uv]\npackage = false", "virtual"),
+    ],
+)
+def test_a_member_s_own_path_source_hides_the_root_s(root: str, own: str | None, says: str, kind: str) -> None:
+    """Codex CP1 eighth review, 3: as real uv 0.11.29 locks each one for the member that asks, whatever the other source says."""
+    top = parse_pyproject(
+        f'[project]\nname = "top"\nversion = "1"\n[tool.uv.workspace]\nmembers = ["app"]\n[tool.uv.sources]\ncore = {{ path = "core"{root} }}'.encode()
+    )
+    source = "" if own is None else f'[tool.uv.sources]\ncore = {{ path = "../core"{own} }}'
+    app = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\ndependencies = ["core"]\n{source}'.encode(), folder="app").under(top)
+    core = parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n{says}'.encode())
+    for locked in ("virtual", "editable", "directory"):
+        lock = parse_uv_lock(
+            'version = 1\n[manifest]\nmembers = ["app", "top"]\n[[package]]\nname = "top"\nversion = "1"\nsource = { virtual = "." }\n'
+            '[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "app" }\ndependencies = [{ name = "core" }]\n'
+            f'[package.metadata]\nrequires-dist = [{{ name = "core", {locked} = "core" }}]\n'
+            f'[[package]]\nname = "core"\nversion = "1"\nsource = {{ {locked} = "core" }}\n'.encode()
+        )
+        beside = ((lock.packages[1], app), (lock.packages[2], core))
+        stale = project_lock(lock, top, member="top", target=None, workspace=beside).stale
+        assert stale == (() if locked == kind else ("requires_dist_changed",)), locked
+
+
+TWICE = {  # one array of a lock: whether real uv 0.11.29 reads it
+    '{ name = "a" }, { name = "a" }': False,
+    '{ name = "a" }, { name = "a", version = "1", source = { registry = "https://pypi.org/simple" } }': False,
+    '{ name = "a", marker = "os_name == \'nt\'" }, { name = "a", marker = "os_name==\'nt\'" }': False,
+    '{ name = "a", extra = ["x", "y"] }, { name = "a", extra = ["y", "x"] }': False,
+    '{ name = "a" }, { name = "a", marker = "os_name == \'nt\'" }': True,
+    '{ name = "a" }, { name = "a", extra = ["x"] }': True,
+}
+
+
+@pytest.mark.parametrize("edges", TWICE)
+@pytest.mark.parametrize(
+    "place", ["dependencies = [{}]", "[package.optional-dependencies]\nx = [{}]", "[package.dev-dependencies]\ng = [{}]"]
+)
+def test_an_edge_written_twice_is_a_damaged_lock(place: str, edges: str) -> None:
+    """Codex CP1 eighth review, 2: what a merge leaves when both sides keep a line."""
+    row = '[[package]]\nname = "a"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\n'
+    lock = f'version = 1\n{row}[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n{place.replace("{}", edges)}\n'
+    if TWICE[edges]:
+        assert len(parse_uv_lock(lock.encode()).packages) == 2
+    else:
+        with pytest.raises(UvRejected, match="lock_malformed"):
+            parse_uv_lock(lock.encode())
+
+
+def test_an_edge_s_version_is_not_empty() -> None:
+    """Codex CP1 eighth review, 5: uv 0.11.29 reads none, where a version left out is the only row's."""
+    with pytest.raises(UvRejected, match="lock_malformed"):
+        parse_uv_lock(LOCK.replace(b'{ name = "requests" }', b'{ name = "requests", version = "" }', 1))
+
+
+@pytest.mark.parametrize("commit", ["", "#", "#0123456", "#" + "z" * 40, "#" + REV + "00"])
+def test_a_locked_git_source_names_its_commit(commit: str) -> None:
+    """Codex CP1 eighth review, 5."""
+    lock = 'version = 1\n[[package]]\nname = "g"\nversion = "1"\nsource = {{ git = "https://h.example/g?rev=v1{}" }}\n'
+    assert parse_uv_lock(lock.format("#" + REV).encode()).packages[0].source == "git"
+    with pytest.raises(UvRejected, match="lock_malformed"):
+        parse_uv_lock(lock.format(commit).encode())
+
+
+ADDRESSES = {  # whether real uv 0.11.29 reads it
+    **dict.fromkeys(("https://h", "https://h:80/x", "https://u:p@h/x", "https://[::1]/x", "HTTPS://H/x", "https://h/a b", "ssh://git@h/x", "file:///C:/x"), True),
+    **dict.fromkeys(("https://", "http:", "https://?a", "https://:80/x", "https://u@/x", "https://h:99999/x", "https://h:x/y"), False),
+    **dict.fromkeys(("https://[::1/x", "https://a b/x", "https://a<b/x", "https://a%zz/x", "ftp://"), False),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("address", ADDRESSES)
+def test_an_address_names_a_host(address: str) -> None:
+    """Codex CP1 eighth review, 4: uv stops at any other one, in a source nothing uses too."""
+    index = '[[tool.uv.index]]\nname = "x"\nexplicit = true\n'
+    for said, tail in {
+        "conditional_sources": f'[tool.uv.sources]\nspare = {{ url = "{address}" }}',
+        "conditional_sources ": f'[tool.uv.sources]\nspare = {{ git = "{address}" }}',
+        "resolution_settings": f'{index}url = "https://h.example"\npublish-url = "{address}"',
+        "resolution_settings ": f'{index}url = "{address}"',
+    }.items():
+        unread = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{tail}\n'.encode()).unread
+        assert (said.strip() in unread) != ADDRESSES[address], tail
+
+
+@pytest.mark.parametrize("locked", ["virtual", "directory"])
+def test_an_override_takes_its_path_source_s_kind_from_the_target_too(locked: str) -> None:
+    """Beside Codex CP1 eighth review, 3: as real uv 0.11.29 locks it."""
+    app = parse_pyproject(
+        b'[project]\nname = "app"\nversion = "1"\n[tool.uv]\noverride-dependencies = ["core"]\n[tool.uv.sources]\ncore = { path = "core" }\n'
+    )
+    core = parse_pyproject(b'[project]\nname = "core"\nversion = "1"\n[tool.uv]\npackage = false\n')
+    lock = parse_uv_lock(
+        f'version = 1\n[manifest]\noverrides = [{{ name = "core", {locked} = "core" }}]\n'.encode()
+        + b'[[package]]\nname = "app"\nversion = "1"\n'
+        b'source = { virtual = "." }\n[[package]]\nname = "core"\nversion = "1"\nsource = { virtual = "core" }\n'
+    )
+    assert project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], core),)).stale == (
+        () if locked == "virtual" else ("constraints_changed",)
+    )
+
+
+@pytest.mark.parametrize("word", ["override", "constraint"])
+@pytest.mark.parametrize(("says", "unchecked"), [("", ("outside_packages",)), (", package = true", ())])
+def test_a_limit_on_a_path_nothing_requires_is_unchecked(word: str, says: str, unchecked: tuple[str, ...]) -> None:
+    """Beside Codex CP1 eighth review, 3: the lock has no row for it, so the file that would say its kind is not read."""
+    app = parse_pyproject(
+        f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n[tool.uv]\n{word}-dependencies = ["core"]\n'
+        f'[tool.uv.sources]\ncore = {{ path = "core"{says} }}\n'.encode()
+    )
+    lock = parse_uv_lock(
+        f'version = 1\nrequires-python = ">=3.12"\n[manifest]\n{word}s = [{{ name = "core", directory = "core" }}]\n'.encode()
+        + b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+    )
+    graph_ = project_lock(lock, app, member="app", target=None)
+    assert (graph_.stale, graph_.unchecked) == ((), unchecked)
+
+
 def test_a_file_address_is_a_directory_whatever_its_own_file_says() -> None:
     """Beside Fable's finding 4: real uv 0.11.29 asks the target's file only for a path source."""
     beside = '[tool.uv.sources]\nother = { path = "other" }\n'
@@ -674,6 +799,7 @@ def test_every_direct_reference_a_project_declares_is_named() -> None:
     project = parse_pyproject(
         b"""[project]
 name = "app"
+version = "1"
 dependencies = ["plain", "one @ file:///x/one"]
 [project.optional-dependencies]
 x = ["two @ https://example.invalid/two.whl"]
@@ -819,7 +945,9 @@ def test_a_diff_lists_versions_in_version_order() -> None:
         text = 'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = ['
         text += ", ".join(f'{{ name = "x", version = "{version}", {source} }}' for version in (first, second)) + "]\n"
         text += "".join(f'[[package]]\nname = "x"\nversion = "{version}"\n{source}\n' for version in (first, second))
-        return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
+        return project_lock(
+            parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\nversion = "1"\n'), member="app", target=None
+        )
 
     assert uv_diff_result(two("1.10", "1.9"), two("1.10", "1.11")).rows[1:] == ("changed x 1.9, 1.10 -> 1.10, 1.11 [basis: lock]",)
 
@@ -885,8 +1013,8 @@ def test_requires_python_is_compared_for_the_whole_workspace() -> None:
 @pytest.mark.parametrize(
     ("before", "after"),
     [
-        ('git = "https://host.example/o/r#aaa"', 'git = "https://host.example/o/r#bbb"'),
-        ('git = "https://USERINFO@host.example/o/r#aaa"', 'git = "https://host.example/fork/r#aaa"'),
+        (f'git = "https://host.example/o/r#{"a" * 40}"', f'git = "https://host.example/o/r#{"b" * 40}"'),
+        (f'git = "https://USERINFO@host.example/o/r#{"a" * 40}"', f'git = "https://host.example/fork/r#{"a" * 40}"'),
         ('registry = "https://host.example/one/simple"', 'registry = "https://host.example/two/simple"'),
         ('url = "https://host.example/a.zip"', 'url = "https://host.example/b.zip"'),
     ],
@@ -899,7 +1027,9 @@ def test_a_diff_shows_a_move_within_one_kind_of_source(before: str, after: str) 
     def locked(source: str) -> UvGraph:
         text = 'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "foo" }]\n'
         text += f'[[package]]\nname = "foo"\nversion = "1.0"\nsource = {{ {source.replace("USERINFO", "bot" + ":" + "k3y")} }}\n'
-        return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
+        return project_lock(
+            parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\nversion = "1"\n'), member="app", target=None
+        )
 
     result = uv_diff_result(locked(before), locked(after))
     assert result.rows[1:] == ("changed foo 1.0 -> 1.0 (another address or revision of its source) [basis: lock]",)
@@ -1016,7 +1146,9 @@ def test_a_lock_from_pypi_is_unchecked_once_the_project_no_longer_asks_pypi(tool
 
 def test_an_explicit_default_index_is_not_read() -> None:
     """It answers for no plain name, so what uv asks instead depends on an order this reader does not know."""
-    index = '[project]\nname = "app"\n[[tool.uv.index]]\nname = "corp"\nurl = "https://host.example/simple"\nexplicit = true\n'
+    index = (
+        '[project]\nname = "app"\nversion = "1"\n[[tool.uv.index]]\nname = "corp"\nurl = "https://host.example/simple"\nexplicit = true\n'
+    )
     assert parse_pyproject(index.encode()).unread == ()
     assert parse_pyproject(f"{index}default = true\n".encode()).unread == ("resolution_settings",)
 
@@ -1107,11 +1239,14 @@ def test_a_uv_key_this_reader_does_not_know_is_said(tool: str) -> None:
         ('[manifest]\nrequirements = [{ name = "foo" }]', "lock_forms"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\nnew-key = 1', "lock_forms"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { virtual = "foo" }\n[package.metadata]\nnew-key = 1', "lock_forms"),
-        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?lfs=true#0a" }', "lock_forms"),
-        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?path=x%2Ffoo.whl#0a" }', "archive_sources"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?lfs=true#' + REV + '" }', "lock_forms"),
+        (
+            '[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?path=x%2Ffoo.whl#' + REV + '" }',
+            "archive_sources",
+        ),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { path = "foo-1-py3-none-any.whl" }', "archive_sources"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { url = "https://h.example/foo-1-py3-none-any.whl" }', "archive_sources"),
-        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?subdirectory=x&rev=v1#0a" }', None),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?subdirectory=x&rev=v1#' + REV + '" }', None),
     ],
 )
 def test_a_lock_form_this_reader_does_not_compare_is_said(head: str, reason: str | None) -> None:
@@ -1324,6 +1459,14 @@ def test_a_file_uv_refuses_to_read_is_malformed(table: str) -> None:
         parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{table}\n'.encode())
 
 
+@pytest.mark.parametrize("late", ["", "dynamic = []", 'dynamic = ["readme"]'])
+def test_a_named_project_says_where_its_version_is(late: str) -> None:
+    """Codex CP1 eighth review, 4: in the file, or with the build backend."""
+    assert parse_pyproject(b'[project]\nname = "app"\ndynamic = ["version"]\n').version == ""
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(f'[project]\nname = "app"\n{late}\n'.encode())
+
+
 def test_a_project_version_is_text() -> None:
     with pytest.raises(UvRejected, match="pyproject_malformed"):
         parse_pyproject(b'[project]\nname = "app"\nversion = 1\n')
@@ -1421,10 +1564,12 @@ def test_a_diff_shows_a_move_beside_another_change() -> None:
 
     def forked(first: str, second: str) -> UvGraph:
         text = 'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [\n'
-        text += f'{{ name = "foo", version = "1.0", source = {{ git = "{first}" }} }}, {{ name = "foo", version = "{second}", source = {{ git = "x" }} }}]\n'
-        text += f'[[package]]\nname = "foo"\nversion = "1.0"\nsource = {{ git = "{first}" }}\n'
-        text += f'[[package]]\nname = "foo"\nversion = "{second}"\nsource = {{ git = "x" }}\n'
-        return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
+        text += f'{{ name = "foo", version = "1.0", source = {{ git = "{first}#{REV}" }} }}, {{ name = "foo", version = "{second}", source = {{ git = "x#{REV}" }} }}]\n'
+        text += f'[[package]]\nname = "foo"\nversion = "1.0"\nsource = {{ git = "{first}#{REV}" }}\n'
+        text += f'[[package]]\nname = "foo"\nversion = "{second}"\nsource = {{ git = "x#{REV}" }}\n'
+        return project_lock(
+            parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\nversion = "1"\n'), member="app", target=None
+        )
 
     moved = "changed foo 1.0, 2.0 -> 1.0, 3.0 (another address or revision of its source) [basis: lock]"
     assert uv_diff_result(forked("a", "2.0"), forked("b", "3.0")).rows[1:] == (moved,)

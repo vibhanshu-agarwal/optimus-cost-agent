@@ -18,9 +18,8 @@ from collections import Counter, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
-from itertools import chain
 from typing import Any, Literal
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from packaging.markers import InvalidMarker, Marker, UndefinedComparison, UndefinedEnvironmentName, default_environment
 from packaging.requirements import InvalidRequirement, Requirement
@@ -80,6 +79,8 @@ _SOURCE_KEYS = {  # by the key that names the source: what may stand beside it
 }
 _FLAGS = frozenset({"workspace", "editable", "package"})  # true or false; every other value of a source is text
 _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+_HOSTED = frozenset({"http", "https", "ftp", "ws", "wss"})  # an address of these names a host
+_HOST_NAME = re.compile(r"[^\s%<>\\^`{|}]+")
 _INDEX_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _LOCK_KEYS = frozenset({"version", "revision", "requires-python", "resolution-markers", "options", "manifest", "package"})
 _LOCK_REVISIONS = range(4)  # uv counts one up when a lock of the same version gains a form
@@ -87,6 +88,7 @@ _PACKAGE_KEYS = frozenset(
     "name version source resolution-markers dependencies optional-dependencies dev-dependencies metadata sdist wheels".split()  # noqa: SIM905
 )
 _LOCAL_REFERENCES = ("directory", "path", "editable", "virtual")  # a lock requirement's own words for a local reference
+_COMMIT = re.compile(r"#[0-9A-Fa-f]{40}\Z")
 _REVISION = re.compile(r"[?&]((?:rev|tag|branch)=[^&#]+)")  # with its kind: a tag and a branch of one name differ
 _SUBDIRECTORY = re.compile(r"[?&#]subdirectory=([^&#]+)")
 _UNSAID = "local unsaid "  # a path source that leaves `directory` or `virtual` to the file it names
@@ -269,8 +271,8 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     if any(not isinstance(folders, list) or not all(isinstance(folder, str) for folder in folders) for folders in (members, excluded)):
         raise UvRejected("pyproject_malformed")
     late = project.get("dynamic", [])
-    if not isinstance(late, list) or not all(isinstance(key, str) for key in late) or ("version" in late and version):
-        raise UvRejected("pyproject_malformed")  # a version is here or with the build backend, never both
+    if not isinstance(late, list) or not all(isinstance(key, str) for key in late) or not (unnamed or ("version" in late) != bool(version)):
+        raise UvRejected("pyproject_malformed")  # a version is here or with the build backend: one of them, never both
     dynamic = unnamed or any(key in late for key in ("dependencies", "optional-dependencies"))
     sources = tool.get("sources", {})
     if not isinstance(sources, dict):
@@ -354,17 +356,28 @@ def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], frozenset[str], b
     return addresses, frozenset(map(_index_reference, urls)), known
 
 
+def _is_address(text: str) -> bool:
+    """Whether uv 0.11.29 reads it as an address: it stops at a web address with no host or no such port (Codex CP1 eighth review, 4)."""
+    try:
+        parts = urlsplit(text)
+        host, _ = parts.hostname, parts.port
+    except ValueError:
+        return False
+    return _ADDRESS.match(text) is not None and (parts.scheme not in _HOSTED or host is not None and _HOST_NAME.fullmatch(host) is not None)
+
+
 def _known_index(item: Mapping[str, Any]) -> bool:
     name, publish = item.get("name"), item.get("publish-url", "x:")
     return (
         item.keys() <= _INDEX_KEYS
         and item["url"] != ""
+        and (_ADDRESS.match(item["url"]) is None or _is_address(item["url"]))  # else it is a folder
         and (item.get("explicit") is not True if name is None else isinstance(name, str) and _INDEX_NAME.fullmatch(name) is not None)
         and all(isinstance(item.get(key, False), bool) for key in ("explicit", "default"))
         and item.get("format", "simple") == "simple"
         and item.get("authenticate", "auto") in ("auto", "always", "never")
         and isinstance(publish, str)
-        and _ADDRESS.match(publish) is not None
+        and _is_address(publish)
     )
 
 
@@ -375,7 +388,7 @@ def _source_reference(entry: object, addresses: Mapping[str, str], base: str) ->
         return _CONDITIONAL  # a condition, or a form that is not read, such as an archive inside a Git repository
     if not all(isinstance(value, bool if key in _FLAGS else str) for key, value in entry.items()):
         return _CONDITIONAL  # uv refuses this one, and the next
-    addressed = all(_ADDRESS.match(entry[key]) for key in ("git", "url") if key in entry)
+    addressed = all(_is_address(entry[key]) for key in ("git", "url") if key in entry)
     if (
         not addressed
         or len(entry.keys() & {"rev", "tag", "branch"}) > 1
@@ -488,6 +501,8 @@ def _source(raw: object) -> tuple[str, str]:
     kind, value = next(iter(raw.items()))
     if not isinstance(value, str) or kind not in _LOCAL_SOURCES | _OTHER_SOURCES:
         raise UvRejected("lock_malformed")
+    if kind == "git" and _COMMIT.search(value) is None:
+        raise UvRejected("lock_malformed")
     key = f"{kind}={value}"
     if kind in _LOCAL_SOURCES:
         return "workspace", key
@@ -534,7 +549,7 @@ def _edges(values: object) -> tuple[LockEdge, ...]:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str):
             raise UvRejected("lock_malformed")
         version = item.get("version")
-        if version is not None and not isinstance(version, str):
+        if version is not None and not (isinstance(version, str) and version):
             raise UvRejected("lock_malformed")
         source = _source(item["source"])[1] if "source" in item else None
         edges.append(LockEdge(_canon(item["name"]), version, source, _marker(item.get("marker")), _names(item.get("extra"))))
@@ -772,9 +787,11 @@ def _parse_uv_lock(data: bytes) -> UvLock:
     lock = UvLock(requires_python, members, tuple(packages), constraints, settings, root_groups, unread)
     if sum(map(len, lock.rows.values())) != len(packages):
         raise UvRejected("lock_malformed")
+    # shortcut: an edge twice whose markers mean the same in two spellings is not seen; uv always writes one spelling
     for package in packages:  # every edge, followed or not: uv reads no lock with one that names no package (seventh review, 5)
-        for edge in chain(package.dependencies, *package.optional.values(), *package.groups.values()):
-            lock.package(edge)
+        for edges_ in (package.dependencies, *package.optional.values(), *package.groups.values()):
+            if len({(id(lock.package(edge)), edge.extras, str(edge.marker)) for edge in edges_}) != len(edges_):
+                raise UvRejected("lock_malformed")  # and none that holds one twice (eighth review, 2)
     return lock
 
 
@@ -844,6 +861,8 @@ def _same_groups(
 def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
     """Where the project files and the lock disagree. A lock answers for its whole workspace, and uv records the requirements of
     every local package in it, so each one read counts; constraints and settings are the workspace root's."""
+    folders = {posixpath.normpath(package.source_key.partition("=")[2]): project.installed for package, project in projects}
+    root, projects = _settled(root, folders), tuple((package, _settled(project, folders)) for package, project in projects)
     reasons = []
     python = lock.requires_python
     if not _same_python(_ranges(projects, lock), python):
@@ -879,13 +898,25 @@ def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...
     return tuple(dict.fromkeys(reasons))
 
 
+def _settled(project: UvProject, folders: Mapping[str, bool | None]) -> UvProject:
+    """The project with every path source that leaves the kind open given the one its target's own file says. ``folders``: whether
+    the project in each folder is installed."""
+    sources = {
+        name: _local_reference(
+            "virtual" if folders.get(source.removeprefix(_UNSAID)) is False else "directory", source.removeprefix(_UNSAID)
+        )
+        for name, source in project.sources.items()
+        if source.startswith(_UNSAID)
+    }
+    return replace(project, sources={**project.sources, **sources})
+
+
 def _kind_changed(package: LockPackage, project: UvProject, lock: UvLock, sources: frozenset[tuple[str, str]]) -> bool:
     """Whether uv 0.11.29 would lock this local package as another kind now: `virtual` when it is not installed, else `editable`.
     A member that does not say is installed once another project's source names it; a conditional source, `editable = false`
     among them, is said as unchecked."""
-    if package.name not in lock.inside:  # a path dependency: the source that asks for it is compared, unless it leaves the kind open
-        unsaid = any(name == project.name and source.startswith(_UNSAID) for name, source in sources)
-        return unsaid and package.source_key.partition("=")[0] != ("virtual" if project.installed is False else "directory")
+    if package.name not in lock.inside:  # a path dependency: the source that asks for it is compared
+        return False
     if project.installed is not False and (project.name, _CONDITIONAL) in sources:
         return False
     installed = (project.name, _WORKSPACE) in sources if project.installed is None else project.installed
@@ -914,6 +945,11 @@ def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str,
             found.append("dynamic_requirements")
     if any(name in lock.members and source.startswith("local ") for name, source in named):  # uv wants `workspace = true` there
         found.append("workspace_members")
+    # an override or a constraint of a package nothing requires: the lock has no row for it, so its own file is not read
+    held = {posixpath.normpath(package.source_key.partition("=")[2]) for package in lock.packages}
+    asked = {root.sources.get(_canon(item.name), "") for word, items in root.constraints.items() if word != "excludes" for item in items}
+    if any(source.startswith(_UNSAID) and source.removeprefix(_UNSAID) not in held for source in asked):
+        found.append("outside_packages")
     return tuple(dict.fromkeys(found))
 
 
@@ -931,11 +967,9 @@ def _same_python(stated: list[SpecifierSet], locked: SpecifierSet | None) -> boo
 def _comparable(
     declared: list[tuple[str, ...]], locked: Iterable[tuple[str, ...]], project: UvProject, lock: UvLock
 ) -> tuple[list[tuple[str, ...]], list[tuple[str, ...]]]:
-    """Both sides without the conditional sources' names, and with a local reference read as the source that asks for it."""
+    """Both sides without the conditional sources' names, and with a member's local reference read as its source."""
     ours, theirs = ([key for key in side if project.sources.get(key[0]) != _CONDITIONAL] for side in (declared, locked))
     members = {name for name, source in project.sources.items() if source == _WORKSPACE} & lock.inside  # uv takes no other from it
-    unsaid = {name for name, source in project.sources.items() if source.startswith(_UNSAID)}
-    theirs = [(*key[:5], re.sub("^local (directory|virtual) ", _UNSAID, key[5])) if key[0] in unsaid else key for key in theirs]
     return ours, [(*key[:5], _WORKSPACE) if key[0] in members and key[5].startswith("local ") else key for key in theirs]
 
 
