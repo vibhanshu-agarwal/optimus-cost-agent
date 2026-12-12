@@ -621,3 +621,20 @@ def test_a_key_that_holds_up_its_own_disagreement_does_not_suppress_another() ->
     result = walk(repo, "org.app:app:1")
     assert [conflict.key for conflict in result.conflicts] == [("org.j", "j")]
     assert ("uncertain_precedence", "org.k:k:2") in {(stop.reason, stop.subject) for stop in result.frontier}
+
+
+def test_the_conflict_pass_is_bounded_and_states_what_it_left() -> None:
+    """Fable on the CP1 fixes, 5: pairs of keys that suppress each other are settled one at a time, each round a pass over the
+    graph. Past the bound the rest are stated as uncertain, never dropped."""
+    pairs = 20
+    models = [pom("org.app:app:1", deps="".join(dep(f"org.a:a{i}:1") + dep(f"org.b:b{i}:1") for i in range(pairs)))]
+    for i in range(pairs):  # x's second request is below y:1, and y's is below x:1
+        asks = {f"org.a:a{i}:1": f"org.x:x{i}:1", f"org.x:x{i}:1": f"org.p:p{i}:1", f"org.p:p{i}:1": f"org.y:y{i}:2"}
+        asks |= {f"org.b:b{i}:1": f"org.y:y{i}:1", f"org.y:y{i}:1": f"org.q:q{i}:1", f"org.q:q{i}:1": f"org.x:x{i}:2"}
+        models += [pom(gav, deps=dep(asked)) for gav, asked in asks.items()]
+        models += [pom(f"org.x:x{i}:2"), pom(f"org.y:y{i}:2")]
+    result = walk(Repo(*models), "org.app:app:1")
+    settled = {conflict.key[1][1:] for conflict in result.conflicts}
+    assert 0 < len(result.conflicts) == len(settled) < pairs
+    stated = {stop.subject.split(":")[1][1:] for stop in result.frontier if stop.reason == "uncertain_precedence"}
+    assert settled | stated == {str(i) for i in range(pairs)}

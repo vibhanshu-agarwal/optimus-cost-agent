@@ -15,7 +15,7 @@ import tomllib
 from collections import Counter, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from functools import cache
+from functools import lru_cache
 from typing import Any, Literal
 from urllib.parse import unquote
 
@@ -39,11 +39,15 @@ _OTHER_SOURCES = frozenset({"registry", "git", "url", "path"})
 _HOST = re.compile(r"https?://(?:[^/@?#]*@)?([^/:?#@]+)")  # never the userinfo: a label is printed (Fable m5)
 _EXTRA_CLAUSE = re.compile(r"""(?:^|\s+and\s+)extra\s*==\s*['"]([^'"]+)['"]\s*$""")
 
-_CONSTRAINTS = ("override-dependencies", "constraint-dependencies", "build-constraint-dependencies")
+_CONSTRAINTS = {  # the project's word -> the lock manifest's
+    "override-dependencies": "overrides",
+    "constraint-dependencies": "constraints",
+    "build-constraint-dependencies": "build-constraints",
+}
 _LOCAL_REFERENCES = ("directory", "path", "editable", "virtual")  # a lock requirement's own words for a local reference
 _REVISION = re.compile(r"[?&](?:rev|tag|branch)=([^&#]+)")
 _SUBDIRECTORY = re.compile(r"[?&#]subdirectory=([^&#]+)")
-_SOURCED = "source"
+_ANY, _WORKSPACE = "any", "workspace"  # sources whose reference is not compared: any one, or any local one
 
 Environment = Mapping[str, str]
 
@@ -93,14 +97,16 @@ class UvProject:
     optional: Mapping[str, tuple[Requirement, ...]]
     groups: Mapping[str, tuple[Requirement, ...]]
     workspace_members: tuple[str, ...]
-    sources: tuple[str, ...] = ()  # normalized names `[tool.uv.sources]` takes from somewhere other than an index's default
-    constraints: tuple[Requirement, ...] = ()  # uv's override, constraint and build-constraint requirements
+    # normalized name -> where `[tool.uv.sources]` takes it from, spelled as the lock's reference
+    sources: Mapping[str, str] = field(default_factory=dict)
+    # uv's override, constraint and build-constraint requirements, by the lock manifest's word; uv reads the workspace root's only
+    constraints: Mapping[str, tuple[Requirement, ...]] = field(default_factory=dict)
 
     @property
     def local_names(self) -> frozenset[str]:
         """Names this project says are not plain index names: its own, each uv source, and each requirement with a direct
         reference (``name @ file:///...``), wherever it is declared (Codex CP1 blocker 2)."""
-        declared = (self.dependencies, *self.optional.values(), *self.groups.values(), self.constraints)
+        declared = (self.dependencies, *self.optional.values(), *self.groups.values(), *self.constraints.values())
         references = {_canon(item.name) for items in declared for item in items if item.url}
         return frozenset({self.name, *self.sources, *references} - {""})
 
@@ -190,12 +196,28 @@ def _parse_pyproject(data: bytes, names_only: bool) -> UvProject:
     if not isinstance(sources, dict):
         raise UvRejected("pyproject_malformed")
     try:
-        named = tuple(sorted({str(canonicalize_name(key, validate=True)) for key in sources}))
+        named = {str(canonicalize_name(key, validate=True)): _source_reference(entry) for key, entry in sources.items()}
     except InvalidName as error:
         raise UvRejected("pyproject_malformed") from error
     dependencies = _requirements(project.get("dependencies", []))
-    constraints = tuple(item for key in _CONSTRAINTS for item in _requirements(tool.get(key, []))) if isinstance(tool, dict) else ()
+    constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()} if isinstance(tool, dict) else {}
     return UvProject(name, requires_python, dependencies, optional, groups, tuple(members), named, constraints)
+
+
+def _source_reference(entry: object) -> str:
+    # shortcut: a list, or an entry with a marker, extra or group, matches any reference, and uv writes one requirement per
+    # condition, so a project with conditional sources can read as stale (the safe side).
+    if not isinstance(entry, dict) or entry.keys() & {"marker", "extra", "group"}:
+        return _ANY
+    if entry.get("workspace") is True:
+        return _WORKSPACE
+    text = {key: value for key, value in entry.items() if isinstance(value, str)}
+    folder = text.get("subdirectory", "")
+    if "git" in text:
+        return _git_reference(text["git"], next((text[key] for key in ("rev", "tag", "branch") if key in text), ""), folder)
+    if "url" in text:
+        return f"url {text['url']} {folder}"
+    return _local_reference(text["path"]) if "path" in text else "index" if "index" in text else _ANY
 
 
 # --- uv.lock --------------------------------------------------------------------------------------------------------
@@ -241,6 +263,7 @@ class UvLock:
     requires_python: SpecifierSet | None
     members: tuple[str, ...]
     packages: tuple[LockPackage, ...]
+    constraints: Mapping[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)  # by the manifest's word
 
 
 def _source(raw: object) -> tuple[str, str]:
@@ -321,10 +344,9 @@ def _locked_reference(item: Mapping[str, Any]) -> str:
     """A ``requires-dist`` item's reference, as uv 0.11.29 spells it (the recorded forms are in the unit tests)."""
     git, url = item.get("git"), item.get("url")
     if isinstance(git, str):
-        revision = _REVISION.search(git)
-        return _git_reference(git.partition("?")[0], revision.group(1) if revision else "", git)
+        return _git_reference(git.partition("?")[0], _parameter(_REVISION, git), _parameter(_SUBDIRECTORY, git))
     if isinstance(url, str):
-        return f"url {url.partition('#')[0]}"
+        return f"url {url.partition('#')[0]} {item.get('subdirectory', '')}"
     local = next((item[kind] for kind in _LOCAL_REFERENCES if isinstance(item.get(kind), str)), None)
     return _local_reference(local) if local is not None else "index" if "index" in item else ""
 
@@ -333,18 +355,22 @@ def _declared_reference(url: str | None) -> str:
     """The same spelling for a requirement's own ``name @ url``."""
     if not url:
         return ""
-    plain = url.partition("#")[0]
+    plain, folder = url.partition("#")[0], _parameter(_SUBDIRECTORY, url)
     if plain.startswith("git+"):
-        base, at, revision = plain.removeprefix("git+").rpartition("@")
-        if not at or "/" in revision:  # no revision: an `@` before the last `/` belongs to the address
-            base, revision = plain.removeprefix("git+"), ""
-        return _git_reference(base, revision, url)
-    return _local_reference(unquote(plain)) if plain.startswith("file:") else f"url {plain}"
+        scheme, _, rest = plain.removeprefix("git+").partition("://")
+        host, slash, path = rest.partition("/")
+        base, at, revision = path.rpartition("@")  # as uv splits it: the last `@` of the path, so a revision may hold a `/`
+        return _git_reference(f"{scheme}://{host}{slash}{base if at else path}", unquote(revision) if at else "", folder)
+    return _local_reference(unquote(plain)) if plain.startswith("file:") else f"url {plain} {folder}"
 
 
-def _git_reference(base: str, revision: str, url: str) -> str:
-    folder = _SUBDIRECTORY.search(url)
-    return f"git {base} {revision} {folder.group(1) if folder else ''}"
+def _parameter(pattern: re.Pattern[str], url: str) -> str:
+    found = pattern.search(url)
+    return unquote(found.group(1)) if found else ""
+
+
+def _git_reference(base: str, revision: str, folder: str) -> str:
+    return f"git {base} {revision} {folder}"
 
 
 def _local_reference(path: str) -> str:
@@ -368,6 +394,12 @@ def _split_extra(marker: object) -> tuple[str, str]:
     return (str(Marker(rest)) if rest else ""), _canon(found.group(1))
 
 
+def _requirement_keys(values: object) -> tuple[tuple[str, ...], ...]:
+    if not isinstance(values, list):
+        raise UvRejected("lock_malformed")
+    return tuple(sorted(map(_requirement_key, values)))
+
+
 def _metadata(raw: object) -> tuple[tuple[tuple[str, ...], ...] | None, dict[str, tuple[tuple[str, ...], ...]] | None]:
     if raw is None:
         return None, None
@@ -375,17 +407,10 @@ def _metadata(raw: object) -> tuple[tuple[tuple[str, ...], ...] | None, dict[str
         raise UvRejected("lock_malformed")
     dist = raw.get("requires-dist")
     dev = raw.get("requires-dev")
-    if (dist is not None and not isinstance(dist, list)) or (dev is not None and not isinstance(dev, dict)):
+    if dev is not None and not isinstance(dev, dict):
         raise UvRejected("lock_malformed")
-    requires_dist = tuple(sorted(_requirement_key(item) for item in dist)) if dist is not None else None
-    requires_dev = None
-    if dev is not None:
-        requires_dev = {}
-        for name, values in dev.items():
-            if not isinstance(values, list):
-                raise UvRejected("lock_malformed")
-            requires_dev[_canon(name)] = tuple(sorted(_requirement_key(item) for item in values))
-    return requires_dist, requires_dev
+    requires_dev = {_canon(name): _requirement_keys(values) for name, values in dev.items()} if dev is not None else None
+    return _requirement_keys(dist) if dist is not None else None, requires_dev
 
 
 def parse_uv_lock(data: bytes) -> UvLock:
@@ -408,7 +433,10 @@ def _parse_uv_lock(data: bytes) -> UvLock:
         requires = document.get("requires-python")
         requires_python = SpecifierSet(requires) if isinstance(requires, str) else None
         manifest = document.get("manifest", {})
-        members = _names(manifest.get("members") if isinstance(manifest, dict) else None)
+        if not isinstance(manifest, dict):
+            raise UvRejected("lock_malformed")
+        members = _names(manifest.get("members"))
+        constraints = {word: _requirement_keys(manifest.get(word, [])) for word in _CONSTRAINTS.values()}
         packages: list[LockPackage] = []
         edges = 0
         for raw in raw_packages:
@@ -448,7 +476,7 @@ def _parse_uv_lock(data: bytes) -> UvLock:
             )
     except (InvalidName, InvalidVersion, InvalidSpecifier) as error:
         raise UvRejected("lock_malformed") from error
-    return UvLock(requires_python, members, tuple(packages))
+    return UvLock(requires_python, members, tuple(packages), constraints)
 
 
 # --- the projection -------------------------------------------------------------------------------------------------
@@ -478,6 +506,7 @@ class UvGraph:
 
 # A target names no kernel release or OS build, so a marker on either is not decided by it (Fable CP1 minor 7).
 _UNKNOWN_TO_TARGET = re.compile(r"\bplatform_(?:release|version)\b")
+_EXTRA = re.compile(r"\bextra\b")
 
 
 def _decide(marker: Marker | None, target: Environment | None) -> bool | None:
@@ -492,16 +521,31 @@ def _decide(marker: Marker | None, target: Environment | None) -> bool | None:
         return None
 
 
-def _stale(root: LockPackage, project: UvProject, lock: UvLock) -> tuple[str, ...]:
+def _stale(root: LockPackage, project: UvProject, lock: UvLock, workspace: Iterable[UvProject]) -> tuple[str, ...]:
+    """Where the project files and the lock disagree. A lock answers for its whole workspace, so any member's changed
+    requirements count (Fable on the CP1 fixes, 3)."""
     reasons = []
     declared_python = str(project.requires_python) if project.requires_python is not None else None
     locked_python = str(lock.requires_python) if lock.requires_python is not None else None
     if declared_python is not None and declared_python != locked_python:
         reasons.append("requires_python_changed")
-    sources = frozenset(project.sources)
+    for word in _CONSTRAINTS.values():
+        declared = [_declared_key(requirement, "", project.sources) for requirement in project.constraints.get(word, ())]
+        if not _same(declared, _sourced(lock.constraints.get(word, ()), project.sources), lock.requires_python):
+            reasons.append("constraints_changed")
+    reasons += _requirements_changed(root, project, lock.requires_python)
+    members = {package.name: package for package in lock.packages if package.source == "workspace" and package.name in lock.members}
+    for member in workspace:
+        if member.name in members:
+            reasons += _requirements_changed(members[member.name], member, lock.requires_python)
+    return tuple(dict.fromkeys(reasons))
+
+
+def _requirements_changed(root: LockPackage, project: UvProject, python: SpecifierSet | None) -> list[str]:
+    reasons = []
+    sources = project.sources
     dist = [_declared_key(requirement, "", sources) for requirement in project.dependencies]
     dist += [_declared_key(requirement, extra, sources) for extra, values in project.optional.items() for requirement in values]
-    python = lock.requires_python
     # uv omits the metadata of a project with no dependencies
     if not _same(dist, _sourced(root.requires_dist or (), sources), python):
         reasons.append("requires_dist_changed")
@@ -509,12 +553,16 @@ def _stale(root: LockPackage, project: UvProject, lock: UvLock) -> tuple[str, ..
     locked_dev = root.requires_dev or {}
     if set(dev) != set(locked_dev) or any(not _same(dev[name], _sourced(locked_dev[name], sources), python) for name in dev):
         reasons.append("requires_dev_changed")
-    return tuple(reasons)
+    return reasons
 
 
-def _sourced(locked: Iterable[tuple[str, ...]], sources: frozenset[str]) -> list[tuple[str, ...]]:
-    """A name under ``[tool.uv.sources]`` is compared by whether the lock took it from any reference, not by which one."""
-    return [(*key[:5], _SOURCED) if key[0] in sources and key[5] else key for key in locked]
+def _sourced(locked: Iterable[tuple[str, ...]], sources: Mapping[str, str]) -> list[tuple[str, ...]]:
+    """The locked requirements, where a name whose source is not compared takes that source's word if its reference fits."""
+    fits = {_ANY: "", _WORKSPACE: "local "}
+    return [
+        (*key[:5], source) if (source := sources.get(key[0], "")) in fits and key[5] and key[5].startswith(fits[source]) else key
+        for key in locked
+    ]
 
 
 def _same(declared: Iterable[tuple[str, ...]], locked: Iterable[tuple[str, ...]], python: SpecifierSet | None) -> bool:
@@ -553,7 +601,7 @@ def _versions(texts: Iterable[str]) -> tuple[str, ...]:
     return tuple(".".join(map(str, release)) for release in sorted(found))
 
 
-@cache
+@lru_cache(maxsize=16)  # each holds thousands of environments, and the server is long-lived
 def _grid(versions: tuple[str, ...]) -> tuple[Environment, ...]:
     """Targets to compare markers on: these Python versions on three platforms, four machine names, two implementations."""
     return tuple(
@@ -565,13 +613,13 @@ def _grid(versions: tuple[str, ...]) -> tuple[Environment, ...]:
     )
 
 
-@cache
+@lru_cache(maxsize=256)
 def _decisions(marker: str, python: str, versions: tuple[str, ...]) -> tuple[bool, ...] | str:
     """What a marker decides on every grid target the lock's requires-python admits; the text itself when the grid cannot
     show it (so it matches only an identical marker, and any other spelling reads as stale)."""
     if not marker:
         return ()
-    if _UNKNOWN_TO_TARGET.search(marker):
+    if _UNKNOWN_TO_TARGET.search(marker) or _EXTRA.search(marker):
         return marker  # no grid target decides it either
     if any(value not in _SAMPLED and _RELEASE.fullmatch(value) is None for _, value in _QUOTED.findall(marker)):
         return marker  # a platform, machine or version form the grid does not sample
@@ -587,7 +635,7 @@ def _decisions(marker: str, python: str, versions: tuple[str, ...]) -> tuple[boo
         return marker
 
 
-def _declared_key(requirement: Requirement, extra: str, sources: frozenset[str]) -> tuple[str, ...]:
+def _declared_key(requirement: Requirement, extra: str, sources: Mapping[str, str]) -> tuple[str, ...]:
     marker = str(requirement.marker) if requirement.marker is not None else ""
     return (
         _canon(requirement.name),
@@ -595,7 +643,7 @@ def _declared_key(requirement: Requirement, extra: str, sources: frozenset[str])
         str(requirement.specifier),
         marker,
         extra,
-        _SOURCED if _canon(requirement.name) in sources else _declared_reference(requirement.url),
+        sources.get(_canon(requirement.name)) or _declared_reference(requirement.url),
     )
 
 
@@ -615,8 +663,10 @@ def project_lock(
     target: Environment | None,
     extras: tuple[str, ...] = (),
     groups: tuple[str, ...] = (),
+    workspace: tuple[UvProject, ...] = (),
 ) -> UvGraph:
-    """Follow the lock from ``member`` for ``target`` (None: unknown) with the selected extras and groups."""
+    """Follow the lock from ``member`` for ``target`` (None: unknown) with the selected extras and groups. ``workspace`` holds
+    the other projects read beside it, whose changes also make the lock stale."""
     root = _root(lock, member)
     extras, groups = tuple(map(canonicalize_name, extras)), tuple(map(canonicalize_name, groups))
     if any(extra not in root.optional for extra in extras):
@@ -681,7 +731,7 @@ def project_lock(
         tuple(sorted(nodes.values(), key=lambda node: (node.name, node.version or ""))),
         tuple(edges),
         tuple(dict.fromkeys(frontier)),
-        _stale(root, project, lock) if root.name == project.name else (),
+        _stale(root, project, lock, workspace) if root.name == project.name else (),
         str(project.requires_python) if project.requires_python is not None and root.name == project.name else None,
         "unknown" if target is None else f"python {target['python_full_version']} on {target['sys_platform']}",
         selection,
@@ -771,7 +821,7 @@ def uv_conflicts_result(graph: UvGraph) -> OperationResult:
 def _by_name(graph: UvGraph) -> dict[str, list[tuple[str, str]]]:
     """Every (version, source) the projection reaches for each name, in version order."""
     found: dict[str, list[tuple[str, str]]] = {}
-    for node in graph.nodes:
+    for node in sorted(graph.nodes, key=lambda node: (Version(node.version or "0"), node.source)):
         found.setdefault(node.name, []).append((node.version or "dynamic", node.source))
     return found
 

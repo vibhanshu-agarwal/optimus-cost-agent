@@ -267,8 +267,10 @@ def _versioned(group: str, artifact: str, version: str | None) -> CatalogLibrary
 _INCLUDE = re.compile(r"(include|includeFlat)\b\s*\(?(.*?)\)?\s*$", re.S)
 _ROOT_NAME = re.compile(r"rootProject\s*\.\s*name\s*=\s*(.+)$", re.S)
 _QUOTED = re.compile(r"""(['"])([^'"$\\]*)\1""")
-# Anything else that could add or rename a project (Fable CP1 minor 1): `settings.include`, `rootProject.setName`, `apply from`.
-_NAMING = re.compile(r"\binclude|\brootProject\b|\bapply\s*\(?\s*from\b")
+# Anything else that could add or rename a project (Fable CP1 minor 1 and its fix review 1): `settings.include`,
+# `getRootProject().setName`, `findProject(':a').name`, `project(':a').with { name = }`, `apply from`.
+_NAMING = re.compile(r"(?i:rootProject)|\binclude|\bfindProject\b|\bproject\s*[('\"]|\bapply\s*\(?\s*from\b")
+_PLACING = re.compile(r"project\s*\([^()]*\)\s*\.\s*(?:projectDir|buildFileName)\s*=")  # moves a project, and names nothing
 
 
 @dataclass(frozen=True)
@@ -322,7 +324,7 @@ def parse_settings(data: bytes) -> GradleSettings:
             if not all(literals):
                 return GradleSettings((), (), "dynamic_include")
             projects += [literal.group(2).lstrip(":") for literal in literals if literal is not None]
-        elif _NAMING.search(segment):
+        elif _NAMING.search(_PLACING.sub("", segment, count=1)):
             return GradleSettings((), (), "unrecognized_settings_form")
     return GradleSettings(tuple(dict.fromkeys(roots)), tuple(dict.fromkeys(projects)), None)
 

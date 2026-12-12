@@ -1976,6 +1976,49 @@ def test_a_workspace_members_project_is_bound_like_the_root(pypi_online: World, 
     assert pypi_online.sent() == []
 
 
+def test_the_workspace_root_s_settings_decide_a_member_s_freshness(online: World, tmp_path: Path) -> None:
+    """Fable on the CP1 fixes, 3 and 7: uv reads overrides and constraints from the workspace root alone, and its sources apply
+    to the members of that workspace only, not to a nested project with a lock of its own."""
+    member = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["idna"]\n'
+    lock = b"""version = 1
+[manifest]
+members = ["app", "core"]
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { virtual = "." }
+[[package]]
+name = "core"
+version = "1.0"
+source = { editable = "libs/core" }
+dependencies = [{ name = "idna" }]
+[package.metadata]
+requires-dist = [{ name = "idna" }]
+[[package]]
+name = "idna"
+version = "3.10"
+source = { registry = "https://pypi.org/simple" }
+"""
+    app = b'[project]\nname = "app"\nversion = "0.1.0"\n'
+    files = {"pyproject.toml": app, "uv.lock": lock, "libs/core/pyproject.toml": member}
+
+    def stale(name: str, change: dict[str, bytes], selector: str) -> str:
+        result = online.session(workspace(tmp_path / name, {**files, **change})).inventory(selector, phase="explicit")
+        return next((stop for stop in result.frontier if stop.startswith("lock stale")), "")
+
+    core = "uv:libs/core,python=3.12.4,platform=linux"
+    own = member + b'[tool.uv]\nconstraint-dependencies = ["idna<4"]\n'
+    assert stale("as-locked", {}, core) == ""
+    assert stale("own-constraint", {"libs/core/pyproject.toml": own}, core) == ""  # uv ignores it there
+    rooted = {"pyproject.toml": app + b'[tool.uv]\nconstraint-dependencies = ["idna<4"]\n'}
+    assert "constraints_changed" in stale("root-constraint", rooted, core)
+    asked = {"libs/core/pyproject.toml": member.replace(b'"idna"', b'"idna", "requests"')}
+    assert "requires_dist_changed" in stale("member-changed", asked, "uv:.,python=3.12.4,platform=linux")
+    nested = {f"services/api/{name}": data for name, data in UV_FILES.items()}
+    nested["pyproject.toml"] = b'[project]\nname = "top"\n[tool.uv.sources]\nrequests = { path = "../requests" }\n'
+    assert stale("nested", nested, "uv:services/api,python=3.12.4,platform=linux") == ""
+
+
 def test_a_diff_of_two_uv_lock_projections(online: World, tmp_path: Path) -> None:
     """Codex CP1 review major 5: the plan's `lock` cell for comparable locks. One project's lock is compared for two targets,
     or two locks of one project; anything else is refused."""

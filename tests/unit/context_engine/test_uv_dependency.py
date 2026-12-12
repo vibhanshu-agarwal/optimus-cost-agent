@@ -10,6 +10,7 @@ import pytest
 import context_engine.uv_dependency as uv_module
 from context_engine.uv_dependency import (
     UV_LABEL,
+    UvGraph,
     UvRejected,
     parse_pyproject,
     parse_uv_lock,
@@ -451,6 +452,81 @@ def test_a_uv_source_matches_the_reference_uv_locked_for_it() -> None:
     assert _reference_stale("foo", "", sources) == ("requires_dist_changed",)  # the source was added without a relock
 
 
+# What real uv 0.11.29 wrote for these `[tool.uv.sources]` entries and direct references on 2026-12-12 (`uv lock --offline`).
+SPELLED = {
+    "rev": ('{ git = "https://host.example/o/r", rev = "v1" }', 'git = "https://host.example/o/r?rev=v1"'),
+    "tag": (
+        '{ git = "https://host.example/o/r", tag = "v2", subdirectory = "sub" }',
+        'git = "https://host.example/o/r?subdirectory=sub&tag=v2"',
+    ),
+    "branch": ('{ git = "https://host.example/o/r.git", branch = "feature/x" }', 'git = "https://host.example/o/r.git?branch=feature%2Fx"'),
+    "git": ('{ git = "https://host.example/o/r" }', 'git = "https://host.example/o/r"'),
+    "url": ('{ url = "https://h.example/a.zip" }', 'url = "https://h.example/a.zip"'),
+    "url folder": ('{ url = "https://h.example/a.zip", subdirectory = "two" }', 'url = "https://h.example/a.zip", subdirectory = "two"'),
+    "index": ('{ index = "acme" }', 'index = "https://pypi.acme.example/simple"'),
+    "path": ('{ path = "../x", editable = true }', 'editable = "../x"'),
+    "workspace": ("{ workspace = true }", 'editable = "packages/foo-folder"'),
+    "@git": ("foo @ git+https://host.example/o/r@feature/x", 'git = "https://host.example/o/r?rev=feature%2Fx"'),
+    "@ssh": ("foo @ git+ssh://git@host.example/o/r", 'git = "ssh://git@host.example/o/r"'),
+    "@git folder": ("foo @ git+https://host.example/o/r@v1#subdirectory=one", 'git = "https://host.example/o/r?subdirectory=one&rev=v1"'),
+    "@url folder": ("foo @ https://h.example/a.zip#subdirectory=one", 'url = "https://h.example/a.zip", subdirectory = "one"'),
+}
+
+
+@pytest.mark.parametrize("declared", SPELLED)
+@pytest.mark.parametrize("locked", SPELLED)
+def test_a_changed_source_or_reference_is_stale(declared: str, locked: str) -> None:
+    """Fable on the CP1 fixes, 2, 4 and 6: another repository, revision, address or folder is a change; uv's own spelling of
+    the same one is not. A workspace member matches any local reference, since its folder need not carry its name."""
+    written = SPELLED[declared][0]
+    requirement, sources = (written, "") if written.startswith("foo") else ("foo", f"[tool.uv.sources]\nfoo = {written}\n")
+    same = declared == locked or (declared, locked) == ("workspace", "path")
+    assert _reference_stale(requirement, SPELLED[locked][1], sources) == (() if same else ("requires_dist_changed",))
+
+
+@pytest.mark.parametrize(
+    ("declared", "locked", "stale"),
+    [
+        ("", "", False),
+        ('override-dependencies = ["requests==1.0"]', "", True),
+        ('constraint-dependencies = ["urllib3<2"]', "", True),
+        ('build-constraint-dependencies = ["setuptools<80"]', "", True),
+        ("", 'overrides = [{ name = "requests", specifier = "==1.0" }]', True),
+        ('override-dependencies = ["requests==1.0"]', 'overrides = [{ name = "requests", specifier = "==1.0" }]', False),
+        ('constraint-dependencies = ["urllib3<2"]', 'constraints = [{ name = "urllib3", specifier = "<2" }]', False),
+        ('constraint-dependencies = ["urllib3<2"]', 'overrides = [{ name = "urllib3", specifier = "<2" }]', True),
+        ('build-constraint-dependencies = ["setuptools<80"]', 'build-constraints = [{ name = "setuptools", specifier = "<80" }]', False),
+        (
+            "override-dependencies = [\"g[z] >=2; python_version < '3.13'\"]",
+            'overrides = [{ name = "g", extras = ["z"], marker = "python_full_version < \'3.13\'", specifier = ">=2" }]',
+            False,
+        ),
+    ],
+)
+def test_an_override_or_constraint_changed_without_a_relock_is_stale(declared: str, locked: str, stale: bool) -> None:
+    """Fable on the CP1 fixes, 3; the manifest forms are real uv 0.11.29's."""
+    project = f'[project]\nname = "app"\nversion = "1"\n[tool.uv]\n{declared}\n'
+    lock = f'version = 1\n[manifest]\n{locked}\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
+    graph_ = project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None)
+    assert graph_.stale == (("constraints_changed",) if stale else ())
+
+
+def test_another_members_changed_requirements_make_the_lock_stale() -> None:
+    """Fable on the CP1 fixes, 3: the lock is one answer for the whole workspace; a local package outside it is not compared."""
+    lock = parse_uv_lock(
+        b'version = 1\n[manifest]\nmembers = ["app", "core"]\n'
+        b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { editable = "core" }\n'
+        b'[[package]]\nname = "lib"\nversion = "1"\nsource = { editable = "lib" }\n'
+    )
+    app, core, lib = (parse_pyproject(f'[project]\nname = "{name}"\nversion = "1"\n'.encode()) for name in ("app", "core", "lib"))
+    asks = '[project]\nname = "{}"\nversion = "1"\ndependencies = ["idna"]\n'
+    changed = {name: parse_pyproject(asks.format(name).encode()) for name in ("core", "lib")}
+    assert project_lock(lock, app, member="app", target=None, workspace=(core, lib)).stale == ()
+    assert project_lock(lock, app, member="app", target=None, workspace=(core, changed["lib"])).stale == ()
+    assert project_lock(lock, app, member="app", target=None, workspace=(changed["core"], lib)).stale == ("requires_dist_changed",)
+
+
 def test_every_direct_reference_a_project_declares_is_named() -> None:
     """Codex CP1 review blocker 2: wherever uv would read it from, its name is local."""
     project = parse_pyproject(
@@ -484,6 +560,7 @@ seven = { path = "../seven" }
         ("platform_machine == 'riscv64'", "platform_machine == 'ppc64le'", True),  # names outside the samples
         ("sys_platform == 'cygwin'", "sys_platform == 'freebsd'", True),
         ("platform_machine == 'riscv64'", "platform_machine == 'riscv64'", False),
+        ("extra == 'linux' or os_name == 'nt'", "extra == 'posix' or os_name == 'nt'", True),  # no sample selects an extra
     ],
 )
 def test_a_marker_change_the_samples_cannot_show_is_stale(declared: str, locked: str, stale: bool) -> None:
@@ -522,3 +599,16 @@ def test_a_name_at_one_version_from_two_sources_is_not_a_fork() -> None:
     lock = LOCK.replace(b'    { name = "requests" },\n]', f'    {{ name = "requests", source = {PYPI} }},\n]'.encode(), 1) + other
     projected = graph(lock=lock)
     assert "requests==2.32.3" in names(projected) and projected.forks == ("numpy",)
+
+
+def test_a_diff_lists_versions_in_version_order() -> None:
+    """Fable on the CP1 fixes, 11: 1.9 before 1.10, whatever order the lock holds them in."""
+    source = 'source = { registry = "https://pypi.org/simple" }'
+
+    def two(first: str, second: str) -> UvGraph:
+        text = 'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = ['
+        text += ", ".join(f'{{ name = "x", version = "{version}" }}' for version in (first, second)) + "]\n"
+        text += "".join(f'[[package]]\nname = "x"\nversion = "{version}"\n{source}\n' for version in (first, second))
+        return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
+
+    assert uv_diff_result(two("1.10", "1.9"), two("1.10", "1.11")).rows[1:] == ("changed x 1.9, 1.10 -> 1.10, 1.11 [basis: lock]",)

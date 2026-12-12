@@ -563,6 +563,8 @@ class DependencySession:
             # file that is there and cannot be used stops every PyPI send (Codex CP1 blocker 2)
             bound = {project_path: reads[project_path], lock_path: reads[lock_path]}
             local = set(project.local_names)
+            projects = {project_path: project}
+            workspace_root = posixpath.join(posixpath.dirname(lock_path), UV_PROJECT)
             for path in sorted({UV_PROJECT, *_member_projects(lock, posixpath.dirname(lock_path))} - {project_path}):
                 check()
                 data = files[path] if path in files else read(path)
@@ -570,15 +572,26 @@ class DependencySession:
                 if data is None:
                     continue
                 try:
-                    other = parse_pyproject(data, names_only=True)
+                    projects[path] = parse_pyproject(data, names_only=True)
                 except UvRejected:
                     bound[path] = "reason:unusable"
                     continue
-                local |= other.local_names
-                if path == UV_PROJECT:  # the workspace root's sources apply to its members
-                    project = replace(project, sources=tuple(sorted({*project.sources, *other.sources})))
+                local |= projects[path].local_names
             check()
-            graph = project_lock(lock, project, member=project.name, target=options.target, extras=options.extras, groups=options.groups)
+            if (base := projects.get(workspace_root)) is not None:  # its sources and constraints apply to every member
+                projects = {
+                    path: replace(item, sources={**base.sources, **item.sources}, constraints=base.constraints)
+                    for path, item in projects.items()
+                }
+            graph = project_lock(
+                lock,
+                projects.pop(project_path),
+                member=project.name,
+                target=options.target,
+                extras=options.extras,
+                groups=options.groups,
+                workspace=tuple(projects.values()),
+            )
         except UvRejected as error:
             return uv_failed("inventory", error)
         local |= {package.name for package in lock.packages if not package.public}

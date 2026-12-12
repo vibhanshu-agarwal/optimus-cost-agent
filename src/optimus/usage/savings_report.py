@@ -147,7 +147,7 @@ def gateway_post(
     A call may add ``headers`` (never one of the fixed ones) and an earlier monotonic ``deadline`` (Plan 12.17 Task 2: the
     dependency client signs each body and bounds each exchange by its operation deadline). ``claim`` is the caller's last
     check, run once the connection and TLS are set up and before the first byte is written; what it raises ends the call with
-    nothing sent (Plan 12.18, Codex CP1 major 4)."""
+    nothing sent (Plan 12.18, Codex CP1 major 4). A stop that comes after it has returned no longer holds the request back."""
     settings.validate_trusted_gateway()
     parts = urlsplit(settings.gateway_url.rstrip("/") + path)
     host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)

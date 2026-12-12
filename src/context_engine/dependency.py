@@ -644,6 +644,9 @@ def _names(path: tuple[Coordinate, ...]) -> tuple[str, ...]:
     return tuple(str(identity) for identity in path)
 
 
+# shortcut: each round settles one key of a suppressing group at the cost of several passes over the graph; keys past the bound
+# are stated as uncertain_precedence, not reported. Raise it if a real project shows such groups.
+_MAX_CONFLICT_ROUNDS = 16
 _Requests = dict[str, list[tuple[Coordinate, ...]]]  # a requested version -> the paths of its requests
 
 
@@ -681,7 +684,8 @@ def _conflicts(
         return found
 
     taken: set[tuple[str, str]] = set()
-    while True:
+    low: set[tuple[str, str]] = set()
+    for _ in range(_MAX_CONFLICT_ROUNDS):
         low = set(taken)
         while True:
             high = taken | set(disagreeing(low, own=True))
@@ -692,7 +696,7 @@ def _conflicts(
         between = [key for key in candidates if key in high and key not in low]
         if not between:
             break
-        taken.add(between[0])  # grows every round, so the loop ends within len(candidates) rounds
+        taken.add(between[0])
     reported = low & set(disagreeing(low, own=True))  # a taken key that the other cuts emptied is not a conflict
     final = disagreeing(reported, own=False)
     return tuple(

@@ -141,7 +141,7 @@ WORDS: Final[Mapping[str, Mapping[str, tuple[str, ...]]]] = {
     "gradle_class": _own(*sorted(set(GRADLE_CLASSES.values()))),
     "graph_answer": _own("unknown"),  # a Gradle graph answer before a pinned native report
     "uv_frontier": _own("target_unknown", "ambiguous_fork", "ambiguous_source", "missing_package"),
-    "uv_stale": _own("requires_python_changed", "requires_dist_changed", "requires_dev_changed"),
+    "uv_stale": _own("constraints_changed", "requires_python_changed", "requires_dist_changed", "requires_dev_changed"),
 }
 
 
@@ -278,8 +278,10 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
             " one. ambiguous_source: one version from several sources fits. missing_package: the lock has no such package."
         ),
         "stale": (
-            "Where the project file and the lock disagree, sorted: requires_python_changed, requires_dist_changed (dependencies and"
-            " extras), requires_dev_changed (dependency groups). A marker counts by what it decides, not how it is written."
+            "Where the project files and the lock disagree, sorted: requires_python_changed; requires_dist_changed (dependencies and"
+            " extras) and requires_dev_changed (dependency groups), each of the project or of another workspace member;"
+            " constraints_changed (the workspace root's overrides and constraints). A marker counts by what it decides, not how it"
+            " is written."
         ),
     },
     "advisories": (

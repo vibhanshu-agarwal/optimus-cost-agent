@@ -399,6 +399,13 @@ def test_settings_name_the_root_project_and_literal_includes() -> None:
         (b'apply(from = "more.settings.gradle.kts")\n', "unrecognized_settings_form"),
         (b'if (ci) {\n  settings.include("ci-tools")\n}\n', "unrecognized_settings_form"),
         (b"rootProject.children.each {\n  it.buildFileName = 'x.gradle'\n}\n", "unrecognized_settings_form"),
+        (b"getRootProject().name = 'q'\n", "unrecognized_settings_form"),  # Fable on the CP1 fixes, 1
+        (b"settings.getRootProject().setName('q')\n", "unrecognized_settings_form"),
+        (b"include ':a'\nproject(':a').setName('b')\n", "unrecognized_settings_form"),
+        (b"include ':a'\nfindProject(':a').name = 'b'\n", "unrecognized_settings_form"),
+        (b"include ':a'\nproject(':a').with {\n  name = 'b'\n}\n", "unrecognized_settings_form"),
+        (b'include(":a")\nproject(":a").apply { name = "b" }\n', "unrecognized_settings_form"),
+        (b"include ':a'\ndef p = project(':a')\np.name = 'b'\n", "unrecognized_settings_form"),
     ],
 )
 def test_settings_a_name_cannot_be_read_from_are_unknown(data: bytes, reason: str) -> None:
@@ -416,3 +423,9 @@ def test_every_literal_root_name_is_protected(data: bytes) -> None:
     """Codex CP1 review blocker 1: a conditional settings file keeps every name it may take, and the folder's own name,
     which applies when no assignment runs."""
     assert parse_settings(data).names("folder") == ("folder", "shop-ci", "shop")
+
+
+def test_a_project_s_folder_can_be_set_without_stopping_lookups() -> None:
+    """The common non-renaming form stays readable: only the folder moves, not the name."""
+    data = b"include ':a'\nproject(':a').projectDir = file('modules/a')\nproject(':a').buildFileName = 'a.gradle'\n"
+    assert parse_settings(data).unknown is None and parse_settings(data).names("folder") == ("folder", "a")
