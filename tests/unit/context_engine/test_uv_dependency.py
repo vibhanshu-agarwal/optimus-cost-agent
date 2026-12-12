@@ -386,9 +386,11 @@ def test_a_pyproject_packaging_cannot_read_is_refused_by_its_fixed_reason(data: 
         (b"marker = \"sys_platform == 'win32'\"", b'marker = "sys_platform ==="'),
         (b'specifier = ">=2"', b'specifier = ">>>2"'),
         (b'name = "urllib3"', b'name = "-urllib3-"'),
-        (b'specifier = ">=2"', b"specifier = 2"),  # not a string: TypeError, which only the inner handler takes
+        (b'specifier = ">=2"', b"specifier = 2"),
+        (b'specifier = ">=2"', b'specifier = [">=2"]'),  # `packaging` takes this one
+        (b"requires-python = ", b"requires-python = 3.14 # "),
     ],
-    ids=["marker", "specifier", "name", "specifier_type"],
+    ids=["marker", "specifier", "name", "specifier_type", "specifier_list", "range_type"],
 )
 def test_a_lock_packaging_cannot_read_is_refused_by_its_fixed_reason(old: bytes, new: bytes) -> None:
     assert old in LOCK
@@ -574,7 +576,6 @@ def test_another_members_changed_requirements_make_the_lock_stale() -> None:
     assert stale(renamed, lib) == ("members_changed",)  # Codex CP1 re-review, answer 3: the folder keeps its place in the lock
 
 
-@pytest.mark.parametrize("member", [True, False])
 @pytest.mark.parametrize(
     ("says", "named", "kind"),
     [
@@ -585,21 +586,86 @@ def test_another_members_changed_requirements_make_the_lock_stale() -> None:
         ("[build-system]\n[tool.uv]\npackage = false", True, "virtual"),
     ],
 )
-def test_a_member_that_uv_would_lock_as_another_kind_is_stale(says: str, named: bool, kind: str, member: bool) -> None:
+def test_a_member_that_uv_would_lock_as_another_kind_is_stale(says: str, named: bool, kind: str) -> None:
     """Fable on the sixth review's fixes, 2: as real uv 0.11.29 locks each one, `directory` only for a member its source calls
-    not editable (Codex CP1 seventh review, 2). A path dependency is what its source says, unless it says itself that it is no package."""
+    not editable (Codex CP1 seventh review, 2)."""
     source = "[tool.uv.sources]\ncore = { workspace = true }" * named
     app = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{source}'.encode())
     core = parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n{says}'.encode())
-    members = '[manifest]\nmembers = ["app", "core"]' * member
+    members = '[manifest]\nmembers = ["app", "core"]'
     for locked in ("virtual", "editable", "directory"):
         lock = parse_uv_lock(
             f'version = 1\n{members}\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
             f'[[package]]\nname = "core"\nversion = "1"\nsource = {{ {locked} = "core" }}\n'.encode()
         )
-        changed = locked != kind if member else locked == "directory" and "false" in says
         stale = project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], core),)).stale
-        assert stale == (("members_changed",) if changed else ()), locked
+        assert stale == (("members_changed",) if locked != kind else ()), locked
+
+
+@pytest.mark.parametrize(
+    ("asks", "says", "kind"),
+    [
+        ("", "", "directory"),
+        ("", "[build-system]", "directory"),
+        ("", "[tool.uv]\npackage = false", "virtual"),
+        (", editable = false", "", "directory"),
+        (", editable = false", "[tool.uv]\npackage = false", "virtual"),
+        (", package = true", "[tool.uv]\npackage = false", "directory"),
+        (", package = false", "[build-system]", "virtual"),
+        (", editable = true", "[tool.uv]\npackage = false", "editable"),
+    ],
+)
+def test_a_path_dependency_is_the_kind_its_source_says_and_else_its_own_file(asks: str, says: str, kind: str) -> None:
+    """Fable on the seventh review's fixes, 4: as real uv 0.11.29 locks each one."""
+    source = f'dependencies = ["core"]\n[tool.uv.sources]\ncore = {{ path = "core"{asks} }}'
+    app = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{source}'.encode())
+    core = parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n{says}'.encode())
+    for locked in ("virtual", "editable", "directory"):
+        lock = parse_uv_lock(
+            'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "core" }]\n'
+            f'[package.metadata]\nrequires-dist = [{{ name = "core", {locked} = "core" }}]\n'
+            f'[[package]]\nname = "core"\nversion = "1"\nsource = {{ {locked} = "core" }}\n'.encode()
+        )
+        stale = project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], core),)).stale
+        assert (stale == ()) == (locked == kind), (locked, stale)
+        assert locked != "editable" or kind == locked or "requires_dist_changed" in stale
+    elsewhere = parse_uv_lock(
+        'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "core" }]\n'
+        f'[package.metadata]\nrequires-dist = [{{ name = "core", {kind} = "other" }}]\n'
+        f'[[package]]\nname = "core"\nversion = "1"\nsource = {{ {kind} = "other" }}\n'.encode()
+    )
+    assert "requires_dist_changed" in project_lock(elsewhere, app, member="app", target=None).stale
+
+
+def test_a_file_address_is_a_directory_whatever_its_own_file_says() -> None:
+    """Beside Fable's finding 4: real uv 0.11.29 asks the target's file only for a path source."""
+    beside = '[tool.uv.sources]\nother = { path = "other" }\n'
+    app = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\ndependencies = ["core @ file:///C:/core"]\n{beside}'.encode())
+    core = parse_pyproject(b'[project]\nname = "core"\nversion = "1"\n[tool.uv]\npackage = false\n')
+    lock = parse_uv_lock(
+        b'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "core" }]\n'
+        b'[package.metadata]\nrequires-dist = [{ name = "core", directory = "C:/core" }]\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { directory = "C:/core" }\n'
+    )
+    assert project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], core),)).stale == ()
+
+
+def test_a_byte_order_mark_is_not_part_of_a_file() -> None:
+    """Fable on the seventh review's fixes, 1: Windows editors write one, and real uv 0.11.29 reads both files with it."""
+    mark = b"\xef\xbb\xbf"
+    assert parse_pyproject(mark + PYPROJECT) == parse_pyproject(PYPROJECT)
+    assert parse_uv_lock(mark + LOCK).packages == parse_uv_lock(LOCK).packages
+
+
+def test_an_archive_s_folder_is_part_of_its_source() -> None:
+    """Fable on the seventh review's fixes, 6: real uv 0.11.29 reads this form, and refuses a folder that is not text."""
+    row = '[[package]]\nname = "foo"\nversion = "1"\nsource = {{ url = "https://h.example/a.zip", subdirectory = {} }}\n'
+    one, two = (parse_uv_lock(("version = 1\n" + row.format(folder)).encode()) for folder in ('"one"', '"two"'))
+    assert one.packages[0].source == "url" and one.packages[0].source_key != two.packages[0].source_key
+    turned = parse_uv_lock(b'version = 1\n[[package]]\nname = "foo"\nsource = { subdirectory = "one", url = "https://h.example/a.zip" }\n')
+    assert one.unread == turned.unread == ("archive_sources",) and turned.packages[0].source_key == one.packages[0].source_key
+    with pytest.raises(UvRejected, match="lock_malformed"):
+        parse_uv_lock(("version = 1\n" + row.format("1")).encode())
 
 
 def test_every_direct_reference_a_project_declares_is_named() -> None:
@@ -1197,6 +1263,7 @@ FILES = {
     "sdist = 1": False,
     'wheels = [{ url = "https://h.example/foo-1.0-py3-none-any.whl" }, { filename = "foo-1-py3-none-any.whl" }]': True,
     'wheels = [{ url = "https://h.example/foo-1%2Bcpu-py3-none-any.whl#sha256=00" }, { path = "w/foo-1+cpu-1-py3-none-any.whl" }]': True,
+    'wheels = [{ url = "https://h.example/foo-1-py3-none-any.whl?token=a-b/c" }, { path = "w#1/foo-1-py3-none-any.whl" }]': True,
     'wheels = [{ url = "https://h.example/foo-2-py3-none-any.whl" }]': False,
     'wheels = [{ url = "https://h.example/foo-1.tar.gz" }]': False,
     "wheels = [{ url = 1 }]": False,
@@ -1241,6 +1308,9 @@ def test_a_setting_that_changes_how_sources_are_read_is_said(setting: str) -> No
         '[project.optional-dependencies]\na-b = ["foo"]\na_b = ["foo"]',
         '[dependency-groups]\na-b = ["foo"]\na_b = ["foo"]',
         "[tool.uv]\nworkspace = []",
+        "requires-python = 3.14",
+        'requires-python = [">=3.12"]',
+        "requires-python = {}",
         "dynamic = {}",
         "dynamic = [1]",
         'dynamic = "version"',
