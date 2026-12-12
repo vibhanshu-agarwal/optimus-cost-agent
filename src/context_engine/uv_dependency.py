@@ -169,6 +169,7 @@ class UvProject:
     heads: bool = False  # it has a workspace table, which uv refuses in a member
     others: frozenset[tuple[str, str]] = frozenset()  # what its own `[tool.uv.sources]` says of other projects
     loose: bool = False  # uv may stop at a setting that is compared in the workspace root alone
+    aliases: frozenset[str] = frozenset()  # its name in Poetry's own table, which an older Poetry builds it under
     bare: bool = False  # it holds nothing that uv might not read: only then is it known to say its folder is no package
 
     def under(self, root: UvProject) -> UvProject:
@@ -180,11 +181,11 @@ class UvProject:
 
     @property
     def local_names(self) -> frozenset[str]:
-        """Names this project says are not plain index names: its own, each uv source, and each requirement with a direct
-        reference (``name @ file:///...``), wherever it is declared (Codex CP1 blocker 2)."""
+        """Names this project says are not plain index names: its own, in Poetry's table too, each uv source, and each requirement
+        with a direct reference (``name @ file:///...``), wherever it is declared (Codex CP1 blocker 2)."""
         declared = (self.dependencies, *self.optional.values(), *self.groups.values(), *self.constraints.values())
         references = {_canon(item.name) for items in declared for item in items if item.url}
-        return frozenset({self.name, *self.sources, *references} - {""})
+        return frozenset({self.name, *self.aliases, *self.sources, *references} - {""})
 
     @property
     def extras(self) -> tuple[str, ...]:
@@ -285,7 +286,7 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     poetry = tables.get("poetry", {}) if isinstance(tables, dict) else {}
     if not isinstance(poetry, dict) or not isinstance(poetry.get("name", ""), str):
         raise UvRejected("pyproject_malformed")
-    _table({poetry["name"]: None} if "name" in poetry else {})  # uv reads this one as a project's name too
+    aliases = frozenset(_table({poetry["name"]: None} if "name" in poetry else {}))  # uv reads this one as a project's name too
     legacy = tool.get("dev-dependencies")
     if legacy is not None:  # uv's older spelling of the `dev` group
         groups["dev"] = (*groups.get("dev", ()), *_requirements(legacy))
@@ -345,6 +346,7 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         "workspace" in tool,
         frozenset(item for item in named.items() if item[0] != name),
         loose,
+        aliases,
         not unread and not (tool.keys() & _TOOL_COMPARED or "dependency-groups" in tool),
     )
 

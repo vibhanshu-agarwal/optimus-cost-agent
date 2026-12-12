@@ -2498,6 +2498,19 @@ def test_a_path_the_lock_has_no_package_for_names_itself_or_stops_the_lookup(pyp
         assert len(pypi_online.sent()) == sent
 
 
+def test_poetry_s_own_name_of_a_local_project_is_never_looked_up(tmp_path: Path) -> None:
+    """Codex on the checkpoint 2 follow-ups: an older Poetry names the package by its own table, whatever `[project]` says."""
+    core = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["idna"]\n[tool.poetry]\nname = "IDNA"\n'
+    files = {**PYPI_FILES, "uv.lock": MEMBER_LOCK, "libs/core/pyproject.toml": core}
+    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+        session = live.session(workspace(tmp_path, files))
+        result = session.advisories(UV_LINUX, phase="explicit")
+        assert _row(result, "requests==2.32.3") == "requests==2.32.3: no_match [basis: lock]"  # the batch held these two alone
+        assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up [basis: lock]"
+        assert session.lookup("pypi", "idna", phase="explicit").reason == "not looked up (dependency.origin_unknown)"
+        assert len(live.sent()) == 1
+
+
 def test_the_file_of_a_path_the_lock_has_no_package_for_is_read_again_before_a_send(pypi_online: World, tmp_path: Path) -> None:
     """Its digest is bound to the estimate, as every other project file's is."""
     project = PYPI_PYPROJECT.replace(b'"idna", ', b'"idna", "spare; python_version < \'3\'", ', 1) + b'spare = { path = "vendor/spare" }\n'
