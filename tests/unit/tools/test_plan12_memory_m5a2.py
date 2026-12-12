@@ -525,8 +525,8 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     bases = {"1:$", "2:$", "4:$", "5:$", "6:$.managed", "6:$.unmanaged", "7:$", "8:$"}
     added = {f"{base}.notes[].{leaf}" for base in bases for leaf in ("subject", "kind", "profile")}
     added |= {f"1:$.{name}" for name in ("java_compatibility", "boot_support", "cloud_support", "publication", "recommendation")}
-    added |= {f"{case}:$.labels[]" for case in ("4", "5", "7", "8")}  # slice 4: the operation's row bases
-    assert set(codec2.RULES) - set(codec1.RULES) == added
+    added |= {f"{case}:$.labels[]" for case in ("4", "5", "6", "7", "8")}  # slice 4: the operation's row bases
+    assert {k for k in set(codec2.RULES) - set(codec1.RULES) if "-inventory:" not in k} == added  # slice 4b's two cases are new
     assert all(codec2.RULES[k].cls == "scored" for k in added)
     for key, rule in codec2.RULES.items():
         for domain in re.findall(r"words:(\w+)", rule.encoding):
@@ -1056,9 +1056,9 @@ def test_a_form_bound_to_other_conventions_is_refused_before_projection(tmp_path
         ev2.evaluate_form(loaded, "c4", {**forms["c4"], "conventions_sha256": "hex:" + "0" * 64}, forms)
 
 
-def test_case_3_and_case_6_forms_are_not_scored(tmp_path: Path) -> None:
+def test_case_3_and_a_case_with_no_mirror_are_not_scored(tmp_path: Path) -> None:
     loaded = _mirror_world(tmp_path)
-    for kind, match in (("3", "held: Task 8"), ("6", "pending 4b")):
+    for kind, match in (("3", "held: Task 8"), ("1", "no mirror projection")):
         with pytest.raises(ev2.Unprojected, match=match):
             ev2.project_form(loaded, {**FORM, "mirrors": kind}, {})
 
@@ -1077,3 +1077,310 @@ def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:
             n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "m5a1"
         }
         assert not reached & (m5a1_scorer - ({"RULES"} if module.endswith("m5a2_codec.py") else set())), module
+
+
+# --- slice 4b: the Gradle and uv inventories and case 6's mirror (Fable 5.2 review 5) --------------------------------------------
+
+GRADLE_KIT = {
+    "settings.gradle": "rootProject.name = 'shop'\n",
+    "gradle/libs.versions.toml": '[versions]\ngear = "3.1"\n[libraries]\ngear = { module = "org.acme:gear", version.ref = "gear" }\n',
+    "build.gradle": (
+        "plugins {\n    id 'java'\n}\n"
+        "dependencies {\n"
+        "    implementation platform('org.acme:bom:1.0')\n"  # line 5
+        "    implementation libs.gear\n"
+        "    implementation 'org.acme:core'\n"
+        '    runtimeOnly "org.acme:driver:$driver"\n'
+        "    implementation('org.acme:cog:2.0') { transitive = false }\n"
+        "    constraints {\n        implementation 'org.acme:pinned:2.0'\n    }\n"  # line 11
+        "}\n"
+    ),
+    "gradle.lockfile": (
+        "org.acme:pinned:2.0=runtimeClasspath\norg.acme:core:1.4=runtimeClasspath,compileClasspath\nempty=annotationProcessor\n"
+    ),
+}
+PYPI = '{ registry = "https://pypi.org/simple" }'
+UV_KIT = {
+    "pyproject.toml": (
+        '[project]\nname = "app"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n'
+        'dependencies = ["gear", "winlib; sys_platform == \'win32\'", "kernel; platform_release == \'x\'", "tool"]\n'
+        '[project.optional-dependencies]\nfast = ["speed"]\n[dependency-groups]\ntest = ["check"]\n'
+    ),
+    "uv.lock": (
+        'version = 1\nrequires-python = ">=3.12"\n'
+        '[[package]]\nname = "app"\nversion = "0.1.0"\nsource = { virtual = "." }\n'
+        'dependencies = [{ name = "gear" }, { name = "winlib", marker = "sys_platform == \'win32\'" },'
+        ' { name = "kernel", marker = "platform_release == \'x\'" }, { name = "tool" }]\n'
+        '[package.optional-dependencies]\nfast = [{ name = "speed" }]\n[package.dev-dependencies]\ntest = [{ name = "check" }]\n'
+        '[package.metadata]\nrequires-dist = [{ name = "gear" }, { name = "winlib", marker = "sys_platform == \'win32\'" },'
+        ' { name = "kernel", marker = "platform_release == \'x\'" }, { name = "tool" }, { name = "speed", marker = "extra == \'fast\'" }]\n'
+        '[package.metadata.requires-dev]\ntest = [{ name = "check" }]\n'
+        + "".join(
+            f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {source}\n{deps}'
+            for name, version, source, deps in (
+                ("check", "1.0", PYPI, ""),
+                ("cog", "2.0", PYPI, ""),
+                ("gear", "1.0", PYPI, 'dependencies = [{ name = "cog" }]\n'),
+                ("kernel", "1.0", PYPI, ""),
+                ("speed", "1.0", PYPI, ""),
+                ("tool", "1.0", '{ registry = "https://user@pypi.acme.example:8443/simple" }', ""),
+                ("winlib", "1.0", PYPI, ""),
+            )
+        )
+    ),
+}
+LINUX: dict[str, Any] = {"python": "3.12.4", "platform": "linux", "machine": "x86_64", "extras": ["fast"], "groups": ["test"]}
+
+
+def _kit_world(tmp: Path, **readers: dict[str, str]) -> ev2.Verified:
+    repo, kit, _ = _world(tmp, control_files=_controls_for(readers, {}))
+    return _load(repo, kit)
+
+
+def _filled(loaded: ev2.Verified, form: dict[str, Any]) -> dict[str, Any]:
+    return {**form, **ev2.project_form(loaded, form, {})}
+
+
+def _inventory_forms(loaded: ev2.Verified) -> dict[str, dict[str, Any]]:
+    gradle = {"mirrors": "gradle-inventory", "module": ".", "inputs": {"controls": ["gradle"]}, "conventions_sha256": BOUND}
+    uv = {"mirrors": "uv-inventory", "module": ".", "target": LINUX, "inputs": {"controls": ["uv"]}, "conventions_sha256": BOUND}
+    return {"g": _filled(loaded, gradle), "u": _filled(loaded, uv)}
+
+
+def test_a_gradle_module_projects_its_declared_and_locked_facts(tmp_path: Path) -> None:
+    """Written by hand from the build files and the conventions, as the author will."""
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    record = ev2.project_form(loaded, {"mirrors": "gradle-inventory", "module": ".", "inputs": {"controls": ["gradle"]}}, {})
+
+    def declared(coordinate: str, line: int, kind: str = "module", via: str = "") -> dict[str, str]:
+        return {"configuration": "implementation", "coordinate": coordinate, "kind": kind, "source": f"build.gradle:{line}", "via": via}
+
+    assert record == {
+        "module": ".",
+        "declarations": [
+            declared("org.acme:bom:1.0", 5, "platform"),
+            declared("org.acme:gear:3.1", 6, via="libs.gear"),
+            declared("org.acme:core", 7),
+            declared("org.acme:cog:2.0", 9),
+            declared("org.acme:pinned:2.0", 11, "constraint"),
+        ],
+        "unresolved": [{"source": "build.gradle:8", "class": "dynamic"}, {"source": "build.gradle:9", "class": "unsupported"}],
+        "lock": [
+            {"coordinate": "org.acme:core:1.4", "configurations": ["compileClasspath", "runtimeClasspath"]},
+            {"coordinate": "org.acme:pinned:2.0", "configurations": ["runtimeClasspath"]},
+        ],
+        "lock_empty": ["annotationProcessor"],
+        "graph": {"why": "unknown", "conflicts": "unknown", "diff": "unknown"},
+        "coverage": "incomplete",
+        "labels": ["answer [basis: declared]", "answer [basis: lock]", "unknown [basis: native-only]"],
+    }
+
+
+def test_a_uv_project_projects_for_its_own_target(tmp_path: Path) -> None:
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    form = {"mirrors": "uv-inventory", "module": ".", "target": LINUX, "inputs": {"controls": ["uv"]}}
+    record = ev2.project_form(loaded, form, {})
+    assert record == {
+        "module": ".",
+        "target": LINUX,
+        "root": "app==0.1.0",
+        "coordinates": ["app==0.1.0", "check==1.0", "cog==2.0", "gear==1.0", "speed==1.0", "tool==1.0"],
+        "sources": ["pypi", "pypi", "pypi", "pypi", "registry:pypi.acme.example"],
+        "direct": [1, 3, 4, 5],
+        "edges": [[0, 1, "group test"], [0, 3, ""], [0, 4, "extra fast"], [0, 5, ""], [3, 2, ""]],
+        "frontier": [{"from": "app", "to": "kernel", "reason": "target_unknown"}],
+        "stale": [],
+        "coverage": "incomplete",
+        "labels": ["answer [basis: declared]", "answer [basis: lock]"],
+    }
+    windows = ev2.project_form(loaded, {**form, "target": {**LINUX, "platform": "win32", "extras": [], "groups": []}}, {})
+    assert windows["coordinates"] == ["app==0.1.0", "cog==2.0", "gear==1.0", "tool==1.0", "winlib==1.0"]
+
+
+def test_the_inventory_forms_fit_their_shapes_and_pass(tmp_path: Path) -> None:
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    for name, form in _inventory_forms(loaded).items():
+        assert ev2.evaluate_form(loaded, name, form, {}) == {"status": "PASS", "differs": [], "gates": []}, name
+
+
+def test_every_code_the_gradle_scanner_emits_has_one_class() -> None:
+    """Fable review 5, finding 2: the codes come from the source, so a new one fails here until the codec classes it."""
+    import ast
+
+    tree = ast.parse(Path("src/context_engine/gradle_dependency.py").read_text(encoding="utf-8"))
+    emitted: set[str] = set()
+
+    def words(node: ast.AST | None) -> set[str]:
+        """The string constants a value can be, not those its condition tests."""
+        if isinstance(node, ast.IfExp):
+            return words(node.body) | words(node.orelse)
+        if isinstance(node, ast.Tuple):
+            return set().union(*map(words, node.elts))
+        return {node.value} if isinstance(node, ast.Constant) and isinstance(node.value, str) else set()
+
+    for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "limit":
+                emitted |= words(node.args[1])
+            elif isinstance(node, ast.Return) and isinstance(node.value, ast.Constant) and fn.name.lstrip("_") in (
+                "declarations", "alias", "notation", "map_notation"
+            ):  # fmt: skip
+                emitted |= words(node.value)
+            elif isinstance(node, ast.Assign) and fn.name == "limit":
+                emitted |= words(node.value)
+    assert emitted == set(codec2.GRADLE_CLASSES)
+
+
+def test_the_uv_word_sets_are_the_codes_the_projection_emits() -> None:
+    source = Path("src/context_engine/uv_dependency.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'reasons\.append\("(\w+)"\)', source)) == set(codec2.WORDS["uv_stale"])
+    stops = set(re.findall(r'frontier\.append\(f"(\w+):', source)) | set(re.findall(r'"(ambiguous_\w+)"', source))
+    assert stops == set(codec2.WORDS["uv_frontier"])
+
+
+def test_a_graph_or_completeness_claim_both_sides_share_still_fails(tmp_path: Path) -> None:
+    """Fable review 5, finding 3."""
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    forms = _inventory_forms(loaded)
+    product = {name: ev2.project_form(loaded, form, {}) for name, form in forms.items()}
+    for name, change, gate in (
+        ("g", {"graph": {**product["g"]["graph"], "why": "answered"}}, "labels"),
+        ("g", {"coverage": "complete"}, "completeness"),
+        ("u", {"coverage": "complete"}, "completeness"),
+        ("u", {"frontier": []}, "completeness"),  # incomplete with nothing to show for it
+    ):
+        kind = forms[name]["mirrors"]
+        wrong = {**product[name], **change}
+        result = ev2.score(kind, {**forms[name], **wrong}, wrong, codec2.SHAPES[kind], ev2.mirror_cell(kind))
+        assert result["status"] == "FAIL" and gate in result["gates"], (name, change, result)
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"gradle.lockfile": "not a lock line\n"}, "no class"),
+        ({"gradle/libs.versions.toml": "= broken"}, "no class"),
+    ],
+)
+def test_a_gradle_module_with_an_unusable_file_is_unprojected(tmp_path: Path, change: dict[str, str], match: str) -> None:
+    loaded = _kit_world(tmp_path, gradle={**GRADLE_KIT, **change})
+    with pytest.raises(ev2.Unprojected, match=match):
+        ev2.project_form(loaded, {"mirrors": "gradle-inventory", "module": ".", "inputs": {"controls": ["gradle"]}}, {})
+
+
+def test_a_row_the_renderer_drops_or_a_note_it_adds_is_unprojected(tmp_path: Path) -> None:
+    """Fable review 5, finding 4: the typed result alone would miss what the user is not shown."""
+    import dataclasses
+
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    form = {"mirrors": "uv-inventory", "module": ".", "target": LINUX, "inputs": {"controls": ["uv"]}}
+    estimate, inventory = ev2._observe_uv(loaded, form)
+    fewer = dataclasses.replace(inventory, rows=tuple(row for row in inventory.rows if not row.startswith("dep cog")))
+    with pytest.raises(ev2.Unprojected, match="rendered packages"):
+        ev2.uv_record(estimate, fewer)
+    with pytest.raises(ev2.Unprojected, match="no field for"):
+        ev2.uv_record(estimate, dataclasses.replace(inventory, frontier=("something new",)))
+    with pytest.raises(ev2.Unprojected, match="unsupported-source"):
+        noted = ("unsupported_source git: gear==1.0; never looked up publicly",)
+        ev2.uv_record(estimate, dataclasses.replace(inventory, frontier=noted))
+    observed = ev2._observe_gradle(loaded, {"module": ".", "inputs": {"controls": ["gradle"]}})
+    short = dataclasses.replace(observed[1], rows=observed[1].rows[1:3])
+    with pytest.raises(ev2.Unprojected, match="rendered rows"):
+        ev2.gradle_record(observed[0], short, observed[2])
+    with pytest.raises(ev2.Unprojected, match="native-report"):
+        ev2.gradle_record(observed[0], observed[1], {**observed[2], "why": observed[1]})
+
+
+def test_every_inventory_control_fails_its_own_gate_and_an_indifferent_kit_is_reported(tmp_path: Path) -> None:
+    """Fable review 5, finding 6: the same lock for another target, without its group and without its extra, and a project file
+    changed after the lock, are real replays; a kit with no such case makes its control FAIL instead of passing empty."""
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    report = ev2.regression_controls(loaded, _inventory_forms(loaded))
+    assert {label: verdict for label, verdict in report.items() if verdict != "PASS"} == {}
+    wanted = {"g:why-claimed", "g:lock-called-estimate", "g:unresolved-called-a-declaration", "g:lock-configuration-dropped"}
+    wanted |= {"u:another-target", "u:without-the-groups", "u:without-the-extras", "u:stale-project", "u:unstated-target"}
+    assert wanted <= set(report)
+    plain = {**UV_KIT, "uv.lock": UV_KIT["uv.lock"].replace("sys_platform == 'win32'", "python_version > '3'")}
+    plain["pyproject.toml"] = UV_KIT["pyproject.toml"].replace("sys_platform == 'win32'", "python_version > '3'")
+    indifferent = _kit_world(tmp_path / "plain", gradle={**GRADLE_KIT, "gradle.lockfile": "empty=\n"}, uv=plain)
+    weak = ev2.regression_controls(indifferent, _inventory_forms(indifferent))
+    assert weak["u:another-target"].startswith("FAIL") and weak["g:lock-configuration-dropped"].startswith("FAIL")
+
+
+def _world6(tmp: Path, change: tuple[str, str] = ("", "")) -> tuple[ev2.Verified, dict[str, dict[str, Any]]]:
+    """p and r ask for z:1 and q for z:2 (the unmanaged conflict); the root's imported BOM manages m through a property."""
+    names = ("p", "q", "r", "m", "z")
+    p, q, r, m, _z = (f"dev.test.alpha:{name}" for name in names)
+    z = "dev.test.alpha:z"
+    controls = _controls_for({"reader": {}}, {f"{p}:1": (f"{z}:1",), f"{q}:1": (f"{z}:2",), f"{r}:1": (f"{z}:1",), f"{m}:1": ()})
+    managed = (
+        "<packaging>pom</packaging><properties><m.version>1</m.version></properties><dependencyManagement><dependencies><dependency>"
+        "<groupId>dev.test.alpha</groupId><artifactId>m</artifactId><version>${m.version}</version></dependency></dependencies>"
+        "</dependencyManagement></project>"
+    )
+    bom = _pom("dev.test.alpha:bom:1").decode().replace("</project>", managed)
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": AT}
+    controls["models"]["payload"] += [
+        {**row, "url": _url("dev.test.alpha:bom:1"), "reply_body": bom},
+        {**row, "url": _url("dev.test.alpha:bom:1") + ".sha1", "reply_body": hashlib.sha1(bom.encode()).hexdigest()},
+    ]
+    imported = (
+        "<dependencyManagement><dependencies><dependency><groupId>dev.test.alpha</groupId><artifactId>bom</artifactId><version>1</version>"
+        "<type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>"
+    )
+    root = _pom(WS, (f"{m}:1", f"{p}:1", f"{q}:1", f"{r}:1")).decode()
+    root = root.replace("<artifactId>m</artifactId><version>1</version>", "<artifactId>m</artifactId>")
+    assert "<artifactId>m</artifactId></dependency>" in root
+    controls["reader"]["payload"]["files"] = {"pom.xml": root.replace("<dependencies>", imported + "<dependencies>", 1)}
+    files = controls["reader"]["payload"]["files"]
+    files["pom.xml"] = files["pom.xml"].replace(*change, 1)
+    repo, kit, _ = _world(tmp, control_files=controls)
+    loaded = _load(repo, kit)
+    four = {**FORM, "mirrors": "4"}
+    four.update(ev2.project_form(loaded, four, {}))
+    ref = {"coordinates_ref": "cases.c4.coordinates"}
+    six = {**FORM, "mirrors": "6", "managed": {**ref, "key": m}, "unmanaged": {**ref, "key": z}}
+    forms = {"c4": four, "c6": six}
+    six.update(ev2.project_form(loaded, six, forms))
+    return loaded, forms
+
+
+def test_case_6_projects_both_halves_through_the_successor_session(tmp_path: Path) -> None:
+    loaded, forms = _world6(tmp_path)
+    record = ev2.project_form(loaded, forms["c6"], forms)
+    assert ev2.conforms(record, codec2.SHAPES["6"]) == []
+    assert record["unmanaged"]["versions"] == ["1", "2"] and record["managed"]["effective_version"] == "1"
+    assert record["managed"]["management_source"] == "dev.test.alpha:bom:1" and record["managed"]["management_property"] == "m.version"
+    assert record["labels"] and all("[basis: estimate]" in label for label in record["labels"])
+    assert record["managed"]["notes"] == record["unmanaged"]["notes"] == []
+    assert ev2.evaluate_form(loaded, "c6", forms["c6"], forms) == {"status": "PASS", "differs": [], "gates": []}
+
+
+UNREADABLE = (
+    "<dependency><groupId>dev.test.alpha</groupId><artifactId>w</artifactId><version>${nope}</version></dependency>"
+    "</dependencies></dependencyManagement>"
+)
+
+
+@pytest.mark.parametrize(
+    ("change", "notes"),
+    [
+        (("</project>", PROFILE), (f"profile_inactive:{WS}:dev", f"profile_inputs:{WS}:dev")),
+        (("</dependencies></dependencyManagement>", UNREADABLE), (f"unresolved_management:{WS}",)),  # no M5a-1 place
+    ],
+    ids=["profile", "unresolved-management"],
+)
+def test_a_note_reaches_both_halves_of_case_6_and_its_coverage(tmp_path: Path, change: tuple[str, str], notes: tuple[str, ...]) -> None:
+    loaded, forms = _world6(tmp_path, change)
+    record = ev2.project_form(loaded, forms["c6"], forms)
+    expected = ev2.note_entries(notes, WS)
+    assert record["managed"]["notes"] == record["unmanaged"]["notes"] == expected
+    assert record["coverage"] == ev1.codec.word("coverage", "incomplete_with_notes")
+
+
+def test_every_case_6_control_fails_its_own_gate(tmp_path: Path) -> None:
+    loaded, forms = _world6(tmp_path)
+    report = ev2.regression_controls(loaded, forms)
+    assert {label: verdict for label, verdict in report.items() if verdict != "PASS"} == {}
+    wanted = {"c6:winner-named", "c6:conflict-path-off-the-graph", "c6:managed-note-added", "c6:unmanaged-note-added", "c6:label-native"}
+    assert wanted <= set(report)

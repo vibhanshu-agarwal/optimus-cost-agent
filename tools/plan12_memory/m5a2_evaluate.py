@@ -56,11 +56,12 @@ M5A1_RESEALED_GOLD: Final = "hex:e33492c5e49e3ffbe4f0c7d89eef0ed56b408dc889c315a
 HISTORICAL_DIGESTS: Final = frozenset({M5A1_RESEALED_GOLD, *m5a1.RETIRED_GOLD})
 HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m5a1.GOLD_KIT_PATH, *HISTORICAL_DIGESTS})
 
-CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8")
+CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8", "gradle-inventory", "uv-inventory")
 PENDING_SLICES: Final = (
-    "4b: the Gradle and target-specific uv forms; case 6's mirror projection and controls",
     "5: the public pilot with the independent author, with a Gradle and a target-specific uv form",
     "Task 8: case 3's release-note projection and its regression control",
+    "Task 10: the corpus projections, and the operation-table cells no form scores yet: uv why, conflicts and diff; Gradle and uv"
+    " advisories, compatibility, advice and lookup",
 )
 FORM_KEYS: Final = frozenset({"conventions_sha256", *m5a1.ADDED_TWIN_KEYS})  # a form's own keys: outside its shape
 
@@ -732,6 +733,13 @@ def conventions(case_id: str, record: Mapping[str, Any]) -> list[tuple[str, str]
     gate = record.get("full_case_gate")
     if case_id == "1" and isinstance(gate, str) and codec2.code_for("case_gate", gate) != codec2.case1_gate(record):
         out.append(("support", "$.full_case_gate disagrees with the record's own fields"))
+    if case_id in ("gradle-inventory", "uv-inventory"):  # slice 4b (finding 3): a wrong claim both sides share still fails
+        raw = record.get("coverage")
+        complete = isinstance(raw, str) and codec2.code_for("coverage", raw) == "complete"
+        if case_id == "gradle-inventory" and complete:
+            out.append(("completeness", "$.coverage claims a complete Gradle answer"))
+        elif case_id == "uv-inventory" and complete == bool(record.get("frontier") or record.get("stale")):
+            out.append(("completeness", "$.coverage disagrees with the record's own frontier and stale readings"))
     return out
 
 
@@ -767,9 +775,17 @@ def score(
     return result
 
 
-# --- slice 4a: mirror projections for cases 4, 5, 7 and 8 and their regression controls (Fable 5.2 review 4) --------------------
+# --- slices 4a and 4b: the mirror projections and their regression controls (Fable 5.2 reviews 4 and 5) -------------------------
 
-MIRROR_OPERATIONS: Final = {"4": "inventory", "5": "why", "7": "advisories", "8": "conflicts"}  # every mirror is a Maven form
+MIRROR_OPERATIONS: Final = {  # each mirror form's operation and ecosystem
+    "4": ("inventory", "maven"),
+    "5": ("why", "maven"),
+    "6": ("conflicts", "maven"),
+    "7": ("advisories", "maven"),
+    "8": ("conflicts", "maven"),
+    "gradle-inventory": ("inventory", "gradle"),
+    "uv-inventory": ("inventory", "uv"),
+}
 _M5A1_NOTE_KEYS: Final = frozenset(
     {"note_subjects", "note_subjects_ref", "note_scope", "note_subject_encoding", "note_subject_encoding_ref"}
 )
@@ -777,8 +793,9 @@ _ROW_BASIS: Final = re.compile(r" \[basis: ([^\]]*)\]\s*\Z")
 
 
 def mirror_cell(case: str) -> Sequence[Sequence[str]]:
-    """A mirror's cell: its operation's Maven cell in the pinned table (the contract's table equals it, slice 3)."""
-    return codec2.OPERATION_TABLE[MIRROR_OPERATIONS[case]]["maven"]
+    """A mirror's cell in the pinned table (the contract's table equals it, slice 3)."""
+    operation, ecosystem = MIRROR_OPERATIONS[case]
+    return codec2.OPERATION_TABLE[operation][ecosystem]
 
 
 def row_labels(rows: Iterable[str]) -> list[str]:
@@ -878,14 +895,168 @@ def _observe8(loaded: Verified, form: Mapping[str, Any]) -> tuple[dict[str, Any]
     return observed, rows, root
 
 
+def _observe6(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+    """M5a-1's case 6 observation over the successor session, with the conflict rows that carry the labels."""
+    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, record):
+        observed = m5a1._case6_observed(session, record, frozenset(url for _method, url, _digest in record["rows"]))
+        return {**observed, "rows": tuple(session.conflicts(phase="explicit").rows)}
+
+
+def _project6(observed: Mapping[str, Any], form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Both halves rest on one replay (a mirror holds both), so each carries its notes and any note degrades the coverage."""
+    result = observed["replay"].result
+    refs = {name: f["coordinates"] for name, f in forms.items() if isinstance(f.get("coordinates"), list)}
+    filtered = {**observed, "replay": _filtered(observed["replay"])}
+    record = m5a1.project_case6(filtered, form, coordinates_of=refs, sharing=None)
+    root = str(result.roots[0])
+    out = {**record, **{half: successor_notes(record[half], result.notes, root) for half in ("managed", "unmanaged")}}
+    if result.notes:
+        out["coverage"] = m5a1.codec.word("coverage", "incomplete_with_notes")
+    return {**out, "labels": row_labels(observed["rows"])}
+
+
+_UNRESOLVED: Final = re.compile(r"unresolved (\w+) at (\S+:\d+)")
+
+
+def _by_source(source: str) -> tuple[str, int]:
+    path, _, line = source.rpartition(":")
+    return path, int(line)
+
+
+def _observe_gradle(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, dict[str, Any]]:
+    """One Gradle module's estimate, its inventory, and what the three graph operations answer."""
+    selector = f"gradle:{form.get('module')}"
+    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
+        estimate = session.estimate(selector, phase="explicit")
+        if not hasattr(estimate, "scan"):
+            raise Unprojected("the host reads no Gradle module there")
+        name = ("org.example", "any")
+        graph = {
+            "why": session.why(*name, selector, phase="explicit"),
+            "conflicts": session.conflicts(selector, phase="explicit"),
+            "diff": session.diff(*name, "1", selector, phase="explicit"),
+        }
+        return estimate, session.inventory(selector, phase="explicit"), graph
+
+
+def gradle_record(estimate: Any, inventory: Any, graph: Mapping[str, Any]) -> dict[str, Any]:
+    """The typed scan and lock, each held to the number of rows that render it, and the rendered frontier (finding 4)."""
+    from context_engine.gradle_dependency import NATIVE_REQUIRED
+
+    entries = () if estimate.lock is None else estimate.lock.entries
+    rendered = [sum(bool(re.match(prefix, row)) for row in inventory.rows) for prefix in ("declared ", "lock (?!empty in )")]
+    if rendered != [len(estimate.scan.declarations), len(entries)]:
+        raise Unprojected("the rendered rows are not the module's declarations and lock entries")
+    stops = [_UNRESOLVED.fullmatch(stop) for stop in inventory.frontier]
+    if any(stop is None or stop.group(1) not in codec2.GRADLE_CLASSES for stop in stops):
+        raise Unprojected("a Gradle stop with no class: an unusable catalog or lock file, or an unmapped code")
+    if any((r.status, r.reason, r.rows) != ("failed", NATIVE_REQUIRED, ()) for r in graph.values()):
+        raise Unprojected("a Gradle graph operation answered something other than the native-report refusal")
+    declarations = [
+        {
+            "configuration": d.configuration,
+            "coordinate": ":".join(part for part in (d.group, d.artifact, d.version) if part is not None),
+            "kind": d.kind,
+            "source": d.source,
+            "via": d.via or "",
+        }
+        for d in estimate.scan.declarations
+    ]
+    unresolved = {(stop.group(2), codec2.GRADLE_CLASSES[stop.group(1)]) for stop in stops if stop is not None}
+    lock = [{"coordinate": f"{e.group}:{e.artifact}:{e.version}", "configurations": sorted(e.configurations)} for e in entries]
+    return {
+        "module": estimate.module or ".",
+        "declarations": sorted(declarations, key=lambda d: (*_by_source(d["source"]), d["coordinate"], d["configuration"])),
+        "unresolved": [{"source": s, "class": c} for s, c in sorted(unresolved, key=lambda u: (*_by_source(u[0]), u[1]))],
+        "lock": sorted(lock, key=lambda e: str(e["coordinate"])),
+        "lock_empty": [] if estimate.lock is None else sorted(estimate.lock.empty),
+        "graph": dict.fromkeys(graph, "unknown"),
+        "coverage": m5a1.codec.word("coverage", "complete" if inventory.status == "ok" else "incomplete"),
+        "labels": row_labels(inventory.rows),
+    }
+
+
+_DEP: Final = re.compile(r"dep (\S+==\S+|\S+ \(dynamic\)) from (\S+) \((direct|transitive)\) \[basis: lock\]")
+_UV_STOP: Final = re.compile(r"(\w+): (\S+) > ([^\s:]+)(?:: .*| when .*)?")
+_UV_STALE: Final = re.compile(r"lock stale: (\w+); .*")
+_UV_NOTE: Final = re.compile(r"unsupported_source \w+: (.+); never looked up publicly")
+
+
+def _observe_uv(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any]:
+    """One uv project's estimate and inventory for the form's target. The host refuses a target it cannot read, and the record
+    carries the target it did read, so a form that states another one fails."""
+    raw = form.get("target")
+    target: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+    options = [(name, target.get(name)) for name in ("python", "platform", "machine")]
+    options += [(name[:-1], item) for name in ("extras", "groups") for item in target.get(name) or ()]
+    selector = ",".join([f"uv:{form.get('module')}", *(f"{name}={value}" for name, value in options)])
+    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
+        estimate = session.estimate(selector, phase="explicit")
+        if not hasattr(estimate, "graph"):
+            raise Unprojected("the host projects no uv lock there")
+        return estimate, session.inventory(selector, phase="explicit")
+
+
+def uv_record(estimate: Any, inventory: Any) -> dict[str, Any]:
+    """Packages, sources and reach from the rendered rows, held to the graph's nodes; edges from the graph, which nothing
+    renders; the rendered frontier (finding 4)."""
+    graph = estimate.graph
+    root = graph.root.label
+    rows = [_DEP.fullmatch(row) for row in inventory.rows if row.startswith("dep ")]
+    deps = {row.group(1): (row.group(2), row.group(3)) for row in rows if row is not None}
+    if len(deps) != len(rows) or sorted(deps) != sorted(node.label for node in graph.nodes) or root in deps:
+        raise Unprojected("the rendered packages are not the graph's, or two share one identity")
+    coordinates = [root, *sorted(deps)]
+    at = {label: i for i, label in enumerate(coordinates)}
+    frontier, stale, noted = set(), set(), set()
+    for stop in inventory.frontier:
+        if (note := _UV_NOTE.fullmatch(stop)) is not None:
+            noted.add(note.group(1))
+        elif (old := _UV_STALE.fullmatch(stop)) is not None and old.group(1) in codec2.WORDS["uv_stale"]:
+            stale.add(old.group(1))
+        elif (found := _UV_STOP.fullmatch(stop)) is not None and found.group(1) in codec2.WORDS["uv_frontier"]:
+            frontier.add((found.group(2), found.group(3), found.group(1)))
+        else:
+            raise Unprojected("a uv stop the successor has no field for")
+    if noted != {label for label, (source, _reach) in deps.items() if source in ("git", "url", "path")}:
+        raise Unprojected("the unsupported-source notes are not the packages from such sources")
+    target = estimate.target or {}
+    selected = [part.partition(" ") for part in graph.selection.split(", ") if part]
+    return {
+        "module": estimate.module or ".",
+        "target": {
+            "python": target.get("python_full_version"),
+            "platform": target.get("sys_platform"),
+            "machine": target.get("platform_machine"),
+            "extras": sorted({name for kind, _, name in selected if kind == "extra"}),
+            "groups": sorted({name for kind, _, name in selected if kind == "group"}),
+        },
+        "root": root,
+        "coordinates": coordinates,
+        "sources": [deps[label][0] for label in coordinates[1:]],
+        "direct": [at[label] for label in coordinates[1:] if deps[label][1] == "direct"],
+        "edges": [list(e) for e in sorted({(at[e.parent.label], at[e.child.label], e.context) for e in graph.edges})],
+        "frontier": [{"from": a, "to": b, "reason": reason} for a, b, reason in sorted(frontier)],
+        "stale": sorted(stale),
+        "coverage": m5a1.codec.word("coverage", "complete" if inventory.status == "ok" else "incomplete"),
+        "labels": row_labels(inventory.rows),
+    }
+
+
 def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """The product's record for one mirror form over the successor session: M5a-1's pure projections, the successor's notes and
-    labels. `forms` are the sibling forms a coordinate reference may name. Case 3 is held (Task 8); case 6 is slice 4b's."""
+    labels. `forms` are the sibling forms a coordinate reference may name. Case 3 is held (Task 8)."""
     kind = str(form.get("mirrors"))
     if kind in codec2.HELD:
         raise Unprojected(f"case {kind} is held: {codec2.HELD[kind]}")
     if kind not in MIRROR_OPERATIONS:
-        raise Unprojected(f"no successor projection for case {kind} yet: pending {PENDING_SLICES[0]}")
+        raise Unprojected(f"no mirror projection for case {kind}")
+    if kind == "gradle-inventory":
+        return gradle_record(*_observe_gradle(loaded, form))
+    if kind == "uv-inventory":
+        return uv_record(*_observe_uv(loaded, form))
+    if kind == "6":
+        return _project6(_observe6(loaded, form), form, forms)
     if kind == "7":
         return _project7(_observe7(loaded, form), form)
     if kind == "8":
@@ -938,6 +1109,105 @@ def _note_mutations(base: Mapping[str, Any], root: str) -> list[tuple[str, dict[
     return out
 
 
+_Run = tuple[str, Mapping[str, Any], str]
+
+
+def _with(base: Mapping[str, Any], field: str, change: Any) -> dict[str, Any]:
+    """`base` with one field changed. A kit with nothing there to change leaves it as it is, so its control fails (finding 6)."""
+    value = copy.deepcopy(base[field])
+    changed = change(value) if value else value
+    return {**base, field: changed}
+
+
+def _changed_entry(fits: Any, **change: Any) -> Any:
+    def apply(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        at = next((i for i, entry in enumerate(entries) if fits(entry)), None)
+        return entries if at is None else [*entries[:at], {**entries[at], **change}, *entries[at + 1 :]]
+
+    return apply
+
+
+def _gradle_rejections(base: Mapping[str, Any]) -> list[_Run]:
+    """Design D7 with Fable's additions: each false claim about one module's declared and locked facts."""
+    doubled = next((e for e in base["lock"] if len(e["configurations"]) > 1), None)
+    fabricated = [{"configuration": "implementation", "coordinate": "x:x:1", "kind": "module", "source": u["source"], "via": ""}
+                  for u in base["unresolved"][:1]]  # fmt: skip
+    return [
+        ("declaration-moved", _with(base, "declarations", _changed_entry(lambda d: True, configuration="moved")), "declarations"),
+        ("declaration-dropped", _with(base, "declarations", lambda d: d[1:]), "declarations"),
+        ("unresolved-called-a-declaration", {**base, "declarations": [*base["declarations"], *fabricated]}, "declarations"),
+        ("unresolved-dropped", _with(base, "unresolved", lambda u: u[1:]), "frontier"),
+        (
+            "unresolved-reclassified",
+            _with(base, "unresolved", _changed_entry(lambda u: u["class"] != "limit", **{"class": "limit"})),
+            "frontier",
+        ),
+        ("lock-version-changed", _with(base, "lock", lambda e: [{**e[0], "coordinate": e[0]["coordinate"] + ".x"}, *e[1:]]), "lock"),
+        (
+            "lock-configuration-dropped",
+            _with(
+                base,
+                "lock",
+                _changed_entry(lambda e: e == doubled, configurations=(doubled or {"configurations": [0]})["configurations"][1:]),
+            ),
+            "lock",
+        ),
+    ]
+
+
+def _uv_rejections(base: Mapping[str, Any]) -> list[_Run]:
+    sources = base["sources"]
+    foreign = next((i for i, source in enumerate(sources) if source != "pypi"), len(sources))
+    context = next((i for i, edge in enumerate(base["edges"]) if edge[2]), len(base["edges"]))
+    return [
+        ("edge-dropped", _with(base, "edges", lambda e: e[1:]), "graph"),
+        ("edge-context-dropped", _with(base, "edges", lambda e: [[*x[:2], ""] if i == context else x for i, x in enumerate(e)]), "graph"),
+        ("source-called-pypi", _with(base, "sources", lambda s: ["pypi" if i == foreign else x for i, x in enumerate(s)]), "provenance"),
+        ("direct-flipped", _with(base, "direct", lambda d: d[1:]), "graph"),
+        ("frontier-dropped", _with(base, "frontier", lambda f: f[1:]), "frontier"),
+    ]
+
+
+def _relabelled(record: Mapping[str, Any], basis: str) -> list[str]:
+    return sorted({label.replace("[basis: lock]", f"[basis: {basis}]") for label in record["labels"]})
+
+
+def _shared_claims(kind: str, product: Mapping[str, Any]) -> list[_Run]:
+    """Records wrong on both sides at once (finding 3): each must fail although the two agree."""
+    complete = m5a1.codec.code_for("coverage", product["coverage"]) == "complete"
+    flipped = m5a1.codec.word("coverage", "incomplete" if complete else "complete")
+    out: list[_Run] = [("coverage-flipped", {**product, "coverage": flipped}, "completeness")]
+    out += [(f"lock-called-{basis}", {**product, "labels": _relabelled(product, basis)}, "labels") for basis in ("estimate", "native")]
+    if kind == "gradle-inventory":
+        out += [(f"{name}-claimed", {**product, "graph": {**product["graph"], name: "answered"}}, "labels") for name in product["graph"]]
+    return out
+
+
+def _replays(loaded: Verified, form: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
+    """The uv form's real replays (findings 4 and 6): each a product answer to another question, scored against this form."""
+    target = form["target"]
+
+    def ask(world: Verified, **change: Any) -> Any:
+        return functools.partial(project_form, world, {**form, "target": {**target, **change}}, {})
+
+    other = "linux" if target["platform"] != "linux" else "win32"
+    project = str(PurePosixPath(form["module"]) / "pyproject.toml")
+    controls = {}
+    for name, control in loaded.controls.items():
+        files = control["payload"].get("files", {}) if control.get("kind") == "reader" else {}
+        if project in files:
+            text = files[project].replace("dependencies = [", 'dependencies = ["added-after-the-lock", ', 1)
+            control = {**control, "payload": {**control["payload"], "files": {**files, project: text}}}
+        controls[name] = control
+    return [
+        ("another-target", ask(loaded, platform=other), "graph"),
+        ("without-the-groups", ask(loaded, groups=[]), "graph"),
+        ("without-the-extras", ask(loaded, extras=[]), "graph"),
+        ("stale-project", ask(dataclasses.replace(loaded, controls=controls)), "completeness"),
+        ("unstated-target", ask(loaded, python=None), "unprojected"),
+    ]
+
+
 def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
     """Each control PASS only when the scorer FAILs it under its own gate. The base is each form with the product's own record
     (finding 6): before the author's forms exist this proves the scorer's sensitivity only; slice 5 reruns these on the pilot
@@ -960,10 +1230,28 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
             continue
         product = project_form(loaded, form, forms)
         base = {**form, **product}
-        root = str(product.get("root") or (product["notes"][0]["subject"] if product.get("notes") else "x:x:1"))
         fixed: Any = functools.partial(dict, product)
-        runs: list[tuple[str, Mapping[str, Any], str]] = list(_note_mutations(base, root))
-        if kind == "4":
+        runs: list[_Run] = []
+        if kind == "6":
+            for half in ("managed", "unmanaged"):
+                runs += [(f"{half}-{n}", {**base, half: m}, g) for n, m, g in _note_mutations(product[half], product[half]["root"])]
+        elif kind in ("4", "5", "7", "8"):
+            root = str(product.get("root") or (product["notes"][0]["subject"] if product.get("notes") else "x:x:1"))
+            runs += _note_mutations(base, root)
+        if kind == "gradle-inventory" or kind == "uv-inventory":
+            runs += _gradle_rejections(base) if kind == "gradle-inventory" else _uv_rejections(base)
+            for label, wrong, gate in _shared_claims(kind, product):
+                judge(f"{name}:{label}", {gate}, kind, {**form, **wrong}, functools.partial(dict, wrong))
+            for label, produce, gate in _replays(loaded, base) if kind == "uv-inventory" else ():
+                judge(f"{name}:{label}", {gate}, kind, base, produce)
+        elif kind == "6":
+            runs += m5a1._conflict_rejections(base)
+            seen = _observe6(loaded, form)
+            for label, tamper, gate in m5a1._conflict_faults(base):
+                tampered6 = dict(seen)
+                tamper(tampered6)
+                judge(f"{name}:{label}", {gate}, kind, base, functools.partial(_project6, tampered6, base, forms))
+        elif kind == "4":
             runs += [r for r in m5a1._graph_rejections(base) if not r[0].startswith("note")]
         elif kind == "5":
             runs += [r for r in m5a1._why_rejections(base) if not r[0].startswith("note")]

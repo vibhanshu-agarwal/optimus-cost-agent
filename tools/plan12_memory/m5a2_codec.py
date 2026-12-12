@@ -9,6 +9,9 @@ the successor contract (Task 9's later slices); until then their leaves trip `un
 Slice 2 (Fable 5.2 round 158 review 2): notes are explicit `{subject, kind, profile}` entries, every one scored (#868), in the
 product's own kinds (#871); case 1 scores compatibility, Java compatibility, each support line, publication and the
 recommendation as separate fields (#867), each word set the product's statuses plus `absent`, and its gate is derived.
+
+Slice 4b (Fable 5.2 round 158 review 5): the cases `gradle-inventory` and `uv-inventory`, one module's inventory each, whose
+every field an author can read off the build, project and lock files with the conventions below.
 """
 
 from __future__ import annotations
@@ -100,6 +103,29 @@ def table_faults(table: Any) -> list[str]:
     return faults
 
 
+# Slice 4b (finding 2): the Gradle scanner's own codes follow its check order, which no author can derive, so a form carries
+# one of these classes. A test holds that every code the scanner emits is mapped.
+GRADLE_CLASSES: Final[Mapping[str, str]] = {
+    "interpolation": "dynamic",
+    "dynamic_version": "dynamic",
+    "rich_version": "dynamic",
+    "conditional_logic": "convention",
+    "convention_logic": "convention",
+    "declaration_closure": "unsupported",
+    "unsupported_syntax": "unsupported",
+    "unsupported_notation": "unsupported",
+    "build_tooling": "tooling",
+    "project_dependency": "project",
+    "no_catalog": "catalog",
+    "unknown_catalog_alias": "catalog",
+    "plugin_not_applied": "plugin",
+    "plugin_version_elsewhere": "plugin",
+    "nesting_limit": "limit",
+    "declaration_limit": "limit",
+    "unresolved_limit": "limit",
+}
+
+
 def _own(*codes: str) -> dict[str, tuple[str, ...]]:
     return {code: (code,) for code in codes}
 
@@ -111,6 +137,11 @@ WORDS: Final[Mapping[str, Mapping[str, tuple[str, ...]]]] = {
     "support": {**m5a1.WORDS["support"], **_own(ABSENT)},  # support_fact statuses
     "publication": _own("published", "listed", "unpublished", "prerelease", "unknown", ABSENT),  # _publication_fact
     "recommendation": _own("recommended", "not_recommended", "unknown", ABSENT),  # Advice.status
+    "gradle_kind": _own("module", "platform", "enforced_platform", "constraint"),  # GradleDeclaration.kind
+    "gradle_class": _own(*sorted(set(GRADLE_CLASSES.values()))),
+    "graph_answer": _own("unknown"),  # a Gradle graph answer before a pinned native report
+    "uv_frontier": _own("target_unknown", "ambiguous_fork", "ambiguous_source", "missing_package"),
+    "uv_stale": _own("requires_python_changed", "requires_dist_changed", "requires_dev_changed"),
 }
 
 
@@ -172,9 +203,9 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     ),
     "identity": (
         "Maven: group:artifact:version; type and classifier are not part of identity (edges are keyed without them and the first"
-        " declaration wins). Gradle: a lock entry is group:artifact:version with the sorted configurations that lock it. uv: the"
-        " normalized package name and version for the case's target Python version and platform; a marker fork is one node per"
-        " locked version, and an edge carries its extras."
+        " declaration wins). Gradle: a lock entry is group:artifact:version with the sorted configurations that lock it. uv:"
+        " name==version with the normalized name, or `name (dynamic)` for a local package whose lock entry has no version; a name"
+        " is a node once per version the target reaches."
     ),
     "references": (
         "A coordinate reference is a zero-based index into the case's coordinates: the root first, then the others sorted by"
@@ -183,7 +214,7 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     "scope": (
         "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared"
         " compile whose effective scope is runtime; case 5's paths use the effective scope. A declared scope is source-derived only: no native tree"
-        " corroborates it."
+        " corroborates it. Gradle: the configuration, as written. uv: an edge's context (see uv_inventory)."
     ),
     "notes": {
         "kinds": list(NOTE_KINDS),
@@ -191,7 +222,66 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         "entry": "subject (the declaring POM; limit names the root), kind, profile (the id for a profile kind, else empty)",
         "order": "ascending by subject, kind, profile, with no duplicate entry",
     },
-    "completeness": "An answer is complete only with no frontier stop, no conflict and no note.",
+    "completeness": (
+        "An answer is complete only with no frontier stop, no conflict and no note. Gradle: never complete, since its graph is"
+        " unknown. uv: complete exactly when `frontier` and `stale` are both empty."
+    ),
+    "gradle_inventory": {
+        "files": "One module's build.gradle or build.gradle.kts, the root's gradle/libs.versions.toml and the module's gradle.lockfile.",
+        "source": (
+            "`path:line`: the workspace-relative build file and the line of the statement's first non-blank character. Lists that"
+            " carry a source are ordered by its path, then its line as a number, then the entry's other fields as written below."
+        ),
+        "declarations": (
+            "Only statements directly in the build file's one top-level `dependencies` block, or in a `constraints` block directly"
+            " inside it. Admitted forms, each on one statement (a newline outside parentheses ends a statement): a configuration and"
+            " one literal string group:artifact or group:artifact:version; a configuration and group/name/version literals in map"
+            " notation; either of these inside platform(...) or enforcedPlatform(...); a `libs.` alias or `libs.bundles.` bundle of the"
+            " catalog whose versions are literals or absent. `via` is the accessor as written (libs.x.y, or libs.bundles.z on each"
+            " member), else empty. `kind` is module, platform, enforced_platform or constraint. Ordered by source, coordinate,"
+            " configuration."
+        ),
+        "unresolved": (
+            "Every other statement in a dependencies block, one entry per line and class, ordered by source, then class. dynamic: a"
+            " version that is interpolated, a range, has a +, starts with `latest.`, or is a rich catalog version. convention: an"
+            " if/loop/try inside the block (one entry at its own line, its content not listed), and each statement of a dependencies"
+            " block nested in any other block (allprojects, subprojects, sourceSets, an if). unsupported: any other form, a notation"
+            " with @ or other than two or three parts, and a declaration that carries a closure (which is also listed as a"
+            " declaration; the closure's content is not listed). tooling: each statement of a buildscript block's dependencies."
+            " project: project(...). catalog: no catalog, or an alias or bundle it lacks. plugin: the org.springframework.boot plugin"
+            " line with no version or with `apply`; its interpolated or dynamic version is dynamic. limit: a bound the reader"
+            " reached."
+        ),
+        "lock": (
+            "Each gradle.lockfile entry with its configurations sorted, ordered by coordinate; lock_empty lists the configurations"
+            " the file records as empty, sorted."
+        ),
+        "graph": "why, conflicts and diff are each `unknown`: they need a pinned native resolution report.",
+    },
+    "uv_inventory": {
+        "target": "The case's Python version, sys_platform and machine, and its selected extras and groups, normalized, sorted, with no duplicate.",
+        "coordinates": "The root first, then every other package the target reaches from it, in code-point order.",
+        "sources": (
+            "Aligned with coordinates[1:], from the lock's `source`: `pypi` for registry https://pypi.org/simple;"
+            " `registry:<host>` for another registry, without user info or port (`registry:local` when it has no host); `workspace`"
+            " for editable, virtual and directory; else the lock's own key (git, url, path)."
+        ),
+        "direct": "The indices of the packages the root itself asks for, under the selected extras and groups. Another version of the same name is not direct.",
+        "edges": (
+            "[requester, package, context], sorted, with no duplicate. context is empty for a plain dependency, `extra <name>` for"
+            " one listed under an extra of the requester, `group <name>` for one listed under a group of the root. Only edges whose"
+            " marker holds for the target."
+        ),
+        "frontier": (
+            "{from, to, reason} by package name, sorted, with no duplicate. target_unknown: a marker on platform_release or"
+            " platform_version, which the target does not state. ambiguous_fork: several versions fit and no resolution marker picks"
+            " one. ambiguous_source: one version from several sources fits. missing_package: the lock has no such package."
+        ),
+        "stale": (
+            "Where the project file and the lock disagree, sorted: requires_python_changed, requires_dist_changed (dependencies and"
+            " extras), requires_dev_changed (dependency groups). A marker counts by what it decides, not how it is written."
+        ),
+    },
     "advisories": (
         "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; an"
         " identity never queried is never a no match."
@@ -232,8 +322,52 @@ _LABEL_RULES: Final[Mapping[str, Rule]] = {
         "the distinct answer kinds and bases of the operation's rendered rows (inventory, why, advisories, conflicts)",
         "'<answer|unknown|unlabelled> [basis: <basis>]', distinct and sorted; each basis is judged against the case's cell",
     )
-    for case in ("4", "5", "7", "8")
+    for case in ("4", "5", "6", "7", "8", "gradle-inventory", "uv-inventory")
 }
+
+
+def _rules(case: str, *rows: tuple[str, str, str, str, str]) -> dict[str, Rule]:
+    return {f"{case}:$.{leaf}": Rule(cls, gate, source, encoding) for leaf, cls, gate, source, encoding in rows}
+
+
+# Slice 4b: each field of the two inventories, under the gate its control names (finding 8).
+_GRADLE: Final = _rules(
+    "gradle-inventory",
+    ("module", "input", "custody", "the module the estimate was made for", "its directory, `.` for the root"),
+    ("declarations[].configuration", "scored", "declarations", "GradleDeclaration.configuration", "as written"),
+    ("declarations[].coordinate", "scored", "declarations", "GradleDeclaration group, artifact, version", "g:a:v, or g:a with no version"),
+    ("declarations[].kind", "scored", "declarations", "GradleDeclaration.kind", "words:gradle_kind"),
+    ("declarations[].source", "scored", "declarations", "GradleDeclaration.source", "path:line"),
+    ("declarations[].via", "scored", "declarations", "GradleDeclaration.via", "the catalog accessor, else empty"),
+    ("unresolved[].source", "scored", "frontier", "the rendered `unresolved` stops", "path:line"),
+    ("unresolved[].class", "scored", "frontier", "GRADLE_CLASSES of the stop's code", "words:gradle_class"),
+    ("lock[].coordinate", "scored", "lock", "LockEntry", "group:artifact:version"),
+    ("lock[].configurations[]", "scored", "lock", "LockEntry.configurations", "sorted"),
+    ("lock_empty[]", "scored", "lock", "GradleLock.empty", "sorted"),
+    *(
+        (f"graph.{name}", "scored", "labels", f"the `{name}` result is failed with the native-report reason", "words:graph_answer")
+        for name in ("why", "conflicts", "diff")
+    ),
+    ("coverage", "scored", "completeness", "OperationResult.status", "words:coverage"),
+)
+_UV: Final = _rules(
+    "uv-inventory",
+    ("module", "input", "custody", "the project the estimate was made for", "its directory, `.` for the root"),
+    *((f"target.{name}", "input", "custody", "the estimate's own target", "the value") for name in ("python", "platform", "machine")),
+    *((f"target.{name}[]", "input", "custody", "the projection's own selection", "normalized, sorted") for name in ("extras", "groups")),
+    ("root", "scored", "coordinate", "UvGraph.root", "name==version"),
+    ("coordinates[]", "scored", "graph", "the rendered `dep` rows, equal to the graph's nodes", "the root, then code-point order"),
+    ("sources[]", "scored", "provenance", "the rendered `dep` rows", "aligned with coordinates[1:]"),
+    ("direct[]", "scored", "graph", "the rendered `dep` rows", "indices into coordinates, ascending"),
+    ("edges[][0]", "scored", "graph", "UvEdge.parent", "an index into coordinates"),
+    ("edges[][1]", "scored", "graph", "UvEdge.child", "an index into coordinates"),
+    ("edges[][2]", "scored", "graph", "UvEdge.context", "empty, `extra <name>` or `group <name>`"),
+    ("frontier[].from", "scored", "frontier", "the rendered stop", "a package name"),
+    ("frontier[].to", "scored", "frontier", "the rendered stop", "a package name"),
+    ("frontier[].reason", "scored", "frontier", "the rendered stop", "words:uv_frontier"),
+    ("stale[]", "scored", "completeness", "the rendered stale readings", "words:uv_stale"),
+    ("coverage", "scored", "completeness", "OperationResult.status", "words:coverage"),
+)
 
 RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds that)
     **{k: r for k, r in m5a1.RULES.items() if ".note_" not in k and k != "1:$.current_support"},
@@ -241,6 +375,8 @@ RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds t
     **_NOTE_RULES,
     **_CASE1,
     **_LABEL_RULES,
+    **_GRADLE,
+    **_UV,
 }
 
 # Slice 4 (Fable 5.2 review 4, finding 3): the case shapes are derived from the rule paths, so the codec the author receives is
