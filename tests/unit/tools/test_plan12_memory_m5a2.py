@@ -1261,8 +1261,10 @@ def test_every_code_the_gradle_scanner_emits_has_one_class() -> None:
 def test_the_uv_word_sets_are_the_codes_the_projection_emits() -> None:
     source = Path("src/context_engine/uv_dependency.py").read_text(encoding="utf-8")
     assert set(re.findall(r'reasons\.append\("(\w+)"\)', source)) == set(codec2.WORDS["uv_stale"])
-    stops = set(re.findall(r'frontier\.append\(f"(\w+):', source)) | set(re.findall(r'"(ambiguous_\w+)"', source))
-    assert stops == set(codec2.WORDS["uv_frontier"])
+    stops = set(re.findall(r'frontier\.append\(f"(\w+):', source))
+    # uv reads no lock with an edge the other three would name, so it is refused whole now (Codex CP1 seventh review, 5); they stay
+    # in the conventions the pilot's author was given, and leave with Task 10's contract
+    assert stops == set(codec2.WORDS["uv_frontier"]) - {"ambiguous_fork", "ambiguous_source", "missing_package"}
 
 
 def test_a_graph_or_completeness_claim_both_sides_share_still_fails(tmp_path: Path) -> None:

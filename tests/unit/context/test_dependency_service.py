@@ -2238,6 +2238,7 @@ WORKSPACE_EDITS: dict[str, tuple[str, bytes, bytes, str]] = {
     "root without its build system": ("pyproject.toml", b'[build-system]\nrequires = ["hatchling"]\n', b"", "stale: members_changed"),
     "member no package": ("libs/core/pyproject.toml", b"[project]", b"[tool.uv]\npackage = false\n[project]", "stale: members_changed"),
     "member with a build system": ("libs/core/pyproject.toml", b"[project]", b'[build-system]\nrequires = ["hatchling"]\n[project]', ""),
+    "member's environments": ("libs/core/pyproject.toml", b"[project]", b"[tool.uv]\nenvironments = {}\n[project]", "not fully checked: resolution_settings"),
     "member no source names": ("pyproject.toml", b"core = { workspace = true }\n", b"", "stale: members_changed"),
 }  # fmt: skip
 
@@ -2313,6 +2314,36 @@ def test_a_member_that_appears_after_the_estimate_sends_nothing(pypi_online: Wor
     result = session.advisories(UV_LINUX, phase="explicit")
     assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
     assert pypi_online.sent() == []
+
+
+@pytest.mark.parametrize("members", [b'"libs/*"', b'"libs/*", "libs/c*"'])
+def test_a_member_that_appears_while_the_folder_is_read_sends_nothing(pypi_online: World, tmp_path: Path, members: bytes) -> None:
+    """Codex CP1 seventh review, 1: each folder is listed once, so what is compared before a send is what the pattern was matched in."""
+    root = workspace(tmp_path, {**_uv_workspace(members), "libs/.keep/readme.md": b"no project"})
+    session = pypi_online.session(root)
+    folders, seen = session.folders, []
+
+    def listing(folder: str) -> tuple[str, ...] | None:
+        found = folders(folder)
+        seen.append(folder)
+        (root / "libs/api").mkdir(exist_ok=True)
+        (root / "libs/api/pyproject.toml").write_bytes(b'[project]\nname = "api"\nversion = "1"\ndependencies = ["idna<3.10"]\n')
+        return found
+
+    session.folders = listing
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]" and pypi_online.sent() == []
+    assert seen == ["libs", "libs"]  # once for the estimate, once before the send
+
+
+def test_a_lock_a_merge_damaged_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
+    """Codex CP1 seventh review, 5."""
+    files = _uv_workspace(b'"libs/*"')
+    files["uv.lock"] += (
+        b'[[package]]\nname = "other"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\ndependencies = [{ name = "gone" }]\n'
+    )
+    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+    assert result.reason == "dependency.uv_lock_malformed" and pypi_online.sent() == []
 
 
 @pytest.mark.parametrize("members", [b'"libs/core", "**/api"', b'"libs/[a-c]ore"', b'"lib*/core"', b'"../core"', b'"libs/**"'])

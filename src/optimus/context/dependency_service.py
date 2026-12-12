@@ -647,7 +647,7 @@ class DependencySession:
                 graph = replace(graph, unchecked=tuple(dict.fromkeys((*graph.unchecked, "resolution_settings"))))
             for path in (declared or set()) - projects.keys():  # uv refuses a member's folder without a usable project file,
                 above, name = posixpath.split(posixpath.dirname(path))  # but passes over one that is not there, or hidden
-                listed[above] = inside = self.folders(above)
+                inside = self._inside(above, listed)
                 if inside is None or name in inside and not (name.startswith(".") and reads[path] == "reason:missing"):
                     declared = None
             if declared is None:  # a member that is not in the lock may have a name the lock takes from PyPI
@@ -659,6 +659,12 @@ class DependencySession:
         local |= {package.name for package in lock.packages if not package.public}
         public = {(package.name, package.version) for package in lock.packages if package.public and package.version}
         return UvEstimate(directory, graph, options.target, frozenset(local), frozenset(public), bound, listed)
+
+    def _inside(self, folder: str, listed: dict[str, tuple[str, ...] | None]) -> tuple[str, ...] | None:
+        """One listing of a folder for the whole estimate: the one compared before a send (Codex CP1 seventh review, 1)."""
+        if folder not in listed:
+            listed[folder] = self.folders(folder)
+        return listed[folder]
 
     def _declared_members(self, root: UvProject | None, lock_folder: str, listed: dict[str, tuple[str, ...] | None]) -> set[str] | None:
         """The project files the workspace root may take as members now, or None when that cannot be established; each folder
@@ -675,7 +681,7 @@ class DependencySession:
                 return None
             names: Iterable[str] = (last,)
             if set(last) & set("*?"):
-                listed[folder] = inside = self.folders(folder)
+                inside = self._inside(folder, listed)
                 if inside is None:
                     return None
                 names = (name for name in inside if fnmatchcase(name, last))

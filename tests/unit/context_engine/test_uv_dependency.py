@@ -203,7 +203,19 @@ def test_the_module_uses_only_the_stdlib_and_packaging() -> None:
     tree = ast.parse(Path(uv_module.__file__).read_text(encoding="utf-8"))
     roots = {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
     roots |= {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    stdlib = {"__future__", "dataclasses", "functools", "math", "posixpath", "re", "tomllib", "collections", "typing", "urllib"}
+    stdlib = {
+        "__future__",
+        "dataclasses",
+        "functools",
+        "itertools",
+        "math",
+        "posixpath",
+        "re",
+        "tomllib",
+        "collections",
+        "typing",
+        "urllib",
+    }
     assert roots <= stdlib | {"packaging", "context_engine"}
     assert not any(isinstance(node, ast.ImportFrom) and node.module == "urllib.request" for node in ast.walk(tree))
 
@@ -243,18 +255,6 @@ def test_an_unknown_target_keeps_every_conditional_edge_on_the_frontier() -> Non
     assert "requests==2.32.3" in names(unknown)  # an unconditional edge is still followed
 
 
-def test_an_unversioned_edge_to_a_forked_name_needs_the_target_to_choose() -> None:
-    lock = LOCK.replace(
-        b'{ name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < \'3.12\'" },\n'
-        b'    { name = "numpy", version = "2.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= \'3.12\'" },',
-        b'{ name = "numpy" },',
-    )
-    assert lock != LOCK
-    assert "numpy==2.1.0" in names(graph(lock=lock))  # resolution markers pick one fork
-    unknown = graph(target=None, lock=lock)
-    assert any("ambiguous_fork" in line and "numpy" in line for line in unknown.frontier)
-
-
 def test_sources_are_classified_and_only_public_pypi_counts_as_public() -> None:
     projected = graph()
     sources = {node.name: node.source for node in projected.nodes}
@@ -290,11 +290,32 @@ def test_a_member_is_chosen_explicitly_and_must_be_a_local_package() -> None:
         graph(member="requests")  # a registry package is not a workspace member
 
 
-def test_ambiguous_names_and_sources_are_not_guessed() -> None:
-    duplicate = LOCK + b'\n[[package]]\nname = "Urllib3"\nversion = "2.2.2"\nsource = { registry = "https://pypi.acme.example/simple" }\n'
-    projected = graph(lock=duplicate)
-    assert any("ambiguous_source" in line and "urllib3" in line for line in projected.frontier)
-    assert "urllib3==2.2.2" not in names(projected)
+ROW = '\n[[package]]\nname = "{}"\nversion = "{}"\nsource = {{ registry = "{}" }}\n{}'
+DAMAGED = {  # what a bad merge leaves; real uv 0.11.29 reads none of these
+    "a row gone": LOCK.replace(b'name = "ruff"\nversion', b'name = "ruff-next"\nversion'),
+    "a row twice": LOCK + ROW.format("Ruff", "0.6.0", "https://pypi.org/simple", "").encode(),
+    "two versions and an edge with none": LOCK + ROW.format("requests", "1.0", "https://pypi.org/simple", "").encode(),
+    "two sources and an edge with none": LOCK + ROW.format("Urllib3", "2.2.2", "https://pypi.acme.example/simple", "").encode(),
+    "another version": LOCK.replace(b'{ name = "numpy", version = "2.1.0"', b'{ name = "numpy", version = "2.1.1"'),
+    "another source": LOCK.replace(b'    { name = "requests" },\n]', b'    { name = "requests", source = { registry = "https://x.invalid" } },\n]', 1),
+    "a package nothing asks for": LOCK + ROW.format("other", "1", "https://pypi.org/simple", 'dependencies = [{ name = "gone" }]').encode(),
+}  # fmt: skip
+
+
+DAMAGED |= {
+    "an unnamed extra": LOCK.replace(b'extra = ["binary"]', b'extra = [""]', 1),
+    "markers of another type": LOCK.replace(
+        b"resolution-markers = [\n    \"python_full_version >= '3.12'\",", b"resolution-markers = [\n    1,", 1
+    ),
+}
+
+
+@pytest.mark.parametrize("damage", DAMAGED)
+def test_a_lock_whose_edges_do_not_name_one_package_each_is_malformed(damage: str) -> None:
+    """Codex CP1 seventh review, 5: wherever the edge is, selected or not, and nothing is guessed."""
+    assert DAMAGED[damage] != LOCK
+    with pytest.raises(UvRejected, match="lock_malformed"):
+        parse_uv_lock(DAMAGED[damage])
 
 
 @pytest.mark.parametrize(
@@ -565,8 +586,8 @@ def test_another_members_changed_requirements_make_the_lock_stale() -> None:
     ],
 )
 def test_a_member_that_uv_would_lock_as_another_kind_is_stale(says: str, named: bool, kind: str, member: bool) -> None:
-    """Fable on the sixth review's fixes, 2: as real uv 0.11.29 locks each one, `directory` for a member its source calls not
-    editable. A path dependency is what its source says, unless it says itself that it is no package."""
+    """Fable on the sixth review's fixes, 2: as real uv 0.11.29 locks each one, `directory` only for a member its source calls
+    not editable (Codex CP1 seventh review, 2). A path dependency is what its source says, unless it says itself that it is no package."""
     source = "[tool.uv.sources]\ncore = { workspace = true }" * named
     app = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{source}'.encode())
     core = parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n{says}'.encode())
@@ -576,7 +597,7 @@ def test_a_member_that_uv_would_lock_as_another_kind_is_stale(says: str, named: 
             f'version = 1\n{members}\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
             f'[[package]]\nname = "core"\nversion = "1"\nsource = {{ {locked} = "core" }}\n'.encode()
         )
-        changed = (locked == "virtual") != (kind == "virtual") if member else locked == "directory" and "false" in says
+        changed = locked != kind if member else locked == "directory" and "false" in says
         stale = project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], core),)).stale
         assert stale == (("members_changed",) if changed else ()), locked
 
@@ -652,11 +673,60 @@ def test_a_diff_compares_sources_and_every_version_of_a_name() -> None:
     assert rows[0].startswith("compare app==0.1.0 for ") and rows[0].endswith(" [basis: lock]")
 
 
+@pytest.mark.parametrize("says", ["", "[build-system]"])
+def test_a_member_its_source_calls_not_editable_is_unchecked_not_changed(says: str) -> None:
+    """uv locks it as `directory` then; the source itself is said (Codex CP1 seventh review, 2)."""
+    app = parse_pyproject(b'[project]\nname = "app"\nversion = "1"\n[tool.uv.sources]\ncore = { workspace = true, editable = false }')
+    core = parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n{says}'.encode())
+    lock = parse_uv_lock(
+        b'version = 1\n[manifest]\nmembers = ["app", "core"]\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { directory = "core" }\n'
+    )
+    graph_ = project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], core),))
+    assert graph_.stale == () and "conditional_sources" in graph_.unchecked
+
+
+@pytest.mark.parametrize(("holder", "kind"), [("app", "virtual"), ("core", "editable"), ("root", "editable")])
+def test_a_source_that_names_its_own_project_does_not_have_it_installed(holder: str, kind: str) -> None:
+    """Codex CP1 seventh review, 2: uv 0.11.29 asks whether another member takes it from the workspace, wherever that is said."""
+    source = "[tool.uv.sources]\napp = { workspace = true }"
+    files = {
+        name: parse_pyproject(f'[project]\nname = "{name}"\nversion = "1"\n{source if holder == name else ""}'.encode())
+        for name in ("root", "app", "core")
+    }
+    files |= {name: files[name].under(files["root"]) for name in ("app", "core")}  # as the service reads a member
+    for locked in ("virtual", "editable"):
+        rows = "".join(
+            f'[[package]]\nname = "{name}"\nversion = "1"\nsource = {{ {locked if name == "app" else "virtual"} = "{path}" }}\n'
+            for name, path in (("root", "."), ("app", "app"), ("core", "core"))
+        )
+        lock = parse_uv_lock(f'version = 1\n[manifest]\nmembers = ["root", "app", "core"]\n{rows}'.encode())
+        beside = tuple((package, files[package.name]) for package in lock.packages[1:])
+        stale = project_lock(lock, files["root"], member="root", target=None, workspace=beside).stale
+        assert stale == (() if locked == kind else ("members_changed",))
+
+
+@pytest.mark.parametrize(
+    ("members", "stale"), [('["app", "core"]', ()), ('["app"]', ("requires_dist_changed",)), ("[]", ("requires_dist_changed",))]
+)
+def test_a_workspace_source_names_a_member(members: str, stale: tuple[str, ...]) -> None:
+    """Codex CP1 seventh review, 3: the folder was locked as a path dependency, and uv refuses `workspace = true` for it."""
+    core = '[[package]]\nname = "core"\nversion = "1"\nsource = { editable = "core" }\n'
+    lock = f'[manifest]\nmembers = {members}\n{core}[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
+    lock += 'dependencies = [{ name = "core" }]\n[package.metadata]\nrequires-dist = [{ name = "core", editable = "core" }]\n'
+    project = b'[project]\nname = "app"\nversion = "1"\ndependencies = ["core"]\n[tool.uv.sources]\ncore = { workspace = true }\n'
+    assert project_lock(parse_uv_lock(f"version = 1\n{lock}".encode()), parse_pyproject(project), member="app", target=None).stale == stale
+
+
 def test_direct_is_the_package_the_project_asks_for_not_every_version_of_its_name() -> None:
     """Fable slice 4b review 5: the project asks for urllib3 1.26 and requests brings in 2.2.2; only the first is direct."""
     lock = LOCK.replace(
-        b'    { name = "requests" },\n]', b'    { name = "requests" },\n    { name = "urllib3", version = "1.26.0" },\n]', 1
-    ).replace(b'dependencies = [{ name = "urllib3" }, ', b'dependencies = [{ name = "urllib3", version = "2.2.2" }, ')
+        b'    { name = "requests" },\n]',
+        f'    {{ name = "requests" }},\n    {{ name = "urllib3", version = "1.26.0", source = {PYPI} }},\n]'.encode(),
+        1,
+    ).replace(
+        b'dependencies = [{ name = "urllib3" }, ', f'dependencies = [{{ name = "urllib3", version = "2.2.2", source = {PYPI} }}, '.encode()
+    )
     lock += b'\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\nsource = { registry = "https://pypi.org/simple" }\n'
     rows = uv_inventory_result(graph(lock=lock)).rows
     assert "dep urllib3==1.26.0 from pypi (direct) [basis: lock]" in rows
@@ -666,7 +736,10 @@ def test_direct_is_the_package_the_project_asks_for_not_every_version_of_its_nam
 def test_a_name_at_one_version_from_two_sources_is_not_a_fork() -> None:
     """Fable slice 4b review 5: the conflicts row says "several versions", so it counts versions, not packages."""
     other = b'\n[[package]]\nname = "requests"\nversion = "2.32.3"\nsource = { registry = "https://pypi.acme.example/simple" }\n'
-    lock = LOCK.replace(b'    { name = "requests" },\n]', f'    {{ name = "requests", source = {PYPI} }},\n]'.encode(), 1) + other
+    lock = (
+        LOCK.replace(b'    { name = "requests" },\n]', f'    {{ name = "requests", version = "2.32.3", source = {PYPI} }},\n]'.encode(), 1)
+        + other
+    )
     projected = graph(lock=lock)
     assert "requests==2.32.3" in names(projected) and projected.forks == ("numpy",)
 
@@ -677,7 +750,7 @@ def test_a_diff_lists_versions_in_version_order() -> None:
 
     def two(first: str, second: str) -> UvGraph:
         text = 'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = ['
-        text += ", ".join(f'{{ name = "x", version = "{version}" }}' for version in (first, second)) + "]\n"
+        text += ", ".join(f'{{ name = "x", version = "{version}", {source} }}' for version in (first, second)) + "]\n"
         text += "".join(f'[[package]]\nname = "x"\nversion = "{version}"\n{source}\n' for version in (first, second))
         return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
 
@@ -940,6 +1013,7 @@ def test_a_package_of_an_index_the_project_no_longer_names_is_unchecked(address:
     [
         'find-links = ["./wheels"]', 'index-strategy = "unsafe-best-match"', "no-build = true", "no-binary-package = ['foo']", 'a-new-key = 1',
         "config-settings = { x = '1' }", 'extra-build-dependencies = { foo = ["bar"] }', 'upgrade-package = ["foo"]', 'torch-backend = "cpu"',
+        'index = [{ url = "https://h.example", ignore-error-codes = [403] }]',
     ],
 )  # fmt: skip
 def test_a_uv_key_this_reader_does_not_know_is_said(tool: str) -> None:
@@ -979,9 +1053,47 @@ def test_a_lock_form_this_reader_does_not_compare_is_said(head: str, reason: str
     assert _fresh("", "", "", head).unchecked == ((reason,) if reason else ())
 
 
-@pytest.mark.parametrize("beside", ['path = "x/foo-1.whl"', "lfs = true"])
-def test_a_source_form_this_reader_does_not_compare_is_said(beside: str) -> None:
-    source = f'[tool.uv.sources]\nfoo = {{ git = "https://h.example/r", {beside} }}'
+REFUSED = [  # a value real uv 0.11.29 stops at, in the workspace root and in a member alike
+    "environments = {}", 'environments = "x"', 'environments = [""]', "required-environments = {}", "required-environments = [1]", 'package = "false"',
+    "package = 1", 'managed = "true"', "default-groups = {}", 'default-groups = "dev"', "default-groups = [1]", 'default-groups = [""]',
+    "dependency-groups = []", "workspace = { excludes = [] }", 'index = [{ url = "https://h.example", explicit = true }]',
+    'index = [{ name = "a b", url = "https://h.example" }]', 'index = [{ name = 1, url = "https://h.example" }]', 'index = [{ name = "x", url = "" }]',
+    'index = [{ name = "x", url = "https://h.example", explicit = "true" }]', 'index = [{ url = "https://h.example", default = 1 }]',
+    'index = [{ name = "x", url = "https://h.example", explicit = true, authenticate = "sometimes" }]',
+    'index = [{ name = "x", url = "https://h.example", explicit = true, publish-url = "h" }]',
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("tool", REFUSED)
+def test_a_uv_value_of_another_type_is_said(tool: str) -> None:
+    """Codex CP1 seventh review, 4, as a class: an edit uv refuses may not pass for a checked lock."""
+    assert "resolution_settings" in parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n[tool.uv]\n{tool}\n'.encode()).unread
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "environments = []", "environments = \"sys_platform == 'linux'\"", "package = false", "managed = true", 'default-groups = "all"',
+        'default-groups = ["dev"]', "workspace = { members = [], exclude = [] }",
+        'index = [{ name = "x.y-z_1", url = "./wheels", explicit = true, authenticate = "always", publish-url = "https://h.example/up" }]',
+    ],
+)  # fmt: skip
+def test_a_uv_value_uv_reads_is_not_said(tool: str) -> None:
+    assert parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n[tool.uv]\n{tool}\n'.encode()).unread == ()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        'path = "d", editable = "true"', 'path = "d", package = "false"', 'path = "d", editable = true, package = false', "path = 1", 'workspace = "true"',
+        'git = "https://h.example/r", rev = 1', 'git = "https://h.example/r", rev = "a", tag = "b"', 'git = "not an address"', 'url = "not an address"',
+        'url = "https://h.example/a.zip", subdirectory = 1', 'git = "https://h.example/r", path = "x/foo-1.whl"', 'git = "https://h.example/r", lfs = true',
+    ],
+)  # fmt: skip
+def test_a_source_form_this_reader_does_not_compare_is_said(entry: str) -> None:
+    """Also one uv refuses (Codex CP1 seventh review, 4), whether or not a requirement uses it."""
+    source = f"[tool.uv.sources]\nfoo = {{ {entry} }}"
+    assert parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{source}'.encode()).unread == ("conditional_sources",)
     assert _fresh('"foo"', '{ name = "foo", git = "https://h.example/r" }', source).unchecked == ("conditional_sources",)
 
 
@@ -1072,6 +1184,38 @@ def test_a_lock_from_before_provides_extras_names_its_extras_in_the_requirements
         assert project_lock(lock, parse_pyproject(f"{app}{extra}".encode()), member="app", target=None).stale == stale
 
 
+@pytest.mark.parametrize(("revision", "stale"), [(0, ()), (1, ("requires_dist_changed",)), (3, ("requires_dist_changed",))])
+def test_a_lock_that_names_its_extras_is_compared_by_those_names(revision: int, stale: tuple[str, ...]) -> None:
+    """Codex CP1 seventh review, 6: real uv 0.11.29 wants `provides-extras` from the first revision on."""
+    extra = '[project.optional-dependencies]\nx = ["foo"]'
+    assert _fresh("", '{ name = "foo", marker = "extra == \'x\'" }', extra, f"revision = {revision}").stale == stale
+
+
+FILES = {
+    'sdist = { url = "https://h.example/foo-1.tar.gz", hash = "sha256:00" }': True,
+    "sdist = { }": True,
+    "sdist = 1": False,
+    'wheels = [{ url = "https://h.example/foo-1.0-py3-none-any.whl" }, { filename = "foo-1-py3-none-any.whl" }]': True,
+    'wheels = [{ url = "https://h.example/foo-1%2Bcpu-py3-none-any.whl#sha256=00" }, { path = "w/foo-1+cpu-1-py3-none-any.whl" }]': True,
+    'wheels = [{ url = "https://h.example/foo-2-py3-none-any.whl" }]': False,
+    'wheels = [{ url = "https://h.example/foo-1.tar.gz" }]': False,
+    "wheels = [{ url = 1 }]": False,
+    "wheels = [1]": False,
+    "wheels = { }": False,
+}
+
+
+@pytest.mark.parametrize("files", FILES)
+def test_a_package_whose_files_are_another_version_s_is_malformed(files: str) -> None:
+    """Beside Codex CP1 seventh review, 5: a merge can leave one version's row with another's wheels, which uv refuses."""
+    row = f'[[package]]\nname = "foo"\nversion = "1"\nsource = {PYPI}\n{files}'
+    if FILES[files]:
+        assert _fresh("", "", "", row).unchecked == ()
+    else:
+        with pytest.raises(UvRejected, match="lock_malformed"):
+            _fresh("", "", "", row)
+
+
 def test_an_extra_that_asks_for_nothing_is_part_of_the_lock() -> None:
     """`uv lock --check` of real uv 0.11.29 fails once one is added; it names them all in `provides-extras`."""
     empty = "[project.optional-dependencies]\nx = []"
@@ -1097,12 +1241,21 @@ def test_a_setting_that_changes_how_sources_are_read_is_said(setting: str) -> No
         '[project.optional-dependencies]\na-b = ["foo"]\na_b = ["foo"]',
         '[dependency-groups]\na-b = ["foo"]\na_b = ["foo"]',
         "[tool.uv]\nworkspace = []",
+        "dynamic = {}",
+        "dynamic = [1]",
+        'dynamic = "version"',
+        'dynamic = ["version"]',
     ],
 )
 def test_a_file_uv_refuses_to_read_is_malformed(table: str) -> None:
     """Codex CP1 sixth review, 1, as a class: real uv 0.11.29 reads none of these, so the last spelling may not win quietly."""
     with pytest.raises(UvRejected, match="pyproject_malformed"):
         parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{table}\n'.encode())
+
+
+def test_a_project_version_is_text() -> None:
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(b'[project]\nname = "app"\nversion = 1\n')
 
 
 @pytest.mark.parametrize("version", ["true", "1.0"])
@@ -1164,7 +1317,7 @@ def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
         ('exclude-newer = "2026-01-01"', '[options]\nexclude-newer = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
         ('exclude-newer-package = { idna = "2026-01-01" }', "", ("settings_changed",), ()),
         ("exclude-newer-package = {}", "", (), ()),
-        ("environments = {}", "", ("settings_changed",), ()),  # uv refuses the file
+        ("environments = {}", "", ("settings_changed",), ("resolution_settings",)),  # uv refuses the file
         ("", '[options.exclude-newer-package]\nidna = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
         # a setting only the lock shows may come from uv.toml, the user's own settings or the command line
         ("", '[options]\nresolution-mode = "lowest"', (), ("resolution_settings",)),
