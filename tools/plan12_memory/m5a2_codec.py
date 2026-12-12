@@ -141,7 +141,7 @@ WORDS: Final[Mapping[str, Mapping[str, tuple[str, ...]]]] = {
     "gradle_kind": _own("module", "platform", "enforced_platform", "constraint"),  # GradleDeclaration.kind
     "gradle_class": _own(*sorted(set(GRADLE_CLASSES.values()))),
     "graph_answer": _own("unknown"),  # a Gradle graph answer before a pinned native report
-    "uv_frontier": _own("target_unknown", "ambiguous_fork", "ambiguous_source", "missing_package"),
+    "uv_frontier": _own("target_unknown"),
     "uv_stale": _own(
         "constraints_changed",
         "settings_changed",
@@ -204,7 +204,8 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     "duplicates": (
         "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow"
         " nearest-wins, the first declaration winning (#870 option A). Inside one POM a repeated key keeps its last declaration. What these"
-        " rules leave out is Maven's own: the management of the root, its parents and the BOMs they import replaces the version a"
+        " rules leave out is Maven's own: the management of the root, its parents and the BOMs they import gives every declaration"
+        " without a version its version, the root's own too, and replaces the version a"
         " transitive dependency asks for, and its scope where the entry gives one, and adds the entry's exclusions; a scope that"
         " neither the declaration nor management gives is compile, and a scope passes down by Maven's table; a node's children are"
         " read under the exclusions gathered along the path of its first acceptance. One thing is not Maven's: no profile is applied"
@@ -224,6 +225,7 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
     "references": (
         "A coordinate reference is a zero-based index into the case's coordinates: the root first, then the others sorted by"
         " their identity string in code-point order. Every sorted list of strings is in that order, versions too: 1.10 comes before 1.9."
+        " A sorted list of lists is compared place by place, an index as a number and a string in code-point order; one that begins another comes first."
     ),
     "scope": (
         "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared"
@@ -236,8 +238,8 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         "entry": "subject (the declaring POM; limit names the root), kind, profile (the id for a profile kind, else empty)",
         "read": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import; each of cases 4 to 8 lists all of them.",
         "meaning": {
-            "profile_inactive": "a profile with no activation; each profile has exactly one of the first three kinds",
-            "profile_default": "a profile whose only activation is activeByDefault",
+            "profile_inactive": "a profile with no activation, or with activeByDefault alone and not true; each profile has exactly one of the first three kinds",
+            "profile_default": "a profile whose only activation is activeByDefault, with the value true",
             "profile_conditional": "a profile with any other activation",
             "profile_inputs": "besides, the profile has properties, dependencies or dependencyManagement",
             "profile_repositories": "besides, the profile has repositories",
@@ -292,8 +294,8 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         " expand_candidates is true when it read any candidate. requests_reached_only_below_the_stop are the identities asked for"
         " only below a candidate, sorted. uncaptured_bodies_at_intentional_stop are the candidates' POM and .sha1 URLs no reply"
         " serves, sorted (https://repo1.maven.org/maven2/<group with / for .>/<artifact>/<version>/<artifact>-<version>.pom, and the"
-        " same with .sha1 added); missing_required_bodies are those of a model the walk needed and could not read. request_basis gives, for"
-        " `root` and for each other requester by its group:artifact:version, hex:<sha256> of its POM's bytes."
+        " same with .sha1 added); missing_required_bodies are those of a model the walk needed and could not read. request_basis has one"
+        " entry for `root` and one for every other requester of the key, by its group:artifact:version: hex:<sha256> of its POM's bytes."
     ),
     "gradle_inventory": {
         "files": "One module's build.gradle or build.gradle.kts, the root's gradle/libs.versions.toml and the module's gradle.lockfile.",
@@ -345,15 +347,13 @@ CONVENTIONS: Final[Mapping[str, Any]] = {
         "frontier": (
             "{from, to, reason} by package name, sorted, with no duplicate; what only such an entry leads to is no coordinate."
             " target_unknown: a marker on platform_release or platform_version, which the target does not state."
-            " ambiguous_fork: several versions fit and no resolution marker picks"
-            " one. ambiguous_source: one version from several sources fits. missing_package: the lock has no such package."
         ),
         "stale": (
             "Where the project files and the lock disagree, sorted: requires_python_changed; requires_dist_changed (dependencies and"
             " extras) and requires_dev_changed (dependency groups), each of the project or of another workspace member and"
             " whatever the target selects;"
             " constraints_changed (the workspace root's overrides, constraints and excludes); settings_changed (a resolution"
-            " setting of the workspace root that the lock does not record, unless it is uv's default; an index or a source is no such setting, and a changed source changes the requirement that uses it); members_changed (the"
+            " setting of the workspace root that the lock does not record, unless it is uv's default; an index or a source is no such setting, and a changed source changes the requirement that uses it. An index's address is compared by every character but its user info); members_changed (the"
             " workspace's members, or a local package's name or version). A marker counts by what it decides, not how it"
             " is written. What the product cannot compare with the lock (a setting the lock records and the root does not state alike, an"
             " index the lock uses and the root does not define, a conditional source, a dynamic requirement, no requires-python, a key"
@@ -456,6 +456,42 @@ _UV: Final = _rules(
     ("coverage", "scored", "completeness", "OperationResult.status", "words:coverage"),
 )
 
+# Slice 5d: five of case 2's fields, scored on rows the form names. Their encodings carry the whole rule, because the conventions
+# have no section on them: a new section would be another convention digest and void the forms written under this one (Task 10).
+_SUPPORT: Final[Mapping[str, Rule]] = {
+    f"support:$.{leaf}": dataclasses.replace(m5a1.RULES[f"2:$.{leaf}"], encoding=encoding)
+    for leaf, encoding in (
+        (
+            "cloud_support.status",
+            "words:support_status, by its codes. The project's Boot line with the Spring Cloud train its Initializr reply maps, a line or train being the first"
+            " two parts of a version. `ended` when the train's row does not list the Boot line, or the stated support end of the Boot line or"
+            " of the train is before the evaluation date; else `supported` when the row lists it and both ends are stated; else `unknown`."
+            " `outage` and `stale` need rows that cannot be read or are too old.",
+        ),
+        (
+            "boot_requirements.observed",
+            "Java <min> to <max>, or Java <min> or later when the row states no maximum: from the boot_requirements row of the project's"
+            " own Boot line; `unknown` when no row covers that line",
+        ),
+        (
+            "missing_evidence[]",
+            "the names of the facts that stay unknown, sorted, out of: `boot support` and `cloud support` (the Boot line's and the train's"
+            " stated support end), `java` (whether the project's Java is inside that bound), `compatibility` (the train's row),"
+            " `initializr` (its mapping) and `publication` (the mapped version is listed by Central and its POM matches its .sha1)",
+        ),
+        (
+            "supported_alternate",
+            "`none` when the mapped train's row lists the Boot line, its support has not ended, the Java is inside its bound and the version"
+            " is published; else the first train, in row order, whose row lists the project's Boot line, other than the mapped train;"
+            " `unknown` when there is none",
+        ),
+        (
+            "unsupported_pairing",
+            "`Boot <line> with Spring Cloud <train>` when the status is the `ended` one; `none` when it is `supported`; else `unknown`",
+        ),
+    )
+}
+
 _REQUEST_ROOT: Final = "6:$.unmanaged.request_basis.root"
 RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds that)
     **{k: r for k, r in m5a1.RULES.items() if ".note_" not in k and k != "1:$.current_support"},
@@ -465,6 +501,7 @@ RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds t
     **_LABEL_RULES,
     **_GRADLE,
     **_UV,
+    **_SUPPORT,
     _REQUEST_ROOT: dataclasses.replace(m5a1.RULES[_REQUEST_ROOT], encoding="hex:<sha256>"),  # M5a-1's rule named another form
 }
 

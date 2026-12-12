@@ -531,7 +531,14 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     added = {f"{base}.notes[].{leaf}" for base in bases for leaf in ("subject", "kind", "profile")}
     added |= {f"1:$.{name}" for name in ("java_compatibility", "boot_support", "cloud_support", "publication", "recommendation")}
     added |= {f"{case}:$.labels[]" for case in ("4", "5", "6", "7", "8")}  # slice 4: the operation's row bases
-    assert {k for k in set(codec2.RULES) - set(codec1.RULES) if "-inventory:" not in k} == added  # slice 4b's two cases are new
+    new = set(codec2.RULES) - set(codec1.RULES)
+    assert {k for k in new if "-inventory:" not in k and not k.startswith("support:")} == added  # slice 4b's two cases are new
+    support = {
+        k: r for k, r in codec2.RULES.items() if k.startswith("support:")
+    }  # slice 5d: five of case 2's fields, their rules written out
+    assert len(support) == 5
+    for key, rule in support.items():
+        assert dataclasses.replace(rule, encoding="") == dataclasses.replace(codec1.RULES[key.replace("support:", "2:")], encoding="")
     assert all(codec2.RULES[k].cls == "scored" for k in added)
     for key, rule in codec2.RULES.items():
         for domain in re.findall(r"words:(\w+)", rule.encoding):
@@ -1262,9 +1269,7 @@ def test_the_uv_word_sets_are_the_codes_the_projection_emits() -> None:
     source = Path("src/context_engine/uv_dependency.py").read_text(encoding="utf-8")
     assert set(re.findall(r'reasons\.append\("(\w+)"\)', source)) == set(codec2.WORDS["uv_stale"])
     stops = set(re.findall(r'frontier\.append\(f"(\w+):', source))
-    # uv reads no lock with an edge the other three would name, so it is refused whole now (Codex CP1 seventh review, 5); they stay
-    # in the conventions the pilot's author was given, and leave with Task 10's contract
-    assert stops == set(codec2.WORDS["uv_frontier"]) - {"ambiguous_fork", "ambiguous_source", "missing_package"}
+    assert stops == set(codec2.WORDS["uv_frontier"])
 
 
 def test_a_graph_or_completeness_claim_both_sides_share_still_fails(tmp_path: Path) -> None:
@@ -1420,6 +1425,126 @@ def test_every_case_6_control_fails_its_own_gate(tmp_path: Path) -> None:
     assert wanted <= set(report)
 
 
+# --- slice 5d: the support classification and the corpus form -------------------------------------------------------------------
+
+PARENT = f"{BOOT}:spring-boot-starter-parent:4.1.3"
+CLOUD_BOM = "org.springframework.cloud:spring-cloud-dependencies:2025.1.5"
+CLOUD_ROOT = "com.example:cloud-root:1.0.0"
+
+
+def _support_control(*, generations: tuple[str, ...], java: bool) -> dict[str, Any]:
+    """The mapped train covers `generations`; the first other train covers another Boot line, the next two cover 4.1."""
+    common = {
+        "source": "https://spring.io/projects/x",
+        "observed_utc": "2026-12-04T18:55:40Z",
+        "digest": "sha256:" + "a" * 64,
+        "support_end": "2027-07-31",
+    }
+    trains = {"2025.1": generations, "2026.2": ("4.2",), "2026.1": ("4.1", "4.2"), "2026.0": ("4.1",)}
+    rows = [
+        {"id": "b", "kind": "boot_support", "scope": {"boot": "4.1"}, **common},
+        {"id": "j", "kind": "boot_requirements", "scope": {"boot": "4.1" if java else "4.0"}, "java_min": 17, "java_max": 25, **common},
+        *({"id": f"t{t}", "kind": "cloud_train", "scope": {"train": t}, "boot_generations": list(g), **common} for t, g in trains.items()),
+    ]
+    return {"schema": SUPPORT_SCHEMA, "rows": rows}
+
+
+def _support_world(tmp: Path) -> tuple[ev2.Verified, dict[str, dict[str, Any]]]:
+    """A cloud workspace whose Initializr, Central and POM replies are the pinned corpus, with two support controls."""
+    cloud = dict(zip(("groupId", "artifactId", "version"), CLOUD_BOM.split(":"), strict=True))
+    mapping = {"bootVersion": "4.1.3", "boms": {"spring-cloud": cloud}, "dependencies": {}}
+    listed = "<metadata><groupId>{groupId}</groupId><artifactId>{artifactId}</artifactId>".format(**cloud)
+    listed += "<versioning><versions><version>2025.1.5</version></versions></versioning></metadata>"
+    root = (
+        "<project><modelVersion>4.0.0</modelVersion><parent><groupId>org.springframework.boot</groupId>"
+        "<artifactId>spring-boot-starter-parent</artifactId><version>4.1.3</version></parent><groupId>com.example</groupId>"
+        "<artifactId>cloud-root</artifactId><version>1.0.0</version><properties><java.version>17</java.version></properties>"
+        "<dependencyManagement><dependencies><dependency><groupId>org.springframework.cloud</groupId>"
+        "<artifactId>spring-cloud-dependencies</artifactId><version>2025.1.5</version><type>pom</type><scope>import</scope>"
+        "</dependency></dependencies></dependencyManagement></project>"
+    ).encode()
+    _write(tmp / "kit" / "live" / "probe-1" / "bodies" / _hex(root).removeprefix("hex:"), root)
+    rows: list[tuple[str, int, bytes | None]] = [
+        ("https://start.spring.io/", 200, json.dumps({"bootVersion": {"values": [{"id": "4.1.3"}]}}).encode()),
+        ("https://start.spring.io/dependencies?bootVersion=4.1.3", 200, json.dumps(mapping).encode()),
+        (f"{CENTRAL}org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml", 200, listed.encode()),
+        *_served(PARENT),
+        *_served(CLOUD_BOM),
+    ]
+    controls = {
+        "current": _support_control(generations=("4.0", "4.1"), java=True),
+        "mismatch": _support_control(generations=("3.5", "4.0"), java=False),
+    }
+    repo, kit, _ = _world(tmp, rows=rows, control_files=controls, roots={CLOUD_ROOT: _hex(root)})
+    forms = {
+        name: {
+            "mirrors": "support",
+            "conventions_sha256": BOUND,
+            "inputs": {"corpus_root": CLOUD_ROOT, "controls": [name], "starters": ["web", "cloud-config-client"]},
+        }
+        for name in controls
+    }
+    return _load(repo, kit), forms
+
+
+SUPPORT_ANSWERS = {  # worked out from the rows above, not read from the product
+    "current": {
+        "boot_requirements": {"observed": "Java 17 to 25"},
+        "cloud_support": {"status": "supported"},
+        "missing_evidence": [],
+        "supported_alternate": "none",
+        "unsupported_pairing": "none",
+    },
+    "mismatch": {
+        "boot_requirements": {"observed": "unknown"},
+        "cloud_support": {"status": "unsupported"},
+        "missing_evidence": ["java"],
+        "supported_alternate": "2026.1",
+        "unsupported_pairing": "Boot 4.1 with Spring Cloud 2025.1",
+    },
+}
+
+
+def test_a_support_form_is_classified_from_its_own_rows_on_the_corpus(tmp_path: Path) -> None:
+    loaded, forms = _support_world(tmp_path)
+    forms = {name: {**form, **SUPPORT_ANSWERS[name]} for name, form in forms.items()}
+    for name, form in forms.items():
+        assert ev2.evaluate_form(loaded, name, form, forms) == {"status": "PASS", "differs": [], "gates": []}, name
+        swapped = {**form, **SUPPORT_ANSWERS["mismatch" if name == "current" else "current"]}
+        assert ev2.evaluate_form(loaded, name, swapped, forms)["gates"] == ["classification"]
+    controls = ev2.regression_controls(loaded, forms)
+    assert set(controls.values()) == {"PASS"}, controls
+    assert {"current:status-changed", "mismatch:fact-hidden", "current:without-its-rows"} <= set(controls)
+
+
+@pytest.mark.parametrize(
+    ("inputs", "reason"),
+    [
+        ({"controls": ["current", "mismatch"]}, "one pinned support control"),
+        ({"controls": ["absent"]}, "one pinned support control"),
+        ({"controls": ["osv-a"]}, "support control osv-a"),
+        ({"corpus_root": None}, "corpus root"),
+    ],
+)
+def test_a_support_form_that_names_no_usable_rows_is_unprojected(tmp_path: Path, inputs: dict[str, Any], reason: str) -> None:
+    loaded, forms = _support_world(tmp_path)
+    loaded = dataclasses.replace(loaded, control_bytes={**loaded.control_bytes, "osv-a": b"{}"})
+    with pytest.raises(ev2.Unprojected, match=reason):
+        ev2.project_form(loaded, {**forms["current"], "inputs": {**forms["current"]["inputs"], **inputs}}, {})
+
+
+def test_a_graph_form_can_rest_on_the_corpus_alone(tmp_path: Path) -> None:
+    """Fable's pilot review, finding 3: the corpus path, live credit, and no mixing of the two kinds of input."""
+    loaded = _corpus_world(tmp_path, (f"{BOOT}:dep-a:1.0.0",), [])
+    form = {"mirrors": "4", "conventions_sha256": BOUND, "inputs": {"corpus_root": ROOT}}
+    record = ev2.project_form(loaded, form, {})
+    assert record["coordinates"] == [ROOT, f"{BOOT}:dep-a:1.0.0"] and record["evidence"] == "live"
+    assert ev2.every_occurrence(loaded, form)["edges"] == record["edges"] == [[0, 1, "compile"]]
+    mixed = {**form, "inputs": {"corpus_root": ROOT, "controls": ["osv-a"]}}
+    with pytest.raises(ev2.Unprojected, match="corpus root and controls"):
+        ev2.project_form(loaded, mixed, {})
+
+
 # --- slice 5a: the public pilot's runner, on stand-in forms (Fable 5.2's pilot design review, round 160) --------------------
 
 
@@ -1463,6 +1588,17 @@ def _pilot_world(tmp: Path, *, split: bool = True, profile: str = PROFILE, **pin
     return loaded, {"c4": four, "c5": five}
 
 
+def _with_a_corpus_form(loaded: ev2.Verified, forms: dict[str, dict[str, Any]]) -> tuple[ev2.Verified, dict[str, dict[str, Any]]]:
+    """`forms` with one more graph, whose workspace root and models are corpus captures."""
+    rows = [*_served(ROOT, (f"{BOOT}:dep-a:1.0.0",)), *_served(f"{BOOT}:dep-a:1.0.0")]
+    captured = [
+        {"method": "GET", "url": u, "status": s, "started_utc": AT, "body_sha256": _hex(b), "body_path": _hex(b)} for u, s, b in rows if b
+    ]
+    loaded = dataclasses.replace(loaded, index={**loaded.index, "exchanges": captured}, bodies={_hex(b): b for _u, _s, b in rows if b})
+    form: dict[str, Any] = {"mirrors": "4", "conventions_sha256": BOUND, "inputs": {"corpus_root": ROOT}}
+    return loaded, {**forms, "corpus": {**form, **ev2.project_form(loaded, form, {})}}
+
+
 def _piloted(loaded: ev2.Verified, forms: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return ev2.pilot(dataclasses.replace(loaded, pilot=forms), None)
 
@@ -1486,12 +1622,14 @@ def test_the_pilot_passes_only_when_every_check_holds(tmp_path: Path, monkeypatc
     report = _piloted(loaded, forms)
     assert {name: form["status"] for name, form in report["forms"].items()} == {"c4": "PASS", "c5": "PASS"}
     assert set(report["controls"].values()) == {"PASS"} and report["unwitnessed"] == [] and report["misreading_shown_by"] == ["c4"]
-    assert report["kinds_without_a_passing_form"] == ["6", "7", "gradle-inventory", "uv-inventory"]
-    assert report["not_built"] == list(ev2.PILOT_NOT_BUILT) and report["passed"] is False
+    assert report["kinds_without_a_passing_form"] == ["6", "7", "gradle-inventory", "uv-inventory", "support"]
+    assert report["owed_before_sealing"] == list(ev2.PILOT_OWED) and "case 1" in " ".join(ev2.PILOT_OWED)
+    assert report["corpus_forms"] == [] and report["passed"] is False
     monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5"))
-    assert _piloted(loaded, forms)["passed"] is False  # the support and corpus forms are still to come
-    monkeypatch.setattr(ev2, "PILOT_NOT_BUILT", ())
-    assert _piloted(loaded, forms)["passed"] is True
+    assert _piloted(loaded, forms)["passed"] is False  # no graph rests on the corpus
+    loaded, forms = _with_a_corpus_form(loaded, forms)
+    whole = _piloted(loaded, forms)
+    assert whole["corpus_forms"] == ["corpus"] and whole["passed"] is True
     wrong = {**forms, "c4": {**forms["c4"], **ev2.every_occurrence(loaded, forms["c4"])}}
     failed = _piloted(loaded, wrong)
     assert failed["passed"] is False and failed["forms"]["c4"]["status"] == "FAIL" and "edges" in failed["forms"]["c4"]["gates"]
@@ -1506,8 +1644,7 @@ def test_the_pilot_passes_only_when_every_check_holds(tmp_path: Path, monkeypatc
 
 def test_a_pilot_that_cannot_show_the_misreading_does_not_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5"))
-    monkeypatch.setattr(ev2, "PILOT_NOT_BUILT", ())
-    report = _piloted(*_pilot_world(tmp_path, split=False))
+    report = _piloted(*_with_a_corpus_form(*_pilot_world(tmp_path, split=False)))
     assert report["misreading_shown_by"] == [] and report["passed"] is False
 
 
@@ -1518,8 +1655,7 @@ def test_a_list_no_form_fills_is_reported(tmp_path: Path, monkeypatch: pytest.Mo
     report = _piloted(loaded, _forms45(loaded))
     assert {"4:$.frontier", "4:$.notes", "4:$.runtime_scope_on_compile_edges", "5:$.notes"} <= set(report["unwitnessed"])
     assert "4:$.edges" not in report["unwitnessed"] and report["passed"] is False
-    monkeypatch.setattr(ev2, "PILOT_NOT_BUILT", ())
-    bare = _piloted(*_pilot_world(tmp_path / "bare", profile="</project>"))  # nothing is wrong but the empty notes
+    bare = _piloted(*_with_a_corpus_form(*_pilot_world(tmp_path / "bare", profile="</project>")))  # only the notes are empty
     assert bare["unwitnessed"] == ["4:$.notes", "5:$.notes"] and bare["passed"] is False
     monkeypatch.setattr(ev2, "PILOT_KINDS", ("6",))
     six = _piloted(*_world6(tmp_path / "six"))  # `missing_required_bodies` is empty too, and no form could ever fill it
@@ -1576,6 +1712,30 @@ def test_the_pinned_pilot_belongs_to_this_codec_and_its_record() -> None:
     ev2._contract_shape(contract, manifest)
     ev2.bind_forms(pinned["forms"], contract, _hex(raw), None)
     record = json.loads((repo / "reports" / "plan12-memory-m5a2" / "pilot.json").read_bytes())
-    assert record["manifest_sha256"] == _hex(raw) and record["rounds"][-1]["forms"] == pinned["forms"]
+    # round 4 wrote six forms again and round 5 the last three, under the conventions round 3 had corrected
+    assert record["manifest_sha256"] == _hex(raw) and {**record["rounds"][3]["forms"], **record["rounds"][4]["forms"]} == pinned["forms"]
+    assert record["pilot"]["passed"] is True
     assert {result["status"] for result in record["pilot"]["forms"].values()} == {"PASS"}
     assert set(record["pilot"]["controls"].values()) == {"PASS"}
+
+
+def test_the_pinned_corpus_graph_is_real_mavens_tree() -> None:
+    """The referee neither the author nor the product saw: Maven's recorded tree has the same nodes, and each of its edges (one per
+    node) is an edge of the pinned form. Its test subtree is outside the runtime graph."""
+    repo = Path(__file__).parents[3]
+    form = json.loads((repo / str(ev2.MANIFEST_HOME) / "pilot-forms.json").read_bytes())["forms"]["corpus-graph"]
+    listed, stack, nodes, tree = form["coordinates"], [], [], set()
+    for text in (repo / "reports" / "plan12-memory-m5a" / "case4-maven-oracle-tree.txt").read_text(encoding="utf-8").split("\n"):
+        match = re.search(r"[\w.-]+(?::[\w.-]+){3,4}$", text)
+        if match is None:
+            continue
+        depth, parts = match.start() // 3, match.group().split(":")
+        stack[depth:] = [":".join((*parts[:2], parts[3]))]
+        if parts[-1] == "test":
+            assert text.startswith("\\-"), "the test starter is the tree's last branch"
+            break
+        nodes.append(stack[-1])
+        if depth:
+            tree.add((listed.index(stack[-2]), listed.index(stack[-1])))
+    assert sorted(nodes) == sorted(listed) and len(nodes) == 40
+    assert tree <= {(a, b) for a, b, _scope in form["edges"]}

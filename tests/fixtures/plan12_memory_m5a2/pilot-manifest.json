@@ -1,13 +1,13 @@
 {
- "codec": "git:2f33c1e97238e7f54129f7dfd0fe98053cee4a92",
+ "codec": "git:0d05ef33393c183e075f1e4a6b399acd3968ad7b",
  "contract": {
   "path": "tests/fixtures/plan12_memory_m5a2/pilot-contract.json",
-  "sha256": "hex:cfb9db967c7319c6ebaf72c39ebf8975a3af5de4b316b8d8bbdf53af19fc7b74"
+  "sha256": "hex:02846ee1e88bda89f77024ee9e53496691955756ec82ae645e5617e201642c60"
  },
  "controls": {
   "pilot-gradle": {
    "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-gradle.json",
-   "sha256": "hex:a9bcd1c773d8f7d1e4deae47fe9624924bc61c8b346ce73b56965460f141e3fb"
+   "sha256": "hex:a7e4d02c4fb94482e86d283a4cc91babb5ff0136226807bec3c2cdab5effb262"
   },
   "pilot-orchard-models": {
    "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-orchard-models.json",
@@ -25,14 +25,22 @@
    "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-stall-replies.json",
    "sha256": "hex:a4831dfcbdc7fc4ecfa0930559e62b646a9845df5de47c4d26a0de4409c0b6b4"
   },
+  "pilot-support-a": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-support-a.json",
+   "sha256": "hex:eec52dd8586c82407a811cbae7a824625b6a152bab43e5531303a9d3435af43b"
+  },
+  "pilot-support-b": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-support-b.json",
+   "sha256": "hex:7c058912672a6348b081a914b84c420b2291e7ccf11f81b02625e931f4fca618"
+  },
   "pilot-uv": {
    "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-uv.json",
-   "sha256": "hex:56358fcf5d947ed0136e6e55fd0458281d1cdbc014447a2fb59e36390b5ce352"
+   "sha256": "hex:f92a59640b7f259a70c44d7d3513dc80aa330c01a00a16fbeb803632afdd6e60"
   }
  },
  "corpus_index": {
   "path": "tests/fixtures/plan12_memory_m5a2/pilot-corpus-index.json",
-  "sha256": "hex:3707a4cf5a6cfacb01ead2cef406e378f342eedf2e2ec9ccecc53032d3e0f857"
+  "sha256": "hex:377bd9b022badb0c8e7dfccec7f231bb03860d23aeed076aeaa0f346dd0a8a70"
  },
  "frontier_witness": {
   "path": "tests/fixtures/plan12_memory_m5a2/pilot-frontier-witness.json",
@@ -40,7 +48,7 @@
  },
  "pilot": {
   "path": "tests/fixtures/plan12_memory_m5a2/pilot-forms.json",
-  "sha256": "hex:f4067453ccb2f5a284cd0a855376e306a85aa130e5b403d449326d0db5e098eb"
+  "sha256": "hex:88f7ad5cc44449a66db1fecbae82304e5946bcb7cc3dd012b66b1df02f2cb8ac"
  },
  "schema": "plan12-memory-m5a2.evaluation-manifest.v1",
  "support": {

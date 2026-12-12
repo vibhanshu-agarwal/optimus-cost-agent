@@ -59,15 +59,14 @@ HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m
 
 CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8", "gradle-inventory", "uv-inventory")
 PENDING_SLICES: Final = (
-    "5: the public pilot with the independent author, with a Gradle and a target-specific uv form",
-    "Task 8: case 3's release-note projection and its regression control",
     "Task 10: the corpus projections, and the operation-table cells no form scores yet: uv why, conflicts and diff; Gradle and uv"
     " advisories, compatibility, advice and lookup",
+    "Task 8: case 3's release-note projection and its regression control",
 )
-PILOT_KINDS: Final = ("4", "5", "6", "7", "gradle-inventory", "uv-inventory")  # each needs a passing form
-PILOT_NOT_BUILT: Final = (
-    "the support classification forms (case 2)",
-    "one corpus form: case 4 over M5a-1's public corpus, where real Maven's tree is on file",
+PILOT_KINDS: Final = ("4", "5", "6", "7", "gradle-inventory", "uv-inventory", "support")  # each needs a passing form
+PILOT_OWED: Final = (  # Fable's pilot review, finding 3: no public form rehearses these, and sealing needs one
+    "Task 10: a public form for case 1",
+    "Task 10: a public form for case 2's notes and coverage",
 )
 FORM_KEYS: Final = frozenset({"conventions_sha256", *m5a1.ADDED_TWIN_KEYS})  # a form's own keys: outside its shape
 
@@ -801,6 +800,7 @@ MIRROR_OPERATIONS: Final = {  # each mirror form's operation and ecosystem
     "8": ("conflicts", "maven"),
     "gradle-inventory": ("inventory", "gradle"),
     "uv-inventory": ("inventory", "uv"),
+    "support": ("advice", "maven"),
 }
 _M5A1_NOTE_KEYS: Final = frozenset(
     {"note_subjects", "note_subjects_ref", "note_scope", "note_subject_encoding", "note_subject_encoding_ref"}
@@ -1059,6 +1059,49 @@ def uv_record(estimate: Any, inventory: Any) -> dict[str, Any]:
     }
 
 
+def _corpus_root(form: Mapping[str, Any]) -> str | None:
+    """The corpus workspace a form's question names, if it names one."""
+    inputs = form.get("inputs")
+    root = inputs.get("corpus_root") if isinstance(inputs, dict) else None
+    return root if isinstance(root, str) else None
+
+
+def _graph_session(loaded: Verified, form: Mapping[str, Any]) -> Any:
+    """A graph form's session: its controls alone, or the pinned corpus alone (live credit needs every assertion on captures)."""
+    root = _corpus_root(form)
+    if root is None:
+        return mirror_session(loaded, m5a1.mirror_controls(form))
+    if form["inputs"].get("controls"):
+        raise Unprojected("a graph form with a corpus root and controls")
+    return corpus_session(loaded, root)
+
+
+def _observe_support(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+    """The host's advice on a corpus workspace with the form's one support control in place of the pinned rows."""
+    from context_engine.dependency_evidence import EvidenceInvalid, load_support
+
+    root, names = _corpus_root(form), m5a1.mirror_controls(form)
+    if root is None:
+        raise Unprojected("a support form without a corpus root")
+    if len(names) != 1 or names[0] not in loaded.control_bytes:
+        raise Unprojected("a support form does not name one pinned support control")
+    rows = loaded.control_bytes[names[0]]
+    try:
+        load_support(rows)
+    except EvidenceInvalid as error:
+        raise Unprojected(f"the support control {names[0]} is unusable: {error.reason}") from error
+    with corpus_session(dataclasses.replace(loaded, support=rows), root) as (session, _record), m5a1.recorded_advice() as made:
+        result = session.advice(phase="explicit", starters=tuple(form["inputs"].get("starters") or ()))
+    if result.status == "failed" or len(made) != 1:
+        raise Unprojected("the advice path built no single advice")
+    found = m5a1.classify_support(made[0], result)
+    return {
+        "boot_requirements": {"observed": found["observed"]},
+        "cloud_support": {"status": found["status"]},
+        **{name: found[name] for name in ("missing_evidence", "supported_alternate", "unsupported_pairing")},
+    }
+
+
 def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """The product's record for one mirror form over the successor session: M5a-1's pure projections, the successor's notes and
     labels. `forms` are the sibling forms a coordinate reference may name. Case 3 is held (Task 8)."""
@@ -1071,6 +1114,8 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
         return gradle_record(*_observe_gradle(loaded, form))
     if kind == "uv-inventory":
         return uv_record(*_observe_uv(loaded, form))
+    if kind == "support":
+        return _observe_support(loaded, form)
     if kind == "6":
         return _project6(_observe6(loaded, form), form, forms)
     if kind == "7":
@@ -1078,7 +1123,7 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
     if kind == "8":
         observed, rows, root = _observe8(loaded, form)
         return case8_record(observed, rows, loaded.contract.get("cases", {}).get("8", {}).get("mode"), root)
-    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
+    with _graph_session(loaded, form) as (session, _record):
         estimate = session.estimate(phase="explicit")
         if kind == "4":
             result = session.inventory(phase="explicit")
@@ -1092,7 +1137,7 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
             result = session.why(group, artifact, phase="explicit")
     replay = _filtered(m5a1.replay_estimate(estimate))
     if kind == "4":
-        record = m5a1.project_case4(replay, "mechanism")
+        record = m5a1.project_case4(replay, "mechanism" if _corpus_root(form) is None else "live")
     else:
         refs = {name: f["coordinates"] for name, f in forms.items() if isinstance(f.get("coordinates"), list)}
         record = m5a1.project_case5(replay, form, coordinates_of=refs, sharing=None)
@@ -1184,6 +1229,22 @@ def _uv_rejections(base: Mapping[str, Any]) -> list[_Run]:
     ]
 
 
+def _support_rejections(base: Mapping[str, Any]) -> list[_Run]:
+    """Each of the five answers replaced by another well-formed one."""
+    ended = m5a1.codec.code_for("support_status", base["cloud_support"]["status"]) == "ended"
+    facts = base["missing_evidence"]
+    return [
+        (label, {**base, **change}, "classification")
+        for label, change in (
+            ("status-changed", {"cloud_support": {"status": m5a1.codec.word("support_status", "supported" if ended else "ended")}}),
+            ("bound-changed", {"boot_requirements": {"observed": "Java 1 to 2"}}),
+            ("fact-hidden" if facts else "fact-called-unknown", {"missing_evidence": facts[1:] if facts else ["publication"]}),
+            ("alternate-changed", {"supported_alternate": "1.0"}),
+            ("pairing-changed", {"unsupported_pairing": "Boot 1.0 with Spring Cloud 1.0"}),
+        )
+    ]
+
+
 def _relabelled(record: Mapping[str, Any], basis: str) -> list[str]:
     return sorted({label.replace("[basis: lock]", f"[basis: {basis}]") for label in record["labels"]})
 
@@ -1270,6 +1331,10 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
                 judge(f"{name}:{label}", {gate}, kind, base, functools.partial(_project6, tampered6, base, forms))
         elif kind == "4":
             runs += [r for r in m5a1._graph_rejections(base) if not r[0].startswith("note")]
+        elif kind == "support":
+            runs += _support_rejections(base)
+            bare = dataclasses.replace(loaded, control_bytes=dict.fromkeys(loaded.control_bytes, loaded.support))
+            judge(f"{name}:without-its-rows", {"classification"}, kind, base, functools.partial(project_form, bare, form, forms))
         elif kind == "5":
             runs += [r for r in m5a1._why_rejections(base) if not r[0].startswith("note")]
         elif kind == "7":
@@ -1290,7 +1355,7 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
             )
         for label, mutated, gate in runs:
             judge(f"{name}:{label}", {gate}, kind, mutated, fixed)
-        for bad in ("answer [basis: native]", "answer [basis: native-only]"):
+        for bad in ("answer [basis: native]", "answer [basis: native-only]") if "labels" in product else ():
             tampered = {**product, "labels": sorted([*product["labels"], bad])}
             judge(f"{name}:label-{bad.split(': ')[1][:-1]}", {"labels"}, kind, {**form, **tampered}, functools.partial(dict, tampered))
         if kind == "7":
@@ -1311,7 +1376,7 @@ def every_occurrence(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any
     from context_engine.dependency import _governors, _resolve_edge, _Walker
     from context_engine.maven_model import project_pom
 
-    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
+    with _graph_session(loaded, form) as (session, _record):
         estimate = session.estimate(phase="explicit")
         models = dict(session.verified_models())
     root = estimate.root
@@ -1366,9 +1431,9 @@ def _unwitnessed(spec: Mapping[str, Any], values: Sequence[Any], path: str) -> I
 
 def pilot(loaded: Verified, output: Path | None) -> dict[str, Any]:
     """The author's forms scored against the product, and whether they could have shown a mismatch: each kind has a passing
-    form, each list is filled by one, and at least one graph tells ADR-060's two readings apart in every field they change. The
-    controls put the product's record in each form, so they show the scorer's sensitivity on the author's questions; only the
-    scores compare the author's answers."""
+    form, each list is filled by one, one graph rests on the pinned corpus, and at least one graph tells ADR-060's two readings
+    apart in every field they change. The controls put the product's record in each form, so they show the scorer's sensitivity
+    on the author's questions; only the scores compare the author's answers."""
     forms = loaded.pilot or {}
     bind_forms(forms, loaded.contract, loaded.manifest_sha256, output)
     scored: dict[str, dict[str, Any]] = {}
@@ -1385,6 +1450,7 @@ def pilot(loaded: Verified, output: Path | None) -> dict[str, Any]:
     for name, form in passing.items():
         if form["mirrors"] == "4" and all(form[key] != value for key, value in every_occurrence(loaded, form).items()):
             shown.append(name)
+    corpus = [name for name, form in passing.items() if form["mirrors"] == "4" and _corpus_root(form) is not None]
     projected = all(result["gates"] != ["unprojected"] for result in scored.values())
     controls = regression_controls(loaded, forms) if projected else {}
     missing = [kind for kind, held in by_kind.items() if not held]
@@ -1395,8 +1461,9 @@ def pilot(loaded: Verified, output: Path | None) -> dict[str, Any]:
         "kinds_without_a_passing_form": missing,
         "unwitnessed": unwitnessed,
         "misreading_shown_by": shown,
-        "not_built": list(PILOT_NOT_BUILT),
-        "passed": clean and not missing and not unwitnessed and bool(shown) and not PILOT_NOT_BUILT,
+        "corpus_forms": corpus,
+        "owed_before_sealing": list(PILOT_OWED),
+        "passed": clean and not missing and not unwitnessed and bool(shown) and bool(corpus),
     }
 
 
