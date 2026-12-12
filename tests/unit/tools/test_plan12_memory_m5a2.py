@@ -1327,6 +1327,11 @@ def test_every_inventory_control_fails_its_own_gate_and_an_indifferent_kit_is_re
     wanted = {"g:why-claimed", "g:lock-called-estimate", "g:unresolved-called-a-declaration", "g:lock-configuration-dropped"}
     wanted |= {"u:another-target", "u:without-the-groups", "u:without-the-extras", "u:stale-project", "u:unstated-target"}
     assert wanted <= set(report)
+    added = {**UV_KIT, "pyproject.toml": UV_KIT["pyproject.toml"].replace('dependencies = ["gear"', 'dependencies = ["late", "gear"', 1)}
+    stale = _kit_world(tmp_path / "stale", gradle=GRADLE_KIT, uv=added)  # as the pilot's author leaves it (slice 5c)
+    forms = _inventory_forms(stale)
+    assert forms["u"]["stale"] == ["requires_dist_changed"]
+    assert {label: verdict for label, verdict in ev2.regression_controls(stale, forms).items() if verdict != "PASS"} == {}
     plain = {**UV_KIT, "uv.lock": UV_KIT["uv.lock"].replace("sys_platform == 'win32'", "python_version > '3'")}
     plain["pyproject.toml"] = UV_KIT["pyproject.toml"].replace("sys_platform == 'win32'", "python_version > '3'")
     indifferent = _kit_world(tmp_path / "plain", gradle={**GRADLE_KIT, "gradle.lockfile": "empty=\n"}, uv=plain)

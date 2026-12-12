@@ -1212,7 +1212,8 @@ def _replays(loaded: Verified, form: Mapping[str, Any]) -> list[tuple[str, Any, 
     for name, control in loaded.controls.items():
         files = control["payload"].get("files", {}) if control.get("kind") == "reader" else {}
         if project in files:
-            text = files[project].replace("dependencies = [", 'dependencies = ["added-after-the-lock", ', 1)
+            # another version, not another requirement: the author's own addition already makes the requirements stale
+            text = files[project].replace('\nversion = "', '\nversion = "9.', 1)
             control = {**control, "payload": {**control["payload"], "files": {**files, project: text}}}
         controls[name] = control
     return [
