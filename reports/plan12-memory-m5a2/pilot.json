@@ -1,5 +1,5 @@
 {
- "manifest_sha256": "hex:2b9ef9a741347ed3a3324e3b87a4e6b752a24b199fe8c92f5818c9f8aea936b4",
+ "manifest_sha256": "hex:3034a089cf4a732585020b120776b2d264f65c6fa7f667038aeeb4290eb3a034",
  "pilot": {
   "controls": {
    "advisories:1-batch-and-singleton-swapped": "PASS",
@@ -64,6 +64,18 @@
    "conflict:version-key-missing": "PASS",
    "conflict:versions-dropped": "PASS",
    "conflict:winner-named": "PASS",
+   "corpus-graph:compile-runtime-pair-flipped": "PASS",
+   "corpus-graph:edge-dropped": "PASS",
+   "corpus-graph:edge-scope-flipped": "PASS",
+   "corpus-graph:label-native": "PASS",
+   "corpus-graph:label-native-only": "PASS",
+   "corpus-graph:node-changed": "PASS",
+   "corpus-graph:note-added": "PASS",
+   "corpus-graph:note-duplicated": "PASS",
+   "corpus-graph:note-kind-changed": "PASS",
+   "corpus-graph:note-order-reversed": "PASS",
+   "corpus-graph:note-profile-on-a-plain-kind": "PASS",
+   "corpus-graph:note-removed": "PASS",
    "gradle:conflicts-claimed": "PASS",
    "gradle:coverage-flipped": "PASS",
    "gradle:declaration-dropped": "PASS",
@@ -91,6 +103,18 @@
    "graph:note-order-reversed": "PASS",
    "graph:note-profile-on-a-plain-kind": "PASS",
    "graph:note-removed": "PASS",
+   "support-a:alternate-changed": "PASS",
+   "support-a:bound-changed": "PASS",
+   "support-a:fact-called-unknown": "PASS",
+   "support-a:pairing-changed": "PASS",
+   "support-a:status-changed": "PASS",
+   "support-a:without-its-rows": "PASS",
+   "support-b:alternate-changed": "PASS",
+   "support-b:bound-changed": "PASS",
+   "support-b:fact-hidden": "PASS",
+   "support-b:pairing-changed": "PASS",
+   "support-b:status-changed": "PASS",
+   "support-b:without-its-rows": "PASS",
    "uv-linux:another-target": "PASS",
    "uv-linux:coverage-flipped": "PASS",
    "uv-linux:direct-flipped": "PASS",
@@ -120,6 +144,9 @@
    "why:prose-coordinates-ref": "PASS",
    "why:scope-flipped": "PASS"
   },
+  "corpus_forms": [
+   "corpus-graph"
+  ],
   "forms": {
    "advisories": {
     "differs": [],
@@ -131,12 +158,27 @@
     "gates": [],
     "status": "PASS"
    },
+   "corpus-graph": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
    "gradle": {
     "differs": [],
     "gates": [],
     "status": "PASS"
    },
    "graph": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
+   "support-a": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
+   "support-b": {
     "differs": [],
     "gates": [],
     "status": "PASS"
@@ -154,13 +196,14 @@
   },
   "kinds_without_a_passing_form": [],
   "misreading_shown_by": [
+   "corpus-graph",
    "graph"
   ],
-  "not_built": [
-   "the support classification forms (case 2)",
-   "one corpus form: case 4 over M5a-1's public corpus, where real Maven's tree is on file"
+  "owed_before_sealing": [
+   "Task 10: a public form for case 1",
+   "Task 10: a public form for case 2's notes and coverage"
   ],
-  "passed": false,
+  "passed": true,
   "unwitnessed": []
  },
  "rounds": [
@@ -1920,6 +1963,4664 @@
     }
    ],
    "session": "01a26abd-0170-7872-8cf2-332c93805921"
+  },
+  {
+   "additions": {},
+   "answer_sha256": "hex:c46ac3da7e1b9d597cc231ee4fe719d91c28ebf05a4e51a86c88bf4cb0e857c5",
+   "attribution": {
+    "corpus-graph.notes": "unclear convention: the rule did not say what activeByDefault `false` is; the author said so before scoring. Corrected, with the four points kept from round 2 and the three uv words no answer can carry, so every form was written again."
+   },
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "date_utc": "2026-12-12",
+   "differences": {
+    "corpus-graph": {
+     "fields": {
+      "notes": {
+       "author": [
+        {
+         "kind": "profile_inactive",
+         "profile": "javadocjar",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sign-artifacts",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "testSkip",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "testSkip",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson.core:jackson-annotations:2.21"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-bom:2.19.1"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-bom:2.21.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-parent:2.19.2"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-parent:2.21"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.fasterxml:oss-parent:68"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.fasterxml:oss-parent:75"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.fasterxml:oss-parent:79"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.google.protobuf:protobuf-bom:4.36.2"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.prometheus:client_java_parent:1.7.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.prometheus:parent:0.16.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.zipkin.brave:brave-bom:6.3.1"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.zipkin.reporter2:zipkin-reporter-bom:3.5.3"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "check-serial-version-uid",
+         "subject": "jakarta.platform:jakartaee-api-parent:9.1.0"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "errorprone",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "dev",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "fast-tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "go-offline",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "jacoco",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "jacoco-generate-report",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "owasp",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "apache-release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "fast-tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jacoco",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "animal-sniffer",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jacoco",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "japicmp",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-11-16",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-17-20",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-17-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-21-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-8-9",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-9-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk7-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk8-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "module-name",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "parse-target-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "benchmark",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "java-1.11",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "java-1.8",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release-notes",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "site-basic",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "test-deploy",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "animal-sniffer",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "benchmark",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-1.11",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-1.8",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-11-16",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-17-20",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-17-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-21-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-8-9",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-9-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk7-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk8-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "site-basic",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "test-deploy",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java8-incompat-fixes",
+         "subject": "org.apache.logging.log4j:log4j-to-slf4j:2.25.5"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java8-tests",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "plugin-processing",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java8-tests",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "plugin-processing",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "only-eclipse",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk8",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "only-eclipse",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk8",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_default",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_default",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "sbom",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_default",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_default",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_default",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_default",
+         "profile": "staged",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "dash-licenses",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "promote-stage",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "stage-release",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "staged",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_default",
+         "profile": "project-info",
+         "subject": "org.glassfish.jersey:jersey-bom:4.0.3"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "community-release",
+         "subject": "org.infinispan:infinispan-bom:16.1.4"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sign-artifacts",
+         "subject": "org.jetbrains.kotlin:kotlin-bom:2.3.21"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sign-artifacts",
+         "subject": "org.slf4j:slf4j-bom:2.0.20"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "generate-osgi-service-loader-mediator-entries",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "javadocjar",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "license",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "skipTests",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "skipTests",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sonatype-oss-release",
+         "subject": "org.sonatype.oss:oss-parent:7"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "org.sonatype.oss:oss-parent:7"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "native",
+         "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "nativeTest",
+         "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "nativeTest",
+         "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "release",
+         "subject": "org.yaml:snakeyaml:2.6"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "with-java11-tests",
+         "subject": "org.yaml:snakeyaml:2.6"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "with-java11-tests",
+         "subject": "org.yaml:snakeyaml:2.6"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "tools.jackson.core:jackson-core:3.1.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "tools.jackson.core:jackson-core:3.1.8"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java21",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "errorprone",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java21",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "release",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "tools.jackson:jackson-bom:3.1.8"
+        }
+       ],
+       "product": [
+        {
+         "kind": "profile_inactive",
+         "profile": "javadocjar",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sign-artifacts",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "testSkip",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "testSkip",
+         "subject": "ch.qos.logback:logback-parent:1.5.38"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson.core:jackson-annotations:2.21"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-bom:2.19.1"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-bom:2.21.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-parent:2.19.2"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "com.fasterxml.jackson:jackson-parent:2.21"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.fasterxml:oss-parent:68"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.fasterxml:oss-parent:75"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.fasterxml:oss-parent:79"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "com.google.protobuf:protobuf-bom:4.36.2"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.prometheus:client_java_parent:1.7.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.prometheus:parent:0.16.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.zipkin.brave:brave-bom:6.3.1"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "io.zipkin.reporter2:zipkin-reporter-bom:3.5.3"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "check-serial-version-uid",
+         "subject": "jakarta.platform:jakartaee-api-parent:9.1.0"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "errorprone",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "dev",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "fast-tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "go-offline",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "jacoco",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "jacoco-generate-report",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "owasp",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "apache-release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "fast-tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jacoco",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "release",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "tests",
+         "subject": "org.apache.artemis:artemis-project:2.53.0"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "animal-sniffer",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jacoco",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "japicmp",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-11-16",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-17-20",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-17-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-21-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-8-9",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java-9-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk7-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk8-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "module-name",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "parse-target-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "benchmark",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "java-1.11",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "java-1.8",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release-notes",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "site-basic",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "test-deploy",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "animal-sniffer",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "benchmark",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-1.11",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-1.8",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-11-16",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-17-20",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-17-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-21-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-8-9",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java-9-up",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk7-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk8-plugin-fix-version",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "site-basic",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "test-deploy",
+         "subject": "org.apache.commons:commons-parent:97"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java8-incompat-fixes",
+         "subject": "org.apache.logging.log4j:log4j-to-slf4j:2.25.5"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java8-tests",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "plugin-processing",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java8-tests",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "plugin-processing",
+         "subject": "org.apache.logging.log4j:log4j:2.25.5"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "only-eclipse",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:35"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk8",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "only-eclipse",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "apache-release",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk8",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "jdk9+",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "use-apache-snapshots",
+         "subject": "org.apache:apache:37"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.7"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "sbom",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "staging",
+         "subject": "org.eclipse.ee4j:project:1.0.9"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "dash-licenses",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "promote-stage",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "stage-release",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "staged",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "oss-release",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "snapshots",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_repositories",
+         "profile": "staged",
+         "subject": "org.eclipse.ee4j:project:2.0.5"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "project-info",
+         "subject": "org.glassfish.jersey:jersey-bom:4.0.3"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "community-release",
+         "subject": "org.infinispan:infinispan-bom:16.1.4"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sign-artifacts",
+         "subject": "org.jetbrains.kotlin:kotlin-bom:2.3.21"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sign-artifacts",
+         "subject": "org.slf4j:slf4j-bom:2.0.20"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "generate-osgi-service-loader-mediator-entries",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "javadocjar",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "license",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "skipTests",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "skipTests",
+         "subject": "org.slf4j:slf4j-parent:2.0.20"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "sonatype-oss-release",
+         "subject": "org.sonatype.oss:oss-parent:7"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "org.sonatype.oss:oss-parent:7"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "native",
+         "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "nativeTest",
+         "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "nativeTest",
+         "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "release",
+         "subject": "org.yaml:snakeyaml:2.6"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "with-java11-tests",
+         "subject": "org.yaml:snakeyaml:2.6"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "with-java11-tests",
+         "subject": "org.yaml:snakeyaml:2.6"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "tools.jackson.core:jackson-core:3.1.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "tools.jackson.core:jackson-core:3.1.8"
+        },
+        {
+         "kind": "profile_conditional",
+         "profile": "java21",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "errorprone",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inactive",
+         "profile": "release",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "java21",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "profile_inputs",
+         "profile": "release",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "tools.jackson.core:jackson-databind:3.1.8"
+        },
+        {
+         "kind": "repositories",
+         "profile": "",
+         "subject": "tools.jackson:jackson-bom:3.1.8"
+        }
+       ]
+      }
+     },
+     "result": {
+      "differs": [
+       "notes"
+      ],
+      "gates": [
+       "notes"
+      ],
+      "status": "FAIL"
+     }
+    }
+   },
+   "folder": "author-round-3",
+   "forms": {
+    "corpus-graph": {
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "coordinates": [
+      "com.example:web-fixture:0.0.1-SNAPSHOT",
+      "ch.qos.logback:logback-classic:1.5.38",
+      "ch.qos.logback:logback-core:1.5.38",
+      "com.fasterxml.jackson.core:jackson-annotations:2.21",
+      "commons-logging:commons-logging:1.3.6",
+      "io.micrometer:micrometer-commons:1.17.3",
+      "io.micrometer:micrometer-observation:1.17.3",
+      "jakarta.annotation:jakarta.annotation-api:3.0.0",
+      "org.apache.logging.log4j:log4j-api:2.25.5",
+      "org.apache.logging.log4j:log4j-to-slf4j:2.25.5",
+      "org.apache.tomcat.embed:tomcat-embed-core:11.0.27",
+      "org.apache.tomcat.embed:tomcat-embed-el:11.0.27",
+      "org.apache.tomcat.embed:tomcat-embed-websocket:11.0.27",
+      "org.jspecify:jspecify:1.0.1",
+      "org.slf4j:jul-to-slf4j:2.0.20",
+      "org.slf4j:slf4j-api:2.0.20",
+      "org.springframework.boot:spring-boot-autoconfigure:4.1.3",
+      "org.springframework.boot:spring-boot-http-converter:4.1.3",
+      "org.springframework.boot:spring-boot-jackson:4.1.3",
+      "org.springframework.boot:spring-boot-servlet:4.1.3",
+      "org.springframework.boot:spring-boot-starter-jackson:4.1.3",
+      "org.springframework.boot:spring-boot-starter-logging:4.1.3",
+      "org.springframework.boot:spring-boot-starter-tomcat-runtime:4.1.3",
+      "org.springframework.boot:spring-boot-starter-tomcat:4.1.3",
+      "org.springframework.boot:spring-boot-starter-webmvc:4.1.3",
+      "org.springframework.boot:spring-boot-starter:4.1.3",
+      "org.springframework.boot:spring-boot-tomcat:4.1.3",
+      "org.springframework.boot:spring-boot-web-server:4.1.3",
+      "org.springframework.boot:spring-boot-webmvc:4.1.3",
+      "org.springframework.boot:spring-boot:4.1.3",
+      "org.springframework:spring-aop:7.0.11",
+      "org.springframework:spring-beans:7.0.11",
+      "org.springframework:spring-context:7.0.11",
+      "org.springframework:spring-core:7.0.11",
+      "org.springframework:spring-expression:7.0.11",
+      "org.springframework:spring-web:7.0.11",
+      "org.springframework:spring-webmvc:7.0.11",
+      "org.yaml:snakeyaml:2.6",
+      "tools.jackson.core:jackson-core:3.1.8",
+      "tools.jackson.core:jackson-databind:3.1.8"
+     ],
+     "coverage": "incomplete, with notes",
+     "edge_count": 71,
+     "edges": [
+      [
+       0,
+       24,
+       "compile"
+      ],
+      [
+       1,
+       2,
+       "compile"
+      ],
+      [
+       1,
+       15,
+       "compile"
+      ],
+      [
+       5,
+       13,
+       "compile"
+      ],
+      [
+       6,
+       5,
+       "compile"
+      ],
+      [
+       6,
+       13,
+       "compile"
+      ],
+      [
+       9,
+       8,
+       "compile"
+      ],
+      [
+       9,
+       15,
+       "compile"
+      ],
+      [
+       12,
+       10,
+       "compile"
+      ],
+      [
+       14,
+       15,
+       "compile"
+      ],
+      [
+       16,
+       29,
+       "compile"
+      ],
+      [
+       17,
+       29,
+       "compile"
+      ],
+      [
+       17,
+       35,
+       "compile"
+      ],
+      [
+       18,
+       29,
+       "compile"
+      ],
+      [
+       18,
+       39,
+       "compile"
+      ],
+      [
+       19,
+       29,
+       "compile"
+      ],
+      [
+       19,
+       35,
+       "compile"
+      ],
+      [
+       20,
+       18,
+       "compile"
+      ],
+      [
+       20,
+       25,
+       "compile"
+      ],
+      [
+       21,
+       1,
+       "compile"
+      ],
+      [
+       21,
+       9,
+       "compile"
+      ],
+      [
+       21,
+       14,
+       "compile"
+      ],
+      [
+       22,
+       7,
+       "compile"
+      ],
+      [
+       22,
+       10,
+       "compile"
+      ],
+      [
+       22,
+       11,
+       "compile"
+      ],
+      [
+       22,
+       12,
+       "compile"
+      ],
+      [
+       22,
+       26,
+       "compile"
+      ],
+      [
+       22,
+       27,
+       "compile"
+      ],
+      [
+       23,
+       22,
+       "compile"
+      ],
+      [
+       23,
+       25,
+       "compile"
+      ],
+      [
+       23,
+       26,
+       "compile"
+      ],
+      [
+       24,
+       17,
+       "compile"
+      ],
+      [
+       24,
+       20,
+       "compile"
+      ],
+      [
+       24,
+       23,
+       "compile"
+      ],
+      [
+       24,
+       25,
+       "compile"
+      ],
+      [
+       24,
+       28,
+       "compile"
+      ],
+      [
+       25,
+       7,
+       "compile"
+      ],
+      [
+       25,
+       16,
+       "compile"
+      ],
+      [
+       25,
+       21,
+       "compile"
+      ],
+      [
+       25,
+       37,
+       "compile"
+      ],
+      [
+       26,
+       7,
+       "runtime"
+      ],
+      [
+       26,
+       10,
+       "compile"
+      ],
+      [
+       26,
+       27,
+       "compile"
+      ],
+      [
+       28,
+       17,
+       "runtime"
+      ],
+      [
+       28,
+       19,
+       "compile"
+      ],
+      [
+       28,
+       35,
+       "compile"
+      ],
+      [
+       28,
+       36,
+       "compile"
+      ],
+      [
+       29,
+       32,
+       "compile"
+      ],
+      [
+       29,
+       33,
+       "compile"
+      ],
+      [
+       30,
+       31,
+       "compile"
+      ],
+      [
+       30,
+       33,
+       "compile"
+      ],
+      [
+       31,
+       33,
+       "compile"
+      ],
+      [
+       32,
+       6,
+       "compile"
+      ],
+      [
+       32,
+       30,
+       "compile"
+      ],
+      [
+       32,
+       31,
+       "compile"
+      ],
+      [
+       32,
+       33,
+       "compile"
+      ],
+      [
+       32,
+       34,
+       "compile"
+      ],
+      [
+       33,
+       4,
+       "compile"
+      ],
+      [
+       33,
+       13,
+       "compile"
+      ],
+      [
+       34,
+       33,
+       "compile"
+      ],
+      [
+       35,
+       6,
+       "compile"
+      ],
+      [
+       35,
+       31,
+       "compile"
+      ],
+      [
+       35,
+       33,
+       "compile"
+      ],
+      [
+       36,
+       30,
+       "compile"
+      ],
+      [
+       36,
+       31,
+       "compile"
+      ],
+      [
+       36,
+       32,
+       "compile"
+      ],
+      [
+       36,
+       33,
+       "compile"
+      ],
+      [
+       36,
+       34,
+       "compile"
+      ],
+      [
+       36,
+       35,
+       "compile"
+      ],
+      [
+       39,
+       3,
+       "compile"
+      ],
+      [
+       39,
+       38,
+       "compile"
+      ]
+     ],
+     "evidence": "live",
+     "frontier": [],
+     "inputs": {
+      "corpus_root": "com.example:web-fixture:0.0.1-SNAPSHOT"
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "4",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "javadocjar",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sign-artifacts",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "testSkip",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "testSkip",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson.core:jackson-annotations:2.21"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-bom:2.19.1"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-bom:2.21.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-parent:2.19.2"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-parent:2.21"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.fasterxml:oss-parent:68"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.fasterxml:oss-parent:75"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.fasterxml:oss-parent:79"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.google.protobuf:protobuf-bom:4.36.2"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.prometheus:client_java_parent:1.7.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.prometheus:parent:0.16.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.zipkin.brave:brave-bom:6.3.1"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.zipkin.reporter2:zipkin-reporter-bom:3.5.3"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "check-serial-version-uid",
+       "subject": "jakarta.platform:jakartaee-api-parent:9.1.0"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "errorprone",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "dev",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "fast-tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "go-offline",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "jacoco",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "jacoco-generate-report",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "owasp",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "apache-release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "fast-tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jacoco",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "animal-sniffer",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jacoco",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "japicmp",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-11-16",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-17-20",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-17-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-21-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-8-9",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-9-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk7-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk8-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "module-name",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "parse-target-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "benchmark",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "java-1.11",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "java-1.8",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release-notes",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "site-basic",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "test-deploy",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "animal-sniffer",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "benchmark",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-1.11",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-1.8",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-11-16",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-17-20",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-17-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-21-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-8-9",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-9-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk7-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk8-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "site-basic",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "test-deploy",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java8-incompat-fixes",
+       "subject": "org.apache.logging.log4j:log4j-to-slf4j:2.25.5"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java8-tests",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "plugin-processing",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java8-tests",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "plugin-processing",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "only-eclipse",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk8",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "only-eclipse",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk8",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_default",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_default",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "sbom",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_default",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_default",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_default",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_default",
+       "profile": "staged",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "dash-licenses",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "promote-stage",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "stage-release",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "staged",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_default",
+       "profile": "project-info",
+       "subject": "org.glassfish.jersey:jersey-bom:4.0.3"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "community-release",
+       "subject": "org.infinispan:infinispan-bom:16.1.4"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sign-artifacts",
+       "subject": "org.jetbrains.kotlin:kotlin-bom:2.3.21"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sign-artifacts",
+       "subject": "org.slf4j:slf4j-bom:2.0.20"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "generate-osgi-service-loader-mediator-entries",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "javadocjar",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "license",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "skipTests",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "skipTests",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sonatype-oss-release",
+       "subject": "org.sonatype.oss:oss-parent:7"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "org.sonatype.oss:oss-parent:7"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "native",
+       "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "nativeTest",
+       "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "nativeTest",
+       "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "release",
+       "subject": "org.yaml:snakeyaml:2.6"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "with-java11-tests",
+       "subject": "org.yaml:snakeyaml:2.6"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "with-java11-tests",
+       "subject": "org.yaml:snakeyaml:2.6"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "tools.jackson.core:jackson-core:3.1.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "tools.jackson.core:jackson-core:3.1.8"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java21",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "errorprone",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java21",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "release",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "tools.jackson:jackson-bom:3.1.8"
+      }
+     ],
+     "root": "com.example:web-fixture:0.0.1-SNAPSHOT",
+     "runtime_dependency_count": 39,
+     "runtime_scope_on_compile_edges": [],
+     "warm_timing": "UNRUN"
+    },
+    "support-a": {
+     "boot_requirements": {
+      "observed": "Java 17 to 26"
+     },
+     "cloud_support": {
+      "status": "supported"
+     },
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "inputs": {
+      "controls": [
+       "pilot-support-a"
+      ],
+      "corpus_root": "com.example:cloud-fixture:0.0.1-SNAPSHOT",
+      "starters": [
+       "web",
+       "cloud-config-client"
+      ]
+     },
+     "mirrors": "support",
+     "missing_evidence": [],
+     "supported_alternate": "none",
+     "unsupported_pairing": "none"
+    },
+    "support-b": {
+     "boot_requirements": {
+      "observed": "unknown"
+     },
+     "cloud_support": {
+      "status": "unsupported"
+     },
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "inputs": {
+      "controls": [
+       "pilot-support-b"
+      ],
+      "corpus_root": "com.example:cloud-fixture:0.0.1-SNAPSHOT",
+      "starters": [
+       "web",
+       "cloud-config-client"
+      ]
+     },
+     "mirrors": "support",
+     "missing_evidence": [
+      "java"
+     ],
+     "supported_alternate": "2026.1",
+     "unsupported_pairing": "Boot 4.1 with Spring Cloud 2025.1"
+    }
+   },
+   "open_points": [
+    {
+     "field": "conventions_sha256",
+     "form": "corpus-graph",
+     "problem": "All three fixed digest values differ from the SHA-256 of the supplied conventions.json bytes, which is hex:3d9b2f4f15f8b47bdDB4f6eb1f864b8dbe7d339d338da82b96de63287a38a04d.",
+     "reading_chosen": "Preserve the fixed value in all three forms and use the supplied conventions.json as the rule text.",
+     "rule": "Every field under `required` must be present; beside them keep the fields the question already fixes, and add no other."
+    },
+    {
+     "field": "edges",
+     "form": "corpus-graph",
+     "problem": "The case specifies sorting but leaves the comparison for numeric tuples implicit.",
+     "reading_chosen": "Sort by numeric requester index, numeric target index, then scope in code-point order. Use the same index comparison for runtime_scope_on_compile_edges.",
+     "rule": "Case 4: edges are [requester, target, declared scope], sorted; runtime_dependency_count is the number of coordinates other than the root."
+    },
+    {
+     "field": "edges",
+     "form": "corpus-graph",
+     "problem": "First-wins and last-wins can both apply to two declarations of the same key in one POM. Nearest-wins could also be read to choose between unmanaged versions, where the conflicts rule requires both candidates.",
+     "reading_chosen": "Apply last-wins to an exact repeated declaration key within a POM. Use first acceptance to choose expansion context across paths, keep each surviving requester edge, and apply the conflict rule to distinct unmanaged version requests. No competing declaration or unmanaged version changes this graph.",
+     "rule": "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow nearest-wins, the first declaration winning (#870 option A). Inside one POM a repeated key keeps its last declaration."
+    },
+    {
+     "field": "runtime_scope_on_compile_edges",
+     "form": "corpus-graph",
+     "problem": "A requester can have both compile and runtime incoming paths. The rule leaves open whether a later runtime path changes the effective scope reported for outgoing edges. The HTTP converter is reached both ways.",
+     "reading_chosen": "Calculate effective scope for each outgoing edge under its requester's first breadth-first acceptance. The converter is first reached at compile scope. The later runtime edge into it is retained, and its outgoing compile edges retain the scope from their sole expansion.",
+     "rule": "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared compile whose effective scope is runtime; case 5's paths use the effective scope."
+    },
+    {
+     "field": "labels",
+     "form": "corpus-graph",
+     "problem": "The root declares a test starter whose POM is absent. The inventory sentence does not say whether an intentionally omitted declaration should count as an unread entry.",
+     "reading_chosen": "Treat the test-scope omission as intentional. It triggers neither a frontier stop nor an unknown row. The runtime starter supplies the estimate label, and the module, parents and BOMs supply the declared label.",
+     "rule": "Maven inventory (case 4 too): declared for the module, its parents and its BOMs, estimate for each dependency the root declares (declared for one whose own entry could not be read)."
+    },
+    {
+     "field": "notes",
+     "form": "corpus-graph",
+     "problem": "The sentence leaves the referent of \u2018they\u2019 and the depth of the parent and BOM traversal implicit. For example, the Log4j parent imports an older Jackson BOM with its own parent chain.",
+     "reading_chosen": "Follow parent links and imported dependency-management BOMs recursively from every expanded POM, including the root. Attribute each note to the POM that declares it.",
+     "rule": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import; each of cases 4 to 8 lists all of them."
+    },
+    {
+     "field": "notes[].kind",
+     "form": "corpus-graph",
+     "problem": "Several EE4J and Jersey profiles contain only activeByDefault with the value false. The rule does not specify whether it tests the element's presence or requires true.",
+     "reading_chosen": "Classify all seven profiles whose sole activation element is activeByDefault as profile_default, including those with false. Apply no profile.",
+     "rule": "a profile whose only activation is activeByDefault"
+    },
+    {
+     "field": "notes",
+     "form": "corpus-graph",
+     "problem": "No traversal bound is stated for case 4.",
+     "reading_chosen": "Walk the finite corpus through all reachable models under the stated rules. The supplied rules establish no limit stop.",
+     "rule": "the walk reached a bound"
+    },
+    {
+     "field": "evidence",
+     "form": "corpus-graph",
+     "problem": "The root model is a supplied local workspace POM, while the other models come from captured exchanges. The encoding does not say how to treat the local root.",
+     "reading_chosen": "Treat the supplied root as the question input. Use live because all external models come from the captured corpus and this graph uses no synthetic support control.",
+     "rule": "live only if every model is a corpus exchange"
+    },
+    {
+     "field": "supported_alternate",
+     "form": "support-a",
+     "problem": "The project uses Java 17, exactly the lower endpoint. The word \u2018inside\u2019 leaves inclusivity implicit. The pronoun \u2018its\u2019 also leaves open whether to check the train date alone or both support dates.",
+     "reading_chosen": "Include the stated Java endpoints and use both dates for the mapped pairing. Java 17 satisfies the bound, both support dates are current at evaluation, and the mapped version is published.",
+     "rule": "`none` when the mapped train's row lists the Boot line, its support has not ended, the Java is inside its bound and the version is published; else the first train, in row order, whose row lists the project's Boot line, other than the mapped train; `unknown` when there is none"
+    },
+    {
+     "field": "cloud_support.status",
+     "form": "support-a",
+     "problem": "The rules provide no freshness threshold for either support form.",
+     "reading_chosen": "Use the supplied readable rows observed on 2026-12-10 for the 2026-12-11 evaluation. There is no stated criterion that makes them stale.",
+     "rule": "`outage` and `stale` need rows that cannot be read or are too old."
+    },
+    {
+     "field": "cloud_support.status",
+     "form": "support-b",
+     "problem": "The ended code permits both unsupported and out-of-support, with no tie-break. The mapped train excludes Boot 4.1 even though both support-end dates are in the future.",
+     "reading_chosen": "Write unsupported for the incompatibility and use the ended code's formatting for unsupported_pairing.",
+     "rule": "words:support_status, by its codes."
+    },
+    {
+     "field": "supported_alternate",
+     "form": "support-b",
+     "problem": "The field name could suggest an independently verified alternative. The fallback sentence only specifies row order and Boot-line membership, and no Boot 4.1 Java requirements row is available.",
+     "reading_chosen": "Apply the stated fallback to the train rows in file order and return the train identifier 2026.1. Record the unknown Java fact in missing_evidence.",
+     "rule": "`none` when the mapped train's row lists the Boot line, its support has not ended, the Java is inside its bound and the version is published; else the first train, in row order, whose row lists the project's Boot line, other than the mapped train; `unknown` when there is none"
+    }
+   ],
+   "session": "01a26b2d-1fc7-7dd3-9f23-17e3a1f6ea07"
+  },
+  {
+   "additions": {
+    "pilot-gradle": {
+     "after_line": 27,
+     "file": "ovens/build.gradle",
+     "text": "    runtimeOnly libs.salt"
+    },
+    "pilot-uv": {
+     "after_line": 10,
+     "file": "pyproject.toml",
+     "text": "    \"cleat==1.0\","
+    }
+   },
+   "answer_sha256": "hex:2f45b4ac3a80f82b22c29450d0277ee61df8c860814eda0fd8a81cc82b5ab6b7",
+   "attribution": {},
+   "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+   "date_utc": "2026-12-12",
+   "differences": {},
+   "folder": "author-round-4",
+   "forms": {
+    "advisories": {
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "coverage": "mechanism",
+     "inputs": {
+      "controls": [
+       "pilot-stall-reader",
+       "pilot-stall-replies"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]"
+     ],
+     "live_observations": {
+      "batch": {
+       "empty_slot": {},
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:bb80b0f825a738ef40ec184bb2a13e8f590d5096848e1eb5b07622b7bb2834db",
+       "slot_statuses": [
+        "no match",
+        "failed",
+        "matched",
+        "no match"
+       ]
+      },
+      "citation_template": "https://osv.dev/vulnerability/<id>",
+      "empty_coordinate": "dev.pilot.stall:awning:2.0",
+      "empty_singleton": {
+       "body": {},
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      },
+      "off_list_reference_example_host": "notice.tarpaulin.invalid",
+      "positive_coordinate": "dev.pilot.stall:cord:0.9",
+      "positive_ids_in_response_order": [
+       "GHSA-pq2v-7w3x-9r4m",
+       "CVE-2026-41007"
+      ],
+      "positive_singleton": {
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:b4d07646bb477c4828a9644c69b979d58291b22c293193543b02731a9931a1c0"
+      }
+     },
+     "mirrors": "7",
+     "notes": [
+      {
+       "kind": "profile_conditional",
+       "profile": "rainy",
+       "subject": "dev.pilot.stall.workspace:counter:1.0.0"
+      }
+     ]
+    },
+    "conflict": {
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "coverage": "incomplete, with notes",
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]",
+      "unknown [basis: estimate]"
+     ],
+     "managed": {
+      "conflict": false,
+      "coordinates_ref": "cases.graph.coordinates",
+      "effective_version": "2.4",
+      "frontier": [
+       "dev.pilot.orchard:belt: unresolved version requests"
+      ],
+      "key": "dev.pilot.orchard:stamp",
+      "management_property": "stamp.version",
+      "management_source": "dev.pilot.orchard:orchard-bom:5",
+      "notes": [
+       {
+        "kind": "profile_inactive",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "profile_inputs",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "repositories",
+        "profile": "",
+        "subject": "dev.pilot.orchard:washer:1.5"
+       }
+      ],
+      "representative_paths": [
+       [
+        0,
+        10,
+        11
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      "root": "dev.pilot.orchard.workspace:market:1.0.0"
+     },
+     "mirrors": "6",
+     "unmanaged": {
+      "coordinates_ref": "cases.graph.coordinates",
+      "frontier": [
+       {
+        "candidates": [
+         "dev.pilot.orchard:belt:1.0",
+         "dev.pilot.orchard:belt:2.0"
+        ],
+        "expand_candidates": true,
+        "key": "dev.pilot.orchard:belt",
+        "reason": "unresolved version requests"
+       }
+      ],
+      "key": "dev.pilot.orchard:belt",
+      "missing_required_bodies": [],
+      "notes": [
+       {
+        "kind": "profile_inactive",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "profile_inputs",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "repositories",
+        "profile": "",
+        "subject": "dev.pilot.orchard:washer:1.5"
+       }
+      ],
+      "prefixes": [
+       [
+        0,
+        5
+       ],
+       [
+        0,
+        10
+       ],
+       [
+        0,
+        12,
+        3
+       ]
+      ],
+      "request_basis": {
+       "dev.pilot.orchard:chute:0.9": "hex:a868f9b1cedfce4b3855d03f970a6cbb51a09f925f8704f87a9ca84aeac05f68",
+       "dev.pilot.orchard:grader:1.1": "hex:5040487acb0f9fe7f724d87adb7b3df1ded158eed32bdfe5e13d9a9189080d99",
+       "dev.pilot.orchard:sorter:2.0": "hex:a7bc9fb11357127e8395aecbc9b4f9c719d7b3cbb10ffb692a8bce16a09afe9a",
+       "root": "hex:0c384d8b4d2bce24c2b9356f33a8ff48dfe0bbf6fe8aeb9096c5483a0ca81458"
+      },
+      "requests_reached_only_below_the_stop": [
+       "dev.pilot.orchard:rivet:1.0"
+      ],
+      "root": "dev.pilot.orchard.workspace:market:1.0.0",
+      "scope_on_all_incoming_paths": "compile",
+      "suffixes_by_version": {
+       "1.0": [
+        [
+         5,
+         1
+        ],
+        [
+         10,
+         1
+        ]
+       ],
+       "2.0": [
+        [
+         3,
+         2
+        ]
+       ]
+      },
+      "uncaptured_bodies_at_intentional_stop": [
+       "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom",
+       "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom.sha1"
+      ],
+      "versions": [
+       "1.0",
+       "2.0"
+      ],
+      "winner": "unknown"
+     }
+    },
+    "gradle": {
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "coverage": "incomplete",
+     "declarations": [
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:pantry-bom:2026.1",
+       "kind": "platform",
+       "source": "ovens/build.gradle:8",
+       "via": ""
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:yeast-core:4.2",
+       "kind": "module",
+       "source": "ovens/build.gradle:9",
+       "via": "libs.bundles.yeast"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:yeast-dry:4.2",
+       "kind": "module",
+       "source": "ovens/build.gradle:9",
+       "via": "libs.bundles.yeast"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:timer",
+       "kind": "module",
+       "source": "ovens/build.gradle:10",
+       "via": "libs.timer"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:whisk:3.3",
+       "kind": "module",
+       "source": "ovens/build.gradle:11",
+       "via": ""
+      },
+      {
+       "configuration": "runtimeOnly",
+       "coordinate": "org.crumb:thermostat:5.0",
+       "kind": "module",
+       "source": "ovens/build.gradle:16",
+       "via": ""
+      },
+      {
+       "configuration": "testImplementation",
+       "coordinate": "org.crumb:tasting",
+       "kind": "module",
+       "source": "ovens/build.gradle:19",
+       "via": ""
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:fuse:1.9",
+       "kind": "constraint",
+       "source": "ovens/build.gradle:22",
+       "via": ""
+      },
+      {
+       "configuration": "runtimeOnly",
+       "coordinate": "org.crumb:salt:1.1",
+       "kind": "module",
+       "source": "ovens/build.gradle:28",
+       "via": "libs.salt"
+      }
+     ],
+     "graph": {
+      "conflicts": "unknown",
+      "diff": "unknown",
+      "why": "unknown"
+     },
+     "inputs": {
+      "controls": [
+       "pilot-gradle"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: lock]",
+      "unknown [basis: native-only]"
+     ],
+     "lock": [
+      {
+       "configurations": [
+        "runtimeClasspath"
+       ],
+       "coordinate": "org.crumb:fuse:1.9"
+      },
+      {
+       "configurations": [
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:tasting:0.8"
+      },
+      {
+       "configurations": [
+        "runtimeClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:thermostat:5.0"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:timer:2.2"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:whisk:3.3"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:yeast-core:4.2"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:yeast-dry:4.2"
+      }
+     ],
+     "lock_empty": [
+      "annotationProcessor",
+      "testAnnotationProcessor"
+     ],
+     "mirrors": "gradle-inventory",
+     "module": "ovens",
+     "unresolved": [
+      {
+       "class": "dynamic",
+       "source": "ovens/build.gradle:12"
+      },
+      {
+       "class": "dynamic",
+       "source": "ovens/build.gradle:13"
+      },
+      {
+       "class": "project",
+       "source": "ovens/build.gradle:14"
+      },
+      {
+       "class": "catalog",
+       "source": "ovens/build.gradle:15"
+      },
+      {
+       "class": "unsupported",
+       "source": "ovens/build.gradle:16"
+      },
+      {
+       "class": "convention",
+       "source": "ovens/build.gradle:25"
+      }
+     ]
+    },
+    "graph": {
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "coordinates": [
+      "dev.pilot.orchard.workspace:market:1.0.0",
+      "dev.pilot.orchard:belt:1.0",
+      "dev.pilot.orchard:belt:2.0",
+      "dev.pilot.orchard:chute:0.9",
+      "dev.pilot.orchard:crate:1.2",
+      "dev.pilot.orchard:grader:1.1",
+      "dev.pilot.orchard:hinge:0.4",
+      "dev.pilot.orchard:ladder:1.3",
+      "dev.pilot.orchard:nail:1.0",
+      "dev.pilot.orchard:press:2.1",
+      "dev.pilot.orchard:sorter:2.0",
+      "dev.pilot.orchard:stamp:2.4",
+      "dev.pilot.orchard:washer:1.5"
+     ],
+     "coverage": "incomplete, with notes",
+     "edge_count": 15,
+     "edges": [
+      [
+       0,
+       5,
+       "compile"
+      ],
+      [
+       0,
+       7,
+       "runtime"
+      ],
+      [
+       0,
+       9,
+       "compile"
+      ],
+      [
+       0,
+       10,
+       "compile"
+      ],
+      [
+       0,
+       11,
+       "compile"
+      ],
+      [
+       0,
+       12,
+       "compile"
+      ],
+      [
+       3,
+       2,
+       "compile"
+      ],
+      [
+       4,
+       6,
+       "compile"
+      ],
+      [
+       5,
+       1,
+       "compile"
+      ],
+      [
+       7,
+       4,
+       "compile"
+      ],
+      [
+       7,
+       8,
+       "compile"
+      ],
+      [
+       9,
+       4,
+       "compile"
+      ],
+      [
+       10,
+       1,
+       "compile"
+      ],
+      [
+       10,
+       11,
+       "compile"
+      ],
+      [
+       12,
+       3,
+       "compile"
+      ]
+     ],
+     "evidence": "mechanism",
+     "frontier": [
+      "dev.pilot.orchard:belt: unresolved version requests"
+     ],
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "4",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "dev.pilot.orchard:washer:1.5"
+      }
+     ],
+     "root": "dev.pilot.orchard.workspace:market:1.0.0",
+     "runtime_dependency_count": 12,
+     "runtime_scope_on_compile_edges": [
+      [
+       7,
+       4
+      ],
+      [
+       7,
+       8
+      ]
+     ],
+     "warm_timing": "UNRUN"
+    },
+    "uv-linux": {
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "coordinates": [
+      "ferry==0.3.0",
+      "anchor==1.4",
+      "beacon==2.1",
+      "chain==0.9",
+      "chart==3.2",
+      "deck-plan==0.1.0",
+      "rope==2.0",
+      "whistle==1.0"
+     ],
+     "coverage": "incomplete",
+     "direct": [
+      1,
+      2,
+      5,
+      6,
+      7
+     ],
+     "edges": [
+      [
+       0,
+       1,
+       ""
+      ],
+      [
+       0,
+       2,
+       "extra radio"
+      ],
+      [
+       0,
+       5,
+       ""
+      ],
+      [
+       0,
+       6,
+       ""
+      ],
+      [
+       0,
+       7,
+       "group drill"
+      ],
+      [
+       1,
+       3,
+       ""
+      ],
+      [
+       2,
+       3,
+       ""
+      ],
+      [
+       5,
+       4,
+       ""
+      ],
+      [
+       6,
+       3,
+       ""
+      ]
+     ],
+     "frontier": [
+      {
+       "from": "ferry",
+       "reason": "target_unknown",
+       "to": "sonar"
+      }
+     ],
+     "inputs": {
+      "controls": [
+       "pilot-uv"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: lock]"
+     ],
+     "mirrors": "uv-inventory",
+     "module": ".",
+     "root": "ferry==0.3.0",
+     "sources": [
+      "pypi",
+      "registry:pkgs.harbour.example",
+      "pypi",
+      "pypi",
+      "workspace",
+      "git",
+      "pypi"
+     ],
+     "stale": [
+      "requires_dev_changed",
+      "requires_dist_changed"
+     ],
+     "target": {
+      "extras": [
+       "radio"
+      ],
+      "groups": [
+       "drill"
+      ],
+      "machine": "x86_64",
+      "platform": "linux",
+      "python": "3.12.4"
+     }
+    },
+    "why": {
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "coordinates_ref": "cases.graph.coordinates",
+     "coverage": "incomplete, with notes",
+     "frontier": [
+      "dev.pilot.orchard:belt: unresolved version requests"
+     ],
+     "identity_ambiguity_for_target": false,
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "5",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "dev.pilot.orchard:washer:1.5"
+      }
+     ],
+     "paths": {
+      "all_for_target": [
+       [
+        0,
+        10,
+        11
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      "direct": [
+       0,
+       11
+      ],
+      "multi_hop": [
+       0,
+       10,
+       11
+      ],
+      "multiple_path_target": 11
+     },
+     "scope_on_all_listed_paths": "compile"
+    }
+   },
+   "open_points": [
+    {
+     "field": "additions.pilot-gradle and additions.pilot-uv",
+     "form": "gradle",
+     "problem": "The instructions ask for additions to the files and specify insertion records in the returned document. They give each input in two representations and supply digests for the originals.",
+     "reading_chosen": "I applied each insertion in memory to the corresponding logical input and used the changed file for the form. The JSON records both insertions against the original line numbers. The supplied files and digests are untouched.",
+     "rule": "after_line counts the lines of the file as given; the text goes directly after that line."
+    },
+    {
+     "field": "coordinates and edges",
+     "form": "graph",
+     "problem": "A global reading of first wins would drop separate requester edges and suppress the explicit unmanaged conflict. The next sentence also gives last wins within one POM.",
+     "reading_chosen": "I applied last wins within one POM and first acceptance to expanding a shared coordinate. I kept distinct requester edges and both unmanaged belt versions.",
+     "rule": "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow nearest-wins, the first declaration winning (#870 option A). Inside one POM a repeated key keeps its last declaration."
+    },
+    {
+     "field": "edges[][2] and runtime_scope_on_compile_edges",
+     "form": "graph",
+     "problem": "The rules refer to a scope table without including it. They also use declared scope for edges even where the POM omits the scope, and specify first acceptance explicitly for exclusions.",
+     "reading_chosen": "I encoded omitted scopes as compile and applied the runtime scope of ladder to both of its compile edges. Crate's children use its first acceptance through compile-scoped press, including press's nail exclusion.",
+     "rule": "A scope that neither the declaration nor management gives is compile, and a scope passes down by Maven's table; a node's children are read under the exclusions gathered along the path of its first acceptance."
+    },
+    {
+     "field": "edges and frontier",
+     "form": "graph",
+     "problem": "The graph rule describes the final subtree omission, while the conflict rule permits a candidate to be expanded before a competing request arrives.",
+     "reading_chosen": "I kept both belt nodes and their incoming edges in the final graph. I omitted rivet and the belt-to-rivet edge after chute exposed the conflict.",
+     "rule": "Every competing version is a node with its incoming edges, the subtrees below them are absent, the frontier carries its stop (`unresolved version requests`), and the winner is unknown until a pinned native report."
+    },
+    {
+     "field": "evidence",
+     "form": "graph",
+     "problem": "The rules do not say how a transport fixture establishes membership in the live corpus.",
+     "reading_chosen": "I treated the pilot orchard reader and transport as synthetic controls and used mechanism.",
+     "rule": "Case 4's evidence and case 7's coverage: live only if every assertion rests on corpus exchanges, else mechanism (every synthetic control)."
+    },
+    {
+     "field": "notes and coverage",
+     "form": "why",
+     "problem": "The why rule specifies whole-graph frontier coverage but leaves the note population to the general note rule. The phrase 'all of them' could refer to POMs or notes.",
+     "reading_chosen": "I included all notes from the workspace graph walk, including washer's repository note, and based coverage on that set.",
+     "rule": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import; each of cases 4 to 8 lists all of them."
+    },
+    {
+     "field": "managed.representative_paths",
+     "form": "conflict",
+     "problem": "The rule permits multiple valid subsets of the paths to stamp.",
+     "reading_chosen": "I included both valid paths in numeric lexicographic order.",
+     "rule": "representative_paths is any non-empty list of real paths from the root to the key with no repeat"
+    },
+    {
+     "field": "unmanaged.request_basis",
+     "form": "conflict",
+     "problem": "The field table classifies the map entries as descriptive and gives their key encoding, while the shape permits extra keys and the convention requires requester digests. The root also makes no direct request for belt.",
+     "reading_chosen": "I included the mandatory root digest and the digests of the three POMs that directly request belt, keyed by their coordinates.",
+     "rule": "request_basis has one entry for `root` and one for every other requester of the key, by its group:artifact:version: hex:<sha256> of its POM's bytes."
+    },
+    {
+     "field": "unmanaged.frontier[].expand_candidates and unmanaged.requests_reached_only_below_the_stop",
+     "form": "conflict",
+     "problem": "The rules distinguish the final stopped graph from the walk, but leave the time boundary for requests reached below the stop implicit.",
+     "reading_chosen": "I counted requests seen during the walk. Sorter and grader enqueue belt 1.0 ahead of chute, so belt 1.0 is read and requests rivet before chute requests belt 2.0. That makes expand_candidates true and rivet the sole below-stop request.",
+     "rule": "The walk is breadth first in declaration order and reads a node's POM when its turn comes, but not a node whose key is already asked for in two versions by then: expand_candidates is true when it read any candidate."
+    },
+    {
+     "field": "unmanaged.frontier and unmanaged.missing_required_bodies",
+     "form": "conflict",
+     "problem": "The unmanaged frontier shape gives every entry a group:artifact key, candidates, and expand_candidates. The general frontier rule identifies an unavailable model by group:artifact:version and does not supply the two candidate fields.",
+     "reading_chosen": "The walk stopped before it needed belt 2.0's model. I gave its two missing URLs to the intentional-stop field and recorded only the version-conflict frontier entry.",
+     "rule": "A model that could not be read has an entry of its own."
+    },
+    {
+     "field": "coverage",
+     "form": "advisories",
+     "problem": "The required field is named live_observations and the fixtures use OSV URLs, but the rules give no live-corpus attestation for these replies.",
+     "reading_chosen": "I treated the stall reader and replies as synthetic controls and used mechanism.",
+     "rule": "Case 4's evidence and case 7's coverage: live only if every assertion rests on corpus exchanges, else mechanism (every synthetic control)."
+    },
+    {
+     "field": "live_observations.batch.slot_statuses",
+     "form": "advisories",
+     "problem": "Artifact-component order puts awning before awning-pole. Sorting the full identity strings would reverse them because the colon sorts after the hyphen.",
+     "reading_chosen": "I used the advisory-specific component order, which agrees with the supplied batch request.",
+     "rule": "Case 7: one batch asks for every coordinate but the root, sorted by group, then artifact, then version, and slot_statuses follow it."
+    },
+    {
+     "field": "live_observations.empty_singleton and live_observations.positive_singleton",
+     "form": "advisories",
+     "problem": "The shape has status fields only for the batch. The convention also describes a parsed body without specifying its scope, and the shape requires a body only for the empty singleton.",
+     "reading_chosen": "I represented the empty singleton through its parsed empty object and the positive singleton through the ordered IDs. I used only the required custody fields in each object.",
+     "rule": "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; an identity never queried is never a no match."
+    },
+    {
+     "field": "unresolved",
+     "form": "gradle",
+     "problem": "This could include the constraints block opener even though the declaration rule explicitly admits entries inside that block.",
+     "reading_chosen": "I treated constraints as a container. Its dependency produces a constraint declaration, and the opener produces no unresolved entry.",
+     "rule": "Every other statement in a dependencies block, one entry per line and class, ordered by source, then class."
+    },
+    {
+     "field": "labels",
+     "form": "gradle",
+     "problem": "The general label rule does not say whether unresolved Gradle diagnostics count as rows for basis labels.",
+     "reading_chosen": "I used the Gradle-specific label rule. The admitted declarations all use listed configurations, the lockfile supplies a lock answer, and the graph supplies the native-only unknown.",
+     "rule": "A row is unknown only when it says what cannot be known, and a frontier entry is no row."
+    },
+    {
+     "field": "coordinates and stale",
+     "form": "uv-linux",
+     "problem": "The rules call for normalized names without giving the normalization algorithm.",
+     "reading_chosen": "I applied Python package-name normalization and treated Deck_Plan and deck-plan as the same name.",
+     "rule": "uv: name==version with the normalized name, or `name (dynamic)` for a local package whose lock entry has no version; a name is a node once per version the target reaches."
+    },
+    {
+     "field": "stale",
+     "form": "uv-linux",
+     "problem": "The project lists member paths while the lock lists package names and includes the workspace root. The rules do not specify how to reconcile those representations.",
+     "reading_chosen": "I resolved decks/plan to the member's declared name and compared the lock roster against the workspace root plus that member. Both local versions also agree.",
+     "rule": "members_changed (the workspace's members, or a local package's name or version)."
+    },
+    {
+     "field": "stale",
+     "form": "uv-linux",
+     "problem": "The lock uses PyPI even though the root explicitly declares only the harbour index. The exception does not say how to handle uv's implicit default index.",
+     "reading_chosen": "I treated PyPI as the implicit default. The other registry matches the declared harbour address after discarding its user info and keeping its port for the comparison.",
+     "rule": "What the product cannot compare with the lock (a setting the lock records and the root does not state alike, an index the lock uses and the root does not define, a conditional source, a dynamic requirement, no requires-python, a key it does not read) is no word here: such a project has no form answer, and no case holds one."
+    },
+    {
+     "field": "stale",
+     "form": "uv-linux",
+     "problem": "The rules do not specify how to compare workspace and Git source declarations with their different representations in lock metadata.",
+     "reading_chosen": "I matched workspace = true to the locked member at decks/plan and the rope URL plus rev to the locked requirement's URL plus rev. I treated the commit fragment in the resolved package source as the lock's resolution of that requirement.",
+     "rule": "An index or a source is no such setting, and a changed source changes the requirement that uses it."
+    },
+    {
+     "field": "labels",
+     "form": "uv-linux",
+     "problem": "The shape has no standalone requires-python field even though the label rule refers to its declaration.",
+     "reading_chosen": "I included the declared answer label for the project requires-python and used the required form fields for the inventory.",
+     "rule": "uv inventory: lock, and declared for requires-python."
+    }
+   ],
+   "session": "01a26b41-72b0-7d00-9b0b-fe05dcab74c2"
+  },
+  {
+   "additions": {},
+   "answer_sha256": "hex:e923ee755ed3781698b5a655bd283bd6d176fcb902cb39ffafde47ada2bb15ee",
+   "attribution": {},
+   "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+   "date_utc": "2026-12-12",
+   "differences": {},
+   "folder": "author-round-5",
+   "forms": {
+    "corpus-graph": {
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "coordinates": [
+      "com.example:web-fixture:0.0.1-SNAPSHOT",
+      "ch.qos.logback:logback-classic:1.5.38",
+      "ch.qos.logback:logback-core:1.5.38",
+      "com.fasterxml.jackson.core:jackson-annotations:2.21",
+      "commons-logging:commons-logging:1.3.6",
+      "io.micrometer:micrometer-commons:1.17.3",
+      "io.micrometer:micrometer-observation:1.17.3",
+      "jakarta.annotation:jakarta.annotation-api:3.0.0",
+      "org.apache.logging.log4j:log4j-api:2.25.5",
+      "org.apache.logging.log4j:log4j-to-slf4j:2.25.5",
+      "org.apache.tomcat.embed:tomcat-embed-core:11.0.27",
+      "org.apache.tomcat.embed:tomcat-embed-el:11.0.27",
+      "org.apache.tomcat.embed:tomcat-embed-websocket:11.0.27",
+      "org.jspecify:jspecify:1.0.1",
+      "org.slf4j:jul-to-slf4j:2.0.20",
+      "org.slf4j:slf4j-api:2.0.20",
+      "org.springframework.boot:spring-boot-autoconfigure:4.1.3",
+      "org.springframework.boot:spring-boot-http-converter:4.1.3",
+      "org.springframework.boot:spring-boot-jackson:4.1.3",
+      "org.springframework.boot:spring-boot-servlet:4.1.3",
+      "org.springframework.boot:spring-boot-starter-jackson:4.1.3",
+      "org.springframework.boot:spring-boot-starter-logging:4.1.3",
+      "org.springframework.boot:spring-boot-starter-tomcat-runtime:4.1.3",
+      "org.springframework.boot:spring-boot-starter-tomcat:4.1.3",
+      "org.springframework.boot:spring-boot-starter-webmvc:4.1.3",
+      "org.springframework.boot:spring-boot-starter:4.1.3",
+      "org.springframework.boot:spring-boot-tomcat:4.1.3",
+      "org.springframework.boot:spring-boot-web-server:4.1.3",
+      "org.springframework.boot:spring-boot-webmvc:4.1.3",
+      "org.springframework.boot:spring-boot:4.1.3",
+      "org.springframework:spring-aop:7.0.11",
+      "org.springframework:spring-beans:7.0.11",
+      "org.springframework:spring-context:7.0.11",
+      "org.springframework:spring-core:7.0.11",
+      "org.springframework:spring-expression:7.0.11",
+      "org.springframework:spring-web:7.0.11",
+      "org.springframework:spring-webmvc:7.0.11",
+      "org.yaml:snakeyaml:2.6",
+      "tools.jackson.core:jackson-core:3.1.8",
+      "tools.jackson.core:jackson-databind:3.1.8"
+     ],
+     "coverage": "incomplete, with notes",
+     "edge_count": 71,
+     "edges": [
+      [
+       0,
+       24,
+       "compile"
+      ],
+      [
+       1,
+       2,
+       "compile"
+      ],
+      [
+       1,
+       15,
+       "compile"
+      ],
+      [
+       5,
+       13,
+       "compile"
+      ],
+      [
+       6,
+       5,
+       "compile"
+      ],
+      [
+       6,
+       13,
+       "compile"
+      ],
+      [
+       9,
+       8,
+       "compile"
+      ],
+      [
+       9,
+       15,
+       "compile"
+      ],
+      [
+       12,
+       10,
+       "compile"
+      ],
+      [
+       14,
+       15,
+       "compile"
+      ],
+      [
+       16,
+       29,
+       "compile"
+      ],
+      [
+       17,
+       29,
+       "compile"
+      ],
+      [
+       17,
+       35,
+       "compile"
+      ],
+      [
+       18,
+       29,
+       "compile"
+      ],
+      [
+       18,
+       39,
+       "compile"
+      ],
+      [
+       19,
+       29,
+       "compile"
+      ],
+      [
+       19,
+       35,
+       "compile"
+      ],
+      [
+       20,
+       18,
+       "compile"
+      ],
+      [
+       20,
+       25,
+       "compile"
+      ],
+      [
+       21,
+       1,
+       "compile"
+      ],
+      [
+       21,
+       9,
+       "compile"
+      ],
+      [
+       21,
+       14,
+       "compile"
+      ],
+      [
+       22,
+       7,
+       "compile"
+      ],
+      [
+       22,
+       10,
+       "compile"
+      ],
+      [
+       22,
+       11,
+       "compile"
+      ],
+      [
+       22,
+       12,
+       "compile"
+      ],
+      [
+       22,
+       26,
+       "compile"
+      ],
+      [
+       22,
+       27,
+       "compile"
+      ],
+      [
+       23,
+       22,
+       "compile"
+      ],
+      [
+       23,
+       25,
+       "compile"
+      ],
+      [
+       23,
+       26,
+       "compile"
+      ],
+      [
+       24,
+       17,
+       "compile"
+      ],
+      [
+       24,
+       20,
+       "compile"
+      ],
+      [
+       24,
+       23,
+       "compile"
+      ],
+      [
+       24,
+       25,
+       "compile"
+      ],
+      [
+       24,
+       28,
+       "compile"
+      ],
+      [
+       25,
+       7,
+       "compile"
+      ],
+      [
+       25,
+       16,
+       "compile"
+      ],
+      [
+       25,
+       21,
+       "compile"
+      ],
+      [
+       25,
+       37,
+       "compile"
+      ],
+      [
+       26,
+       7,
+       "runtime"
+      ],
+      [
+       26,
+       10,
+       "compile"
+      ],
+      [
+       26,
+       27,
+       "compile"
+      ],
+      [
+       28,
+       17,
+       "runtime"
+      ],
+      [
+       28,
+       19,
+       "compile"
+      ],
+      [
+       28,
+       35,
+       "compile"
+      ],
+      [
+       28,
+       36,
+       "compile"
+      ],
+      [
+       29,
+       32,
+       "compile"
+      ],
+      [
+       29,
+       33,
+       "compile"
+      ],
+      [
+       30,
+       31,
+       "compile"
+      ],
+      [
+       30,
+       33,
+       "compile"
+      ],
+      [
+       31,
+       33,
+       "compile"
+      ],
+      [
+       32,
+       6,
+       "compile"
+      ],
+      [
+       32,
+       30,
+       "compile"
+      ],
+      [
+       32,
+       31,
+       "compile"
+      ],
+      [
+       32,
+       33,
+       "compile"
+      ],
+      [
+       32,
+       34,
+       "compile"
+      ],
+      [
+       33,
+       4,
+       "compile"
+      ],
+      [
+       33,
+       13,
+       "compile"
+      ],
+      [
+       34,
+       33,
+       "compile"
+      ],
+      [
+       35,
+       6,
+       "compile"
+      ],
+      [
+       35,
+       31,
+       "compile"
+      ],
+      [
+       35,
+       33,
+       "compile"
+      ],
+      [
+       36,
+       30,
+       "compile"
+      ],
+      [
+       36,
+       31,
+       "compile"
+      ],
+      [
+       36,
+       32,
+       "compile"
+      ],
+      [
+       36,
+       33,
+       "compile"
+      ],
+      [
+       36,
+       34,
+       "compile"
+      ],
+      [
+       36,
+       35,
+       "compile"
+      ],
+      [
+       39,
+       3,
+       "compile"
+      ],
+      [
+       39,
+       38,
+       "compile"
+      ]
+     ],
+     "evidence": "live",
+     "frontier": [],
+     "inputs": {
+      "corpus_root": "com.example:web-fixture:0.0.1-SNAPSHOT"
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "4",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "javadocjar",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sign-artifacts",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "testSkip",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "testSkip",
+       "subject": "ch.qos.logback:logback-parent:1.5.38"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson.core:jackson-annotations:2.21"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-bom:2.19.1"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-bom:2.21.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-parent:2.19.2"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "com.fasterxml.jackson:jackson-parent:2.21"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.fasterxml:oss-parent:68"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.fasterxml:oss-parent:75"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.fasterxml:oss-parent:79"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "com.google.protobuf:protobuf-bom:4.36.2"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.prometheus:client_java_parent:1.7.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.prometheus:parent:0.16.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.zipkin.brave:brave-bom:6.3.1"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "io.zipkin.reporter2:zipkin-reporter-bom:3.5.3"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "check-serial-version-uid",
+       "subject": "jakarta.platform:jakartaee-api-parent:9.1.0"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "errorprone",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "dev",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "fast-tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "go-offline",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "jacoco",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "jacoco-generate-report",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "owasp",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "apache-release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "fast-tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jacoco",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "release",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "tests",
+       "subject": "org.apache.artemis:artemis-project:2.53.0"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "animal-sniffer",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jacoco",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "japicmp",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-11-16",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-17-20",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-17-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-21-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-8-9",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java-9-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk7-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk8-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "module-name",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "parse-target-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "benchmark",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "java-1.11",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "java-1.8",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release-notes",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "site-basic",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "test-deploy",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "animal-sniffer",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "benchmark",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-1.11",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-1.8",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-11-16",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-17-20",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-17-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-21-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-8-9",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java-9-up",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk7-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk8-plugin-fix-version",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "site-basic",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "test-deploy",
+       "subject": "org.apache.commons:commons-parent:97"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java8-incompat-fixes",
+       "subject": "org.apache.logging.log4j:log4j-to-slf4j:2.25.5"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java8-tests",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "plugin-processing",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java8-tests",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "plugin-processing",
+       "subject": "org.apache.logging.log4j:log4j:2.25.5"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "only-eclipse",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:35"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk8",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "only-eclipse",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "apache-release",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk8",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "jdk9+",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "use-apache-snapshots",
+       "subject": "org.apache:apache:37"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.7"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "sbom",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "staging",
+       "subject": "org.eclipse.ee4j:project:1.0.9"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "dash-licenses",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "promote-stage",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "stage-release",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "staged",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "oss-release",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "snapshots",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_repositories",
+       "profile": "staged",
+       "subject": "org.eclipse.ee4j:project:2.0.5"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "project-info",
+       "subject": "org.glassfish.jersey:jersey-bom:4.0.3"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "community-release",
+       "subject": "org.infinispan:infinispan-bom:16.1.4"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sign-artifacts",
+       "subject": "org.jetbrains.kotlin:kotlin-bom:2.3.21"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sign-artifacts",
+       "subject": "org.slf4j:slf4j-bom:2.0.20"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "generate-osgi-service-loader-mediator-entries",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "javadocjar",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "license",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "skipTests",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "skipTests",
+       "subject": "org.slf4j:slf4j-parent:2.0.20"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "sonatype-oss-release",
+       "subject": "org.sonatype.oss:oss-parent:7"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "org.sonatype.oss:oss-parent:7"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "native",
+       "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "nativeTest",
+       "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "nativeTest",
+       "subject": "org.springframework.boot:spring-boot-starter-parent:4.1.3"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "release",
+       "subject": "org.yaml:snakeyaml:2.6"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "with-java11-tests",
+       "subject": "org.yaml:snakeyaml:2.6"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "with-java11-tests",
+       "subject": "org.yaml:snakeyaml:2.6"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "tools.jackson.core:jackson-core:3.1.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "tools.jackson.core:jackson-core:3.1.8"
+      },
+      {
+       "kind": "profile_conditional",
+       "profile": "java21",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "errorprone",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inactive",
+       "profile": "release",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "java21",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "release",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "tools.jackson.core:jackson-databind:3.1.8"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "tools.jackson:jackson-bom:3.1.8"
+      }
+     ],
+     "root": "com.example:web-fixture:0.0.1-SNAPSHOT",
+     "runtime_dependency_count": 39,
+     "runtime_scope_on_compile_edges": [],
+     "warm_timing": "UNRUN"
+    },
+    "support-a": {
+     "boot_requirements": {
+      "observed": "Java 17 to 26"
+     },
+     "cloud_support": {
+      "status": "supported"
+     },
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "inputs": {
+      "controls": [
+       "pilot-support-a"
+      ],
+      "corpus_root": "com.example:cloud-fixture:0.0.1-SNAPSHOT",
+      "starters": [
+       "web",
+       "cloud-config-client"
+      ]
+     },
+     "mirrors": "support",
+     "missing_evidence": [],
+     "supported_alternate": "none",
+     "unsupported_pairing": "none"
+    },
+    "support-b": {
+     "boot_requirements": {
+      "observed": "unknown"
+     },
+     "cloud_support": {
+      "status": "unsupported"
+     },
+     "conventions_sha256": "hex:4ea5f47f9ff1ae086d07f808173120885ad7c175704f3fd8f0f4599e8e407739",
+     "inputs": {
+      "controls": [
+       "pilot-support-b"
+      ],
+      "corpus_root": "com.example:cloud-fixture:0.0.1-SNAPSHOT",
+      "starters": [
+       "web",
+       "cloud-config-client"
+      ]
+     },
+     "mirrors": "support",
+     "missing_evidence": [
+      "java"
+     ],
+     "supported_alternate": "2026.1",
+     "unsupported_pairing": "Boot 4.1 with Spring Cloud 2025.1"
+    }
+   },
+   "open_points": [
+    {
+     "field": "conventions_sha256",
+     "form": "corpus-graph",
+     "problem": "All three fixed digests differ from the SHA-256 of the supplied rules/conventions.json bytes, which is hex:6bed9ba58dd76d58bc9bfeeab35d1cb6e5f514906132a92df2a22641ba778011. The instructions give no normalization rule or explanation for the different digest.",
+     "reading_chosen": "Preserve the fixed digest in all three forms and use the supplied conventions file as the rule text.",
+     "rule": "Every field under `required` must be present; beside them keep the fields the question already fixes, and add no other."
+    },
+    {
+     "field": "coordinates, edges",
+     "form": "corpus-graph",
+     "problem": "The rule does not specify whether this POM key includes type and classifier. The identity rule drops them and says the first declaration wins. Logback Classic declares both ordinary and later test-jar dependencies for Logback Core and SLF4J API, so collapsing them before scope filtering can remove valid runtime edges.",
+     "reading_chosen": "Use group, artifact, type and classifier for POM-level declaration and management keys. Apply scope filtering and use group, artifact and version for graph identity. Both ordinary Logback Classic edges survive.",
+     "rule": "Inside one POM a repeated key keeps its last declaration."
+    },
+    {
+     "field": "edges",
+     "form": "corpus-graph",
+     "problem": "Case 4 gives no explicit equal-depth tie-breaker. Case 6 states breadth-first traversal in declaration order. The two equal-depth paths to spring-boot-web-server carry different exclusions.",
+     "reading_chosen": "Use breadth-first traversal in POM declaration order for case 4 too. The Tomcat runtime starter reaches spring-boot-web-server first with its wildcard exclusion. Both incoming edges remain and the web server has no outgoing edges.",
+     "rule": "Every node is expanded once, at its first and shallowest acceptance, and each of its kept declarations (after management, exclusions and scope) is one edge, so a target reached from several expanded requesters has one incoming edge from each."
+    },
+    {
+     "field": "edges[][2], runtime_scope_on_compile_edges",
+     "form": "corpus-graph",
+     "problem": "The rules do not explicitly define whether a managed scope becomes the declared scope or whether a later runtime path changes the effective scope on an already expanded node's outgoing edges.",
+     "reading_chosen": "Use the source declaration's scope, with the local model supplying an omitted scope and compile as the default. Use the effective scope of the requester's first accepted path to expand its children. The HTTP converter is first accepted through the starter's compile edge and also retains the later runtime edge from spring-boot-webmvc. No compile-declared edge has effective runtime scope in the resulting walk.",
+     "rule": "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared compile whose effective scope is runtime; case 5's paths use the effective scope."
+    },
+    {
+     "field": "coordinates, notes",
+     "form": "corpus-graph",
+     "problem": "The rule invokes Maven model behavior without spelling out property inheritance, management precedence or the boundary between a published model's own management and the root's overrides.",
+     "reading_chosen": "Resolve properties and inherited management in each POM's model. Give local management declarations precedence over imported entries and use import order for collisions between imports. Apply the workspace's effective management to transitive requests. This resolves the requests for Commons Logging to 1.3.6 and Micrometer Observation to 1.17.3.",
+     "rule": "What these rules leave out is Maven's own: the management of the root, its parents and the BOMs they import gives every declaration without a version its version, the root's own too, and replaces the version a transitive dependency asks for, and its scope where the entry gives one, and adds the entry's exclusions; a scope that neither the declaration nor management gives is compile, and a scope passes down by Maven's table; a node's children are read under the exclusions gathered along the path of its first acceptance."
+    },
+    {
+     "field": "notes",
+     "form": "corpus-graph",
+     "problem": "The sentence leaves the recursion boundary implicit, especially for parents of imported BOMs and imports declared by those parents.",
+     "reading_chosen": "Follow parents and imports recursively for every expanded model. Attribute each note to the POM that actually declares its source. Include the Artemis project parent, for example, through the imported Artemis BOM.",
+     "rule": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import; each of cases 4 to 8 lists all of them."
+    },
+    {
+     "field": "evidence",
+     "form": "corpus-graph",
+     "problem": "The rules do not say whether the supplied local workspace POM counts as a corpus exchange for this field.",
+     "reading_chosen": "Treat the workspace POM as the source input and the captured Central POMs as the exchange evidence. The graph uses those inputs throughout, so its evidence is live.",
+     "rule": "Case 4's evidence and case 7's coverage: live only if every assertion rests on corpus exchanges, else mechanism (every synthetic control)."
+    },
+    {
+     "field": "labels",
+     "form": "corpus-graph",
+     "problem": "The field encoding offers unlabelled, while the conventions and Maven inventory operation table admit only answer and unknown. The inventory rule also leaves the treatment of omitted test declarations implicit.",
+     "reading_chosen": "Use the two distinct answer labels supported by the models and the root's kept dependency. The test-only declaration requires no model read for this runtime graph and adds no distinct label.",
+     "rule": "'<answer|unknown|unlabelled> [basis: <basis>]', distinct and sorted; each basis is judged against the case's cell"
+    },
+    {
+     "field": "cloud_support.status",
+     "form": "support-a",
+     "problem": "The rules give no age threshold or reference time for staleness. The rows for both support forms were observed on the calendar day before evaluation.",
+     "reading_chosen": "Use the readable supplied rows in both forms and apply the stated support-end and compatibility tests. No supplied rule classifies these rows as stale.",
+     "rule": "`outage` and `stale` need rows that cannot be read or are too old."
+    },
+    {
+     "field": "cloud_support.status",
+     "form": "support-b",
+     "problem": "The ended code allows both unsupported and out-of-support, with no rule selecting a spelling.",
+     "reading_chosen": "Use unsupported because the mapped train's row omits Boot 4.1 and both stated support ends are still in the future.",
+     "rule": "words:support_status, by its codes."
+    },
+    {
+     "field": "supported_alternate",
+     "form": "support-b",
+     "problem": "The field name suggests a fully verified alternate, but the fallback clause only specifies row order and Boot-line membership. It supplies no publication or Java requirement for the alternate and no version to check for publication.",
+     "reading_chosen": "Apply the fallback clause as written and return the bare train identifier 2026.1. It is the first alternate row listing Boot 4.1.",
+     "rule": "`none` when the mapped train's row lists the Boot line, its support has not ended, the Java is inside its bound and the version is published; else the first train, in row order, whose row lists the project's Boot line, other than the mapped train; `unknown` when there is none"
+    }
+   ],
+   "session": "01a26b41-72a9-72e2-9a88-d12e9919102d"
   }
  ],
  "schema": "plan12-memory-m5a2.pilot-record.v1"
