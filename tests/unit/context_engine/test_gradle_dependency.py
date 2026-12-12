@@ -607,3 +607,16 @@ def test_the_usual_settings_statements_stay_readable() -> None:
     settings = parse_settings(COMMON_SETTINGS)
     assert settings.unknown is None
     assert settings.names("folder") == ("folder", "shop", "core", "ci-tools", "dev-tools")
+
+
+def test_a_byte_order_mark_hides_no_statement() -> None:
+    """Beside Fable on Codex's seventh review, 1: Gradle 9.5.0 reads one in a Kotlin file, and refuses one in a catalog or a lockfile."""
+    mark = b"\xef\xbb\xbf"
+    build, settings = b'dependencies {\n    implementation("a.b:c:1")\n}\n', b'rootProject.name = "x"\n'
+    assert len(scan_build("build.gradle.kts", build).declarations) == 1
+    assert scan_build("build.gradle.kts", mark + build) == scan_build("build.gradle.kts", build)
+    assert parse_settings(mark + settings) == parse_settings(settings) and parse_settings(settings).unknown is None
+    with pytest.raises(GradleRejected, match="catalog_malformed"):
+        parse_catalog(mark + b'[versions]\nlib = "1"\n')
+    with pytest.raises(GradleRejected, match="lockfile_malformed"):
+        parse_lockfile(mark + b"a.b:c:1=x\nempty=\n")

@@ -378,7 +378,7 @@ def parse_settings(data: bytes) -> GradleSettings:
     if len(data) > MAX_BUILD_BYTES:
         return GradleSettings((), (), "settings_too_large")
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")  # a Kotlin file may start with a byte-order mark
     except UnicodeDecodeError:
         return GradleSettings((), (), "settings_malformed")
     roots: list[str] = []
@@ -713,7 +713,7 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
     if len(data) > MAX_BUILD_BYTES:
         raise GradleRejected("build_file_too_large")
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")  # else the mark hides the first statement
     except UnicodeDecodeError as error:
         raise GradleRejected("build_file_not_utf8") from error
     scanner = _Scanner(path, catalog)
