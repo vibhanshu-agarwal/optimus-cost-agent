@@ -744,6 +744,9 @@ ADDRESSES = {  # whether it is one of the ordinary forms, each of which real uv 
             "https://h:x/y",
             "https://h/a:b@c",
             "https://h/x#a:b@c",
+            "https://a\u200db.example/x",
+            "https://\u0661a.example/x",  # a letter joiner, and the same in its ASCII form
+            "https://xn--ab-m1t.example/x",
         ),
         False,
     ),
@@ -884,13 +887,24 @@ def test_a_path_source_the_lock_has_no_package_for_is_unchecked(place: str) -> N
     graph_ = project_lock(lock, app, member="app", target=None)
     assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
     assert open_paths(app, (app,)) == ({"vendor/spare"} if asks else set())
-    for says, stale in (("[tool.uv]\npackage = false\n", False), ("", True)):  # its file, once it is read, settles the kind
+    for says, stale in (
+        ("[tool.uv]\npackage = false\n", False),
+        ("", True),
+        ('[tool.uv]\nmanaged = "no"\n', True),
+    ):  # its file, once it is read, settles the kind
         spare = parse_pyproject(f'[project]\nname = "spare"\nversion = "1"\n{says}'.encode())
         graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": spare})
         changed = ("requires_dev_changed",) if place == "group" else ("requires_dist_changed",)
         assert (graph_.stale, graph_.unchecked) == (changed if asks and stale else (), ())
-    # uv takes the kind from no file it stops at (Codex on these follow-ups), so neither does this
-    for says in ('managed = "no"', "conflicts = 1", 'sources = { certifi = { url = "x" } }', 'dev-dependencies = ["foo @ ../x"]'):
+    # uv takes a folder for a package when it cannot read its file (Codex on these follow-ups): only a plain file says it is none
+    for says in (
+        'managed = "no"',
+        "conflicts = 1",
+        'sources = { certifi = { url = "x" } }',
+        'dev-dependencies = ["foo @ ../x"]',
+        "sources = {}",
+        "index = []",
+    ):
         spare = parse_pyproject(f'[project]\nname = "spare"\nversion = "1"\n[tool.uv]\npackage = false\n{says}\n'.encode())
         graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": spare})
         assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
@@ -1475,6 +1489,21 @@ def test_a_limit_uv_may_stop_at_is_said_in_a_file_nothing_compares_it_in(key: st
     assert (graph_.stale, graph_.unchecked) == ((), ("resolution_settings",) if limit in LOOSE else ())
 
 
+@pytest.mark.parametrize(
+    ("tool", "loose"),
+    [
+        ('dev-dependencies = ["foo===banana"]', True),
+        ('dev-dependencies = ["foo>=1"]', False),
+        ("environments = [\"sys_platform == 'linux'\"]", True),
+        ("required-environments = [\"sys_platform == 'linux'\"]", True),
+        ('conflicts = [[{ extra = "a" }, { extra = "b" }]]', True),
+        ("environments = []", False),
+    ],
+)
+def test_a_setting_only_the_workspace_root_is_compared_by_is_loose(tool: str, loose: bool) -> None:
+    assert parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n[tool.uv]\n{tool}\n'.encode()).loose is loose
+
+
 def test_a_limit_the_workspace_root_sets_is_compared_whatever_its_form() -> None:
     head = '[manifest]\noverrides = [{ name = "foo", git = "https://h.example/r" }]'
     graph_ = _fresh("", "", 'override-dependencies = ["foo @ git+https://h.example/r"]', head)
@@ -1700,6 +1729,52 @@ def test_a_backslash_parts_folders_on_windows_alone(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(uv_module, "_WINDOWS", windows)
     text = b'[project]\nname = "app"\nversion = "1"\n[tool.uv.sources]\nfoo = { path = \'a\\b\' }\n'
     assert parse_pyproject(text).sources == {"foo": source}
+
+
+@pytest.mark.parametrize(
+    ("table", "bare"),
+    [
+        ("", True),
+        ("x = [9223372036854775807, -9223372036854775808, 1.5, true]", True),
+        ("x = 9223372036854775808", False),
+        ("x = [{ y = -9223372036854775809 }]", False),
+        ("x = 1e999", False),
+        ("x = 2026-01-01", True),
+        ("x = " + "[" * 40 + "]" * 40, False),
+        ("[tool.ruff]\nline-length = 140", True),
+        ("[tool.uv.pip]\nstrict = true", True),
+        ("[tool.uv]\nsources = {}", False),
+        ("[tool.uv]\ndev-dependencies = []", False),
+    ],
+)
+def test_a_file_is_bare_when_uv_can_only_read_it(table: str, bare: bool) -> None:
+    """Codex on the checkpoint 2 follow-ups: uv's TOML reader holds 64 bits, and it reads nothing under its own keys here."""
+    head = '[project]\nname = "app"\nversion = "1"\n' if not table.startswith("x") else 'project = { name = "app", version = "1" }\n'
+    project = parse_pyproject(f"{head}{table}\n".encode())
+    assert project.bare is bare
+    assert project.unread == (("resolution_settings",) if table.startswith("x") and not bare else ())  # said in any file
+
+
+@pytest.mark.parametrize(("kind", "said"), [("virtual", ("resolution_settings",)), ("directory", ())])
+def test_a_locked_folder_that_is_no_package_is_plainly_said_to_be_none(kind: str, said: tuple[str, ...]) -> None:
+    """The same in a folder the lock has a package for, outside the workspace: uv would take it for a package there too."""
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        + f'[[package]]\nname = "core"\nversion = "1"\nsource = {{ {kind} = "core" }}\n'.encode()
+    )
+    app = parse_pyproject(b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n')
+    flag = "false" if kind == "virtual" else "true"
+    core = parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n[tool.uv]\npackage = {flag}\nsources = {{}}\n'.encode())
+    beside = next(package for package in lock.packages if package.name == "core")
+    graph_ = project_lock(lock, app, member="app", target=None, workspace=((beside, core),))
+    assert (graph_.stale, graph_.unchecked) == ((), said)
+
+
+def test_an_empty_pair_of_brackets_in_a_marker_or_an_address_is_read() -> None:
+    text = (
+        b'[project]\nname = "app"\nversion = "1"\ndependencies = ["foo; platform_version == \'()\'", "bar @ https://h.example/()/b.whl"]\n'
+    )
+    assert len(parse_pyproject(text).dependencies) == 2
 
 
 @pytest.mark.parametrize("version", ["true", "1.0"])

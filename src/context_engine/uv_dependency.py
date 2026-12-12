@@ -87,6 +87,7 @@ _GIT_SCHEMES = (*_WEB_SCHEMES, "ssh", "git", "git+http", "git+https", "git+ssh")
 _LIMIT = r"(?:==|!=|<=|>=|~=|<|>) *[0-9A-Za-z.!*+-]{1,18}"  # a longer number may be one that uv does not hold
 _ARCHIVE = r"[0-9A-Za-z._-]+\.(?:whl|zip|tgz|tbz|txz|tlz|tar(?:\.[0-9a-z]+)?)(?![0-9A-Za-z._-])"  # uv takes such a name for a file
 _PLAIN = re.compile(rf"(?!(?i:{_ARCHIVE}))[0-9A-Za-z._-]+(?:\[[^\]]+\])? *(?:{_LIMIT}(?: *, *{_LIMIT})*)?")
+_EMPTY = re.compile(r"\s*[0-9A-Za-z._-]+\s*(?:\[[^\]]*\]\s*)?\(\s*\)")
 _LONG = re.compile(r"[0-9]{19}")
 _WINDOWS = default_environment()["os_name"] == "nt"
 _INDEX_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -168,6 +169,7 @@ class UvProject:
     heads: bool = False  # it has a workspace table, which uv refuses in a member
     others: frozenset[tuple[str, str]] = frozenset()  # what its own `[tool.uv.sources]` says of other projects
     loose: bool = False  # uv may stop at a setting that is compared in the workspace root alone
+    bare: bool = False  # it holds nothing that uv might not read: only then is it known to say its folder is no package
 
     def under(self, root: UvProject) -> UvProject:
         """This member with its workspace root's sources, its own first. uv looks a root source's index up in the member's table
@@ -207,7 +209,7 @@ def _specifiers(value: object) -> SpecifierSet:
 def _requirements(values: object) -> tuple[Requirement, ...]:
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
         raise UvRejected("pyproject_malformed")
-    if any(re.search(r"\(\s*\)", value) for value in values):  # `packaging` passes over an empty list of limits
+    if any(_EMPTY.match(value) for value in values):  # `packaging` passes over an empty list of limits
         raise UvRejected("pyproject_malformed")
     try:
         return tuple(Requirement(value) for value in values)
@@ -308,7 +310,7 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     if settings.get("exclude-newer-package") == {}:  # the one setting uv reads as a table, so an empty one says nothing
         del settings["exclude-newer-package"]
     other = tool.keys() - _TOOL_COMPARED - _TOOL_WITHOUT_EFFECT - {"dependency-groups"}
-    known = shaped and plain and not other and not workspace.keys() - {"members", "exclude"} and _typed(tool)
+    known = shaped and plain and not other and not workspace.keys() - {"members", "exclude"} and _typed(tool) and _ordinary(document)
     # shortcut: uv reads these in every project file and stops at some values that `packaging` takes, and only the workspace root's
     # are compared. So in any other file only the plainest limits pass; read more of them when such a project needs a lookup.
     texts = (*(legacy or []), *(text for key in _CONSTRAINTS for text in tool.get(key, [])))
@@ -343,7 +345,15 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         "workspace" in tool,
         frozenset(item for item in named.items() if item[0] != name),
         loose,
+        not unread and not (tool.keys() & _TOOL_COMPARED or "dependency-groups" in tool),
     )
+
+
+def _ordinary(value: object, depth: int = 0) -> bool:
+    """Whether uv's TOML reader takes it too: Python's also holds longer numbers and deeper tables."""
+    if isinstance(value, dict | list):
+        return depth < 32 and all(_ordinary(item, depth + 1) for item in (value.values() if isinstance(value, dict) else value))
+    return -(2**63) <= value < 2**63 if isinstance(value, int) else not isinstance(value, float) or math.isfinite(value)
 
 
 def _is_pattern(text: str) -> bool:
@@ -401,8 +411,8 @@ def _is_address(text: str, schemes: Iterable[str] = _WEB_SCHEMES) -> bool:
             IPv6Address(literal)
         elif web and _NUMBER.fullmatch(host.removesuffix(".").rpartition(".")[2]):  # a host that ends in a number is an address, or nothing
             IPv4Address(host.removesuffix("."))
-        elif web:
-            host.encode("idna").decode("idna")
+        elif web and not all(letter.isascii() or letter.isalpha() for letter in host + host.encode("idna").decode("idna")):
+            return False  # such as a joiner, which Python passes over and uv does not
     except ValueError:
         return False
     return int(port or 0) < 2**16
@@ -996,6 +1006,9 @@ def _unchecked(projects: _Projects, lock: UvLock, root: UvProject, read: Mapping
         # the one setting uv reads in every member (Fable on these fixes, 1), and those that nothing compares there
         if "conflicts" in project.settings or (project.loose and not package.at_root):
             found.append("resolution_settings")
+        # outside the workspace uv takes a folder whose file it cannot read for a package (Codex on the checkpoint 2 follow-ups)
+        if project.installed is False and not (project.bare or package.at_root or package.name in lock.members):
+            found.append("resolution_settings")
         if project.dynamic:
             found.append("dynamic_requirements")
     if any(name in lock.members and source.startswith("local ") for name, source in named):  # uv wants `workspace = true` there
@@ -1223,8 +1236,8 @@ def project_lock(
                 queue.append((child, unseen))
     nodes.pop(id(root), None)
     projects, base = ((root, project), *workspace), settled or project
-    # uv takes no kind from a file it stops at, so one that is not wholly read says nothing (Codex on the checkpoint 2 follow-ups)
-    read = {folder: item for folder, item in (beside or {}).items() if not (item.unread or item.loose)}
+    # uv takes a folder whose file it cannot read for a package, so only a bare file says that it is none (the same review)
+    read = {folder: item for folder, item in (beside or {}).items() if item.bare or item.installed is not False}
     read |= {posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(
