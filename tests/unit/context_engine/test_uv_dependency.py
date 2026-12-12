@@ -868,7 +868,7 @@ def test_a_path_source_the_lock_has_no_package_for_is_unchecked(place: str) -> N
         changed = ("requires_dev_changed",) if place == "group" else ("requires_dist_changed",)
         assert (graph_.stale, graph_.unchecked) == (changed if asks and stale else (), ())
     # uv takes the kind from no file it stops at (Codex on these follow-ups), so neither does this
-    for says in ('managed = "no"', "conflicts = 1", 'sources = { certifi = { url = "x" } }'):
+    for says in ('managed = "no"', "conflicts = 1", 'sources = { certifi = { url = "x" } }', 'dev-dependencies = ["foo @ ../x"]'):
         spare = parse_pyproject(f'[project]\nname = "spare"\nversion = "1"\n[tool.uv]\npackage = false\n{says}\n'.encode())
         graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": spare})
         assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
@@ -1402,7 +1402,6 @@ REFUSED = [  # a value real uv 0.11.29 stops at, in the workspace root and in a 
     'index = [{ name = "x", url = "https://h.example", explicit = "true" }]', 'index = [{ url = "https://h.example", default = 1 }]',
     'index = [{ name = "x", url = "https://h.example", explicit = true, authenticate = "sometimes" }]',
     'index = [{ name = "x", url = "https://h.example", explicit = true, publish-url = "h" }]',
-    'constraint-dependencies = ["foo @ ../foo"]', 'dev-dependencies = ["foo @ ../foo"]',
 ]  # fmt: skip
 
 
@@ -1417,7 +1416,7 @@ def test_a_uv_value_of_another_type_is_said(tool: str) -> None:
     [
         "environments = []", "environments = \"sys_platform == 'linux'\"", "package = false", "managed = true", 'default-groups = "all"',
         'default-groups = ["dev"]', "workspace = { members = [], exclude = [] }",
-        'constraint-dependencies = ["foo @ file:///C:/foo"]', 'override-dependencies = ["foo @ git+https://h.example/r"]',
+        'constraint-dependencies = ["foo @ file:///C:/foo"]', 'workspace = { members = ["plugins/**/src", "a/*"] }',
         'index = [{ name = "x.y-z_1", url = "./wheels", explicit = true, authenticate = "always", publish-url = "https://h.example/up" }]',
     ],
 )  # fmt: skip
@@ -1425,10 +1424,38 @@ def test_a_uv_value_uv_reads_is_not_said(tool: str) -> None:
     assert parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n[tool.uv]\n{tool}\n'.encode()).unread == ()
 
 
-@pytest.mark.parametrize("folders", ['members = ["["]', 'members = ["a"], exclude = ["["]', 'members = ["***"]'])
+@pytest.mark.parametrize(
+    "folders", ['members = ["["]', 'members = ["a"], exclude = ["["]', 'members = ["***"]', 'members = ["a**"]', 'members = ["/"]']
+)
 def test_a_folder_pattern_uv_may_refuse_is_said(folders: str) -> None:
     said = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n[tool.uv]\nworkspace = {{ {folders} }}\n'.encode()).unread
     assert said == ("workspace_members",)
+
+
+LOOSE = [  # `packaging` reads each, and real uv 0.11.29 stops at it
+    "foo ()", "foo>=1,", "foo===banana", "foo==99999999999999999999", "foo @ ../foo", "foo @ https://h.example/readme.txt", "foo; extras == 'a'",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("key", ["constraint-dependencies", "override-dependencies", "build-constraint-dependencies"])
+@pytest.mark.parametrize("limit", [*LOOSE, "foo", "Foo.x[a] >= 1.0rc1, <2", "foo==1.*"])
+def test_a_limit_uv_may_stop_at_is_said_in_a_file_nothing_compares_it_in(key: str, limit: str) -> None:
+    """Codex on the checkpoint 2 follow-ups: uv reads its own tables in every local project, and only the workspace root's are compared."""
+    text = f'[project]\nname = "core"\nversion = "1"\n[tool.uv]\n{key} = ["{limit}"]\n'
+    core, app = parse_pyproject(text.encode()), parse_pyproject(b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n')
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { directory = "core" }\n'
+    )
+    beside = next(package for package in lock.packages if package.name == "core")
+    graph_ = project_lock(lock, app, member="app", target=None, workspace=((beside, core),))
+    assert (graph_.stale, graph_.unchecked) == ((), ("resolution_settings",) if limit in LOOSE else ())
+
+
+def test_a_limit_the_workspace_root_sets_is_compared_whatever_its_form() -> None:
+    head = '[manifest]\noverrides = [{ name = "foo", git = "https://h.example/r" }]'
+    graph_ = _fresh("", "", 'override-dependencies = ["foo @ git+https://h.example/r"]', head)
+    assert (graph_.stale, graph_.unchecked) == ((), ())
 
 
 @pytest.mark.parametrize(
@@ -1599,6 +1626,7 @@ def test_a_setting_that_changes_how_sources_are_read_is_said(setting: str) -> No
         'dynamic = "version"',
         'dynamic = ["version"]',
         'requires-python = ">=3.12,"',
+        'requires-python = "===banana"',
         'optional-dependencies = { "a b" = [] }',
         '[dependency-groups]\n"" = []',
         '[tool.uv]\nexclude-dependencies = ["foo>1"]',

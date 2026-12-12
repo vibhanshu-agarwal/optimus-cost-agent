@@ -84,6 +84,8 @@ _AUTHORITY = r"(?:[^/?#\\]*@)?(?:\[([0-9A-Fa-f:.]+)\]|([^\s\x00-\x1f\x7f/?#\\@:%
 _NUMBER = re.compile(r"[0-9]+|0[xX][0-9A-Fa-f]*")
 _WEB_SCHEMES = ("http", "https")
 _GIT_SCHEMES = (*_WEB_SCHEMES, "ssh", "git", "git+http", "git+https", "git+ssh")
+_LIMIT = r"(?:==|!=|<=|>=|~=|<|>) *[0-9A-Za-z.!*+-]{1,18}"  # a longer number may be one that uv does not hold
+_PLAIN = re.compile(rf"[0-9A-Za-z._-]+(?:\[[^\]]+\])? *(?:{_LIMIT}(?: *, *{_LIMIT})*)?")
 _INDEX_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _LOCK_KEYS = frozenset({"version", "revision", "requires-python", "resolution-markers", "options", "manifest", "package"})
 _LOCK_REVISIONS = range(4)  # uv counts one up when a lock of the same version gains a form
@@ -162,6 +164,7 @@ class UvProject:
     installed: bool | None = None  # whether uv installs the project itself; None when this file does not say
     heads: bool = False  # it has a workspace table, which uv refuses in a member
     others: frozenset[tuple[str, str]] = frozenset()  # what its own `[tool.uv.sources]` says of other projects
+    loose: bool = False  # uv may stop at a setting that is compared in the workspace root alone
 
     def under(self, root: UvProject) -> UvProject:
         """This member with its workspace root's sources, its own first. uv looks a root source's index up in the member's table
@@ -259,6 +262,8 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     try:
         name = "" if unnamed else str(canonicalize_name(project["name"], validate=True))
         requires_python = _specifiers(project["requires-python"]) if "requires-python" in project else None
+        for limit in requires_python or ():
+            Version(limit.version if limit.operator == "===" else "0")  # `packaging` takes any text there
         version = str(Version(project["version"])) if "version" in project else ""
     except (InvalidName, InvalidSpecifier, InvalidVersion, TypeError) as error:
         raise UvRejected("pyproject_malformed") from error
@@ -292,11 +297,14 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         del settings["exclude-newer-package"]
     other = tool.keys() - _TOOL_COMPARED - _TOOL_WITHOUT_EFFECT - {"dependency-groups"}
     known = shaped and plain and not other and not workspace.keys() - {"members", "exclude"} and _typed(tool)
-    # uv stops at a folder that is no address in its own tables
-    limits = (*_requirements(legacy or []), *(item for items in constraints.values() for item in items))
-    known = known and all(_is_address(item.url, _GIT_SCHEMES) for item in limits if item.url)
+    # shortcut: uv reads these in every project file and stops at some values that `packaging` takes, and only the workspace root's
+    # are compared. So in any other file only the plainest limits pass; read more of them when such a project needs a lookup.
+    texts = (*(legacy or []), *(text for key in _CONSTRAINTS for text in tool.get(key, [])))
+    loose = any(_PLAIN.fullmatch(text) is None for text in texts) or not settings.keys().isdisjoint(
+        ("conflicts", "environments", "required-environments")
+    )
     unread = ["resolution_settings"] if not known or tool.get("managed") is False else []
-    if any("[" in pattern or "**" in pattern for pattern in (*members, *excluded)):  # uv stops at some of these
+    if not all(map(_is_pattern, (*members, *excluded))):
         unread.append("workspace_members")
     if _CONDITIONAL in named.values():  # said by the file that holds it: a member's own source may hide the root's (fifth review, 1)
         unread.append("conditional_sources")
@@ -322,7 +330,13 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         tool["package"] if isinstance(tool.get("package"), bool) else True if "build-system" in document else None,
         "workspace" in tool,
         frozenset(item for item in named.items() if item[0] != name),
+        loose,
     )
+
+
+def _is_pattern(text: str) -> bool:
+    """Whether it is a folder pattern uv 0.11.29 reads. One with a `[` may be, and is said."""
+    return text.strip("/") != "" and "[" not in text and all("**" not in part or part == "**" for part in text.split("/"))
 
 
 def _typed(tool: Mapping[str, Any]) -> bool:
@@ -963,9 +977,10 @@ def _unchecked(projects: _Projects, lock: UvLock, root: UvProject, read: Mapping
     if not _ranges(projects, lock):  # uv takes the range from the interpreter it finds (Codex CP1 fourth review, 3)
         found.append("interpreter_python")
     found += root.unread
-    for _, project in projects:
+    for package, project in projects:
         found += project.unread
-        if "conflicts" in project.settings:  # the one setting uv reads in every member (Fable on these fixes, 1)
+        # the one setting uv reads in every member (Fable on these fixes, 1), and those that nothing compares there
+        if "conflicts" in project.settings or (project.loose and not package.at_root):
             found.append("resolution_settings")
         if project.dynamic:
             found.append("dynamic_requirements")
@@ -1195,7 +1210,7 @@ def project_lock(
     nodes.pop(id(root), None)
     projects, base = ((root, project), *workspace), settled or project
     # uv takes no kind from a file it stops at, so one that is not wholly read says nothing (Codex on the checkpoint 2 follow-ups)
-    read = {folder: item for folder, item in (beside or {}).items() if not item.unread and "conflicts" not in item.settings}
+    read = {folder: item for folder, item in (beside or {}).items() if not (item.unread or item.loose)}
     read |= {posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(
