@@ -2401,7 +2401,7 @@ def test_the_roots_sources_do_not_reach_a_local_package_outside_its_workspace(on
     assert lock != MEMBER_LOCK
     own = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["idna"]\n'
     session = online.session(workspace(tmp_path, {"pyproject.toml": root, "uv.lock": lock, "libs/core/pyproject.toml": own}))
-    assert not [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock ")]
+    assert not [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock stale")]
 
 
 def test_a_local_dependency_moved_to_another_folder_of_its_name_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
@@ -2420,7 +2420,7 @@ def test_a_local_dependency_moved_to_another_folder_of_its_name_sends_nothing(py
         core = f'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["near"]\n[tool.uv.sources]\nnear = {{ path = "{path}" }}\n'
         files = {"pyproject.toml": root, "uv.lock": lock, "libs/core/pyproject.toml": core.encode()}
         session = pypi_online.session(workspace(tmp_path / str(stale), files))
-        lines = [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock ")]
+        lines = [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock stale")]
         assert [line.partition(";")[0] for line in lines] == ["lock stale: requires_dist_changed"] * stale
 
 
@@ -2436,7 +2436,7 @@ def test_the_roots_sources_reach_the_members_of_its_workspace(online: World, tmp
         core = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["near"]\n' + source
         files = {"pyproject.toml": root, "uv.lock": lock.replace(was, now), "libs/core/pyproject.toml": core}
         session = online.session(workspace(tmp_path / recorded.decode(), files))
-        lines = [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock ")]
+        lines = [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock stale")]
         assert [line.partition(";")[0] for line in lines] == ["lock stale: requires_dist_changed"] * stale
 
 
@@ -2446,6 +2446,19 @@ def test_a_local_package_outside_the_workspace_sends_nothing(pypi_online: World,
     result = pypi_online.session(workspace(tmp_path, {**PYPI_FILES, "uv.lock": outside})).advisories(UV_LINUX, phase="explicit")
     assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_unchecked [basis: lock]"
     assert any(line.startswith("lock not fully checked: outside_packages") for line in result.frontier)
+    assert pypi_online.sent() == []
+
+
+def test_a_path_the_lock_has_no_package_for_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
+    """Codex CP1 tenth review, 1: real uv 0.11.29 locks `spare` by its kind alone, as no admitted Python meets its marker, and
+    calls the lock stale once its project file says another."""
+    project = PYPI_PYPROJECT.replace(b'"idna", ', b'"idna", "spare; python_version < \'3\'", ', 1) + b'spare = { path = "vendor/spare" }\n'
+    row = b'    { name = "spare", marker = "python_full_version < \'3\'", virtual = "vendor/spare" },\n'
+    lock = PYPI_FILES["uv.lock"].replace(b"requires-dist = [\n", b"requires-dist = [\n" + row, 1)
+    assert project.count(b"spare") == 3 and lock != PYPI_FILES["uv.lock"]
+    files = {"pyproject.toml": project, "uv.lock": lock, "vendor/spare/pyproject.toml": b'[project]\nname = "spare"\nversion = "1"\n'}
+    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+    assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == ["lock not fully checked: outside_packages"]
     assert pypi_online.sent() == []
 
 

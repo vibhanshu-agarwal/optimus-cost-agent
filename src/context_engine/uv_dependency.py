@@ -80,9 +80,10 @@ _SOURCE_KEYS = {  # by the key that names the source: what may stand beside it
 }
 _FLAGS = frozenset({"workspace", "editable", "package"})  # true or false; every other value of a source is text
 _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
-_AUTHORITY = r"(?:[^/?#\\]*@)?(?:\[([0-9A-Fa-f:.]+)\]|([^\s/?#\\@:%<>\[\]^|]+))(?::([0-9]{0,5}))?"  # an IPv6 address or a host, and a port
+_AUTHORITY = r"(?:[^/?#\\]*@)?(?:\[([0-9A-Fa-f:.]+)\]|([^\s\x00-\x1f\x7f/?#\\@:%<>\[\]^|]+))(?::([0-9]{0,5}))?"  # an IPv6 address or a host, and a port
 _NUMBER = re.compile(r"[0-9]+|0[xX][0-9A-Fa-f]*")
-_GIT_SCHEMES = r"(?:git\+)?(?:https?|ssh)|git"
+_WEB_SCHEMES = ("http", "https")
+_GIT_SCHEMES = (*_WEB_SCHEMES, "ssh", "git", "git+http", "git+https", "git+ssh")
 _INDEX_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _LOCK_KEYS = frozenset({"version", "revision", "requires-python", "resolution-markers", "options", "manifest", "package"})
 _LOCK_REVISIONS = range(4)  # uv counts one up when a lock of the same version gains a form
@@ -358,19 +359,20 @@ def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], frozenset[str], b
     return addresses, frozenset(map(_index_reference, urls)), known
 
 
-def _is_address(text: str, schemes: str = "https?") -> bool:
+def _is_address(text: str, schemes: Iterable[str] = _WEB_SCHEMES) -> bool:
     """Whether it is an ordinary address, in a form that real uv 0.11.29 reads: uv stops at one it cannot read, so any other form
     is said (Codex CP1 ninth review, 2 and 3)."""
-    found = re.fullmatch(rf"(?:{schemes})://{_AUTHORITY}(?:[/?#].*)?", text, re.DOTALL)
-    if found is None:
+    found = re.fullmatch(rf"([a-z+]+)://{_AUTHORITY}(?:[/?#].*)?", text, re.DOTALL)
+    if found is None or found[1] not in schemes:
         return re.fullmatch(r"file://(localhost)?/.*|[A-Za-z]:(\\|/(?!/)).*", text, re.DOTALL) is not None
-    literal, host, port = found.groups()
+    scheme, literal, host, port = found.groups()
+    web = "http" in scheme  # any other host is only a name, such as an alias in the user's SSH settings (Codex CP1 tenth review, 2)
     try:
         if literal is not None:
             IPv6Address(literal)
-        elif _NUMBER.fullmatch(host.removesuffix(".").rpartition(".")[2]):  # a host that ends in a number is an address, or nothing
+        elif web and _NUMBER.fullmatch(host.removesuffix(".").rpartition(".")[2]):  # a host that ends in a number is an address, or nothing
             IPv4Address(host.removesuffix("."))
-        else:
+        elif web:
             host.encode("idna").decode("idna")
     except ValueError:
         return False
@@ -399,9 +401,9 @@ def _source_reference(entry: object, addresses: Mapping[str, str], base: str) ->
         return _CONDITIONAL  # a condition, or a form that is not read, such as an archive inside a Git repository
     if not all(isinstance(value, bool if key in _FLAGS else str) for key, value in entry.items()):
         return _CONDITIONAL  # uv refuses this one, and the next
-    addressed = all(_is_address(entry[key], *schemes) for key, schemes in {"git": (_GIT_SCHEMES,), "url": ()}.items() if key in entry)
     if (
-        not addressed
+        not _is_address(entry.get("git", "file:///"), _GIT_SCHEMES)
+        or not _is_address(entry.get("url", "file:///"))
         or len(entry.keys() & {"rev", "tag", "branch"}) > 1
         or (entry.get("editable") is True and entry.get("package") is False)
     ):
@@ -959,9 +961,13 @@ def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str,
             found.append("dynamic_requirements")
     if any(name in lock.members and source.startswith("local ") for name, source in named):  # uv wants `workspace = true` there
         found.append("workspace_members")
-    # an override or a constraint of a package nothing requires: the lock has no row for it, so its own file is not read
+    # a path the lock has no package for, as nothing requires it or no admitted Python meets its marker: its file is not read,
+    # and uv compares its kind all the same (Codex CP1 tenth review, 1)
     held = _folders(projects)
     asked = {root.sources.get(_canon(item.name), "") for word, items in root.constraints.items() if word != "excludes" for item in items}
+    for project in (root, *held.values()):
+        wanted = (project.dependencies, *project.optional.values(), *project.groups.values())
+        asked |= {project.sources.get(_canon(item.name), "") for items in wanted for item in items}
     if any(source.startswith(_UNSAID) and source.removeprefix(_UNSAID) not in held for source in asked):
         found.append("outside_packages")
     return tuple(dict.fromkeys(found))
@@ -1099,7 +1105,7 @@ def _declared_key(requirement: Requirement, extra: str, sources: Mapping[str, st
     source = sources.get(_canon(requirement.name)) or _declared_reference(requirement.url)
     return (
         _canon(requirement.name),
-        ",".join(sorted(map(canonicalize_name, requirement.extras))),
+        ",".join(sorted(set(map(canonicalize_name, requirement.extras)))),
         _specifier(requirement.specifier) if not source or source.startswith("index ") else "",  # uv keeps a range for an index only
         marker,
         extra,

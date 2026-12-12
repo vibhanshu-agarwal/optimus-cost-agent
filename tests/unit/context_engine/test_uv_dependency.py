@@ -738,12 +738,15 @@ ADDRESSES = {  # whether it is one of the ordinary forms, each of which real uv 
     **dict.fromkeys(
         ("https://999.1.1.1/x", "https://host.123/x", "https://h.0x1/x", "https://xn--a/x", "file://localhost:8123/x", "x://:22/x"), False
     ),
+    **dict.fromkeys(("https://h\\u0001/x", "https://h\\u007f/x"), False),
     # and reads these, which nobody writes
     **dict.fromkeys(("HTTPS://h/x", "https:h", "https://a%61b/x", "file:x", "x://h/x"), False),
 }
 GIT = {
     **dict.fromkeys(("ssh://git@h/x", "ssh://git@h:22/x", "git://h/x", "git+https://h/x", "git+ssh://git@h/x", "https://h/x", "file:///C:/x"), True),
+    **dict.fromkeys(("ssh://git@host.123/x", "ssh://git@999.1.1.1/x", "git+ssh://git@xn--a/x", "git://h.0x1/x", "ssh://git@[::1]/x"), True),
     **dict.fromkeys(("ssh://git@/x", "ssh://:22/x", "ssh://a b/x", "ssh://h:99999/x", "git://git@/x", "git+https://", "git+file://h:22/x"), False),
+    **dict.fromkeys(("git+https://host.123/x", "ssh://git@[::1/x", "ssh://git@[v1.x]/x"), False),
 }  # fmt: skip
 
 
@@ -818,17 +821,54 @@ def test_a_path_target_whose_file_is_not_read_is_not_a_change(kind: str) -> None
 def test_an_index_in_the_folder_of_an_unread_path_does_not_stand_for_it() -> None:
     """Codex CP1 ninth review, 1: only the project file that was read says its kind."""
     app = parse_pyproject(
-        b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["wheel"]\n[tool.uv]\n'
-        b'override-dependencies = ["spare"]\n[[tool.uv.index]]\nname = "near"\nurl = "vendor"\nexplicit = true\n'
-        b'[tool.uv.sources]\nwheel = { index = "near" }\nspare = { path = "vendor" }\n'
+        b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n[tool.uv]\noverride-dependencies = ["spare"]\n'
+        b'[[tool.uv.index]]\nurl = "vendor"\n[tool.uv.sources]\nspare = { path = "vendor" }\n'
     )
     lock = parse_uv_lock(
         b'version = 1\nrequires-python = ">=3.12"\n[manifest]\noverrides = [{ name = "spare", directory = "vendor" }]\n[[package]]\nname = "app"\n'
-        b'version = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "wheel" }]\n[package.metadata]\n'
-        b'requires-dist = [{ name = "wheel", index = "vendor" }]\n[[package]]\nname = "wheel"\nversion = "1"\nsource = { registry = "vendor" }\n'
+        b'version = "1"\nsource = { virtual = "." }\n[[package]]\nname = "wheel"\nversion = "1"\nsource = { registry = "vendor" }\n'
     )
     graph_ = project_lock(lock, app, member="app", target=None)
     assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",))
+
+
+WANTED = {  # where the project asks for it, and where the lock then holds it
+    "production": ("dependencies = [{}]\n", "[package.metadata]\nrequires-dist = [{}]\n"),
+    "extra": ("[project.optional-dependencies]\nx = [{}]\n", '[package.metadata]\nprovides-extras = ["x"]\nrequires-dist = [{}]\n'),
+    "group": ("[dependency-groups]\ng = [{}]\n", "[package.metadata.requires-dev]\ng = [{}]\n"),
+    "nothing": ("", ""),
+}
+
+
+@pytest.mark.parametrize("place", WANTED)
+def test_a_path_source_the_lock_has_no_package_for_is_unchecked(place: str) -> None:
+    """Codex CP1 tenth review, 1: a marker that no admitted Python meets keeps the package out of the lock, so its file is not
+    read; real uv 0.11.29 still compares its kind there. A source nothing requires is not in the lock at all."""
+    asks, holds = WANTED[place]
+    marker = "python_full_version < '3.12' and extra == 'x'" if place == "extra" else "python_full_version < '3.12'"
+    app = parse_pyproject(
+        f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n{asks}'.format("\"spare; python_version < '3.12'\"").encode()
+        + b'[tool.uv.sources]\nspare = { path = "vendor/spare" }\n'
+    )
+    row = f'{{ name = "spare", marker = "{marker}", virtual = "vendor/spare" }}'
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        + holds.format(row).encode()
+    )
+    graph_ = project_lock(lock, app, member="app", target=None)
+    assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
+
+
+def test_an_extra_asked_for_twice_is_one_extra() -> None:
+    """Codex CP1 tenth review, 3: real uv 0.11.29 locks `a[X,x]` with both, and one that is written once with one."""
+    for asked in ("a[X,x]", "a[x,x]", "a[x]"):
+        app = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["{asked}"]\n'.encode())
+        for locked in ('["x"]', '["x", "x"]'):
+            lock = parse_uv_lock(
+                b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+                + f'[package.metadata]\nrequires-dist = [{{ name = "a", extras = {locked} }}]\n'.encode()
+            )
+            assert project_lock(lock, app, member="app", target=None).stale == ()
 
 
 def test_a_path_target_without_a_project_table_has_no_version_to_compare() -> None:
