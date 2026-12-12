@@ -2461,9 +2461,10 @@ VIRTUAL = SPARE + b"[tool.uv]\npackage = false\n"
         ("vendor/other", VIRTUAL, ["lock stale: requires_dist_changed", "lock not fully checked: outside_packages"]),
         ("vendor/spare", None, ["lock not fully checked: outside_packages"]),
         ("vendor/spare", b"[project\n", ["lock not fully checked: outside_packages"]),
+        ("vendor/spare", VIRTUAL + b'managed = "no"\n', ["lock not fully checked: outside_packages"]),
         ("../spare", VIRTUAL, ["lock stale: requires_dist_changed", "lock not fully checked: outside_packages"]),
     ],
-    ids=["as_locked", "kind", "moved", "missing", "broken", "outside"],
+    ids=["as_locked", "kind", "moved", "missing", "broken", "refused", "outside"],
 )
 def test_the_file_of_a_path_the_lock_has_no_package_for_is_read(
     pypi_online: World, tmp_path: Path, path: str, there: bytes | None, said: list[str]

@@ -193,8 +193,8 @@ def _toml(data: bytes, limit: int, prefix: str) -> dict[str, Any]:
 
 
 def _specifiers(value: object) -> SpecifierSet:
-    if not isinstance(value, str):  # `packaging` also takes a list
-        raise InvalidSpecifier("not text")
+    if not isinstance(value, str) or value and not all(map(str.strip, value.split(","))):
+        raise InvalidSpecifier("not a list of limits")  # `packaging` also takes a list, and passes over an empty limit
     return SpecifierSet(value)
 
 
@@ -207,13 +207,22 @@ def _requirements(values: object) -> tuple[Requirement, ...]:
         raise UvRejected("pyproject_malformed") from error
 
 
-def _groups(raw: object) -> dict[str, tuple[Requirement, ...]]:
-    """PEP 735 groups with ``include-group`` expanded; a cycle or an unknown include is malformed."""
+def _table(raw: object) -> dict[str, Any]:
+    """A table by its normalized names: uv refuses a key that is no name, or one given twice (Codex CP1 sixth review, 1)."""
     if not isinstance(raw, dict):
         raise UvRejected("pyproject_malformed")
-    groups = {_canon(name): value for name, value in raw.items() if isinstance(name, str)}
-    if len(groups) != len(raw):
+    try:
+        named = {str(canonicalize_name(name, validate=True)): value for name, value in raw.items()}
+    except InvalidName as error:
+        raise UvRejected("pyproject_malformed") from error
+    if len(named) != len(raw):
         raise UvRejected("pyproject_malformed")
+    return named
+
+
+def _groups(raw: object) -> dict[str, tuple[Requirement, ...]]:
+    """PEP 735 groups with ``include-group`` expanded; a cycle or an unknown include is malformed."""
+    groups = _table(raw)
     resolved: dict[str, tuple[Requirement, ...]] = {}
 
     def expand(name: str, seen: tuple[str, ...]) -> tuple[Requirement, ...]:
@@ -253,12 +262,7 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         version = str(Version(project["version"])) if "version" in project else ""
     except (InvalidName, InvalidSpecifier, InvalidVersion, TypeError) as error:
         raise UvRejected("pyproject_malformed") from error
-    optional_raw = project.get("optional-dependencies", {})
-    if not isinstance(optional_raw, dict):
-        raise UvRejected("pyproject_malformed")
-    optional = {_canon(extra): _requirements(values) for extra, values in optional_raw.items()}
-    if len(optional) != len(optional_raw):  # uv refuses a name given twice, here and below (Codex CP1 sixth review, 1)
-        raise UvRejected("pyproject_malformed")
+    optional = {extra: _requirements(values) for extra, values in _table(project.get("optional-dependencies", {})).items()}
     groups = _groups(document.get("dependency-groups", {}))
     tables = document.get("tool", {})
     configured = isinstance(tables, dict) and "uv" in tables
@@ -277,24 +281,23 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     if not isinstance(late, list) or not all(isinstance(key, str) for key in late) or not (unnamed or ("version" in late) != bool(version)):
         raise UvRejected("pyproject_malformed")  # a version is here or with the build backend: one of them, never both
     dynamic = unnamed or any(key in late for key in ("dependencies", "optional-dependencies"))
-    sources = tool.get("sources", {})
-    if not isinstance(sources, dict):
-        raise UvRejected("pyproject_malformed")
-    try:
-        addresses, indexes, plain = _indexes(tool)
-        named = {str(canonicalize_name(key, validate=True)): _source_reference(entry, addresses, folder) for key, entry in sources.items()}
-    except InvalidName as error:
-        raise UvRejected("pyproject_malformed") from error
-    if len(named) != len(sources):
-        raise UvRejected("pyproject_malformed")
+    addresses, indexes, plain = _indexes(tool)
+    named = {key: _source_reference(entry, addresses, folder) for key, entry in _table(tool.get("sources", {})).items()}
     dependencies = _requirements(project.get("dependencies", []))
     constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()}
+    if [item.name for item in constraints["excludes"]] != tool.get("exclude-dependencies", []):  # uv takes bare names there
+        raise UvRejected("pyproject_malformed")
     settings = {word: tool[word] for word in _SETTINGS if tool.get(word) not in (None, [])}
     if settings.get("exclude-newer-package") == {}:  # the one setting uv reads as a table, so an empty one says nothing
         del settings["exclude-newer-package"]
     other = tool.keys() - _TOOL_COMPARED - _TOOL_WITHOUT_EFFECT - {"dependency-groups"}
     known = shaped and plain and not other and not workspace.keys() - {"members", "exclude"} and _typed(tool)
+    # uv stops at a folder that is no address in its own tables
+    limits = (*_requirements(legacy or []), *(item for items in constraints.values() for item in items))
+    known = known and all(_is_address(item.url, _GIT_SCHEMES) for item in limits if item.url)
     unread = ["resolution_settings"] if not known or tool.get("managed") is False else []
+    if any("[" in pattern or "**" in pattern for pattern in (*members, *excluded)):  # uv stops at some of these
+        unread.append("workspace_members")
     if _CONDITIONAL in named.values():  # said by the file that holds it: a member's own source may hide the root's (fifth review, 1)
         unread.append("conditional_sources")
     if tool.get("dependency-groups"):  # a group's own Python range, which uv adds to each of its requirements
@@ -1191,7 +1194,9 @@ def project_lock(
                 queue.append((child, unseen))
     nodes.pop(id(root), None)
     projects, base = ((root, project), *workspace), settled or project
-    read = {**(beside or {}), **{posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}}
+    # uv takes no kind from a file it stops at, so one that is not wholly read says nothing (Codex on the checkpoint 2 follow-ups)
+    read = {folder: item for folder, item in (beside or {}).items() if not item.unread and "conflicts" not in item.settings}
+    read |= {posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(
         root,

@@ -867,6 +867,11 @@ def test_a_path_source_the_lock_has_no_package_for_is_unchecked(place: str) -> N
         graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": spare})
         changed = ("requires_dev_changed",) if place == "group" else ("requires_dist_changed",)
         assert (graph_.stale, graph_.unchecked) == (changed if asks and stale else (), ())
+    # uv takes the kind from no file it stops at (Codex on these follow-ups), so neither does this
+    for says in ('managed = "no"', "conflicts = 1", 'sources = { certifi = { url = "x" } }'):
+        spare = parse_pyproject(f'[project]\nname = "spare"\nversion = "1"\n[tool.uv]\npackage = false\n{says}\n'.encode())
+        graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": spare})
+        assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
 
 
 def test_an_extra_asked_for_twice_is_one_extra() -> None:
@@ -1397,6 +1402,7 @@ REFUSED = [  # a value real uv 0.11.29 stops at, in the workspace root and in a 
     'index = [{ name = "x", url = "https://h.example", explicit = "true" }]', 'index = [{ url = "https://h.example", default = 1 }]',
     'index = [{ name = "x", url = "https://h.example", explicit = true, authenticate = "sometimes" }]',
     'index = [{ name = "x", url = "https://h.example", explicit = true, publish-url = "h" }]',
+    'constraint-dependencies = ["foo @ ../foo"]', 'dev-dependencies = ["foo @ ../foo"]',
 ]  # fmt: skip
 
 
@@ -1411,11 +1417,18 @@ def test_a_uv_value_of_another_type_is_said(tool: str) -> None:
     [
         "environments = []", "environments = \"sys_platform == 'linux'\"", "package = false", "managed = true", 'default-groups = "all"',
         'default-groups = ["dev"]', "workspace = { members = [], exclude = [] }",
+        'constraint-dependencies = ["foo @ file:///C:/foo"]', 'override-dependencies = ["foo @ git+https://h.example/r"]',
         'index = [{ name = "x.y-z_1", url = "./wheels", explicit = true, authenticate = "always", publish-url = "https://h.example/up" }]',
     ],
 )  # fmt: skip
 def test_a_uv_value_uv_reads_is_not_said(tool: str) -> None:
     assert parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n[tool.uv]\n{tool}\n'.encode()).unread == ()
+
+
+@pytest.mark.parametrize("folders", ['members = ["["]', 'members = ["a"], exclude = ["["]', 'members = ["***"]'])
+def test_a_folder_pattern_uv_may_refuse_is_said(folders: str) -> None:
+    said = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n[tool.uv]\nworkspace = {{ {folders} }}\n'.encode()).unread
+    assert said == ("workspace_members",)
 
 
 @pytest.mark.parametrize(
@@ -1585,6 +1598,11 @@ def test_a_setting_that_changes_how_sources_are_read_is_said(setting: str) -> No
         "dynamic = [1]",
         'dynamic = "version"',
         'dynamic = ["version"]',
+        'requires-python = ">=3.12,"',
+        'optional-dependencies = { "a b" = [] }',
+        '[dependency-groups]\n"" = []',
+        '[tool.uv]\nexclude-dependencies = ["foo>1"]',
+        "[tool.uv]\nexclude-dependencies = [\"foo; python_version < '3'\"]",
     ],
 )
 def test_a_file_uv_refuses_to_read_is_malformed(table: str) -> None:
