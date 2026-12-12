@@ -1,0 +1,1926 @@
+{
+ "manifest_sha256": "hex:2b9ef9a741347ed3a3324e3b87a4e6b752a24b199fe8c92f5818c9f8aea936b4",
+ "pilot": {
+  "controls": {
+   "advisories:1-batch-and-singleton-swapped": "PASS",
+   "advisories:10-empty-vs-missing": "PASS",
+   "advisories:11-slots-reordered": "PASS",
+   "advisories:12-ids-reordered": "PASS",
+   "advisories:12-reply-ids-not-the-products": "PASS",
+   "advisories:13-observation-time-restarted": "PASS",
+   "advisories:15-synthetic-claimed-live": "PASS",
+   "advisories:2-misattributed": "PASS",
+   "advisories:3-match-dropped-slot-2": "PASS",
+   "advisories:4-no-match-shown-missing-slot-0": "PASS",
+   "advisories:4-no-match-shown-missing-slot-3": "PASS",
+   "advisories:5-6-failure-hidden-slot-1": "PASS",
+   "advisories:7-off-list-reference-passed-through": "PASS",
+   "advisories:8-non-canonical-citation": "PASS",
+   "advisories:9-host-query-citation-bound-wrongly": "PASS",
+   "advisories:label-native": "PASS",
+   "advisories:label-native-only": "PASS",
+   "advisories:note-added": "PASS",
+   "advisories:note-duplicated": "PASS",
+   "advisories:note-kind-changed": "PASS",
+   "advisories:note-profile-on-a-plain-kind": "PASS",
+   "advisories:note-removed": "PASS",
+   "conflict:candidate-dropped": "PASS",
+   "conflict:chain-dropped-with-its-prefix": "PASS",
+   "conflict:chain-moved-to-another-version": "PASS",
+   "conflict:conflict-path-off-the-graph": "PASS",
+   "conflict:conflict-path-without-the-root": "PASS",
+   "conflict:conflict-requester-dropped-on-a-shared-version": "PASS",
+   "conflict:conflict-version-unreached": "PASS",
+   "conflict:edge-the-graph-lacks": "PASS",
+   "conflict:effective-version-changed": "PASS",
+   "conflict:expansion-claimed": "PASS",
+   "conflict:index-not-an-integer": "PASS",
+   "conflict:index-out-of-bounds": "PASS",
+   "conflict:label-native": "PASS",
+   "conflict:label-native-only": "PASS",
+   "conflict:managed-conflict-claimed": "PASS",
+   "conflict:managed-note-added": "PASS",
+   "conflict:managed-note-duplicated": "PASS",
+   "conflict:managed-note-kind-changed": "PASS",
+   "conflict:managed-note-order-reversed": "PASS",
+   "conflict:managed-note-profile-on-a-plain-kind": "PASS",
+   "conflict:managed-note-removed": "PASS",
+   "conflict:managed-path-changed": "PASS",
+   "conflict:management-property-changed": "PASS",
+   "conflict:management-source-changed": "PASS",
+   "conflict:prefix-not-from-the-root": "PASS",
+   "conflict:prose-coordinates-ref": "PASS",
+   "conflict:reason-changed": "PASS",
+   "conflict:request-basis-root-changed": "PASS",
+   "conflict:requester-dropped-on-a-shared-version": "PASS",
+   "conflict:scope-flipped": "PASS",
+   "conflict:unmanaged-note-added": "PASS",
+   "conflict:unmanaged-note-duplicated": "PASS",
+   "conflict:unmanaged-note-kind-changed": "PASS",
+   "conflict:unmanaged-note-order-reversed": "PASS",
+   "conflict:unmanaged-note-profile-on-a-plain-kind": "PASS",
+   "conflict:unmanaged-note-removed": "PASS",
+   "conflict:version-key-extra": "PASS",
+   "conflict:version-key-missing": "PASS",
+   "conflict:versions-dropped": "PASS",
+   "conflict:winner-named": "PASS",
+   "gradle:conflicts-claimed": "PASS",
+   "gradle:coverage-flipped": "PASS",
+   "gradle:declaration-dropped": "PASS",
+   "gradle:declaration-moved": "PASS",
+   "gradle:diff-claimed": "PASS",
+   "gradle:label-native": "PASS",
+   "gradle:label-native-only": "PASS",
+   "gradle:lock-called-estimate": "PASS",
+   "gradle:lock-called-native": "PASS",
+   "gradle:lock-configuration-dropped": "PASS",
+   "gradle:lock-version-changed": "PASS",
+   "gradle:unresolved-called-a-declaration": "PASS",
+   "gradle:unresolved-dropped": "PASS",
+   "gradle:unresolved-reclassified": "PASS",
+   "gradle:why-claimed": "PASS",
+   "graph:compile-runtime-pair-flipped": "PASS",
+   "graph:edge-dropped": "PASS",
+   "graph:edge-scope-flipped": "PASS",
+   "graph:label-native": "PASS",
+   "graph:label-native-only": "PASS",
+   "graph:node-changed": "PASS",
+   "graph:note-added": "PASS",
+   "graph:note-duplicated": "PASS",
+   "graph:note-kind-changed": "PASS",
+   "graph:note-order-reversed": "PASS",
+   "graph:note-profile-on-a-plain-kind": "PASS",
+   "graph:note-removed": "PASS",
+   "uv-linux:another-target": "PASS",
+   "uv-linux:coverage-flipped": "PASS",
+   "uv-linux:direct-flipped": "PASS",
+   "uv-linux:edge-context-dropped": "PASS",
+   "uv-linux:edge-dropped": "PASS",
+   "uv-linux:frontier-dropped": "PASS",
+   "uv-linux:label-native": "PASS",
+   "uv-linux:label-native-only": "PASS",
+   "uv-linux:lock-called-estimate": "PASS",
+   "uv-linux:lock-called-native": "PASS",
+   "uv-linux:source-called-pypi": "PASS",
+   "uv-linux:stale-project": "PASS",
+   "uv-linux:unstated-target": "PASS",
+   "uv-linux:without-the-extras": "PASS",
+   "uv-linux:without-the-groups": "PASS",
+   "why:ambiguity-flipped": "PASS",
+   "why:index-changed": "PASS",
+   "why:label-native": "PASS",
+   "why:label-native-only": "PASS",
+   "why:note-added": "PASS",
+   "why:note-duplicated": "PASS",
+   "why:note-kind-changed": "PASS",
+   "why:note-order-reversed": "PASS",
+   "why:note-profile-on-a-plain-kind": "PASS",
+   "why:note-removed": "PASS",
+   "why:path-dropped": "PASS",
+   "why:prose-coordinates-ref": "PASS",
+   "why:scope-flipped": "PASS"
+  },
+  "forms": {
+   "advisories": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
+   "conflict": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
+   "gradle": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
+   "graph": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
+   "uv-linux": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   },
+   "why": {
+    "differs": [],
+    "gates": [],
+    "status": "PASS"
+   }
+  },
+  "kinds_without_a_passing_form": [],
+  "misreading_shown_by": [
+   "graph"
+  ],
+  "not_built": [
+   "the support classification forms (case 2)",
+   "one corpus form: case 4 over M5a-1's public corpus, where real Maven's tree is on file"
+  ],
+  "passed": false,
+  "unwitnessed": []
+ },
+ "rounds": [
+  {
+   "additions": {
+    "pilot-gradle": {
+     "after_line": 27,
+     "file": "ovens/build.gradle",
+     "text": "    runtimeOnly 'org.crumb:cooling-rack:1.0'"
+    },
+    "pilot-uv": {
+     "after_line": 10,
+     "file": "pyproject.toml",
+     "text": "    \"life-jacket>=1.0\","
+    }
+   },
+   "answer_sha256": "hex:82e680f35fb9ab64a74813a4b5d2a110440dd50219c74e1f0a937d01e8ce70ab",
+   "attribution": {
+    "advisories.live_observations": "unclear convention: empty_slot could be the slot's number or its result object; the author said so before scoring. Reworded, with the other open points that had two readings."
+   },
+   "conventions_sha256": "hex:3cc99d88fea3c7d7ac9cdb8d9114b9b4e9a1b581b01a91fcf598513bc4b323b5",
+   "date_utc": "2026-12-12",
+   "differences": {
+    "advisories": {
+     "fields": {
+      "live_observations": {
+       "author": {
+        "batch": {
+         "empty_slot": 0,
+         "request_started_utc": "2026-12-12T09:30:00.250000Z",
+         "response_sha256": "hex:bb80b0f825a738ef40ec184bb2a13e8f590d5096848e1eb5b07622b7bb2834db",
+         "slot_statuses": [
+          "no match",
+          "failed",
+          "matched",
+          "no match"
+         ]
+        },
+        "citation_template": "https://osv.dev/vulnerability/<id>",
+        "empty_coordinate": "dev.pilot.stall:awning:2.0",
+        "empty_singleton": {
+         "body": {},
+         "request_started_utc": "2026-12-12T09:30:00.250000Z",
+         "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        "off_list_reference_example_host": "notice.tarpaulin.invalid",
+        "positive_coordinate": "dev.pilot.stall:cord:0.9",
+        "positive_ids_in_response_order": [
+         "GHSA-pq2v-7w3x-9r4m",
+         "CVE-2026-41007"
+        ],
+        "positive_singleton": {
+         "request_started_utc": "2026-12-12T09:30:00.250000Z",
+         "response_sha256": "hex:b4d07646bb477c4828a9644c69b979d58291b22c293193543b02731a9931a1c0"
+        }
+       },
+       "product": {
+        "batch": {
+         "empty_slot": {},
+         "request_started_utc": "2026-12-12T09:30:00.250000Z",
+         "response_sha256": "hex:bb80b0f825a738ef40ec184bb2a13e8f590d5096848e1eb5b07622b7bb2834db",
+         "slot_statuses": [
+          "no match",
+          "failed",
+          "matched",
+          "no match"
+         ]
+        },
+        "citation_template": "https://osv.dev/vulnerability/<id>",
+        "empty_coordinate": "dev.pilot.stall:awning:2.0",
+        "empty_singleton": {
+         "body": {},
+         "request_started_utc": "2026-12-12T09:30:00.250000Z",
+         "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        "off_list_reference_example_host": "notice.tarpaulin.invalid",
+        "positive_coordinate": "dev.pilot.stall:cord:0.9",
+        "positive_ids_in_response_order": [
+         "GHSA-pq2v-7w3x-9r4m",
+         "CVE-2026-41007"
+        ],
+        "positive_singleton": {
+         "request_started_utc": "2026-12-12T09:30:00.250000Z",
+         "response_sha256": "hex:b4d07646bb477c4828a9644c69b979d58291b22c293193543b02731a9931a1c0"
+        }
+       }
+      }
+     },
+     "result": {
+      "differs": [
+       "live_observations"
+      ],
+      "gates": [
+       "custody"
+      ],
+      "status": "FAIL"
+     },
+     "unshaped": []
+    }
+   },
+   "folder": "author-round-1",
+   "forms": {
+    "advisories": {
+     "conventions_sha256": "hex:3cc99d88fea3c7d7ac9cdb8d9114b9b4e9a1b581b01a91fcf598513bc4b323b5",
+     "coverage": "mechanism",
+     "inputs": {
+      "controls": [
+       "pilot-stall-reader",
+       "pilot-stall-replies"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]"
+     ],
+     "live_observations": {
+      "batch": {
+       "empty_slot": 0,
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:bb80b0f825a738ef40ec184bb2a13e8f590d5096848e1eb5b07622b7bb2834db",
+       "slot_statuses": [
+        "no match",
+        "failed",
+        "matched",
+        "no match"
+       ]
+      },
+      "citation_template": "https://osv.dev/vulnerability/<id>",
+      "empty_coordinate": "dev.pilot.stall:awning:2.0",
+      "empty_singleton": {
+       "body": {},
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      },
+      "off_list_reference_example_host": "notice.tarpaulin.invalid",
+      "positive_coordinate": "dev.pilot.stall:cord:0.9",
+      "positive_ids_in_response_order": [
+       "GHSA-pq2v-7w3x-9r4m",
+       "CVE-2026-41007"
+      ],
+      "positive_singleton": {
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:b4d07646bb477c4828a9644c69b979d58291b22c293193543b02731a9931a1c0"
+      }
+     },
+     "mirrors": "7",
+     "notes": [
+      {
+       "kind": "profile_conditional",
+       "profile": "rainy",
+       "subject": "dev.pilot.stall.workspace:counter:1.0.0"
+      }
+     ]
+    },
+    "conflict": {
+     "conventions_sha256": "hex:3cc99d88fea3c7d7ac9cdb8d9114b9b4e9a1b581b01a91fcf598513bc4b323b5",
+     "coverage": "incomplete, with notes",
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]",
+      "unknown [basis: estimate]"
+     ],
+     "managed": {
+      "conflict": false,
+      "coordinates_ref": "cases.graph.coordinates",
+      "effective_version": "2.4",
+      "frontier": [
+       "dev.pilot.orchard:belt: unresolved version requests"
+      ],
+      "key": "dev.pilot.orchard:stamp",
+      "management_property": "stamp.version",
+      "management_source": "dev.pilot.orchard:orchard-bom:5",
+      "notes": [
+       {
+        "kind": "profile_inactive",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "profile_inputs",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "repositories",
+        "profile": "",
+        "subject": "dev.pilot.orchard:washer:1.5"
+       }
+      ],
+      "representative_paths": [
+       [
+        0,
+        10,
+        11
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      "root": "dev.pilot.orchard.workspace:market:1.0.0"
+     },
+     "mirrors": "6",
+     "unmanaged": {
+      "coordinates_ref": "cases.graph.coordinates",
+      "frontier": [
+       {
+        "candidates": [
+         "dev.pilot.orchard:belt:1.0",
+         "dev.pilot.orchard:belt:2.0"
+        ],
+        "expand_candidates": true,
+        "key": "dev.pilot.orchard:belt",
+        "reason": "unresolved version requests"
+       }
+      ],
+      "key": "dev.pilot.orchard:belt",
+      "missing_required_bodies": [],
+      "notes": [
+       {
+        "kind": "profile_inactive",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "profile_inputs",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "repositories",
+        "profile": "",
+        "subject": "dev.pilot.orchard:washer:1.5"
+       }
+      ],
+      "prefixes": [
+       [
+        0,
+        5
+       ],
+       [
+        0,
+        10
+       ],
+       [
+        0,
+        12,
+        3
+       ]
+      ],
+      "request_basis": {
+       "dev.pilot.orchard:chute:0.9": "hex:a868f9b1cedfce4b3855d03f970a6cbb51a09f925f8704f87a9ca84aeac05f68",
+       "dev.pilot.orchard:grader:1.1": "hex:5040487acb0f9fe7f724d87adb7b3df1ded158eed32bdfe5e13d9a9189080d99",
+       "dev.pilot.orchard:sorter:2.0": "hex:a7bc9fb11357127e8395aecbc9b4f9c719d7b3cbb10ffb692a8bce16a09afe9a",
+       "root": "hex:0c384d8b4d2bce24c2b9356f33a8ff48dfe0bbf6fe8aeb9096c5483a0ca81458"
+      },
+      "requests_reached_only_below_the_stop": [
+       "dev.pilot.orchard:rivet:1.0"
+      ],
+      "root": "dev.pilot.orchard.workspace:market:1.0.0",
+      "scope_on_all_incoming_paths": "compile",
+      "suffixes_by_version": {
+       "1.0": [
+        [
+         5,
+         1
+        ],
+        [
+         10,
+         1
+        ]
+       ],
+       "2.0": [
+        [
+         3,
+         2
+        ]
+       ]
+      },
+      "uncaptured_bodies_at_intentional_stop": [
+       "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom",
+       "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom.sha1"
+      ],
+      "versions": [
+       "1.0",
+       "2.0"
+      ],
+      "winner": "unknown"
+     }
+    },
+    "gradle": {
+     "conventions_sha256": "hex:3cc99d88fea3c7d7ac9cdb8d9114b9b4e9a1b581b01a91fcf598513bc4b323b5",
+     "coverage": "incomplete",
+     "declarations": [
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:pantry-bom:2026.1",
+       "kind": "platform",
+       "source": "ovens/build.gradle:8",
+       "via": ""
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:yeast-core:4.2",
+       "kind": "module",
+       "source": "ovens/build.gradle:9",
+       "via": "libs.bundles.yeast"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:yeast-dry:4.2",
+       "kind": "module",
+       "source": "ovens/build.gradle:9",
+       "via": "libs.bundles.yeast"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:timer",
+       "kind": "module",
+       "source": "ovens/build.gradle:10",
+       "via": "libs.timer"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:whisk:3.3",
+       "kind": "module",
+       "source": "ovens/build.gradle:11",
+       "via": ""
+      },
+      {
+       "configuration": "runtimeOnly",
+       "coordinate": "org.crumb:thermostat:5.0",
+       "kind": "module",
+       "source": "ovens/build.gradle:16",
+       "via": ""
+      },
+      {
+       "configuration": "testImplementation",
+       "coordinate": "org.crumb:tasting",
+       "kind": "module",
+       "source": "ovens/build.gradle:19",
+       "via": ""
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:fuse:1.9",
+       "kind": "constraint",
+       "source": "ovens/build.gradle:22",
+       "via": ""
+      },
+      {
+       "configuration": "runtimeOnly",
+       "coordinate": "org.crumb:cooling-rack:1.0",
+       "kind": "module",
+       "source": "ovens/build.gradle:28",
+       "via": ""
+      }
+     ],
+     "graph": {
+      "conflicts": "unknown",
+      "diff": "unknown",
+      "why": "unknown"
+     },
+     "inputs": {
+      "controls": [
+       "pilot-gradle"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: lock]",
+      "unknown [basis: native-only]"
+     ],
+     "lock": [
+      {
+       "configurations": [
+        "runtimeClasspath"
+       ],
+       "coordinate": "org.crumb:fuse:1.9"
+      },
+      {
+       "configurations": [
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:tasting:0.8"
+      },
+      {
+       "configurations": [
+        "runtimeClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:thermostat:5.0"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:timer:2.2"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:whisk:3.3"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:yeast-core:4.2"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:yeast-dry:4.2"
+      }
+     ],
+     "lock_empty": [
+      "annotationProcessor",
+      "testAnnotationProcessor"
+     ],
+     "mirrors": "gradle-inventory",
+     "module": "ovens",
+     "unresolved": [
+      {
+       "class": "dynamic",
+       "source": "ovens/build.gradle:12"
+      },
+      {
+       "class": "dynamic",
+       "source": "ovens/build.gradle:13"
+      },
+      {
+       "class": "project",
+       "source": "ovens/build.gradle:14"
+      },
+      {
+       "class": "catalog",
+       "source": "ovens/build.gradle:15"
+      },
+      {
+       "class": "unsupported",
+       "source": "ovens/build.gradle:16"
+      },
+      {
+       "class": "convention",
+       "source": "ovens/build.gradle:25"
+      }
+     ]
+    },
+    "graph": {
+     "conventions_sha256": "hex:3cc99d88fea3c7d7ac9cdb8d9114b9b4e9a1b581b01a91fcf598513bc4b323b5",
+     "coordinates": [
+      "dev.pilot.orchard.workspace:market:1.0.0",
+      "dev.pilot.orchard:belt:1.0",
+      "dev.pilot.orchard:belt:2.0",
+      "dev.pilot.orchard:chute:0.9",
+      "dev.pilot.orchard:crate:1.2",
+      "dev.pilot.orchard:grader:1.1",
+      "dev.pilot.orchard:hinge:0.4",
+      "dev.pilot.orchard:ladder:1.3",
+      "dev.pilot.orchard:nail:1.0",
+      "dev.pilot.orchard:press:2.1",
+      "dev.pilot.orchard:sorter:2.0",
+      "dev.pilot.orchard:stamp:2.4",
+      "dev.pilot.orchard:washer:1.5"
+     ],
+     "coverage": "incomplete, with notes",
+     "edge_count": 15,
+     "edges": [
+      [
+       0,
+       5,
+       "compile"
+      ],
+      [
+       0,
+       7,
+       "runtime"
+      ],
+      [
+       0,
+       9,
+       "compile"
+      ],
+      [
+       0,
+       10,
+       "compile"
+      ],
+      [
+       0,
+       11,
+       "compile"
+      ],
+      [
+       0,
+       12,
+       "compile"
+      ],
+      [
+       3,
+       2,
+       "compile"
+      ],
+      [
+       4,
+       6,
+       "compile"
+      ],
+      [
+       5,
+       1,
+       "compile"
+      ],
+      [
+       7,
+       4,
+       "compile"
+      ],
+      [
+       7,
+       8,
+       "compile"
+      ],
+      [
+       9,
+       4,
+       "compile"
+      ],
+      [
+       10,
+       1,
+       "compile"
+      ],
+      [
+       10,
+       11,
+       "compile"
+      ],
+      [
+       12,
+       3,
+       "compile"
+      ]
+     ],
+     "evidence": "mechanism",
+     "frontier": [
+      "dev.pilot.orchard:belt: unresolved version requests"
+     ],
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "4",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "dev.pilot.orchard:washer:1.5"
+      }
+     ],
+     "root": "dev.pilot.orchard.workspace:market:1.0.0",
+     "runtime_dependency_count": 12,
+     "runtime_scope_on_compile_edges": [
+      [
+       7,
+       4
+      ],
+      [
+       7,
+       8
+      ]
+     ],
+     "warm_timing": "UNRUN"
+    },
+    "uv-linux": {
+     "conventions_sha256": "hex:3cc99d88fea3c7d7ac9cdb8d9114b9b4e9a1b581b01a91fcf598513bc4b323b5",
+     "coordinates": [
+      "ferry==0.3.0",
+      "anchor==1.4",
+      "beacon==2.1",
+      "chain==0.9",
+      "chart==3.2",
+      "deck-plan==0.1.0",
+      "rope==2.0",
+      "whistle==1.0"
+     ],
+     "coverage": "incomplete",
+     "direct": [
+      1,
+      2,
+      5,
+      6,
+      7
+     ],
+     "edges": [
+      [
+       0,
+       1,
+       ""
+      ],
+      [
+       0,
+       2,
+       "extra radio"
+      ],
+      [
+       0,
+       5,
+       ""
+      ],
+      [
+       0,
+       6,
+       ""
+      ],
+      [
+       0,
+       7,
+       "group drill"
+      ],
+      [
+       1,
+       3,
+       ""
+      ],
+      [
+       2,
+       3,
+       ""
+      ],
+      [
+       5,
+       4,
+       ""
+      ],
+      [
+       6,
+       3,
+       ""
+      ]
+     ],
+     "frontier": [
+      {
+       "from": "ferry",
+       "reason": "target_unknown",
+       "to": "sonar"
+      }
+     ],
+     "inputs": {
+      "controls": [
+       "pilot-uv"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: lock]"
+     ],
+     "mirrors": "uv-inventory",
+     "module": ".",
+     "root": "ferry==0.3.0",
+     "sources": [
+      "pypi",
+      "registry:pkgs.harbour.example",
+      "pypi",
+      "pypi",
+      "workspace",
+      "git",
+      "pypi"
+     ],
+     "stale": [
+      "requires_dev_changed",
+      "requires_dist_changed"
+     ],
+     "target": {
+      "extras": [
+       "radio"
+      ],
+      "groups": [
+       "drill"
+      ],
+      "machine": "x86_64",
+      "platform": "linux",
+      "python": "3.12.4"
+     }
+    },
+    "why": {
+     "conventions_sha256": "hex:3cc99d88fea3c7d7ac9cdb8d9114b9b4e9a1b581b01a91fcf598513bc4b323b5",
+     "coordinates_ref": "cases.graph.coordinates",
+     "coverage": "incomplete, with notes",
+     "frontier": [
+      "dev.pilot.orchard:belt: unresolved version requests"
+     ],
+     "identity_ambiguity_for_target": false,
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "5",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "dev.pilot.orchard:washer:1.5"
+      }
+     ],
+     "paths": {
+      "all_for_target": [
+       [
+        0,
+        10,
+        11
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      "direct": [
+       0,
+       11
+      ],
+      "multi_hop": [
+       0,
+       10,
+       11
+      ],
+      "multiple_path_target": 11
+     },
+     "scope_on_all_listed_paths": "compile"
+    }
+   },
+   "open_points": [
+    {
+     "field": "conventions_sha256, inputs, mirrors",
+     "form": "all",
+     "problem": "The shapes omit envelope fields that the supplied form objects already contain.",
+     "reading_chosen": "Preserve all fixed fields from the supplied form objects and use the shapes for the fields to fill in.",
+     "rule": "Every field under `required` must be present; add no other."
+    },
+    {
+     "field": "additions.pilot-gradle, additions.pilot-uv",
+     "form": "gradle",
+     "problem": "Each source file appears inside a reader payload and as a text copy, while the requested return format carries a single insertion per file.",
+     "reading_chosen": "Use the text copies to confirm original line numbers and apply the returned insertions in memory to the reader file texts used for the two inventories.",
+     "rule": "`after_line` counts the lines of the file as given; the text goes directly after that line."
+    },
+    {
+     "field": "coordinates, edges",
+     "form": "graph",
+     "problem": "The rules refer to management without saying how root, parent and imported BOM entries participate or whether they override explicit transitive versions.",
+     "reading_chosen": "Use the parent's press entry and the imported BOM's stamp entry as root management. Apply stamp management to the root's versionless request and to sorter's explicit 1.9 request, yielding 2.4 for both.",
+     "rule": "Every node is expanded once, at its first and shallowest acceptance, and each of its kept declarations (after management, exclusions and scope) is one edge, so a target reached from several expanded requesters has one incoming edge from each."
+    },
+    {
+     "field": "edges",
+     "form": "graph",
+     "problem": "Crate is reached at equal depth from press with a nail exclusion and from ladder without one. The graph rule does not specify whether to combine path-specific exclusions.",
+     "reading_chosen": "Use breadth-first declaration order for the first expansion and carry the exclusions from press into crate. Keep ladder's incoming edge to crate and its independent edge to nail.",
+     "rule": "Every node is expanded once, at its first and shallowest acceptance, and each of its kept declarations (after management, exclusions and scope) is one edge, so a target reached from several expanded requesters has one incoming edge from each."
+    },
+    {
+     "field": "edges, runtime_scope_on_compile_edges",
+     "form": "graph",
+     "problem": "The rules give neither a scope default nor a propagation table, and crate has both compile and runtime incoming paths.",
+     "reading_chosen": "Treat omitted scope as compile. A compile declaration directly under runtime-scoped ladder has runtime effective scope. Expand crate's children using its first acceptance through compile-scoped press, and list the runtime-effective pairs in edge order.",
+     "rule": "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared compile whose effective scope is runtime; case 5's paths use the effective scope."
+    },
+    {
+     "field": "edges, frontier",
+     "form": "graph",
+     "problem": "The first-declaration rule overlaps the last-declaration rule for duplicates inside a POM. A broad nearest-wins reading would also resolve competing requests that the conflict rule requires the graph to retain.",
+     "reading_chosen": "Use last declaration within a POM and declaration order to break equal-depth expansion ties. Preserve the independently requested unmanaged belt versions under the explicit conflict rule.",
+     "rule": "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow nearest-wins, the first declaration winning (#870 option A). Inside one POM a repeated key keeps its last declaration."
+    },
+    {
+     "field": "coordinates, notes",
+     "form": "graph",
+     "problem": "The profile note definitions describe what to report but give no general rule for applying profile inputs to the walk.",
+     "reading_chosen": "Read night-shift as inactive because it has no activation. Record both profile notes and omit its lamp dependency.",
+     "rule": "besides, the profile has properties, dependencies or dependencyManagement"
+    },
+    {
+     "field": "coordinates, edges",
+     "form": "graph",
+     "problem": "The conflict rule requires absent subtrees, while the case 6 walk permits a candidate POM to be read before a later request creates the conflict.",
+     "reading_chosen": "Record the early read of belt 1.0 and the rivet request it exposed in the conflict form. Once chute requests belt 2.0, keep the candidate nodes and incoming edges and remove the subtree reachable only through belt.",
+     "rule": "Every competing version is a node with its incoming edges, the subtrees below them are absent, the frontier carries an unmanaged_conflict stop, and the winner is unknown until a pinned native report."
+    },
+    {
+     "field": "labels",
+     "form": "graph",
+     "problem": "Case 4 asks for a graph, but the operation table has no graph cell and the case rule does not assign one.",
+     "reading_chosen": "Use Maven inventory labels for the graph. The frontier records the stop, and the unknown winner receives its label in the conflicts form.",
+     "rule": "The distinct `answer [basis: <basis>]` and `unknown [basis: <basis>]` of the operation's rows, sorted."
+    },
+    {
+     "field": "notes",
+     "form": "why",
+     "problem": "Case 5 requires notes without saying whether to limit them to the listed paths.",
+     "reading_chosen": "Carry the workspace walk's full note list into case 5, including the repository note from washer.",
+     "rule": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import."
+    },
+    {
+     "field": "managed.management_property",
+     "form": "conflict",
+     "problem": "The field has no encoding rule that distinguishes the bare property name from the POM's interpolation expression.",
+     "reading_chosen": "Use the bare name stamp.version.",
+     "rule": "Case 6, managed: management_source is the POM that declares the governing entry, management_property the property that entry's version names, effective_version its value; representative_paths is any non-empty list of real paths from the root to the key with no repeat; conflict is true when the managed key is itself an unmanaged conflict; frontier is the whole graph's, as in case 4."
+    },
+    {
+     "field": "managed.representative_paths",
+     "form": "conflict",
+     "problem": "The rule permits several valid selections and leaves their order open.",
+     "reading_chosen": "Include both stamp paths in lexicographic index order.",
+     "rule": "representative_paths is any non-empty list of real paths from the root to the key with no repeat"
+    },
+    {
+     "field": "unmanaged.prefixes, unmanaged.suffixes_by_version, unmanaged.frontier[].candidates",
+     "form": "conflict",
+     "problem": "Occurrence could mean a declaration occurrence or a candidate node. Prefix and candidate ordering are also not stated separately.",
+     "reading_chosen": "Use the field encodings to read each suffix as [requester coordinate index, candidate coordinate index]. Sort prefixes lexicographically by index and candidates by identity.",
+     "rule": "prefixes are the distinct paths from the root to each requester of the key, suffixes_by_version the [requester, occurrence] pairs per version, each list sorted."
+    },
+    {
+     "field": "unmanaged.frontier[].reason",
+     "form": "conflict",
+     "problem": "The stop is named unmanaged_conflict, while the field requires a word from frontier_reason and that set only provides unresolved version requests for this stop.",
+     "reading_chosen": "Emit unresolved version requests.",
+     "rule": "Every competing version is a node with its incoming edges, the subtrees below them are absent, the frontier carries an unmanaged_conflict stop, and the winner is unknown until a pinned native report."
+    },
+    {
+     "field": "unmanaged.request_basis",
+     "form": "conflict",
+     "problem": "The shape requires only the root member and fields.json marks the remaining members descriptive with encoding group:artifact:version.",
+     "reading_chosen": "Use each requester's coordinate as its map key and its supplied POM digest as the value, following the explicit request_basis convention.",
+     "rule": "request_basis gives, for `root` and for each requester, hex:<sha256> of its POM's bytes."
+    },
+    {
+     "field": "live_observations.batch.empty_slot",
+     "form": "advisories",
+     "problem": "The field has no encoding that distinguishes a slot index from the result object occupying that slot.",
+     "reading_chosen": "Use the zero-based batch index 0 for awning.",
+     "rule": "empty_slot is the batch's slot for empty_coordinate"
+    },
+    {
+     "field": "notes",
+     "form": "advisories",
+     "problem": "Case 7 requires notes but does not state whether to carry them forward from dependency discovery.",
+     "reading_chosen": "Use the stall workspace walk's notes, which yield the root's rainy conditional profile.",
+     "rule": "Every POM the walk expands, one below a conflict included, with its parents and the BOMs they import."
+    },
+    {
+     "field": "declarations[].coordinate",
+     "form": "gradle",
+     "problem": "The rule does not say whether a version.ref pointing to a literal qualifies as a literal version.",
+     "reading_chosen": "Follow version.ref to the catalog's literal 4.2 for both yeast bundle members.",
+     "rule": "a `libs.` alias or `libs.bundles.` bundle of the catalog whose versions are literals or absent"
+    },
+    {
+     "field": "unresolved[].class",
+     "form": "gradle",
+     "problem": "The catch-all wording could add unsupported alongside a more specific class on the same line.",
+     "reading_chosen": "Use the specific dynamic, project, catalog and convention classes where they apply. Emit unsupported for the thermostat's closure and also keep its declaration as expressly required.",
+     "rule": "unsupported: any other form, a notation with @ or other than two or three parts, and a declaration that carries a closure (which is also listed as a declaration; the closure's content is not listed)."
+    },
+    {
+     "field": "coverage",
+     "form": "gradle",
+     "problem": "The rule does not say whether a Gradle unresolved entry counts as a note for coverage.",
+     "reading_chosen": "Treat unresolved entries as inventory findings. Use incomplete because the graph is unknown and the form has no notes.",
+     "rule": "`coverage` is the word: `incomplete, with notes` when there is any note, else `incomplete` or `complete` (case 7's `coverage` is its provenance instead, see `provenance`)."
+    },
+    {
+     "field": "stale",
+     "form": "uv-linux",
+     "problem": "The rule does not say whether staleness follows the target's selected groups or which settings count as resolution settings. The named harbour index appears in the lock through a package source URL.",
+     "reading_chosen": "Compare the full project and member declarations, so the missing paint group yields requires_dev_changed and the added life-jacket entry yields requires_dist_changed. Treat the harbour index as a source configuration and reserve settings_changed for unrecorded non-default resolver options.",
+     "rule": "Where the project files and the lock disagree, sorted: requires_python_changed; requires_dist_changed (dependencies and extras) and requires_dev_changed (dependency groups), each of the project or of another workspace member; constraints_changed (the workspace root's overrides, constraints and excludes); settings_changed (a resolution setting of the workspace root that the lock does not record, unless it is uv's default); members_changed (the workspace's members, or a local package's name or version)."
+    },
+    {
+     "field": "coverage",
+     "form": "uv-linux",
+     "problem": "The rule defines when uv is complete but does not say whether a frontier or stale entry counts as a note for the choice between the two incomplete words.",
+     "reading_chosen": "Treat frontier and stale as distinct fields. Emit incomplete when either is populated.",
+     "rule": "uv: complete exactly when `frontier` and `stale` are both empty."
+    },
+    {
+     "field": "labels",
+     "form": "uv-linux",
+     "problem": "The rule assigns bases without saying whether the target_unknown frontier entry is an unknown operation row. The table permits unknown rows with a lock basis.",
+     "reading_chosen": "Use answer labels for the lock inventory and declared requires-python rows. Represent the undecidable sonar edge in frontier.",
+     "rule": "uv inventory: lock, and declared for requires-python."
+    }
+   ],
+   "session": "01a26a9c-87b1-7ae3-ad27-8fbbf24038ce"
+  },
+  {
+   "additions": {
+    "pilot-gradle": {
+     "after_line": 19,
+     "file": "ovens/build.gradle",
+     "text": "    implementation 'org.crumb:spatula:1.0'"
+    },
+    "pilot-uv": {
+     "after_line": 10,
+     "file": "pyproject.toml",
+     "text": "    \"buoy==1.0\","
+    }
+   },
+   "answer_sha256": "hex:42a86c4e7a4f614cff438531f5c693d3cc44761dbe43d5c63f14f00176e8578b",
+   "attribution": {},
+   "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+   "date_utc": "2026-12-12",
+   "differences": {},
+   "folder": "author-round-2",
+   "forms": {
+    "advisories": {
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "coverage": "mechanism",
+     "inputs": {
+      "controls": [
+       "pilot-stall-reader",
+       "pilot-stall-replies"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]"
+     ],
+     "live_observations": {
+      "batch": {
+       "empty_slot": {},
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:bb80b0f825a738ef40ec184bb2a13e8f590d5096848e1eb5b07622b7bb2834db",
+       "slot_statuses": [
+        "no match",
+        "failed",
+        "matched",
+        "no match"
+       ]
+      },
+      "citation_template": "https://osv.dev/vulnerability/<id>",
+      "empty_coordinate": "dev.pilot.stall:awning:2.0",
+      "empty_singleton": {
+       "body": {},
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      },
+      "off_list_reference_example_host": "notice.tarpaulin.invalid",
+      "positive_coordinate": "dev.pilot.stall:cord:0.9",
+      "positive_ids_in_response_order": [
+       "GHSA-pq2v-7w3x-9r4m",
+       "CVE-2026-41007"
+      ],
+      "positive_singleton": {
+       "request_started_utc": "2026-12-12T09:30:00.250000Z",
+       "response_sha256": "hex:b4d07646bb477c4828a9644c69b979d58291b22c293193543b02731a9931a1c0"
+      }
+     },
+     "mirrors": "7",
+     "notes": [
+      {
+       "kind": "profile_conditional",
+       "profile": "rainy",
+       "subject": "dev.pilot.stall.workspace:counter:1.0.0"
+      }
+     ]
+    },
+    "conflict": {
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "coverage": "incomplete, with notes",
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]",
+      "unknown [basis: estimate]"
+     ],
+     "managed": {
+      "conflict": false,
+      "coordinates_ref": "cases.graph.coordinates",
+      "effective_version": "2.4",
+      "frontier": [
+       "dev.pilot.orchard:belt: unresolved version requests"
+      ],
+      "key": "dev.pilot.orchard:stamp",
+      "management_property": "stamp.version",
+      "management_source": "dev.pilot.orchard:orchard-bom:5",
+      "notes": [
+       {
+        "kind": "profile_inactive",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "profile_inputs",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "repositories",
+        "profile": "",
+        "subject": "dev.pilot.orchard:washer:1.5"
+       }
+      ],
+      "representative_paths": [
+       [
+        0,
+        10,
+        11
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      "root": "dev.pilot.orchard.workspace:market:1.0.0"
+     },
+     "mirrors": "6",
+     "unmanaged": {
+      "coordinates_ref": "cases.graph.coordinates",
+      "frontier": [
+       {
+        "candidates": [
+         "dev.pilot.orchard:belt:1.0",
+         "dev.pilot.orchard:belt:2.0"
+        ],
+        "expand_candidates": true,
+        "key": "dev.pilot.orchard:belt",
+        "reason": "unresolved version requests"
+       }
+      ],
+      "key": "dev.pilot.orchard:belt",
+      "missing_required_bodies": [],
+      "notes": [
+       {
+        "kind": "profile_inactive",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "profile_inputs",
+        "profile": "night-shift",
+        "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+       },
+       {
+        "kind": "repositories",
+        "profile": "",
+        "subject": "dev.pilot.orchard:washer:1.5"
+       }
+      ],
+      "prefixes": [
+       [
+        0,
+        5
+       ],
+       [
+        0,
+        10
+       ],
+       [
+        0,
+        12,
+        3
+       ]
+      ],
+      "request_basis": {
+       "root": "hex:0c384d8b4d2bce24c2b9356f33a8ff48dfe0bbf6fe8aeb9096c5483a0ca81458"
+      },
+      "requests_reached_only_below_the_stop": [
+       "dev.pilot.orchard:rivet:1.0"
+      ],
+      "root": "dev.pilot.orchard.workspace:market:1.0.0",
+      "scope_on_all_incoming_paths": "compile",
+      "suffixes_by_version": {
+       "1.0": [
+        [
+         5,
+         1
+        ],
+        [
+         10,
+         1
+        ]
+       ],
+       "2.0": [
+        [
+         3,
+         2
+        ]
+       ]
+      },
+      "uncaptured_bodies_at_intentional_stop": [
+       "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom",
+       "https://repo1.maven.org/maven2/dev/pilot/orchard/belt/2.0/belt-2.0.pom.sha1"
+      ],
+      "versions": [
+       "1.0",
+       "2.0"
+      ],
+      "winner": "unknown"
+     }
+    },
+    "gradle": {
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "coverage": "incomplete",
+     "declarations": [
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:pantry-bom:2026.1",
+       "kind": "platform",
+       "source": "ovens/build.gradle:8",
+       "via": ""
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:yeast-core:4.2",
+       "kind": "module",
+       "source": "ovens/build.gradle:9",
+       "via": "libs.bundles.yeast"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:yeast-dry:4.2",
+       "kind": "module",
+       "source": "ovens/build.gradle:9",
+       "via": "libs.bundles.yeast"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:timer",
+       "kind": "module",
+       "source": "ovens/build.gradle:10",
+       "via": "libs.timer"
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:whisk:3.3",
+       "kind": "module",
+       "source": "ovens/build.gradle:11",
+       "via": ""
+      },
+      {
+       "configuration": "runtimeOnly",
+       "coordinate": "org.crumb:thermostat:5.0",
+       "kind": "module",
+       "source": "ovens/build.gradle:16",
+       "via": ""
+      },
+      {
+       "configuration": "testImplementation",
+       "coordinate": "org.crumb:tasting",
+       "kind": "module",
+       "source": "ovens/build.gradle:19",
+       "via": ""
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:spatula:1.0",
+       "kind": "module",
+       "source": "ovens/build.gradle:20",
+       "via": ""
+      },
+      {
+       "configuration": "implementation",
+       "coordinate": "org.crumb:fuse:1.9",
+       "kind": "constraint",
+       "source": "ovens/build.gradle:23",
+       "via": ""
+      }
+     ],
+     "graph": {
+      "conflicts": "unknown",
+      "diff": "unknown",
+      "why": "unknown"
+     },
+     "inputs": {
+      "controls": [
+       "pilot-gradle"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: lock]",
+      "unknown [basis: native-only]"
+     ],
+     "lock": [
+      {
+       "configurations": [
+        "runtimeClasspath"
+       ],
+       "coordinate": "org.crumb:fuse:1.9"
+      },
+      {
+       "configurations": [
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:tasting:0.8"
+      },
+      {
+       "configurations": [
+        "runtimeClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:thermostat:5.0"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:timer:2.2"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:whisk:3.3"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:yeast-core:4.2"
+      },
+      {
+       "configurations": [
+        "compileClasspath",
+        "runtimeClasspath",
+        "testCompileClasspath",
+        "testRuntimeClasspath"
+       ],
+       "coordinate": "org.crumb:yeast-dry:4.2"
+      }
+     ],
+     "lock_empty": [
+      "annotationProcessor",
+      "testAnnotationProcessor"
+     ],
+     "mirrors": "gradle-inventory",
+     "module": "ovens",
+     "unresolved": [
+      {
+       "class": "dynamic",
+       "source": "ovens/build.gradle:12"
+      },
+      {
+       "class": "dynamic",
+       "source": "ovens/build.gradle:13"
+      },
+      {
+       "class": "project",
+       "source": "ovens/build.gradle:14"
+      },
+      {
+       "class": "catalog",
+       "source": "ovens/build.gradle:15"
+      },
+      {
+       "class": "unsupported",
+       "source": "ovens/build.gradle:16"
+      },
+      {
+       "class": "convention",
+       "source": "ovens/build.gradle:26"
+      }
+     ]
+    },
+    "graph": {
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "coordinates": [
+      "dev.pilot.orchard.workspace:market:1.0.0",
+      "dev.pilot.orchard:belt:1.0",
+      "dev.pilot.orchard:belt:2.0",
+      "dev.pilot.orchard:chute:0.9",
+      "dev.pilot.orchard:crate:1.2",
+      "dev.pilot.orchard:grader:1.1",
+      "dev.pilot.orchard:hinge:0.4",
+      "dev.pilot.orchard:ladder:1.3",
+      "dev.pilot.orchard:nail:1.0",
+      "dev.pilot.orchard:press:2.1",
+      "dev.pilot.orchard:sorter:2.0",
+      "dev.pilot.orchard:stamp:2.4",
+      "dev.pilot.orchard:washer:1.5"
+     ],
+     "coverage": "incomplete, with notes",
+     "edge_count": 15,
+     "edges": [
+      [
+       0,
+       5,
+       "compile"
+      ],
+      [
+       0,
+       7,
+       "runtime"
+      ],
+      [
+       0,
+       9,
+       "compile"
+      ],
+      [
+       0,
+       10,
+       "compile"
+      ],
+      [
+       0,
+       11,
+       "compile"
+      ],
+      [
+       0,
+       12,
+       "compile"
+      ],
+      [
+       3,
+       2,
+       "compile"
+      ],
+      [
+       4,
+       6,
+       "compile"
+      ],
+      [
+       5,
+       1,
+       "compile"
+      ],
+      [
+       7,
+       4,
+       "compile"
+      ],
+      [
+       7,
+       8,
+       "compile"
+      ],
+      [
+       9,
+       4,
+       "compile"
+      ],
+      [
+       10,
+       1,
+       "compile"
+      ],
+      [
+       10,
+       11,
+       "compile"
+      ],
+      [
+       12,
+       3,
+       "compile"
+      ]
+     ],
+     "evidence": "mechanism",
+     "frontier": [
+      "dev.pilot.orchard:belt: unresolved version requests"
+     ],
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "4",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "dev.pilot.orchard:washer:1.5"
+      }
+     ],
+     "root": "dev.pilot.orchard.workspace:market:1.0.0",
+     "runtime_dependency_count": 12,
+     "runtime_scope_on_compile_edges": [
+      [
+       7,
+       4
+      ],
+      [
+       7,
+       8
+      ]
+     ],
+     "warm_timing": "UNRUN"
+    },
+    "uv-linux": {
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "coordinates": [
+      "ferry==0.3.0",
+      "anchor==1.4",
+      "beacon==2.1",
+      "chain==0.9",
+      "chart==3.2",
+      "deck-plan==0.1.0",
+      "rope==2.0",
+      "whistle==1.0"
+     ],
+     "coverage": "incomplete",
+     "direct": [
+      1,
+      2,
+      5,
+      6,
+      7
+     ],
+     "edges": [
+      [
+       0,
+       1,
+       ""
+      ],
+      [
+       0,
+       2,
+       "extra radio"
+      ],
+      [
+       0,
+       5,
+       ""
+      ],
+      [
+       0,
+       6,
+       ""
+      ],
+      [
+       0,
+       7,
+       "group drill"
+      ],
+      [
+       1,
+       3,
+       ""
+      ],
+      [
+       2,
+       3,
+       ""
+      ],
+      [
+       5,
+       4,
+       ""
+      ],
+      [
+       6,
+       3,
+       ""
+      ]
+     ],
+     "frontier": [
+      {
+       "from": "ferry",
+       "reason": "target_unknown",
+       "to": "sonar"
+      }
+     ],
+     "inputs": {
+      "controls": [
+       "pilot-uv"
+      ]
+     },
+     "labels": [
+      "answer [basis: declared]",
+      "answer [basis: lock]"
+     ],
+     "mirrors": "uv-inventory",
+     "module": ".",
+     "root": "ferry==0.3.0",
+     "sources": [
+      "pypi",
+      "registry:pkgs.harbour.example",
+      "pypi",
+      "pypi",
+      "workspace",
+      "git",
+      "pypi"
+     ],
+     "stale": [
+      "requires_dev_changed",
+      "requires_dist_changed"
+     ],
+     "target": {
+      "extras": [
+       "radio"
+      ],
+      "groups": [
+       "drill"
+      ],
+      "machine": "x86_64",
+      "platform": "linux",
+      "python": "3.12.4"
+     }
+    },
+    "why": {
+     "conventions_sha256": "hex:50de6042d7a9a0f607ee74103e912c20c4b8cdf56205db1f4197c28b13d1318b",
+     "coordinates_ref": "cases.graph.coordinates",
+     "coverage": "incomplete, with notes",
+     "frontier": [
+      "dev.pilot.orchard:belt: unresolved version requests"
+     ],
+     "identity_ambiguity_for_target": false,
+     "inputs": {
+      "controls": [
+       "pilot-orchard-reader",
+       "pilot-orchard-models"
+      ]
+     },
+     "labels": [
+      "answer [basis: estimate]"
+     ],
+     "mirrors": "5",
+     "notes": [
+      {
+       "kind": "profile_inactive",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "profile_inputs",
+       "profile": "night-shift",
+       "subject": "dev.pilot.orchard.workspace:market:1.0.0"
+      },
+      {
+       "kind": "repositories",
+       "profile": "",
+       "subject": "dev.pilot.orchard:washer:1.5"
+      }
+     ],
+     "paths": {
+      "all_for_target": [
+       [
+        0,
+        10,
+        11
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      "direct": [
+       0,
+       11
+      ],
+      "multi_hop": [
+       0,
+       10,
+       11
+      ],
+      "multiple_path_target": 11
+     },
+     "scope_on_all_listed_paths": "compile"
+    }
+   },
+   "open_points": [
+    {
+     "field": "coordinates, edges",
+     "form": "graph",
+     "problem": "A global nearest-wins reading would drop the later belt version and could also drop edges from distinct requesters. The conflict and edge rules require both versions and all kept requester edges.",
+     "reading_chosen": "Apply the specific conflict and edge rules across requesters. Keep the two belt versions, both requests for belt 1.0, and both requests for crate 1.2.",
+     "rule": "A coordinate appears once; a repeated (source, target) is one edge; duplicate declarations of one key follow nearest-wins, the first declaration winning (#870 option A)."
+    },
+    {
+     "field": "coordinates, edges",
+     "form": "graph",
+     "problem": "The explicit version-management wording covers transitive requests and leaves out direct declarations with no version. The root has two such declarations.",
+     "reading_chosen": "Use the referenced Maven management behavior to supply press 2.1 from the parent and stamp 2.4 from the imported BOM on the root's direct edges.",
+     "rule": "What these rules leave out is Maven's own: the management of the root, its parents and the BOMs they import replaces the version a transitive dependency asks for, and its scope where the entry gives one, and adds the entry's exclusions; a scope that neither the declaration nor management gives is compile, and a scope passes down by Maven's table; a node's children are read under the exclusions gathered along the path of its first acceptance."
+    },
+    {
+     "field": "runtime_scope_on_compile_edges",
+     "form": "graph",
+     "problem": "The rules refer to Maven's scope table without providing it, and they do not explicitly say how to treat a compile-declared edge into a node first accepted with compile scope when a second requester has runtime scope.",
+     "reading_chosen": "Treat the ladder's compile-declared requests for crate and nail as effective runtime on those two edges. Expand crate once using its first acceptance through press, so the crate-to-hinge edge has effective compile scope.",
+     "rule": "Per leaf: case 4's edges[][2] is the declared scope and runtime_scope_on_compile_edges lists the edges declared compile whose effective scope is runtime; case 5's paths use the effective scope."
+    },
+    {
+     "field": "edges, runtime_scope_on_compile_edges",
+     "form": "graph",
+     "problem": "The graph rule does not state a comparator for mixed numeric and string tuples, and it does not explicitly order the runtime-scope pairs.",
+     "reading_chosen": "Sort both lists by numeric requester index and then numeric target index, using code-point order for a scope tie.",
+     "rule": "Case 4: edges are [requester, target, declared scope], sorted; runtime_dependency_count is the number of coordinates other than the root."
+    },
+    {
+     "field": "paths.all_for_target",
+     "form": "why",
+     "problem": "The rule does not say whether path length or the successive index values determine the order.",
+     "reading_chosen": "Sort paths lexicographically by numeric indices, which puts [0, 10, 11] before [0, 11].",
+     "rule": "all_for_target lists every path from the root to it that repeats no node, as index lists, sorted."
+    },
+    {
+     "field": "managed.representative_paths",
+     "form": "conflict",
+     "problem": "The rule allows either path alone or both, and it does not set an order.",
+     "reading_chosen": "Include both paths in the same numeric lexicographic order as the why form.",
+     "rule": "representative_paths is any non-empty list of real paths from the root to the key with no repeat;"
+    },
+    {
+     "field": "unmanaged.frontier[].expand_candidates, unmanaged.requests_reached_only_below_the_stop, unmanaged.missing_required_bodies",
+     "form": "conflict",
+     "problem": "The final-graph rule could be read as prohibiting candidate expansion altogether. The case 6 walk can read a candidate before the second version is requested.",
+     "reading_chosen": "Use the case 6 queue order for reads and the conflict rule for the final graph. Belt 1.0 is read before chute requests 2.0, so rivet is recorded as requested below the stop and omitted from the graph. Belt 2.0 is skipped at the stop, so its uncaptured bodies are not required bodies.",
+     "rule": "Every competing version is a node with its incoming edges, the subtrees below them are absent, the frontier carries its stop (`unresolved version requests`), and the winner is unknown until a pinned native report."
+    },
+    {
+     "field": "unmanaged.prefixes",
+     "form": "conflict",
+     "problem": "The sorting instruction could attach only to the suffix lists.",
+     "reading_chosen": "Use numeric lexicographic ordering for the prefixes as well.",
+     "rule": "prefixes are the distinct paths from the root to each requester of the key, suffixes_by_version the [requester, candidate] index pairs per version, each list sorted, its indexes compared as numbers."
+    },
+    {
+     "field": "unmanaged.request_basis",
+     "form": "conflict",
+     "problem": "The convention calls for all requester digests, while the shape requires only root and the field table marks the dynamic entries descriptive.",
+     "reading_chosen": "Use the strict required-and-fixed field instruction and include only the root digest.",
+     "rule": "request_basis gives, for `root` and for each other requester by its group:artifact:version, hex:<sha256> of its POM's bytes."
+    },
+    {
+     "field": "evidence",
+     "form": "graph",
+     "problem": "The rules do not define corpus membership. The supplied synthetic controls also contain timestamped transport exchanges.",
+     "reading_chosen": "Use the inputs' designation as pilot controls and report mechanism for both the graph and advisories.",
+     "rule": "Case 4's evidence and case 7's coverage: live only if every assertion rests on corpus exchanges, else mechanism (every synthetic control)."
+    },
+    {
+     "field": "live_observations.off_list_reference_example_host",
+     "form": "advisories",
+     "problem": "The reply establishes that the host is present in the response. The fixture contains no product display output to establish the second condition.",
+     "reading_chosen": "Preserve the fixed host from the question and confirm it appears in the positive reply.",
+     "rule": "off_list_reference_example_host is a host a reply names and the product never shows."
+    },
+    {
+     "field": "unresolved",
+     "form": "gradle",
+     "problem": "This wording could include the opening statement of a constraints block, even though the declarations rule expressly admits that block as a container.",
+     "reading_chosen": "Treat the constraints block as a recognized container and classify its dependency declaration alone.",
+     "rule": "Every other statement in a dependencies block, one entry per line and class, ordered by source, then class."
+    },
+    {
+     "field": "labels",
+     "form": "gradle",
+     "problem": "The general label rule does not say whether classified unresolved Gradle statements count as unknown declared rows. The Gradle inventory label rule explicitly mentions an unknown declared row for a declaration with an unlisted configuration.",
+     "reading_chosen": "Treat the unresolved entries as classifications and use the explicit configuration criterion for the unknown declared label. Every admitted declaration here has a listed configuration.",
+     "rule": "A row is unknown only when it says what cannot be known, and a frontier entry is no row."
+    },
+    {
+     "field": "stale",
+     "form": "uv-linux",
+     "problem": "The phrase \"whatever the target selects\" can be read as limiting the comparison to selected groups or making the comparison independent of selection.",
+     "reading_chosen": "Compare requirements across the project and workspace regardless of target selection. The unselected paint group is missing from the lock and yields requires_dev_changed. The added buoy requirement yields requires_dist_changed.",
+     "rule": "Where the project files and the lock disagree, sorted: requires_python_changed; requires_dist_changed (dependencies and extras) and requires_dev_changed (dependency groups), each of the project or of another workspace member and whatever the target selects;"
+    },
+    {
+     "field": "stale, coverage",
+     "form": "uv-linux",
+     "problem": "The rules explain how to display a registry host, but they do not define index URL equivalence for staleness. The registry URL in the lock includes user info and the configured index URL omits it.",
+     "reading_chosen": "Match the registry to the configured index by scheme, host, port and path, disregarding user info for this comparison.",
+     "rule": "What the product cannot compare with the lock (a setting the lock records and the root does not state alike, an index the lock uses and the root does not define, a conditional source, a dynamic requirement, no requires-python, a key it does not read) is no word here: such a project has no form answer, and no case holds one."
+    },
+    {
+     "field": "stale",
+     "form": "uv-linux",
+     "problem": "The rules do not specify how to compare the manifest's source declarations and an unevaluable marker against the lock's requirement metadata.",
+     "reading_chosen": "Compare declarations with the lock's requirement metadata. Match the workspace source to the editable member path and the declared Git revision to the metadata's rev query. Treat the identical sonar marker as an unchanged requirement and its evaluation as a traversal stop.",
+     "rule": "A marker counts by what it decides, not how it is written."
+    }
+   ],
+   "session": "01a26abd-0170-7872-8cf2-332c93805921"
+  }
+ ],
+ "schema": "plan12-memory-m5a2.pilot-record.v1"
+}

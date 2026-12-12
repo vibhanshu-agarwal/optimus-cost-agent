@@ -1558,3 +1558,22 @@ def test_the_rehearsal_reads_the_pinned_pilot_forms_and_refuses_a_mismatch(tmp_p
     assert refusal["schema"] == ev2.REFUSAL_SCHEMA and "pilot" not in refusal  # refused, never scored
     with pytest.raises(ev2.Refused, match="pilot"):
         run("shape", ["not", "forms"])
+
+
+def test_the_pinned_pilot_belongs_to_this_codec_and_its_record() -> None:
+    """Slice 5c: the author's forms are pinned under today's conventions; a reworded convention needs a new author round. The kit's
+    controls are outside the repository, so the scores themselves are in the record, made by `m5a2_evaluate.py`."""
+    repo = Path(__file__).parents[3]
+    home = repo / str(ev2.MANIFEST_HOME)
+    raw = (home / "pilot-manifest.json").read_bytes()
+    manifest = json.loads(raw)
+    ev2._manifest_shape(manifest)
+    for name in ("contract", "corpus_index", "frontier_witness", "support", "pilot"):
+        assert _hex((repo / manifest[name]["path"]).read_bytes()) == manifest[name]["sha256"], name
+    contract, pinned = (json.loads((repo / manifest[name]["path"]).read_bytes()) for name in ("contract", "pilot"))
+    ev2._contract_shape(contract, manifest)
+    ev2.bind_forms(pinned["forms"], contract, _hex(raw), None)
+    record = json.loads((repo / "reports" / "plan12-memory-m5a2" / "pilot.json").read_bytes())
+    assert record["manifest_sha256"] == _hex(raw) and record["rounds"][-1]["forms"] == pinned["forms"]
+    assert {result["status"] for result in record["pilot"]["forms"].values()} == {"PASS"}
+    assert set(record["pilot"]["controls"].values()) == {"PASS"}
