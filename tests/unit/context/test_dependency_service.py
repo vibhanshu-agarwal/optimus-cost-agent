@@ -2342,8 +2342,14 @@ def test_a_member_that_appears_while_the_folder_is_read_sends_nothing(pypi_onlin
         ("uv.lock", b'    { name = "corp-billing" },\n', b'    { name = "corp-billing" },\n' * 2, "dependency.uv_lock_malformed"),
         ("pyproject.toml", b'version = "0.1.0"\n', b"", "dependency.uv_pyproject_malformed"),
         ("pyproject.toml", b"[tool.uv.sources]\n", b'[tool.uv.sources]\nspare = { url = "https://" }\n', "dependency.uv_lock_unchecked"),
+        (
+            "pyproject.toml",
+            b"[tool.uv.sources]\n",
+            b'[tool.uv.sources]\nspare = { git = "ssh://git@/o/r" }\n',
+            "dependency.uv_lock_unchecked",
+        ),
     ],
-    ids=["edge_twice", "no_version", "address_without_host"],
+    ids=["edge_twice", "no_version", "address_without_host", "git_without_host"],
 )
 def test_a_half_made_edit_sends_nothing(pypi_online: World, tmp_path: Path, file: str, old: bytes, new: bytes, reason: str) -> None:
     """Codex CP1 eighth review, 2 and 4: each on a project that is looked up as it stands."""
@@ -2353,6 +2359,15 @@ def test_a_half_made_edit_sends_nothing(pypi_online: World, tmp_path: Path, file
     assert reason == result.reason or _row(result, "idna==3.10") == f"idna==3.10: failed {reason} [basis: lock]"
     assert pypi_online.sent() == []
     pypi_online.session(workspace(tmp_path / "before", PYPI_FILES)).advisories(UV_LINUX, phase="explicit")
+    assert len(pypi_online.sent()) == 1
+
+
+@pytest.mark.parametrize("host", [b"[::ffff:1.2.3.4]", b"h_1.example:8443", b"b\xc3\xbccher.example"])
+def test_an_unusual_host_is_still_looked_up(pypi_online: World, tmp_path: Path, host: bytes) -> None:
+    """Codex CP1 ninth review, 3: real uv 0.11.29 reads each of them."""
+    project = PYPI_PYPROJECT.replace(b"[tool.uv.sources]\n", b'[tool.uv.sources]\nspare = { url = "https://' + host + b'/x" }\n', 1)
+    assert project != PYPI_PYPROJECT
+    pypi_online.session(workspace(tmp_path, {**PYPI_FILES, "pyproject.toml": project})).advisories(UV_LINUX, phase="explicit")
     assert len(pypi_online.sent()) == 1
 
 

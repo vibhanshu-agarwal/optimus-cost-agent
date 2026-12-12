@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -675,6 +676,7 @@ TWICE = {  # one array of a lock: whether real uv 0.11.29 reads it
     '{ name = "a", extra = ["x", "y"] }, { name = "a", extra = ["y", "x"] }': False,
     '{ name = "a" }, { name = "a", marker = "os_name == \'nt\'" }': True,
     '{ name = "a" }, { name = "a", extra = ["x"] }': True,
+    '{ name = "a", extra = ["x"] }, { name = "a", extra = ["x", "x"] }': False,
 }
 
 
@@ -699,7 +701,7 @@ def test_an_edge_s_version_is_not_empty() -> None:
         parse_uv_lock(LOCK.replace(b'{ name = "requests" }', b'{ name = "requests", version = "" }', 1))
 
 
-@pytest.mark.parametrize("commit", ["", "#", "#0123456", "#" + "z" * 40, "#" + REV + "00"])
+@pytest.mark.parametrize("commit", ["", "#", "#0123456", "#" + "z" * 40, "#" + REV + "00", "#old#" + REV])
 def test_a_locked_git_source_names_its_commit(commit: str) -> None:
     """Codex CP1 eighth review, 5."""
     lock = 'version = 1\n[[package]]\nname = "g"\nversion = "1"\nsource = {{ git = "https://h.example/g?rev=v1{}" }}\n'
@@ -708,27 +710,57 @@ def test_a_locked_git_source_names_its_commit(commit: str) -> None:
         parse_uv_lock(lock.format(commit).encode())
 
 
-ADDRESSES = {  # whether real uv 0.11.29 reads it
-    **dict.fromkeys(("https://h", "https://h:80/x", "https://u:p@h/x", "https://[::1]/x", "HTTPS://H/x", "https://h/a b", "ssh://git@h/x", "file:///C:/x"), True),
-    **dict.fromkeys(("https://h_1/x", "https://a{b/x", "https://1.2.3.4/x", "https://h.1a/x", "https://h.example./x"), True),
+ADDRESSES = {  # whether it is one of the ordinary forms, each of which real uv 0.11.29 reads in all four places
+    **dict.fromkeys(
+        ("https://h", "https://h/x", "http://h:80/x", "https://h:065/x", "https://u:p@h/x", "https://${U}:${P}@h/x", "https://u@v@h/x?a#b"),
+        True,
+    ),
+    **dict.fromkeys(("https://[::1]/x", "https://[::ffff:1.2.3.4]/x", "https://1.2.3.4/x", "https://h_1/x", "https://h.1a/x"), True),
+    **dict.fromkeys(
+        ("https://h.example./x", "https://b\u00fccher.example/x", "https://xn--bcher-kva.example/x", "https://h/a b", "https://a{b/x"), True
+    ),
+    **dict.fromkeys(("file:///C:/x", "file://localhost/x", "C:/wheels"), True),
+    # uv stops at these
     **dict.fromkeys(("https://", "http:", "https://?a", "https://:80/x", "https://u@/x", "https://h:99999/x", "https://h:x/y"), False),
-    **dict.fromkeys(("https://[::1/x", "https://a b/x", "https://a<b/x", "https://a%zz/x", "ftp://"), False),
-    **dict.fromkeys(("https://999.1.1.1/x", "https://host.123/x", "https://1.2.3.4.5/x", "git+https://"), False),
+    **dict.fromkeys(
+        (
+            "https://[::1/x",
+            "https://[v1.x]/x",
+            "https://[]/x",
+            "https://[1:2]/x",
+            "https://a b/x",
+            "https://a<b/x",
+            "https://a%zz/x",
+            "ftp://",
+        ),
+        False,
+    ),
+    **dict.fromkeys(
+        ("https://999.1.1.1/x", "https://host.123/x", "https://h.0x1/x", "https://xn--a/x", "file://localhost:8123/x", "x://:22/x"), False
+    ),
+    # and reads these, which nobody writes
+    **dict.fromkeys(("HTTPS://h/x", "https:h", "https://a%61b/x", "file:x", "x://h/x"), False),
+}
+GIT = {
+    **dict.fromkeys(("ssh://git@h/x", "ssh://git@h:22/x", "git://h/x", "git+https://h/x", "git+ssh://git@h/x", "https://h/x", "file:///C:/x"), True),
+    **dict.fromkeys(("ssh://git@/x", "ssh://:22/x", "ssh://a b/x", "ssh://h:99999/x", "git://git@/x", "git+https://", "git+file://h:22/x"), False),
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("address", ADDRESSES)
+@pytest.mark.parametrize("address", [*ADDRESSES, *(address for address in GIT if address not in ADDRESSES)])
 def test_an_address_names_a_host(address: str) -> None:
-    """Codex CP1 eighth review, 4: uv stops at any other one, in a source nothing uses too."""
+    """Codex CP1 eighth review, 4, and ninth, 2 and 3: a closed list, and any other form is said, in a source nothing uses too."""
     index = '[[tool.uv.index]]\nname = "x"\nexplicit = true\n'
-    for said, tail in {
+    places = {
         "conditional_sources": f'[tool.uv.sources]\nspare = {{ url = "{address}" }}',
         "conditional_sources ": f'[tool.uv.sources]\nspare = {{ git = "{address}" }}',
         "resolution_settings": f'{index}url = "https://h.example"\npublish-url = "{address}"',
         "resolution_settings ": f'{index}url = "{address}"',
-    }.items():
+    }
+    for said, tail in places.items():
         unread = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{tail}\n'.encode()).unread
-        assert (said.strip() in unread) != ADDRESSES[address], tail
+        read = GIT.get(address, ADDRESSES.get(address)) if "git =" in tail else ADDRESSES.get(address, False)
+        assert (said.strip() in unread) is not read, tail
 
 
 @pytest.mark.parametrize("locked", ["virtual", "directory"])
@@ -776,8 +808,27 @@ def test_a_path_target_whose_file_is_not_read_is_not_a_change(kind: str) -> None
         f'dependencies = [{{ name = "d" }}]\n[package.metadata]\nrequires-dist = [{{ name = "d", {kind} = "../d" }}]\n'
         f'[[package]]\nname = "d"\nversion = "1"\nsource = {{ {kind} = "../d" }}\n'.encode()
     )
+    other = "virtual" if kind == "directory" else "directory"  # what another project asked for (Codex CP1 ninth review, 4)
+    mixed = replace(lock, packages=(lock.packages[0], replace(lock.packages[1], source_key=f"{other}=../d")))
     for path, stale in (("../d", ()), ("../e", ("requires_dist_changed",))):
-        assert project_lock(lock, parse_pyproject(said.format(path).encode()), member="app", target=None).stale == stale
+        for held in (lock, mixed):
+            assert project_lock(held, parse_pyproject(said.format(path).encode()), member="app", target=None).stale == stale
+
+
+def test_an_index_in_the_folder_of_an_unread_path_does_not_stand_for_it() -> None:
+    """Codex CP1 ninth review, 1: only the project file that was read says its kind."""
+    app = parse_pyproject(
+        b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["wheel"]\n[tool.uv]\n'
+        b'override-dependencies = ["spare"]\n[[tool.uv.index]]\nname = "near"\nurl = "vendor"\nexplicit = true\n'
+        b'[tool.uv.sources]\nwheel = { index = "near" }\nspare = { path = "vendor" }\n'
+    )
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[manifest]\noverrides = [{ name = "spare", directory = "vendor" }]\n[[package]]\nname = "app"\n'
+        b'version = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "wheel" }]\n[package.metadata]\n'
+        b'requires-dist = [{ name = "wheel", index = "vendor" }]\n[[package]]\nname = "wheel"\nversion = "1"\nsource = { registry = "vendor" }\n'
+    )
+    graph_ = project_lock(lock, app, member="app", target=None)
+    assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",))
 
 
 def test_a_path_target_without_a_project_table_has_no_version_to_compare() -> None:

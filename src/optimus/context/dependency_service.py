@@ -641,8 +641,9 @@ class DependencySession:
                 settled=base,
             )
             local_packages = sum(package.source == "workspace" for package in lock.packages)
-            if len(packages) != local_packages or packages.keys() - projects.keys():  # outside the workspace, or not there
-                graph = replace(graph, unchecked=(*graph.unchecked, "outside_packages"))  # what they declare now cannot be read
+            if len(packages) != local_packages or packages.keys() - projects.keys():  # outside the workspace, or not there:
+                # what they declare now cannot be read
+                graph = replace(graph, unchecked=tuple(dict.fromkeys((*graph.unchecked, "outside_packages"))))
             if elsewhere:
                 graph = replace(graph, unchecked=tuple(dict.fromkeys((*graph.unchecked, "resolution_settings"))))
             for path in (declared or set()) - projects.keys():  # uv refuses a member's folder without a usable project file,
