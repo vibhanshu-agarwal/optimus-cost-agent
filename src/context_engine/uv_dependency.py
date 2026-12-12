@@ -18,6 +18,7 @@ from collections import Counter, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
+from ipaddress import IPv4Address
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
@@ -80,7 +81,7 @@ _SOURCE_KEYS = {  # by the key that names the source: what may stand beside it
 _FLAGS = frozenset({"workspace", "editable", "package"})  # true or false; every other value of a source is text
 _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _HOSTED = frozenset({"http", "https", "ftp", "ws", "wss"})  # an address of these names a host
-_HOST_NAME = re.compile(r"[^\s%<>\\^`{|}]+")
+_HOST_NAME = re.compile(r"[^\s%<>\\^|]+")
 _INDEX_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _LOCK_KEYS = frozenset({"version", "revision", "requires-python", "resolution-markers", "options", "manifest", "package"})
 _LOCK_REVISIONS = range(4)  # uv counts one up when a lock of the same version gains a form
@@ -358,9 +359,12 @@ def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], frozenset[str], b
 
 def _is_address(text: str) -> bool:
     """Whether uv 0.11.29 reads it as an address: it stops at a web address with no host or no such port (Codex CP1 eighth review, 4)."""
+    # shortcut: a host with a broken `xn--` label or an address in brackets of a future version passes, though uv stops there
     try:
-        parts = urlsplit(text)
+        parts = urlsplit(text.removeprefix("git+"))
         host, _ = parts.hostname, parts.port
+        if parts.scheme in _HOSTED and host and host.removesuffix(".").rpartition(".")[2].isdecimal():
+            IPv4Address(host.removesuffix("."))  # a host that ends in a number is one, or nothing (Fable on these fixes, 3)
     except ValueError:
         return False
     return _ADDRESS.match(text) is not None and (parts.scheme not in _HOSTED or host is not None and _HOST_NAME.fullmatch(host) is not None)
@@ -861,8 +865,16 @@ def _same_groups(
 def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
     """Where the project files and the lock disagree. A lock answers for its whole workspace, and uv records the requirements of
     every local package in it, so each one read counts; constraints and settings are the workspace root's."""
-    folders = {posixpath.normpath(package.source_key.partition("=")[2]): project.installed for package, project in projects}
-    root, projects = _settled(root, folders), tuple((package, _settled(project, folders)) for package, project in projects)
+    # what the lock says of each folder, and what the project's own file says where it was read
+    kinds = {key[5].split(" ", 2)[2]: key[5] for keys in lock.constraints.values() for key in keys if key[5].startswith("local ")}
+    for package in lock.packages:
+        kind, _, path = package.source_key.partition("=")
+        if kind in ("virtual", "directory"):
+            kinds[posixpath.normpath(path)] = _local_reference(kind, path)
+    for package, project in projects:
+        path = package.source_key.partition("=")[2]
+        kinds[posixpath.normpath(path)] = _local_reference("virtual" if project.installed is False else "directory", path)
+    root, projects = _settled(root, kinds), tuple((package, _settled(project, kinds)) for package, project in projects)
     reasons = []
     python = lock.requires_python
     if not _same_python(_ranges(projects, lock), python):
@@ -885,7 +897,7 @@ def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...
         if _kind_changed(package, project, lock, named):
             reasons.append("members_changed")
         # a version left to the build backend now is not the one the lock holds (Codex CP1 fourth review, 6)
-        if project.name and project.name != package.name or project.version != (package.version or ""):
+        if project.name and (project.name != package.name or project.version != (package.version or "")):
             reasons.append("members_changed")
         dist = [_declared_key(item, "", project.sources) for item in project.dependencies]
         dist += [_declared_key(item, extra, project.sources) for extra, values in project.optional.items() for item in values]
@@ -898,17 +910,13 @@ def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...
     return tuple(dict.fromkeys(reasons))
 
 
-def _settled(project: UvProject, folders: Mapping[str, bool | None]) -> UvProject:
-    """The project with every path source that leaves the kind open given the one its target's own file says. ``folders``: whether
-    the project in each folder is installed."""
-    sources = {
-        name: _local_reference(
-            "virtual" if folders.get(source.removeprefix(_UNSAID)) is False else "directory", source.removeprefix(_UNSAID)
-        )
-        for name, source in project.sources.items()
-        if source.startswith(_UNSAID)
-    }
-    return replace(project, sources={**project.sources, **sources})
+def _settled(project: UvProject, kinds: Mapping[str, str]) -> UvProject:
+    """The project with every path source that leaves the kind open given its target's. ``kinds``: the reference to each folder
+    whose kind is known; another folder is not in the lock, so any kind reads as a change."""
+    asked = {name: source.removeprefix(_UNSAID) for name, source in project.sources.items() if source.startswith(_UNSAID)}
+    return replace(
+        project, sources={**project.sources, **{name: kinds.get(path, _local_reference("directory", path)) for name, path in asked.items()}}
+    )
 
 
 def _kind_changed(package: LockPackage, project: UvProject, lock: UvLock, sources: frozenset[tuple[str, str]]) -> bool:

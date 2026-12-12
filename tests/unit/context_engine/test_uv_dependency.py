@@ -207,7 +207,7 @@ def test_the_module_uses_only_the_stdlib_and_packaging() -> None:
         "__future__",
         "dataclasses",
         "functools",
-        "itertools",
+        "ipaddress",
         "math",
         "posixpath",
         "re",
@@ -710,8 +710,10 @@ def test_a_locked_git_source_names_its_commit(commit: str) -> None:
 
 ADDRESSES = {  # whether real uv 0.11.29 reads it
     **dict.fromkeys(("https://h", "https://h:80/x", "https://u:p@h/x", "https://[::1]/x", "HTTPS://H/x", "https://h/a b", "ssh://git@h/x", "file:///C:/x"), True),
+    **dict.fromkeys(("https://h_1/x", "https://a{b/x", "https://1.2.3.4/x", "https://h.1a/x", "https://h.example./x"), True),
     **dict.fromkeys(("https://", "http:", "https://?a", "https://:80/x", "https://u@/x", "https://h:99999/x", "https://h:x/y"), False),
     **dict.fromkeys(("https://[::1/x", "https://a b/x", "https://a<b/x", "https://a%zz/x", "ftp://"), False),
+    **dict.fromkeys(("https://999.1.1.1/x", "https://host.123/x", "https://1.2.3.4.5/x", "git+https://"), False),
 }  # fmt: skip
 
 
@@ -747,19 +749,50 @@ def test_an_override_takes_its_path_source_s_kind_from_the_target_too(locked: st
 
 
 @pytest.mark.parametrize("word", ["override", "constraint"])
+@pytest.mark.parametrize("kind", ["directory", "virtual"])
 @pytest.mark.parametrize(("says", "unchecked"), [("", ("outside_packages",)), (", package = true", ())])
-def test_a_limit_on_a_path_nothing_requires_is_unchecked(word: str, says: str, unchecked: tuple[str, ...]) -> None:
-    """Beside Codex CP1 eighth review, 3: the lock has no row for it, so the file that would say its kind is not read."""
+def test_a_limit_on_a_path_nothing_requires_is_unchecked(word: str, kind: str, says: str, unchecked: tuple[str, ...]) -> None:
+    """Beside Codex CP1 eighth review, 3: the lock has no row for it, so the file that would say its kind is not read, and that
+    alone is said (Fable on these fixes, 1)."""
     app = parse_pyproject(
         f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n[tool.uv]\n{word}-dependencies = ["core"]\n'
         f'[tool.uv.sources]\ncore = {{ path = "core"{says} }}\n'.encode()
     )
     lock = parse_uv_lock(
-        f'version = 1\nrequires-python = ">=3.12"\n[manifest]\n{word}s = [{{ name = "core", directory = "core" }}]\n'.encode()
+        f'version = 1\nrequires-python = ">=3.12"\n[manifest]\n{word}s = [{{ name = "core", {kind} = "core" }}]\n'.encode()
         + b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
     )
     graph_ = project_lock(lock, app, member="app", target=None)
-    assert (graph_.stale, graph_.unchecked) == ((), unchecked)
+    changed = ("constraints_changed",) if says and kind == "virtual" else ()
+    assert (graph_.stale, graph_.unchecked) == (changed, unchecked)
+
+
+@pytest.mark.parametrize("kind", ["virtual", "directory"])
+def test_a_path_target_whose_file_is_not_read_is_not_a_change(kind: str) -> None:
+    """Fable on these fixes, 1: as the lock says it, and a path the lock does not hold is a change."""
+    said = '[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["d"]\n[tool.uv.sources]\nd = {{ path = "{}" }}\n'
+    lock = parse_uv_lock(
+        f'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
+        f'dependencies = [{{ name = "d" }}]\n[package.metadata]\nrequires-dist = [{{ name = "d", {kind} = "../d" }}]\n'
+        f'[[package]]\nname = "d"\nversion = "1"\nsource = {{ {kind} = "../d" }}\n'.encode()
+    )
+    for path, stale in (("../d", ()), ("../e", ("requires_dist_changed",))):
+        assert project_lock(lock, parse_pyproject(said.format(path).encode()), member="app", target=None).stale == stale
+
+
+def test_a_path_target_without_a_project_table_has_no_version_to_compare() -> None:
+    """Fable on these fixes, 2: its build backend holds the name and the version, and that is said."""
+    app = parse_pyproject(
+        b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["d"]\n[tool.uv.sources]\nd = { path = "d" }\n'
+    )
+    d = parse_pyproject(b'[build-system]\nrequires = ["setuptools"]\n', names_only=True, folder="d")
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        b'dependencies = [{ name = "d" }]\n[package.metadata]\nrequires-dist = [{ name = "d", directory = "d" }]\n'
+        b'[[package]]\nname = "d"\nversion = "1.2"\nsource = { directory = "d" }\n'
+    )
+    graph_ = project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], d),))
+    assert (graph_.stale, graph_.unchecked) == ((), ("dynamic_requirements",))
 
 
 def test_a_file_address_is_a_directory_whatever_its_own_file_says() -> None:
