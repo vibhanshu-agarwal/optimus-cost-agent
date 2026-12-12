@@ -104,6 +104,7 @@ from context_engine.uv_dependency import (
     UvLock,
     UvProject,
     UvRejected,
+    open_paths,
     parse_pyproject,
     parse_uv_lock,
     project_lock,
@@ -628,6 +629,9 @@ class DependencySession:
             locked = {path for path, package in packages.items() if package.name in lock.members}
             if base is not None:  # its sources apply to the members of its workspace
                 projects |= {path: projects[path].under(base) for path in locked & projects.keys()}
+            asking = [projects[path] for path in {project_path, *packages} & projects.keys()]
+            targets = (normalize_selector(posixpath.join(folder, path)) for path in open_paths(base or projects[project_path], asking))
+            take(posixpath.join(path, UV_PROJECT) for path in targets if path is not None)
             graph = project_lock(
                 lock,
                 projects[project_path],
@@ -639,6 +643,7 @@ class DependencySession:
                     (package, projects[path]) for path, package in packages.items() if path in projects and path != project_path
                 ),
                 settled=base,
+                beside={_from_lock(path, folder): item for path, item in projects.items()},
             )
             local_packages = sum(package.source == "workspace" for package in lock.packages)
             if len(packages) != local_packages or packages.keys() - projects.keys():  # outside the workspace, or not there:

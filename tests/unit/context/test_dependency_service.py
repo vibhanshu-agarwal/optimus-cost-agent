@@ -2449,17 +2449,50 @@ def test_a_local_package_outside_the_workspace_sends_nothing(pypi_online: World,
     assert pypi_online.sent() == []
 
 
-def test_a_path_the_lock_has_no_package_for_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
-    """Codex CP1 tenth review, 1: real uv 0.11.29 locks `spare` by its kind alone, as no admitted Python meets its marker, and
-    calls the lock stale once its project file says another."""
+SPARE = b'[project]\nname = "spare"\nversion = "1"\n'
+VIRTUAL = SPARE + b"[tool.uv]\npackage = false\n"
+
+
+@pytest.mark.parametrize(
+    ("path", "there", "said"),
+    [
+        ("vendor/spare", VIRTUAL, []),
+        ("vendor/spare", SPARE, ["lock stale: requires_dist_changed"]),
+        ("vendor/other", VIRTUAL, ["lock stale: requires_dist_changed", "lock not fully checked: outside_packages"]),
+        ("vendor/spare", None, ["lock not fully checked: outside_packages"]),
+        ("vendor/spare", b"[project\n", ["lock not fully checked: outside_packages"]),
+        ("../spare", VIRTUAL, ["lock stale: requires_dist_changed", "lock not fully checked: outside_packages"]),
+    ],
+    ids=["as_locked", "kind", "moved", "missing", "broken", "outside"],
+)
+def test_the_file_of_a_path_the_lock_has_no_package_for_is_read(
+    pypi_online: World, tmp_path: Path, path: str, there: bytes | None, said: list[str]
+) -> None:
+    """Codex CP1 tenth review, 1, and eleventh, 1: real uv 0.11.29 locks `spare` by its kind alone, as no admitted Python meets its
+    marker, and calls the lock stale once its project file says another."""
+    source = f'spare = {{ path = "{path}" }}\n'.encode()
+    project = PYPI_PYPROJECT.replace(b'"idna", ', b'"idna", "spare; python_version < \'3\'", ', 1) + source
+    row = b'    { name = "spare", marker = "python_full_version < \'3\'", virtual = "vendor/spare" },\n'
+    lock = PYPI_FILES["uv.lock"].replace(b"requires-dist = [\n", b"requires-dist = [\n" + row, 1)
+    assert project.count(b"spare") >= 2 and lock != PYPI_FILES["uv.lock"]
+    files = {"pyproject.toml": project, "uv.lock": lock} | ({"vendor/spare/pyproject.toml": there} if there is not None else {})
+    session = pypi_online.session(workspace(tmp_path, files))
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == said
+    assert len(pypi_online.sent()) == (not said)
+
+
+def test_the_file_of_a_path_the_lock_has_no_package_for_is_read_again_before_a_send(pypi_online: World, tmp_path: Path) -> None:
+    """Its digest is bound to the estimate, as every other project file's is."""
     project = PYPI_PYPROJECT.replace(b'"idna", ', b'"idna", "spare; python_version < \'3\'", ', 1) + b'spare = { path = "vendor/spare" }\n'
     row = b'    { name = "spare", marker = "python_full_version < \'3\'", virtual = "vendor/spare" },\n'
     lock = PYPI_FILES["uv.lock"].replace(b"requires-dist = [\n", b"requires-dist = [\n" + row, 1)
-    assert project.count(b"spare") == 3 and lock != PYPI_FILES["uv.lock"]
-    files = {"pyproject.toml": project, "uv.lock": lock, "vendor/spare/pyproject.toml": b'[project]\nname = "spare"\nversion = "1"\n'}
-    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
-    assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == ["lock not fully checked: outside_packages"]
-    assert pypi_online.sent() == []
+    root = workspace(tmp_path, {"pyproject.toml": project, "uv.lock": lock, "vendor/spare/pyproject.toml": VIRTUAL})
+    session = pypi_online.session(root)
+    assert session.inventory(UV_LINUX, phase="explicit").status != "failed"
+    (root / "vendor/spare/pyproject.toml").write_bytes(SPARE)
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert pypi_online.sent() == [] and _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
 
 
 def test_a_local_package_whose_project_file_is_gone_sends_nothing(pypi_online: World, tmp_path: Path) -> None:

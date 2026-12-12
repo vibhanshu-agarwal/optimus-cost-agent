@@ -14,6 +14,7 @@ from context_engine.uv_dependency import (
     UvGraph,
     UvProject,
     UvRejected,
+    open_paths,
     parse_pyproject,
     parse_uv_lock,
     project_lock,
@@ -496,6 +497,8 @@ SPELLED = {
     ),
     "branch": ('{ git = "https://host.example/o/r.git", branch = "feature/x" }', 'git = "https://host.example/o/r.git?branch=feature%2Fx"'),
     "git": ('{ git = "https://host.example/o/r" }', 'git = "https://host.example/o/r"'),
+    "git+": ('{ git = "git+https://host.example/o/r", branch = "b" }', 'git = "https://host.example/o/r?branch=b"'),
+    "git+ssh": ('{ git = "git+ssh://git@host.example/o/r", tag = "t" }', 'git = "ssh://git@host.example/o/r?tag=t"'),
     "url": ('{ url = "https://h.example/a.zip" }', 'url = "https://h.example/a.zip"'),
     "url folder": ('{ url = "https://h.example/a.zip", subdirectory = "two" }', 'url = "https://h.example/a.zip", subdirectory = "two"'),
     "index": ('{ index = "acme" }', 'index = "https://pypi.acme.example/simple"'),
@@ -821,12 +824,13 @@ def test_a_path_target_whose_file_is_not_read_is_not_a_change(kind: str) -> None
 def test_an_index_in_the_folder_of_an_unread_path_does_not_stand_for_it() -> None:
     """Codex CP1 ninth review, 1: only the project file that was read says its kind."""
     app = parse_pyproject(
-        b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\n[tool.uv]\noverride-dependencies = ["spare"]\n'
+        b'[project]\nname = "app"\nversion = "1"\nrequires-python = ">=3.12"\ndependencies = ["wheel"]\n[tool.uv]\noverride-dependencies = ["spare"]\n'
         b'[[tool.uv.index]]\nurl = "vendor"\n[tool.uv.sources]\nspare = { path = "vendor" }\n'
     )
     lock = parse_uv_lock(
         b'version = 1\nrequires-python = ">=3.12"\n[manifest]\noverrides = [{ name = "spare", directory = "vendor" }]\n[[package]]\nname = "app"\n'
-        b'version = "1"\nsource = { virtual = "." }\n[[package]]\nname = "wheel"\nversion = "1"\nsource = { registry = "vendor" }\n'
+        b'version = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "wheel" }]\n[package.metadata]\nrequires-dist = [{ name = "wheel" }]\n'
+        b'[[package]]\nname = "wheel"\nversion = "1"\nsource = { registry = "vendor" }\n'
     )
     graph_ = project_lock(lock, app, member="app", target=None)
     assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",))
@@ -857,6 +861,12 @@ def test_a_path_source_the_lock_has_no_package_for_is_unchecked(place: str) -> N
     )
     graph_ = project_lock(lock, app, member="app", target=None)
     assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
+    assert open_paths(app, (app,)) == ({"vendor/spare"} if asks else set())
+    for says, stale in (("[tool.uv]\npackage = false\n", False), ("", True)):  # its file, once it is read, settles the kind
+        spare = parse_pyproject(f'[project]\nname = "spare"\nversion = "1"\n{says}'.encode())
+        graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": spare})
+        changed = ("requires_dev_changed",) if place == "group" else ("requires_dist_changed",)
+        assert (graph_.stale, graph_.unchecked) == (changed if asks and stale else (), ())
 
 
 def test_an_extra_asked_for_twice_is_one_extra() -> None:

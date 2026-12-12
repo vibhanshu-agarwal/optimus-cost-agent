@@ -414,7 +414,7 @@ def _source_reference(entry: object, addresses: Mapping[str, str], base: str) ->
     folder = text.get("subdirectory", "")
     if "git" in text:
         revision = next((f"{key}={text[key]}" for key in ("rev", "tag", "branch") if key in text), "")
-        return _git_reference(text["git"], revision, folder)
+        return _git_reference(text["git"].removeprefix("git+"), revision, folder)  # uv locks it without
     if "url" in text:
         return f"url {text['url']} {folder}"
     if "path" in text:
@@ -871,10 +871,10 @@ def _same_groups(
     )
 
 
-def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
+def _stale(projects: _Projects, lock: UvLock, root: UvProject, read: Mapping[str, UvProject]) -> tuple[str, ...]:
     """Where the project files and the lock disagree. A lock answers for its whole workspace, and uv records the requirements of
-    every local package in it, so each one read counts; constraints and settings are the workspace root's."""
-    read = _folders(projects)
+    every local package in it, so each one read counts; constraints and settings are the workspace root's. ``read``: the project
+    in each folder that was read, one the lock has no package for included."""
     root, projects = _settled(root, read), tuple((package, _settled(project, read)) for package, project in projects)
     reasons = []
     python = lock.requires_python
@@ -911,8 +911,15 @@ def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...
     return tuple(dict.fromkeys(reasons))
 
 
-def _folders(projects: _Projects) -> dict[str, UvProject]:
-    return {posixpath.normpath(package.source_key.partition("=")[2]): project for package, project in projects}
+def open_paths(root: UvProject, projects: Iterable[UvProject]) -> set[str]:
+    """The folders, from the lock's, of the path sources in use that leave their kind to the project file there: those of every
+    requirement, and of the root's limits. The lock has no package for one that nothing requires, or whose marker no admitted Python
+    meets, and uv compares its kind all the same (Codex CP1 tenth review, 1)."""
+    asked = {root.sources.get(_canon(item.name), "") for word, items in root.constraints.items() if word != "excludes" for item in items}
+    for project in (root, *projects):
+        wanted = (project.dependencies, *project.optional.values(), *project.groups.values())
+        asked |= {project.sources.get(_canon(item.name), "") for items in wanted for item in items}
+    return {source.removeprefix(_UNSAID) for source in asked if source.startswith(_UNSAID)}
 
 
 def _settled(project: UvProject, read: Mapping[str, UvProject]) -> UvProject:
@@ -939,7 +946,7 @@ def _kind_changed(package: LockPackage, project: UvProject, lock: UvLock, source
     return package.source_key.partition("=")[0] != ("editable" if installed else "virtual")
 
 
-def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
+def _unchecked(projects: _Projects, lock: UvLock, root: UvProject, read: Mapping[str, UvProject]) -> tuple[str, ...]:
     found = [*lock.unread]
     # shortcut: a date, a marker, a conflict or metadata (a setting with no default here) is never compared, however it is
     # spelled, and what it limits the lock to is not read, so a project that sets one gets no public lookup; read it when such a
@@ -961,14 +968,7 @@ def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str,
             found.append("dynamic_requirements")
     if any(name in lock.members and source.startswith("local ") for name, source in named):  # uv wants `workspace = true` there
         found.append("workspace_members")
-    # a path the lock has no package for, as nothing requires it or no admitted Python meets its marker: its file is not read,
-    # and uv compares its kind all the same (Codex CP1 tenth review, 1)
-    held = _folders(projects)
-    asked = {root.sources.get(_canon(item.name), "") for word, items in root.constraints.items() if word != "excludes" for item in items}
-    for project in (root, *held.values()):
-        wanted = (project.dependencies, *project.optional.values(), *project.groups.values())
-        asked |= {project.sources.get(_canon(item.name), "") for items in wanted for item in items}
-    if any(source.startswith(_UNSAID) and source.removeprefix(_UNSAID) not in held for source in asked):
+    if open_paths(root, (project for _, project in projects)) - read.keys():  # a file uv reads and this did not
         found.append("outside_packages")
     return tuple(dict.fromkeys(found))
 
@@ -1131,10 +1131,12 @@ def project_lock(
     groups: tuple[str, ...] = (),
     workspace: _Projects = (),
     settled: UvProject | None = None,
+    beside: Mapping[str, UvProject] | None = None,
 ) -> UvGraph:
     """Follow the lock from ``member`` for ``target`` (None: unknown) with the selected extras and groups. ``workspace`` holds
     the lock's other local packages whose project files were read: a change in one also makes the lock stale. ``settled`` is the
-    workspace root's own file, whose settings the lock was made under; ``project`` when there is no other."""
+    workspace root's own file, whose settings the lock was made under; ``project`` when there is no other. ``beside`` holds the
+    project files that were read for `open_paths`, by their folder from the lock's."""
     root = _root(lock, member)
     extras, groups = tuple(map(canonicalize_name, extras)), tuple(map(canonicalize_name, groups))
     if any(extra not in root.optional for extra in extras):
@@ -1188,21 +1190,22 @@ def project_lock(
             if fresh or unseen:
                 queue.append((child, unseen))
     nodes.pop(id(root), None)
-    read = ((root, project), *workspace)
+    projects, base = ((root, project), *workspace), settled or project
+    read = {**(beside or {}), **{posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}}
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(
         root,
         tuple(sorted(nodes.values(), key=lambda node: (node.name, node.version or ""))),
         tuple(edges),
         tuple(dict.fromkeys(frontier)),
-        _stale(read, lock, settled or project),
+        _stale(projects, lock, base, read),
         str(project.requires_python) if project.requires_python is not None and root.name == project.name else None,
         "unknown" if target is None else f"python {target['python_full_version']} on {target['sys_platform']}",
         selection,
         frozenset(direct),
         tuple(dict.fromkeys(notes)),
         tuple(sorted({node.name for node in nodes.values() if len({version for version, _ in lock.rows[node.name]}) > 1})),
-        _unchecked(read, lock, settled or project),
+        _unchecked(projects, lock, base, read),
     )
 
 
