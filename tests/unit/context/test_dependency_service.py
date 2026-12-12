@@ -2456,11 +2456,43 @@ def test_a_conditional_source_of_the_root_is_said_though_a_member_has_its_own(tm
             assert len(live.sent()) == (0 if said else 1)
 
 
+NAMED_INDEX = b'[[tool.uv.index]]\nname = "%s"\nurl = "%s"\nexplicit = true\n'
+PINNED_BY_ROOT = {  # the root is no project, and its source says where the member's `requests` comes from
+    "pyproject.toml": b'[tool.uv.workspace]\nmembers = ["app"]\n[tool.uv.sources]\nrequests = { index = "mine" }\n'
+    + NAMED_INDEX % (b"mine", b"https://pypi.org/simple"),
+    "uv.lock": UV_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app"]\n\n[[package]]', 1)
+    .replace(b'= "."', b'= "app"', 1)
+    .replace(b'specifier = ">=2" }', b'specifier = ">=2", index = "https://pypi.org/simple" }', 1),
+    "app/pyproject.toml": UV_PYPROJECT,
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "was", "now"),
+    [
+        ("pyproject.toml", b"", b""),
+        ("pyproject.toml", b"requests =", b"Requests = [{ index = \"mine\", marker = \"sys_platform == 'linux'\" }]\nrequests ="),
+        ("app/pyproject.toml", b"[dependency", NAMED_INDEX % (b"mine", b"https://host.example/simple") + NAMED_INDEX % (b"mine", b"https://pypi.org/simple") + b"[dependency"),
+        ("pyproject.toml", b"[tool.uv.workspace]", b"[tool.uv]\nenvironments = {}\n[tool.uv.workspace]"),
+    ],
+    ids=["as locked", "source twice", "index twice", "a table for a list"],
+)  # fmt: skip
+def test_a_workspace_file_uv_refuses_to_read_sends_nothing(tmp_path: Path, path: str, was: bytes, now: bytes) -> None:
+    """Codex CP1 sixth review, 1 and 3: real uv 0.11.29 refuses each changed file."""
+    assert was in PINNED_BY_ROOT[path]
+    files = PINNED_BY_ROOT | {path: PINNED_BY_ROOT[path].replace(was, now, 1) if was else PINNED_BY_ROOT[path]}
+    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+        result = live.session(workspace(tmp_path, files)).advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
+        assert any(line.startswith("lock ") for line in result.frontier) is bool(was), result.frontier
+        assert len(live.sent()) == (0 if was else 1)
+
+
 @pytest.mark.parametrize(
     ("name", "address", "said"),
     [
         ("mine", b"https://host.example/simple", ["lock not fully checked: resolution_settings"]),
-        ("mine", b"https://pypi.org/simple/", []),
+        ("mine", b"https://pypi.org/simple/", ["lock not fully checked: resolution_settings"]),
+        ("mine", b"https://pypi.org/simple", []),
         ("other", b"https://host.example/simple", []),
     ],
 )
@@ -2468,12 +2500,7 @@ def test_a_member_that_gives_the_roots_index_another_address_sends_nothing(
     tmp_path: Path, name: str, address: bytes, said: list[str]
 ) -> None:
     """Fable on the fifth review's fixes: real uv 0.11.29 looks up the index of the root's source in the member's table first."""
-    index = b'[[tool.uv.index]]\nname = "%s"\nurl = "%s"\nexplicit = true\n'
-    root = b'[tool.uv.workspace]\nmembers = ["app"]\n[tool.uv.sources]\nrequests = { index = "mine" }\n'
-    lock = UV_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app"]\n\n[[package]]', 1).replace(b'= "."', b'= "app"', 1)
-    lock = lock.replace(b'specifier = ">=2" }', b'specifier = ">=2", index = "https://pypi.org/simple" }', 1)
-    files = {"pyproject.toml": root + index % (b"mine", b"https://pypi.org/simple"), "uv.lock": lock}
-    files["app/pyproject.toml"] = UV_PYPROJECT + index % (name.encode(), address)
+    files = PINNED_BY_ROOT | {"app/pyproject.toml": UV_PYPROJECT + NAMED_INDEX % (name.encode(), address)}
     for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
         result = live.session(workspace(tmp_path, files)).advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
         assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == said

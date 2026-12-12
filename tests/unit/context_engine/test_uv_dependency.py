@@ -809,7 +809,9 @@ def test_no_value_a_marker_names_stands_for_all_the_others(name: str) -> None:
         ('[tool.uv]\nindex-url = "https://host.example/simple"\n', True),
         ("[tool.uv]\nno-index = true\n", True),
         ('[tool.uv]\nindex-url = "https://host.example/simple"\nextra-index-url = ["https://pypi.org/simple"]\n', False),
-        ('[[tool.uv.index]]\nurl = "https://pypi.org/simple/"\ndefault = true\nformat = "simple"\n', False),
+        ('[[tool.uv.index]]\nurl = "https://pypi.org/simple"\ndefault = true\nformat = "simple"\n', False),
+        ('[[tool.uv.index]]\nurl = "https://pypi.org/simple/"\ndefault = true\n', True),
+        ('[[tool.uv.index]]\nname = "p"\nurl = "https://host.example/simple"\n' * 2, True),
         (
             '[[tool.uv.index]]\nurl = "https://host.example/simple"\ndefault = true\n[[tool.uv.index]]\nurl = "https://pypi.org/simple"\n',
             False,
@@ -888,7 +890,7 @@ def test_a_uv_table_of_another_shape_never_breaks_the_reader(table: str) -> None
 
 
 @pytest.mark.parametrize("pinned", [False, True])
-@pytest.mark.parametrize(("address", "moved"), [("https://corp.example/simple/", False), ("https://new.example/simple", True)])
+@pytest.mark.parametrize(("address", "moved"), [("https://me@corp.example/simple", False), ("https://new.example/simple", True)])
 def test_a_package_of_an_index_the_project_no_longer_names_is_unchecked(address: str, moved: bool, pinned: bool) -> None:
     """Codex CP1 fourth review, 1: a replaced private index, while PyPI is still asked. An explicit one answers for its name only."""
     index = (
@@ -927,6 +929,8 @@ def test_a_uv_key_this_reader_does_not_know_is_said(tool: str) -> None:
         ("revision = 4", "lock_forms"),
         ("revision = 3", None),
         ("revision = []", "lock_forms"),
+        ("revision = true", "lock_forms"),
+        ("revision = 3.0", "lock_forms"),
         ("[options]\nnew-key = 1", "lock_forms"),
         ('[manifest]\nrequirements = [{ name = "foo" }]', "lock_forms"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\nnew-key = 1', "lock_forms"),
@@ -1055,16 +1059,42 @@ def test_a_setting_that_changes_how_sources_are_read_is_said(setting: str) -> No
     assert (graph_.stale, graph_.unchecked) == ((), ("resolution_settings",))
 
 
+@pytest.mark.parametrize(
+    "table",
+    [
+        '[tool.uv.sources]\nFoo = [{ index = "a", marker = "sys_platform == \'linux\'" }]\nfoo = { index = "a" }',
+        '[project.optional-dependencies]\na-b = ["foo"]\na_b = ["foo"]',
+        '[dependency-groups]\na-b = ["foo"]\na_b = ["foo"]',
+        "[tool.uv]\nworkspace = []",
+    ],
+)
+def test_a_file_uv_refuses_to_read_is_malformed(table: str) -> None:
+    """Codex CP1 sixth review, 1, as a class: real uv 0.11.29 reads none of these, so the last spelling may not win quietly."""
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{table}\n'.encode())
+
+
+@pytest.mark.parametrize("version", ["true", "1.0"])
+def test_a_lock_version_is_a_whole_number(version: str) -> None:
+    with pytest.raises(UvRejected, match="unsupported_lock_version"):
+        parse_uv_lock(f"version = {version}\n".encode())
+
+
 def _indexed(url: str) -> str:
     return f'[[tool.uv.index]]\nname = "corp"\nurl = "{url}"\nexplicit = true\n[tool.uv.sources]\nfoo = {{ index = "corp" }}'
 
 
 def test_the_index_a_source_names_is_compared_by_its_address() -> None:
-    """`uv lock --check` of real uv 0.11.29 fails once the address behind a source's index changes."""
+    """`uv lock --check` of real uv 0.11.29 fails once the address behind a source's index changes, by a last slash too; only the
+    userinfo does not count (Codex CP1 sixth review, 2)."""
+    addresses = ["https://host.example/simple" + end for end in ("", "/", "?p=r", "?p=r/", "/?p=r", "?p=//a@r", "?p=//r")]
+    for url in addresses:
+        locked = f'{{ name = "foo", index = "{url}" }}'
+        for other in (*addresses, url.replace("https://", "https://name@"), "https://other.example/simple"):
+            graph_ = _fresh('"foo"', locked, _indexed(other))
+            assert graph_.stale == (() if other.replace("name@", "") == url else ("requires_dist_changed",)), (url, other)
     locked = '{ name = "foo", index = "https://host.example/simple" }'
-    for url in ("https://host.example/simple", "https://name@host.example/simple/"):
-        assert (_fresh('"foo"', locked, _indexed(url)).stale, _fresh('"foo"', locked, _indexed(url)).unchecked) == ((), ())
-    assert _fresh('"foo"', locked, _indexed("https://other.example/simple")).stale == ("requires_dist_changed",)
+    assert _fresh('"foo"', locked, _indexed("https://host.example/simple")).unchecked == ()
     undefined = _fresh('"foo"', locked, '[tool.uv.sources]\nfoo = { index = "corp" }')
     assert (undefined.stale, undefined.unchecked) == ((), ("conditional_sources",))
 
@@ -1103,6 +1133,7 @@ def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
         ('exclude-newer = "2026-01-01"', '[options]\nexclude-newer = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
         ('exclude-newer-package = { idna = "2026-01-01" }', "", ("settings_changed",), ()),
         ("exclude-newer-package = {}", "", (), ()),
+        ("environments = {}", "", ("settings_changed",), ()),  # uv refuses the file
         ("", '[options.exclude-newer-package]\nidna = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
         # a setting only the lock shows may come from uv.toml, the user's own settings or the command line
         ("", '[options]\nresolution-mode = "lowest"', (), ("resolution_settings",)),

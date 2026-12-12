@@ -239,6 +239,8 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     if not isinstance(optional_raw, dict):
         raise UvRejected("pyproject_malformed")
     optional = {_canon(extra): _requirements(values) for extra, values in optional_raw.items()}
+    if len(optional) != len(optional_raw):  # uv refuses a name given twice, here and below (Codex CP1 sixth review, 1)
+        raise UvRejected("pyproject_malformed")
     groups = _groups(document.get("dependency-groups", {}))
     tables = document.get("tool", {})
     configured = isinstance(tables, dict) and "uv" in tables
@@ -248,8 +250,9 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     if legacy is not None:  # uv's older spelling of the `dev` group
         groups["dev"] = (*groups.get("dev", ()), *_requirements(legacy))
     workspace = tool.get("workspace", {})
-    members = workspace.get("members", []) if isinstance(workspace, dict) else []
-    excluded = workspace.get("exclude", []) if isinstance(workspace, dict) else []
+    if not isinstance(workspace, dict):
+        raise UvRejected("pyproject_malformed")
+    members, excluded = workspace.get("members", []), workspace.get("exclude", [])
     if any(not isinstance(folders, list) or not all(isinstance(folder, str) for folder in folders) for folders in (members, excluded)):
         raise UvRejected("pyproject_malformed")
     late = project.get("dynamic", [])
@@ -262,9 +265,13 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         named = {str(canonicalize_name(key, validate=True)): _source_reference(entry, addresses, folder) for key, entry in sources.items()}
     except InvalidName as error:
         raise UvRejected("pyproject_malformed") from error
+    if len(named) != len(sources):
+        raise UvRejected("pyproject_malformed")
     dependencies = _requirements(project.get("dependencies", []))
     constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()}
-    settings = {word: tool[word] for word in _SETTINGS if tool.get(word) not in (None, [], {})}
+    settings = {word: tool[word] for word in _SETTINGS if tool.get(word) not in (None, [])}
+    if settings.get("exclude-newer-package") == {}:  # the one setting uv reads as a table, so an empty one says nothing
+        del settings["exclude-newer-package"]
     other = tool.keys() - _TOOL_COMPARED - _TOOL_WITHOUT_EFFECT - {"dependency-groups"}
     unread = ["resolution_settings"] if other or not plain or not shaped or tool.get("managed") is False else []
     if _CONDITIONAL in named.values():  # said by the file that holds it: a member's own source may hide the root's (fifth review, 1)
@@ -303,6 +310,7 @@ def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], frozenset[str], b
     asked = [*([tool["index-url"]] if "index-url" in tool else []), *extra, *(i["url"] for i in entries if i.get("explicit") is not True)]
     replaced = "index-url" in tool or defaults
     known = len(entries) == len(raw) and all(isinstance(url, str) for url in asked)
+    known = known and len(addresses) == sum("name" in item for item in entries)  # uv refuses a name given twice
     known = known and all(item.keys() <= _INDEX_KEYS and item.get("format", "simple") == "simple" for item in entries)
     # uv's order among several defaults is not read, and neither is a default that answers for no plain name
     known = known and len(defaults) + ("index-url" in tool) < 2 and all(item.get("explicit") is not True for item in defaults)
@@ -331,7 +339,8 @@ def _source_reference(entry: object, addresses: Mapping[str, str], base: str) ->
 
 
 def _index_reference(url: str) -> str:
-    return "index " + re.sub(r"(?<=//)[^/@]*@", "", url).rstrip("/")  # never the userinfo, which the lock may not hold
+    """As uv compares it: every character counts, a last slash too, but never the userinfo, which the lock does not hold."""
+    return "index " + re.sub(r"^([^/]*//)[^/@?#]*@", r"\1", url)
 
 
 # --- uv.lock --------------------------------------------------------------------------------------------------------
@@ -574,7 +583,10 @@ def _unread_lock(document: Mapping[str, Any], tables: Mapping[str, Mapping[str, 
     for table, key, _ in _SETTINGS.values():
         known[table] = {*known[table], key}
     found = [_unread_source(package["source"]) for package in packages]
-    other = document.get("revision", 0) not in _LOCK_REVISIONS or any(tables[table].keys() - keys for table, keys in known.items())
+    revision = document.get("revision", 0)
+    other = (
+        type(revision) is not int or revision not in _LOCK_REVISIONS or any(tables[table].keys() - keys for table, keys in known.items())
+    )
     other = other or any(package.keys() - _PACKAGE_KEYS for package in packages)
     other = other or any(package.get("metadata", {}).keys() - {"requires-dist", "requires-dev", "provides-extras"} for package in packages)
     return tuple(dict.fromkeys([reason for reason in found if reason is not None] + ["lock_forms"] * other))
@@ -589,7 +601,7 @@ def parse_uv_lock(data: bytes) -> UvLock:
 
 def _parse_uv_lock(data: bytes) -> UvLock:
     document = _toml(data, MAX_LOCK_BYTES, "lock")
-    if document.get("version") != 1:
+    if type(document.get("version")) is not int or document["version"] != 1:
         raise UvRejected("unsupported_lock_version")
     raw_packages = document.get("package", [])
     if not isinstance(raw_packages, list):
