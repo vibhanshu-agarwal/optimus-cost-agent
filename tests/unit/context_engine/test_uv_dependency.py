@@ -869,48 +869,6 @@ WANTED = {  # where the project asks for it, and where the lock then holds it
 }
 
 
-HATCH = '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
-
-
-@pytest.mark.parametrize(
-    ("requires", "backend", "kept"),
-    [
-        ('"hatchling"', "hatchling.build", True),
-        ('"uv_build>=0.11,<0.12"', "uv_build", True),
-        ('"pdm-backend"', "pdm.backend", True),
-        ('"poetry-core"', "poetry.core.masonry.api", True),
-        ('"setuptools>=61"', "setuptools.build_meta", True),
-        ('"wheel", "setuptools==77.*"', "setuptools.build_meta", True),
-        ('"setuptools~=80.9"', "setuptools.build_meta", True),
-        ('"flit_core>=3.2,<4"', "flit_core.buildapi", True),
-        ('"setuptools"', "setuptools.build_meta", False),  # the root may hold it back
-        ('"setuptools>=42"', "setuptools.build_meta", False),
-        ('"setuptools==60.10.0"', "setuptools.build_meta", False),
-        ('"setuptools<=70"', "setuptools.build_meta", False),
-        ('"setuptools!=70"', "setuptools.build_meta", False),
-        ("\"setuptools>=61; python_version < '3'\"", "setuptools.build_meta", False),
-        ('"setuptools @ file:///s"', "setuptools.build_meta", False),
-        ('"wheel>=61"', "setuptools.build_meta", False),
-        ('"setuptools>="', "setuptools.build_meta", False),
-        ("61", "setuptools.build_meta", False),
-        ('"setuptools>=61"', "setuptools.build_meta:__legacy__", False),
-        ('"flit_core>=2"', "flit_core.buildapi", False),
-        ('"maturin"', "maturin", False),
-        ('"hatchling"', 'hatchling.build"\nbackend-path = ["."]\nx = "', False),
-    ],
-)
-def test_a_build_backend_keeps_the_project_s_name_only_when_it_is_known_to(requires: str, backend: str, kept: bool) -> None:
-    """Codex on the checkpoint 2 follow-ups: setuptools before 61 takes the name from `setup.cfg`, whatever `[project]` says."""
-    text = f'[project]\nname = "a"\nversion = "1"\n[build-system]\nrequires = [{requires}]\nbuild-backend = "{backend}"\n'
-    assert parse_pyproject(text.encode()).keeps_name is kept
-
-
-@pytest.mark.parametrize("system", ["", "build-system = 1\n", "[build-system]\n", "[build-system]\nbuild-backend = [1]\n"])
-def test_a_project_without_a_known_build_backend_may_have_another_name(system: str) -> None:
-    head = 'project = { name = "a", version = "1" }\n'
-    assert parse_pyproject(f"{head}{system}".encode()).keeps_name is False
-
-
 @pytest.mark.parametrize("place", WANTED)
 def test_a_path_source_the_lock_has_no_package_for_is_unchecked(place: str) -> None:
     """Codex CP1 tenth review, 1: a marker that no admitted Python meets keeps the package out of the lock, so its file is not
@@ -929,15 +887,17 @@ def test_a_path_source_the_lock_has_no_package_for_is_unchecked(place: str) -> N
     graph_ = project_lock(lock, app, member="app", target=None)
     assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
     assert open_paths(app, (app,)) == ({"vendor/spare"} if asks else set())
-    for says, stale in (
-        ("[tool.uv]\npackage = false\n", False),
-        (HATCH, True),
-        (HATCH + '[tool.uv]\nmanaged = "no"\n', True),
-    ):  # its file, once it is read, settles the kind
-        spare = parse_pyproject(f'[project]\nname = "spare"\nversion = "1"\n{says}'.encode())
-        graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": spare})
-        changed = ("requires_dev_changed",) if place == "group" else ("requires_dist_changed",)
-        assert (graph_.stale, graph_.unchecked) == (changed if asks and stale else (), ())
+    spare = parse_pyproject(b'[project]\nname = "spare"\nversion = "1"\n[tool.uv]\npackage = false\n')  # its file settles the kind
+    for kind, changed in (("virtual", ()), ("directory", ("requires_dev_changed" if place == "group" else "requires_dist_changed",))):
+        other = parse_uv_lock(
+            b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+            + holds.format(row.replace("virtual", kind)).encode()
+        )
+        graph_ = project_lock(other, app, member="app", target=None, beside={"vendor/spare": spare})
+        assert (graph_.stale, graph_.unchecked) == (changed if asks else (), ())
+    built = parse_pyproject(b'[project]\nname = "spare"\nversion = "1"\n[build-system]\nbuild-backend = "hatchling.build"\n')
+    graph_ = project_lock(lock, app, member="app", target=None, beside={"vendor/spare": built})
+    assert (graph_.stale, graph_.unchecked) == ((), ("outside_packages",) if asks else ())
     # uv takes a folder for a package when it cannot read its file (Codex on these follow-ups): only a plain file says it is none
     for says in (
         'managed = "no"',
