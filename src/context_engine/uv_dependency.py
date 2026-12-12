@@ -11,6 +11,7 @@ PyPI is marked public; workspace members and other indexes never are.
 from __future__ import annotations
 
 import math
+import posixpath
 import re
 import tomllib
 from collections import Counter, deque
@@ -51,6 +52,7 @@ _SETTINGS = {  # what the lock was resolved under: the project's word -> the loc
     "prerelease": ("options", "prerelease-mode", "if-necessary-or-explicit"),
     "fork-strategy": ("options", "fork-strategy", "requires-python"),
     "exclude-newer": ("options", "exclude-newer", None),
+    "exclude-newer-package": ("options", "exclude-newer-package", None),
     "environments": ("", "supported-markers", None),
     "required-environments": ("", "required-markers", None),
     "conflicts": ("", "conflicts", None),
@@ -59,8 +61,8 @@ _SETTINGS = {  # what the lock was resolved under: the project's word -> the loc
 _LOCAL_REFERENCES = ("directory", "path", "editable", "virtual")  # a lock requirement's own words for a local reference
 _REVISION = re.compile(r"[?&]((?:rev|tag|branch)=[^&#]+)")  # with its kind: a tag and a branch of one name differ
 _SUBDIRECTORY = re.compile(r"[?&#]subdirectory=([^&#]+)")
-# Sources with no one reference to compare: a conditional one, whose name is left out and reported as unchecked, and a
-# workspace member, which matches any local reference: its folder need not carry its name.
+# Sources with no one reference to compare: a conditional one or an index this file does not define, whose name is left out
+# and reported as unchecked, and a workspace member, which matches any local reference: its folder need not carry its name.
 _CONDITIONAL, _WORKSPACE = "conditional", "workspace"
 
 Environment = Mapping[str, str]
@@ -118,7 +120,10 @@ class UvProject:
     workspace_excluded: tuple[str, ...] = ()
     dynamic: bool = False  # its requirements are not in this file: a build backend or another tool's table holds them
     version: str = ""  # normalized, or empty when a build backend holds it
-    settings: Mapping[str, object] = field(default_factory=dict)  # those in `_SETTINGS` that are not uv's default
+    settings: Mapping[str, object] = field(default_factory=dict)  # those in `_SETTINGS` that are written out
+    asks_pypi: bool = True  # whether uv looks for a plain name on public PyPI
+    reads_sources: bool = True  # whether uv locks it at all, and by its `[tool.uv.sources]`
+    configured: bool = False  # it has a `[tool.uv]` table, so uv looks for its settings no further up
 
     @property
     def local_names(self) -> frozenset[str]:
@@ -176,16 +181,16 @@ def _groups(raw: object) -> dict[str, tuple[Requirement, ...]]:
     return {name: expand(name, ()) for name in groups}
 
 
-def parse_pyproject(data: bytes, *, names_only: bool = False) -> UvProject:
+def parse_pyproject(data: bytes, *, names_only: bool = False, folder: str = "") -> UvProject:
     """``names_only``: the file is read for its local names alone, so a workspace root with no ``[project]`` table has no
-    name of its own rather than being malformed."""
+    name of its own rather than being malformed. ``folder`` is the file's, from the lock's."""
     try:
-        return _parse_pyproject(data, names_only)
+        return _parse_pyproject(data, names_only, folder)
     except RecursionError as error:  # an include-group chain or a marker nested past packaging's recursive parser (Fable CP1 m2)
         raise UvRejected("pyproject_malformed") from error
 
 
-def _parse_pyproject(data: bytes, names_only: bool) -> UvProject:
+def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     document = _toml(data, MAX_PYPROJECT_BYTES, "pyproject")
     unnamed = names_only and "project" not in document
     project = {} if unnamed else document.get("project")
@@ -203,29 +208,30 @@ def _parse_pyproject(data: bytes, names_only: bool) -> UvProject:
         raise UvRejected("pyproject_malformed")
     optional = {_canon(extra): _requirements(values) for extra, values in optional_raw.items()}
     groups = _groups(document.get("dependency-groups", {}))
-    tool = document.get("tool", {}).get("uv", {}) if isinstance(document.get("tool"), dict) else {}
-    legacy = tool.get("dev-dependencies") if isinstance(tool, dict) else None
+    tables = document.get("tool")
+    configured = isinstance(tables, dict) and "uv" in tables
+    tool = tables["uv"] if isinstance(tables, dict) and isinstance(tables.get("uv"), dict) else {}
+    legacy = tool.get("dev-dependencies")
     if legacy is not None:  # uv's older spelling of the `dev` group
         groups["dev"] = (*groups.get("dev", ()), *_requirements(legacy))
-    workspace = tool.get("workspace", {}) if isinstance(tool, dict) else {}
+    workspace = tool.get("workspace", {})
     members = workspace.get("members", []) if isinstance(workspace, dict) else []
     excluded = workspace.get("exclude", []) if isinstance(workspace, dict) else []
     if any(not isinstance(folders, list) or not all(isinstance(folder, str) for folder in folders) for folders in (members, excluded)):
         raise UvRejected("pyproject_malformed")
     late = project.get("dynamic", [])
     dynamic = unnamed or (isinstance(late, list) and any(key in late for key in ("dependencies", "optional-dependencies")))
-    sources = tool.get("sources", {}) if isinstance(tool, dict) else {}
+    sources = tool.get("sources", {})
     if not isinstance(sources, dict):
         raise UvRejected("pyproject_malformed")
     try:
-        named = {str(canonicalize_name(key, validate=True)): _source_reference(entry) for key, entry in sources.items()}
+        addresses, asks_pypi = _indexes(tool)
+        named = {str(canonicalize_name(key, validate=True)): _source_reference(entry, addresses, folder) for key, entry in sources.items()}
     except InvalidName as error:
         raise UvRejected("pyproject_malformed") from error
     dependencies = _requirements(project.get("dependencies", []))
-    constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()} if isinstance(tool, dict) else {}
-    settings = {
-        word: tool[word] for word, (_, _, usual) in _SETTINGS.items() if isinstance(tool, dict) and tool.get(word) not in (None, [], usual)
-    }
+    constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()}
+    settings = {word: tool[word] for word in _SETTINGS if tool.get(word) not in (None, [])}
     return UvProject(
         name,
         requires_python,
@@ -239,10 +245,29 @@ def _parse_pyproject(data: bytes, names_only: bool) -> UvProject:
         dynamic,
         version,
         settings,
+        asks_pypi,
+        not (tool.get("no-sources") or tool.get("no-sources-package") or tool.get("managed") is False),
+        configured,
     )
 
 
-def _source_reference(entry: object) -> str:
+def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], bool]:
+    """Each named index's address, and whether a plain name is looked for on public PyPI: another default replaces it, and an
+    explicit index answers only for the names its sources give it (Codex CP1 third review, answer 2)."""
+    raw, extra = tool.get("index", []), tool.get("extra-index-url", [])
+    entries = [item for item in raw if isinstance(item, dict) and isinstance(item.get("url"), str)] if isinstance(raw, list) else []
+    addresses = {str(item["name"]): item["url"] for item in entries if "name" in item}
+    asked = [
+        tool.get("index-url"),
+        *(extra if isinstance(extra, list) else []),
+        *(i["url"] for i in entries if i.get("explicit") is not True),
+    ]
+    replaced = "index-url" in tool or any(item.get("default") is True for item in entries)
+    listed = any(isinstance(url, str) and url.rstrip("/") == PUBLIC_PYPI for url in asked)
+    return addresses, tool.get("no-index") is not True and (listed or not replaced)
+
+
+def _source_reference(entry: object, addresses: Mapping[str, str], base: str) -> str:
     # shortcut: uv writes one requirement per condition, and one for the rest; they are not compared but reported as
     # unchecked. Expand them when a project with conditional sources needs a verdict.
     if not isinstance(entry, dict) or entry.keys() & {"marker", "extra", "group"}:
@@ -256,7 +281,14 @@ def _source_reference(entry: object) -> str:
         return _git_reference(text["git"], revision, folder)
     if "url" in text:
         return f"url {text['url']} {folder}"
-    return _local_reference(text["path"]) if "path" in text else "index" if "index" in text else _CONDITIONAL
+    if "path" in text:
+        kind = "editable" if entry.get("editable") is True else "virtual" if entry.get("package") is False else "directory"
+        return _local_reference(kind, posixpath.join(base, text["path"].replace("\\", "/")))
+    return _index_reference(addresses[text["index"]]) if text.get("index") in addresses else _CONDITIONAL
+
+
+def _index_reference(url: str) -> str:
+    return "index " + re.sub(r"(?<=//)[^/@]*@", "", url).rstrip("/")  # never the userinfo, which the lock may not hold
 
 
 # --- uv.lock --------------------------------------------------------------------------------------------------------
@@ -400,8 +432,10 @@ def _locked_reference(item: Mapping[str, Any]) -> str:
         return _git_reference(git.partition("?")[0], _parameter(_REVISION, git), _parameter(_SUBDIRECTORY, git))
     if isinstance(url, str):
         return f"url {url.partition('#')[0]} {item.get('subdirectory', '')}"
-    local = next((item[kind] for kind in _LOCAL_REFERENCES if isinstance(item.get(kind), str)), None)
-    return _local_reference(local) if local is not None else "index" if "index" in item else ""
+    kind = next((kind for kind in _LOCAL_REFERENCES if isinstance(item.get(kind), str)), None)
+    if kind is not None:
+        return _local_reference("directory" if kind == "path" else kind, item[kind])  # `path` is an archive
+    return _index_reference(str(item["index"])) if "index" in item else ""
 
 
 def _declared_reference(url: str | None) -> str:
@@ -414,7 +448,10 @@ def _declared_reference(url: str | None) -> str:
         host, slash, path = rest.partition("/")
         base, at, revision = path.rpartition("@")  # as uv splits it: the last `@` of the path, so a revision may hold a `/`
         return _git_reference(f"{scheme}://{host}{slash}{base if at else path}", f"rev={unquote(revision)}" if at else "", folder)
-    return _local_reference(unquote(plain)) if plain.startswith("file:") else f"url {plain} {folder}"
+    if not plain.startswith("file:"):
+        return f"url {plain} {folder}"
+    path = unquote(plain).removeprefix("file:").removeprefix("//").removeprefix("localhost")
+    return _local_reference("directory", path[1:] if re.match(r"/[A-Za-z]:", path) else path)
 
 
 def _parameter(pattern: re.Pattern[str], url: str) -> str:
@@ -426,10 +463,10 @@ def _git_reference(base: str, revision: str, folder: str) -> str:
     return f"git {base} {revision} {folder}"
 
 
-def _local_reference(path: str) -> str:
-    # shortcut: uv writes a local path relative to the lock, so only its last folder is compared; a move to a same-named
-    # folder elsewhere reads as fresh. The name is local either way, so nothing is ever sent for it.
-    return f"local {path.replace(chr(92), '/').rstrip('/').rpartition('/')[2]}"
+def _local_reference(kind: str, path: str) -> str:
+    """As uv 0.11.29 locks it: from the lock's folder, or in full when it is declared in full. Another folder of the same name
+    is another package, whose requirements the lock does not hold."""
+    return f"local {kind} {posixpath.normpath(path)}"
 
 
 def _split_extra(marker: object) -> tuple[str, str]:
@@ -594,8 +631,11 @@ def _stale(projects: tuple[tuple[LockPackage, UvProject], ...], lock: UvLock) ->
         declared = [_declared_key(requirement, "", sources) for requirement in asked.constraints.get(word, ())]
         if not _same(*_comparable(declared, lock.constraints.get(word, ()), asked), python):
             reasons.append("constraints_changed")
-    if asked.settings.keys() - lock.settings.keys():
-        reasons.append("settings_changed")
+    for word, value in asked.settings.items():  # uv's own default, written out, is a choice too (Codex CP1 third review 4)
+        usual = _SETTINGS[word][2]
+        locked_as = lock.settings.get(word, usual)
+        if locked_as is None or usual is not None and locked_as != value:
+            reasons.append("settings_changed")
     for package, project in projects:
         if project.name and project.name != package.name or project.version and project.version != package.version:
             reasons.append("members_changed")
@@ -613,9 +653,12 @@ def _stale(projects: tuple[tuple[LockPackage, UvProject], ...], lock: UvLock) ->
 
 def _unchecked(projects: tuple[UvProject, ...], lock: UvLock) -> tuple[str, ...]:
     found = []
-    # uv writes a date or a marker its own way, and a setting the project does not hold may come from `uv.toml`, the user's own
-    # settings or the command line
-    if any(projects[0].settings.get(word) != value for word, value in lock.settings.items()):
+    # shortcut: uv writes a date or a marker its own way and neither is compared, so a project that sets one gets no public
+    # lookup; read both spellings when such a project needs one. A setting the project does not hold may come from the user's
+    # own settings or the command line, and so may a lock's PyPI names when the project no longer asks PyPI.
+    asked = projects[0]
+    moved = not asked.asks_pypi and any(package.public for package in lock.packages)
+    if moved or not asked.reads_sources or any(asked.settings.get(word) != value for word, value in lock.settings.items()):
         found.append("resolution_settings")
     for project in projects:
         if _CONDITIONAL in project.sources.values():
@@ -664,7 +707,7 @@ def _same(declared: Iterable[tuple[str, ...]], locked: Iterable[tuple[str, ...]]
 
 
 _MAX_TARGETS = 12_000
-# Every value an equality names is sampled, and `other` stands for all the rest, which is all an equality can tell apart.
+# Every value an equality names is sampled, and one no marker names for all the rest: all an equality can tell apart.
 _NAMED = {"sys_platform": ("linux", "win32", "darwin"), "platform_machine": (), "implementation_name": ("cpython", "pypy")}
 # A target's platform and implementation decide these, so only the values they can take are read.
 _TIED = {
@@ -698,7 +741,10 @@ def _samples(admitted: str, markers: tuple[str, ...]) -> _Samples:
     for name, _, value in (clause for marker in markers for clause in _clauses(marker)):
         if name in named:
             named[name].add(value)
-    return _versions((admitted, *markers)), *(tuple(sorted(values | {"other"})) for values in named.values())
+    rest = "other"
+    while any(rest in values for values in named.values()):  # `== 'other'` would hold for every unnamed value (Codex CP1 third review 6)
+        rest += "_"
+    return _versions((admitted, *markers)), *(tuple(sorted(values | {rest})) for values in named.values())
 
 
 @lru_cache(maxsize=16)  # each holds thousands of environments, and the server is long-lived
@@ -753,7 +799,7 @@ def _declared_key(requirement: Requirement, extra: str, sources: Mapping[str, st
     return (
         _canon(requirement.name),
         ",".join(sorted(map(canonicalize_name, requirement.extras))),
-        _specifier(requirement.specifier) if source in ("", "index") else "",  # uv keeps a version range for an index only
+        _specifier(requirement.specifier) if not source or source.startswith("index ") else "",  # uv keeps a range for an index only
         marker,
         extra,
         source,

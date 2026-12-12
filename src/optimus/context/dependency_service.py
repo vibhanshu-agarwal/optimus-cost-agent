@@ -234,6 +234,10 @@ def _digest(read: Callable[[str], bytes], path: str) -> str:
         return f"reason:{error.reason}"
 
 
+def _from_lock(path: str, lock_folder: str) -> str:
+    return posixpath.relpath(posixpath.dirname(path) or ".", lock_folder or ".")
+
+
 def _local_packages(lock: UvLock, lock_folder: str) -> dict[str, LockPackage]:
     """Each local package in the lock by its project file; one outside the workspace cannot be read here."""
     local = ((package.source_key.partition("=")[2], package) for package in lock.packages if package.source == "workspace")
@@ -577,14 +581,14 @@ class DependencySession:
             return failed("inventory", "dependency.uv_lock_unavailable")
         check()
         try:
-            project = parse_pyproject(project_data)
+            folder = posixpath.dirname(lock_path)
+            project = parse_pyproject(project_data, folder=_from_lock(project_path, folder))
             lock = parse_uv_lock(lock_data)
             # the root's and every workspace member's own names are local too, whatever the lock says of them; a project
             # file that is there and cannot be used stops every PyPI send (Codex CP1 blocker 2)
             bound = {project_path: reads[project_path], lock_path: reads[lock_path]}
             local = set(project.local_names)
             projects = {project_path: project}
-            folder = posixpath.dirname(lock_path)
             workspace_root = posixpath.join(folder, UV_PROJECT)
             packages = _local_packages(lock, folder)
 
@@ -596,7 +600,7 @@ class DependencySession:
                     if data is None:
                         continue
                     try:
-                        projects[path] = parse_pyproject(data, names_only=True)
+                        projects[path] = parse_pyproject(data, names_only=True, folder=_from_lock(path, folder))
                     except UvRejected:
                         bound[path] = "reason:unusable"
                         continue
@@ -607,12 +611,32 @@ class DependencySession:
             listed: dict[str, tuple[str, ...] | None] = {}
             declared = self._declared_members(base, folder, listed)
             take(declared or ())
+            # uv takes its settings, indexes included, from a `uv.toml` beside the lock, or from the nearest one or `[tool.uv]`
+            # above when the project has no such table; what those say is not read
+            above, elsewhere = folder, False
+            while not elsewhere:
+                beside, settings = posixpath.join(above, UV_PROJECT), posixpath.join(above, "uv.toml")
+                take({beside})
+                read(settings)
+                bound[settings] = reads[settings]
+                configured = beside in projects and projects[beside].configured
+                elsewhere = reads[settings] != "reason:missing" or configured and above != folder
+                if configured or not above:
+                    break
+                above = posixpath.dirname(above)
             check()
             locked = {path for path, package in packages.items() if package.name in lock.members}
             if base is not None:  # its sources apply to the members of its workspace, its constraints to the whole lock
                 for path, item in projects.items():
                     own = {**base.sources, **item.sources} if path in locked else item.sources
-                    projects[path] = replace(item, sources=own, constraints=base.constraints, settings=base.settings)
+                    projects[path] = replace(
+                        item,
+                        sources=own,
+                        constraints=base.constraints,
+                        settings=base.settings,
+                        asks_pypi=base.asks_pypi,
+                        reads_sources=base.reads_sources,
+                    )
             graph = project_lock(
                 lock,
                 projects[project_path],
@@ -624,8 +648,11 @@ class DependencySession:
                     (package, projects[path]) for path, package in packages.items() if path in projects and path != project_path
                 ),
             )
-            if len(packages) != sum(package.source == "workspace" for package in lock.packages):
+            local_packages = sum(package.source == "workspace" for package in lock.packages)
+            if len(packages) != local_packages or packages.keys() - projects.keys():  # outside the workspace, or not there
                 graph = replace(graph, unchecked=(*graph.unchecked, "outside_packages"))  # what they declare now cannot be read
+            if elsewhere:
+                graph = replace(graph, unchecked=tuple(dict.fromkeys((*graph.unchecked, "resolution_settings"))))
             if declared is None:  # a member that is not in the lock may have a name the lock takes from PyPI
                 graph = replace(graph, unchecked=(*graph.unchecked, "workspace_members"))
             elif (declared & projects.keys()) - {workspace_root} != locked - {workspace_root}:
@@ -1001,12 +1028,11 @@ class DependencySession:
         # none (Fable CP1 Major 3); `_uv_ready` stops the send if one appears after the estimate.
         if any(digest.startswith("reason:") and digest != "reason:missing" for digest in estimate.reads.values()):
             return "dependency.uv_project_unavailable"
-        # A lock the project has moved away from no longer says where a name comes from, and one that cannot be compared may
-        # hide a local name; a conditional source's own name is local already (Codex CP1 re-review, 2 and 4), and a setting
-        # chooses among versions, not where a name comes from.
+        # A lock the project has moved away from no longer says where a name comes from or which version it has, and one that
+        # cannot be fully compared may be such a lock (Codex CP1 re-review, 2 and 4, and third review, 4).
         if estimate.graph.stale:
             return "dependency.uv_lock_stale"
-        if set(estimate.graph.unchecked) - {"conditional_sources", "resolution_settings"}:
+        if estimate.graph.unchecked:
             return "dependency.uv_lock_unchecked"
         try:
             self._register_first(phase)
@@ -1039,6 +1065,8 @@ class DependencySession:
             return pypi_lookup_result(name, Observed("not_looked_up", reason=reason))
         if (refused := self._uv_register(estimate, phase)) is not None:
             return pypi_lookup_result(name, Observed("not_looked_up", reason=refused))
+        if all(name != listed for listed, _ in estimate.public):  # the run may hold another lock's names (Codex CP1 third review 3)
+            return pypi_lookup_result(name, Observed("not_looked_up", reason="dependency.origin_unknown"))
         try:
             reply = self.run.call(PYPI_ROUTE, "pypi_publication", {"name": name}, phase=phase, ready=self._uv_ready(estimate, phase))
         except DependencyStop as stop:

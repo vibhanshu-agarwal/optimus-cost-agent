@@ -196,7 +196,7 @@ def test_the_module_uses_only_the_stdlib_and_packaging() -> None:
     tree = ast.parse(Path(uv_module.__file__).read_text(encoding="utf-8"))
     roots = {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
     roots |= {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    stdlib = {"__future__", "dataclasses", "functools", "math", "re", "tomllib", "collections", "typing", "urllib"}
+    stdlib = {"__future__", "dataclasses", "functools", "math", "posixpath", "re", "tomllib", "collections", "typing", "urllib"}
     assert roots <= stdlib | {"packaging", "context_engine"}
     assert not any(isinstance(node, ast.ImportFrom) and node.module == "urllib.request" for node in ast.walk(tree))
 
@@ -424,7 +424,7 @@ def test_a_marker_that_decides_differently_is_still_stale() -> None:
 REV = "13d9836fca7356dba0ad3243cb9b84067d63fe07"  # pragma: allowlist secret - a synthetic commit id
 REFERENCES = {
     "file": ("foo @ file:///C:/work/loc/foo", 'directory = "C:/work/loc/foo"'),
-    "relative": ("foo @ file:///C:/work/loc/foo", 'directory = "../loc/foo"'),
+    "other_folder": ("foo @ file:///C:/work/old/foo", 'directory = "C:/work/old/foo"'),
     "git": ("foo @ git+file:///C:/work/loc/foo", 'git = "file:///C:/work/loc/foo"'),
     "git_rev": (f"foo @ git+file:///C:/work/loc/foo@{REV}", f'git = "file:///C:/work/loc/foo?rev={REV}"'),
     "url": ("foo @ https://example.invalid/foo-1.0-py3-none-any.whl", 'url = "https://example.invalid/foo-1.0-py3-none-any.whl"'),
@@ -446,8 +446,8 @@ def _reference_stale(requirement: str, locked: str, sources: str = "") -> tuple[
 @pytest.mark.parametrize("locked", REFERENCES)
 def test_a_direct_reference_is_part_of_a_requirements_identity(declared: str, locked: str) -> None:
     """Codex CP1 review blocker 2: `foo` changed to `foo @ file:///...` (or to another reference) without a relock is stale."""
-    same = declared == locked or {declared, locked} == {"file", "relative"}
-    assert _reference_stale(REFERENCES[declared][0], REFERENCES[locked][1]) == (() if same else ("requires_dist_changed",))
+    stale = _reference_stale(REFERENCES[declared][0], REFERENCES[locked][1])
+    assert stale == (() if declared == locked else ("requires_dist_changed",))
 
 
 def test_a_uv_source_matches_the_reference_uv_locked_for_it() -> None:
@@ -468,7 +468,13 @@ SPELLED = {
     "url": ('{ url = "https://h.example/a.zip" }', 'url = "https://h.example/a.zip"'),
     "url folder": ('{ url = "https://h.example/a.zip", subdirectory = "two" }', 'url = "https://h.example/a.zip", subdirectory = "two"'),
     "index": ('{ index = "acme" }', 'index = "https://pypi.acme.example/simple"'),
-    "path": ('{ path = "../x", editable = true }', 'editable = "../x"'),
+    "path": ('{ path = "./y/../../x/", editable = true }', 'editable = "../x"'),
+    "path in Windows form": ("{ path = '..\\w\\x' }", 'directory = "../w/x"'),
+    "path elsewhere": ('{ path = "../old/x", editable = true }', 'editable = "../old/x"'),
+    "path no longer editable": ('{ path = "../x", package = true }', 'directory = "../x"'),
+    "path not packaged": ('{ path = "../x", package = false }', 'virtual = "../x"'),
+    "archive": ('{ path = "../x.whl" }', 'path = "../x.whl"'),
+    "path in full": ('{ path = "/work/x" }', 'directory = "/work/x"'),
     "workspace": ("{ workspace = true }", 'editable = "packages/foo-folder"'),
     "@git": ("foo @ git+https://host.example/o/r@feature/x", 'git = "https://host.example/o/r?rev=feature%2Fx"'),
     "@ssh": ("foo @ git+ssh://git@host.example/o/r", 'git = "ssh://git@host.example/o/r"'),
@@ -483,8 +489,9 @@ def test_a_changed_source_or_reference_is_stale(declared: str, locked: str) -> N
     """Fable on the CP1 fixes, 2, 4 and 6: another repository, revision, address or folder is a change; uv's own spelling of
     the same one is not. A workspace member matches any local reference, since its folder need not carry its name."""
     written = SPELLED[declared][0]
-    requirement, sources = (written, "") if written.startswith("foo") else ("foo", f"[tool.uv.sources]\nfoo = {written}\n")
-    same = declared == locked or (declared, locked) == ("workspace", "path")
+    index = '[[tool.uv.index]]\nname = "acme"\nurl = "https://pypi.acme.example/simple"\n'
+    requirement, sources = (written, "") if written.startswith("foo") else ("foo", f"{index}[tool.uv.sources]\nfoo = {written}\n")
+    same = declared == locked or declared == "workspace" and (locked == "archive" or locked.startswith("path"))
     assert _reference_stale(requirement, SPELLED[locked][1], sources) == (() if same else ("requires_dist_changed",))
 
 
@@ -779,6 +786,52 @@ def test_a_marker_every_admitted_python_meets_is_no_marker(floor: str, stale: tu
     assert project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None).stale == stale
 
 
+@pytest.mark.parametrize("name", ["platform_machine", "sys_platform", "implementation_name"])
+def test_no_value_a_marker_names_stands_for_all_the_others(name: str) -> None:
+    """Codex CP1 third review 6: `other` was the sample for every value no marker names, so a marker that names it always held."""
+    for value in ("other", "other_"):
+        assert _fresh(f"\"foo; {name} == '{value}'\"", '{ name = "foo" }').stale == ("requires_dist_changed",)
+
+
+@pytest.mark.parametrize(
+    ("tool", "moved"),
+    [
+        ("", False),
+        ('[[tool.uv.index]]\nname = "corp"\nurl = "https://host.example/simple"\n', False),
+        ('[[tool.uv.index]]\nname = "corp"\nurl = "https://host.example/simple"\ndefault = true\n', True),
+        ('[tool.uv]\nindex-url = "https://host.example/simple"\n', True),
+        ("[tool.uv]\nno-index = true\n", True),
+        ('[tool.uv]\nindex-url = "https://host.example/simple"\nextra-index-url = ["https://pypi.org/simple"]\n', False),
+        ('[[tool.uv.index]]\nurl = "https://pypi.org/simple/"\ndefault = true\n', False),
+        (
+            '[[tool.uv.index]]\nurl = "https://host.example/simple"\ndefault = true\n[[tool.uv.index]]\nurl = "https://pypi.org/simple"\n',
+            False,
+        ),
+        (
+            '[[tool.uv.index]]\nurl = "https://host.example/simple"\ndefault = true\n'
+            '[[tool.uv.index]]\nname = "p"\nurl = "https://pypi.org/simple"\nexplicit = true\n',
+            True,
+        ),
+    ],
+)
+def test_a_lock_from_pypi_is_unchecked_once_the_project_no_longer_asks_pypi(tool: str, moved: bool) -> None:
+    """Codex CP1 third review, answer 2; `uv lock --check` of real uv 0.11.29 fails the same rows."""
+    lock = (
+        'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "foo" }]\n'
+        '[package.metadata]\nrequires-dist = [{ name = "foo" }]\n'
+        '[[package]]\nname = "foo"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\n'
+    )
+    project = f'[project]\nname = "app"\nversion = "1"\ndependencies = ["foo"]\n{tool}'
+    graph_ = project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None)
+    assert (graph_.stale, graph_.unchecked) == ((), ("resolution_settings",) if moved else ())
+
+
+def test_a_lock_with_no_pypi_name_is_checked_under_another_index() -> None:
+    project = '[project]\nname = "app"\nversion = "1"\n[tool.uv]\nindex-url = "https://host.example/simple"\n'
+    lock = b'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+    assert project_lock(parse_uv_lock(lock), parse_pyproject(project.encode()), member="app", target=None).unchecked == ()
+
+
 def test_a_marker_naming_too_many_targets_is_stale_not_slow() -> None:
     names = [f"m{n}" for n in range(400)]
     declared, locked = (" or ".join(f"platform_machine == '{name}'" for name in side) for side in (names, names[::-1]))
@@ -803,9 +856,39 @@ def test_uvs_spelling_of_an_unchanged_version_is_fresh(declared: str, locked: st
     assert _fresh(f'"foo{declared}"', '{ name = "foo", specifier = ">=3" }').stale == ("requires_dist_changed",)
 
 
+@pytest.mark.parametrize(
+    "table", ["tool = 5", "[tool]\nuv = 5", "[tool.uv]\nindex = 5", "[[tool.uv.index]]\nname = 5", "[tool.uv]\nextra-index-url = 5"]
+)
+def test_a_uv_table_of_another_shape_never_breaks_the_reader(table: str) -> None:
+    head, rest = (table + "\n", "") if table.startswith("tool") else ("", table)
+    project = parse_pyproject(f'{head}[project]\nname = "app"\nversion = "1"\n{rest}\n'.encode())
+    assert project.asks_pypi and project.reads_sources and not project.settings
+
+
+@pytest.mark.parametrize("setting", ["no-sources = true", 'no-sources-package = ["foo"]', "managed = false"])
+def test_a_setting_that_changes_how_sources_are_read_is_said(setting: str) -> None:
+    """`uv lock --check` of real uv 0.11.29 fails for each."""
+    graph_ = _fresh("", "", setting, "")
+    assert (graph_.stale, graph_.unchecked) == ((), ("resolution_settings",))
+
+
+def _indexed(url: str) -> str:
+    return f'[[tool.uv.index]]\nname = "corp"\nurl = "{url}"\nexplicit = true\n[tool.uv.sources]\nfoo = {{ index = "corp" }}'
+
+
+def test_the_index_a_source_names_is_compared_by_its_address() -> None:
+    """`uv lock --check` of real uv 0.11.29 fails once the address behind a source's index changes."""
+    locked = '{ name = "foo", index = "https://host.example/simple" }'
+    for url in ("https://host.example/simple", "https://name@host.example/simple/"):
+        assert (_fresh('"foo"', locked, _indexed(url)).stale, _fresh('"foo"', locked, _indexed(url)).unchecked) == ((), ())
+    assert _fresh('"foo"', locked, _indexed("https://other.example/simple")).stale == ("requires_dist_changed",)
+    undefined = _fresh('"foo"', locked, '[tool.uv.sources]\nfoo = { index = "corp" }')
+    assert (undefined.stale, undefined.unchecked) == ((), ("conditional_sources",))
+
+
 def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
     """Real uv 0.11.29 drops the range of a requirement a source answers, but not of one an index answers."""
-    path, index = '[tool.uv.sources]\nfoo = { path = "foo" }', '[tool.uv.sources]\nfoo = { index = "corp" }'
+    path, index = '[tool.uv.sources]\nfoo = { path = "foo" }', _indexed("https://host.example/simple")
     assert _fresh('"foo>=1"', '{ name = "foo", directory = "foo" }', path).stale == ()
     assert _fresh('"foo>=1"', '{ name = "foo", index = "https://host.example/simple" }', index).stale == ("requires_dist_changed",)
 
@@ -828,8 +911,15 @@ def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
         ("environments = [\"sys_platform == 'linux'\"]", "", ("settings_changed",), ()),
         ("environments = [\"sys_platform == 'linux'\"]", "supported-markers = [\"sys_platform == 'linux'\"]", (), ()),
         ('dependency-metadata = [{ name = "foo" }]', "", ("settings_changed",), ()),
-        # uv writes the date in full, and a setting may come from uv.toml, the user's own settings or the command line
+        # Codex CP1 third review 4: a setting written out counts, uv's default included
+        ('resolution = "highest"', '[options]\nresolution-mode = "lowest"', ("settings_changed",), ("resolution_settings",)),
+        ('resolution = "highest"', "", (), ()),
+        ('resolution = "lowest"', '[options]\nresolution-mode = "lowest-direct"', ("settings_changed",), ("resolution_settings",)),
+        # uv writes a date in full, so it is said to be unchecked and nothing is sent
         ('exclude-newer = "2026-01-01"', '[options]\nexclude-newer = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
+        ('exclude-newer-package = { idna = "2026-01-01" }', "", ("settings_changed",), ()),
+        ("", '[options.exclude-newer-package]\nidna = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
+        # a setting only the lock shows may come from uv.toml, the user's own settings or the command line
         ("", '[options]\nresolution-mode = "lowest"', (), ("resolution_settings",)),
     ],
 )

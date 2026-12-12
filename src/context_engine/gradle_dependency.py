@@ -320,6 +320,9 @@ _KNOWN_SETTINGS_PLUGINS = {
 }
 
 
+_REMAPPING = re.compile(r"\b(?:useModule|classpath)\b")
+
+
 def _plain(code: str) -> bool:
     """Code that cannot add or rename a project: every call in it, and in its strings' expressions, is a known one, and
     nothing leads to the settings. A triple-quoted string is refused, since this reader would lose its place in it."""
@@ -384,6 +387,7 @@ def parse_settings(data: bytes) -> GradleSettings:
     if "\\u" in text:
         return unknown  # older Groovy reads these before anything else, so one can end a string or a comment
     blocks: list[str] = []  # the open blocks: "if", "plugins" or "neutral"
+    remapped = applied = False  # a module rule or a script dependency can put other code behind a known plugin's id
     for kind, segment in _continued(_segments(text)):
         if kind == "close":
             if not blocks:
@@ -394,6 +398,8 @@ def parse_settings(data: bytes) -> GradleSettings:
         elif (inside := next((block for block in blocks if block != "if"), None)) is not None:
             if not _plain(segment) if inside == "neutral" else kind == "open" or not _known_plugin(segment):
                 return unknown
+            applied |= inside == "plugins"
+            remapped |= _REMAPPING.search(segment) is not None
             if kind == "open":
                 blocks.append(inside)
         elif kind == "open":
@@ -425,8 +431,8 @@ def parse_settings(data: bytes) -> GradleSettings:
                 return unknown
         elif not _HARMLESS.match(segment):
             return unknown
-    if blocks:
-        return unknown  # the file ends inside a block
+    if blocks or applied and remapped:
+        return unknown  # the file ends inside a block, or a plugin may not be the one its id names
     return GradleSettings(tuple(dict.fromkeys(roots)), tuple(dict.fromkeys(projects)), None)
 
 
@@ -729,6 +735,7 @@ def _segments(text: str) -> list[tuple[Literal["open", "close", "statement"], st
     A newline or `;` ends a statement only outside parentheses; braces count only outside strings and parentheses.
     Each segment carries the line of its first non-blank character.
     """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # Kotlin and Groovy end a comment at either
     out: list[tuple[Literal["open", "close", "statement"], str, int]] = []
     buffer: list[str] = []
     start = 0

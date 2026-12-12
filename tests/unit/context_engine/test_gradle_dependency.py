@@ -444,6 +444,16 @@ def test_settings_name_the_root_project_and_literal_includes() -> None:
         (b"import com.acme.file\n", "unrecognized_settings_form"),
         (b"pluginManagement {\n  properties.each {\n    it.value.name = 'lib'\n  }\n}\n", "unrecognized_settings_form"),
         (b"pluginManagement {\n  x['a'].name = 'lib'\n}\n", "unrecognized_settings_form"),
+        # Codex CP1 third review 5: a rule or a script dependency can put other code behind a known plugin's id
+        (
+            b"pluginManagement {\n  resolutionStrategy {\n    eachPlugin {\n      useModule('corp:settings:1')\n    }\n  }\n}\n"
+            b"plugins {\n  id 'com.gradle.develocity' version '4'\n}\n",
+            "unrecognized_settings_form",
+        ),
+        (
+            b"buildscript {\n  dependencies {\n    classpath 'corp:settings:1'\n  }\n}\nplugins {\n  id 'com.gradle.develocity'\n}\n",
+            "unrecognized_settings_form",
+        ),
         # the same class, found by attacking the fix: a renamed import, an escape read before the code is, a string this reader
         # would take for a comment or end too early, and a call inside a project's path
         (b"import org.gradle.kotlin.dsl.apply as set\n", "unrecognized_settings_form"),
@@ -472,6 +482,21 @@ def test_every_literal_root_name_is_protected(data: bytes) -> None:
     assert parse_settings(data).names("folder") == ("folder", "shop-ci", "shop")
 
 
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_every_line_ending_ends_a_comment(end: str) -> None:
+    """Codex CP1 third review 1: Kotlin and Groovy end a comment at a bare carriage return too."""
+    text = f'rootProject.name = "shop"{end}// Modules{end}include("lib"){end}'
+    assert parse_settings(text.encode()).names("f") == ("f", "shop", "lib")
+
+
+def test_a_plugin_module_rule_is_read_when_no_settings_plugin_is_applied() -> None:
+    for block in (
+        b"pluginManagement { resolutionStrategy { eachPlugin { useModule('corp:x:1') } } }",
+        b"buildscript { dependencies { classpath 'x:y:1' } }",
+    ):
+        assert parse_settings(block + b"\ninclude 'lib'\n").names("f") == ("f", "lib")
+
+
 def test_an_include_may_run_over_several_lines() -> None:
     assert parse_settings(b"include ':a',\n    // the web one\n    ':b:c'\nrootProject.name = 'shop'\n").names("f") == (
         "f",
@@ -497,7 +522,7 @@ pluginManagement {
         gradlePluginPortal()
     }
     plugins { id 'org.springframework.boot' version '4.1.3' apply false }
-    resolutionStrategy { eachPlugin { if (requested.id.namespace == 'com.acme') { useModule("com.acme:gradle:${requested.version}") } } }
+    resolutionStrategy { eachPlugin { if (requested.id.namespace == 'com.acme') { useVersion("${requested.version}") } } }
 }
 plugins { id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0' }
 dependencyResolutionManagement {
@@ -555,7 +580,6 @@ pluginManagement {
     }
     plugins { id("com.acme.modules") version "1" }
 }
-buildscript { dependencies { classpath "org.x:y:1" } }
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "0.8.0"
     id 'com.gradle.develocity' version '4.0' apply false
