@@ -2326,16 +2326,17 @@ def test_a_local_dependency_moved_to_another_folder_of_its_name_sends_nothing(py
 
 
 def test_the_roots_sources_reach_the_members_of_its_workspace(online: World, tmp_path: Path) -> None:
-    """A member asks for `near` and only the root says where it is, as real uv 0.11.29 accepts and records."""
+    """A member asks for `near` and only the root says where it is, as real uv 0.11.29 accepts and records; its own source wins."""
     root = PYPI_PYPROJECT + b'near = { path = "near" }\n[tool.uv.workspace]\nmembers = ["libs/core"]\n'
     lock = MEMBER_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app", "core"]\n\n[[package]]', 1)
     was = b'[package.metadata]\nrequires-dist = [{ name = "idna" }]\n'
     assert lock.count(was) == 1
-    for recorded, stale in ((b"near", False), (b"elsewhere", True)):
+    own = b'[tool.uv.sources]\nnear = { path = "near" }\n'
+    for recorded, source, stale in ((b"near", b"", False), (b"elsewhere", b"", True), (b"libs/core/near", own, False)):
         now = b'[package.metadata]\nrequires-dist = [{ name = "near", directory = "' + recorded + b'" }]\n'
-        core = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["near"]\n'
+        core = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["near"]\n' + source
         files = {"pyproject.toml": root, "uv.lock": lock.replace(was, now), "libs/core/pyproject.toml": core}
-        session = online.session(workspace(tmp_path / str(stale), files))
+        session = online.session(workspace(tmp_path / recorded.decode(), files))
         lines = [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock ")]
         assert [line.partition(";")[0] for line in lines] == ["lock stale: requires_dist_changed"] * stale
 
@@ -2403,6 +2404,7 @@ MOVED = {  # what changed since the lock, and how it is said
     "private index": (PYPI_PYPROJECT.replace(b'acme-tool = { index = "corp" }', b"").replace(b"pkgs.corp", b"new.corp"), b"", "not fully checked: resolution_settings"),
     "interpreter": (PYPI_PYPROJECT.replace(FLOOR, b""), b"", "not fully checked: interpreter_python"),
     "archive": (PYPI_PYPROJECT, ARCHIVE, "not fully checked: archive_sources"),
+    "direct url": (PYPI_PYPROJECT, ARCHIVE.replace(b'path = "', b'url = "https://host.example/'), "not fully checked: archive_sources"),
     "group range": (PYPI_PYPROJECT + b'[tool.uv.dependency-groups]\ntest = { requires-python = ">=3.14" }\n', b"", "not fully checked: group_python"),
     "dynamic version": (PYPI_PYPROJECT.replace(b'version = "0.1.0"', b'dynamic = ["version"]'), b"", "stale: members_changed"),
 }  # fmt: skip
@@ -2434,6 +2436,62 @@ def test_a_changed_group_of_a_root_that_is_no_project_sends_nothing(tmp_path: Pa
         result = live.session(workspace(tmp_path, files)).advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
         stale = [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")]
         assert (stale, len(live.sent())) == (([], 1) if wanted == b"idna" else (["lock stale: requires_dev_changed"], 0))
+
+
+def test_a_conditional_source_of_the_root_is_said_though_a_member_has_its_own(tmp_path: Path) -> None:
+    """Codex CP1 fifth review, 1: real uv 0.11.29 calls this lock stale, and the root's group is compared without the name."""
+    index = b'[[tool.uv.index]]\nname = "mine"\nurl = "https://pypi.org/simple"\nexplicit = true\n[tool.uv.sources]\n'
+    group = b'[tool.uv.workspace]\nmembers = ["app"]\n[dependency-groups]\ndev = ["idna%s"]\n'
+    lock = UV_LOCK.replace(
+        b"[[package]]", b'[manifest]\nmembers = ["app"]\n[manifest.dependency-groups]\ndev = [{ name = "idna" }]\n\n[[package]]', 1
+    ).replace(b'= "."', b'= "app"', 1)
+    member = UV_PYPROJECT + index + b'idna = { index = "mine" }\n'
+    moved = group % b">=3" + index + b'idna = [{ index = "mine", marker = "sys_platform == \'linux\'" }]\n'
+    for root, said in ((group % b"", []), (moved, ["lock not fully checked: conditional_sources"])):
+        files = {"pyproject.toml": root, "uv.lock": lock, "app/pyproject.toml": member}
+        for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+            session = live.session(workspace(tmp_path / str(len(said)), files))
+            result = session.advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
+            assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == said
+            assert len(live.sent()) == (0 if said else 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "address", "said"),
+    [
+        ("mine", b"https://host.example/simple", ["lock not fully checked: resolution_settings"]),
+        ("mine", b"https://pypi.org/simple/", []),
+        ("other", b"https://host.example/simple", []),
+    ],
+)
+def test_a_member_that_gives_the_roots_index_another_address_sends_nothing(
+    tmp_path: Path, name: str, address: bytes, said: list[str]
+) -> None:
+    """Fable on the fifth review's fixes: real uv 0.11.29 looks up the index of the root's source in the member's table first."""
+    index = b'[[tool.uv.index]]\nname = "%s"\nurl = "%s"\nexplicit = true\n'
+    root = b'[tool.uv.workspace]\nmembers = ["app"]\n[tool.uv.sources]\nrequests = { index = "mine" }\n'
+    lock = UV_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app"]\n\n[[package]]', 1).replace(b'= "."', b'= "app"', 1)
+    lock = lock.replace(b'specifier = ">=2" }', b'specifier = ">=2", index = "https://pypi.org/simple" }', 1)
+    files = {"pyproject.toml": root + index % (b"mine", b"https://pypi.org/simple"), "uv.lock": lock}
+    files["app/pyproject.toml"] = UV_PYPROJECT + index % (name.encode(), address)
+    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+        result = live.session(workspace(tmp_path, files)).advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
+        assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == said
+        assert len(live.sent()) == (0 if said else 1)
+
+
+def test_a_lock_for_chosen_platforms_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
+    """Codex CP1 fifth review, 2: the project and the lock agree on Linux alone, and the question is about Windows."""
+    only = b"[\"sys_platform == 'linux'\"]\n"
+    lock = PYPI_LOCK.replace(FLOOR, FLOOR + b"supported-markers = " + only, 1)
+    assert lock != PYPI_LOCK
+    session = pypi_online.session(
+        workspace(tmp_path, {"pyproject.toml": PYPI_PYPROJECT + b"[tool.uv]\nenvironments = " + only, "uv.lock": lock})
+    )
+    result = session.advisories("uv:.,python=3.12.4,platform=win32", phase="explicit")
+    assert any(line.startswith("lock not fully checked: resolution_settings") for line in result.frontier) and result.status != "ok"
+    assert session.lookup("pypi", "idna", phase="explicit").reason == "not looked up (dependency.uv_lock_unchecked)"
+    assert pypi_online.sent() == []
 
 
 HOST_INDEX = 'index-url = "https://host.example/simple"\n'

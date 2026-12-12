@@ -16,7 +16,7 @@ import re
 import tomllib
 from collections import Counter, deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Literal
 from urllib.parse import unquote
@@ -69,7 +69,7 @@ _TOOL_WITHOUT_EFFECT = frozenset(  # on what a lock holds: how uv runs, installs
     keyring-provider link-mode compile-bytecode reinstall reinstall-package publish-url trusted-publishing check-url add-bounds
     audit""".split()  # noqa: SIM905
 )
-_INDEX_KEYS = frozenset({"name", "url", "explicit", "default", "authenticate", "publish-url"})
+_INDEX_KEYS = frozenset({"name", "url", "explicit", "default", "authenticate", "publish-url", "format"})
 _SOURCE_KEYS = {  # by the key that names the source: what may stand beside it
     "workspace": {"editable"},
     "git": {"rev", "tag", "branch", "subdirectory"},
@@ -78,7 +78,7 @@ _SOURCE_KEYS = {  # by the key that names the source: what may stand beside it
     "index": set[str](),
 }
 _LOCK_KEYS = frozenset({"version", "revision", "requires-python", "resolution-markers", "options", "manifest", "package"})
-_LOCK_REVISIONS = frozenset({0, 1, 2, 3})  # uv counts one up when a lock of the same version gains a form
+_LOCK_REVISIONS = range(4)  # uv counts one up when a lock of the same version gains a form
 _PACKAGE_KEYS = frozenset(
     "name version source resolution-markers dependencies optional-dependencies dev-dependencies metadata sdist wheels".split()  # noqa: SIM905
 )
@@ -148,6 +148,14 @@ class UvProject:
     indexes: frozenset[str] = frozenset()  # where uv looks for a plain name, spelled as a lock's reference
     unread: tuple[str, ...] = ()  # why what this file says of the resolution cannot be compared
     configured: bool = False  # it has a `[tool.uv]` table, so uv looks for its settings no further up
+    addresses: Mapping[str, str] = field(default_factory=dict)  # an index's name -> its address, spelled as a lock's reference
+
+    def under(self, root: UvProject) -> UvProject:
+        """This member with its workspace root's sources, its own first. uv looks a root source's index up in the member's table
+        first, so a name that both give another address is said (Fable on the fifth review's fixes)."""
+        moved = any(root.addresses.get(name, address) != address for name, address in self.addresses.items())
+        unread = (*self.unread, "resolution_settings") if moved else self.unread
+        return replace(self, sources={**root.sources, **self.sources}, unread=unread)
 
     @property
     def local_names(self) -> frozenset[str]:
@@ -256,9 +264,11 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         raise UvRejected("pyproject_malformed") from error
     dependencies = _requirements(project.get("dependencies", []))
     constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()}
-    settings = {word: tool[word] for word in _SETTINGS if tool.get(word) not in (None, [])}
+    settings = {word: tool[word] for word in _SETTINGS if tool.get(word) not in (None, [], {})}
     other = tool.keys() - _TOOL_COMPARED - _TOOL_WITHOUT_EFFECT - {"dependency-groups"}
     unread = ["resolution_settings"] if other or not plain or not shaped or tool.get("managed") is False else []
+    if _CONDITIONAL in named.values():  # said by the file that holds it: a member's own source may hide the root's (fifth review, 1)
+        unread.append("conditional_sources")
     if tool.get("dependency-groups"):  # a group's own Python range, which uv adds to each of its requirements
         unread.append("group_python")
     return UvProject(
@@ -277,6 +287,7 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         indexes,
         tuple(unread),
         configured,
+        {name: _index_reference(url) for name, url in addresses.items()},
     )
 
 
@@ -291,7 +302,8 @@ def _indexes(tool: Mapping[str, Any]) -> tuple[dict[str, str], frozenset[str], b
     defaults = [item for item in entries if item.get("default") is True]
     asked = [*([tool["index-url"]] if "index-url" in tool else []), *extra, *(i["url"] for i in entries if i.get("explicit") is not True)]
     replaced = "index-url" in tool or defaults
-    known = len(entries) == len(raw) and all(item.keys() <= _INDEX_KEYS for item in entries) and all(isinstance(url, str) for url in asked)
+    known = len(entries) == len(raw) and all(isinstance(url, str) for url in asked)
+    known = known and all(item.keys() <= _INDEX_KEYS and item.get("format", "simple") == "simple" for item in entries)
     # uv's order among several defaults is not read, and neither is a default that answers for no plain name
     known = known and len(defaults) + ("index-url" in tool) < 2 and all(item.get("explicit") is not True for item in defaults)
     urls = [] if tool.get("no-index") is True else [*(url for url in asked if isinstance(url, str)), *([] if replaced else [PUBLIC_PYPI])]
@@ -547,10 +559,10 @@ def _metadata(
 
 
 def _unread_source(raw: object) -> str | None:
-    """Why a package's own source cannot be compared: an archive by path may hold other requirements than it did, and so may
-    another archive of one Git repository (Codex CP1 fourth review, 4)."""
+    """Why a package's own source cannot be compared: an archive at a path or an address may hold other requirements than it
+    did, and so may another archive of one Git repository (Codex CP1 fourth review, 4, and fifth, 3)."""
     kind, value = next(iter(raw.items())) if isinstance(raw, dict) else ("", "")
-    if kind == "path":
+    if kind in ("path", "url"):
         return "archive_sources"
     words = {item.partition("=")[0] for item in value.partition("#")[0].partition("?")[2].split("&")} if kind == "git" else set()
     return "archive_sources" if "path" in words else "lock_forms" if words - {"", "rev", "tag", "branch", "subdirectory"} else None
@@ -741,13 +753,14 @@ def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...
 
 def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
     found = [*lock.unread]
-    # shortcut: uv writes a date or a marker its own way and neither is compared, so a project that sets one gets no public
-    # lookup; read both spellings when such a project needs one. A setting the project does not hold may come from the user's
-    # own settings or the command line, and so may an index the project does not ask for a package the lock took from it.
+    # shortcut: a date, a marker, a conflict or metadata (a setting with no default here) is never compared, however it is
+    # spelled, and what it limits the lock to is not read, so a project that sets one gets no public lookup; read it when such a
+    # project needs one. A setting the project does not hold may come from the user's own settings or the command line, and so
+    # may an index the project does not ask for a package the lock took from it.
     taken = {(package.name, _index_reference(package.source_key.partition("=")[2])) for package in lock.packages if package.indexed}
     named = {item for _, project in (*projects, (None, root)) for item in project.sources.items()}
     moved = any(index not in root.indexes for _, index in taken - named)
-    if moved or any(root.settings.get(word) != value for word, value in lock.settings.items()):
+    if moved or any(_SETTINGS[word][2] is None or root.settings.get(word) != value for word, value in lock.settings.items()):
         found.append("resolution_settings")
     if not _ranges(projects, lock):  # uv takes the range from the interpreter it finds (Codex CP1 fourth review, 3)
         found.append("interpreter_python")
@@ -756,8 +769,6 @@ def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str,
         found += project.unread
         if "conflicts" in project.settings:  # the one setting uv reads in every member (Fable on these fixes, 1)
             found.append("resolution_settings")
-        if _CONDITIONAL in project.sources.values():
-            found.append("conditional_sources")
         if project.dynamic:
             found.append("dynamic_requirements")
     return tuple(dict.fromkeys(found))

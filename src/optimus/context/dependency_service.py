@@ -627,9 +627,7 @@ class DependencySession:
             check()
             locked = {path for path, package in packages.items() if package.name in lock.members}
             if base is not None:  # its sources apply to the members of its workspace
-                projects |= {
-                    path: replace(projects[path], sources={**base.sources, **projects[path].sources}) for path in locked & projects.keys()
-                }
+                projects |= {path: projects[path].under(base) for path in locked & projects.keys()}
             graph = project_lock(
                 lock,
                 projects[project_path],

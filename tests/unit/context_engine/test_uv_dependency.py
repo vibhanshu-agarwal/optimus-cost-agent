@@ -809,7 +809,7 @@ def test_no_value_a_marker_names_stands_for_all_the_others(name: str) -> None:
         ('[tool.uv]\nindex-url = "https://host.example/simple"\n', True),
         ("[tool.uv]\nno-index = true\n", True),
         ('[tool.uv]\nindex-url = "https://host.example/simple"\nextra-index-url = ["https://pypi.org/simple"]\n', False),
-        ('[[tool.uv.index]]\nurl = "https://pypi.org/simple/"\ndefault = true\n', False),
+        ('[[tool.uv.index]]\nurl = "https://pypi.org/simple/"\ndefault = true\nformat = "simple"\n', False),
         (
             '[[tool.uv.index]]\nurl = "https://host.example/simple"\ndefault = true\n[[tool.uv.index]]\nurl = "https://pypi.org/simple"\n',
             False,
@@ -926,6 +926,7 @@ def test_a_uv_key_this_reader_does_not_know_is_said(tool: str) -> None:
         ("new-key = 1", "lock_forms"),
         ("revision = 4", "lock_forms"),
         ("revision = 3", None),
+        ("revision = []", "lock_forms"),
         ("[options]\nnew-key = 1", "lock_forms"),
         ('[manifest]\nrequirements = [{ name = "foo" }]', "lock_forms"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\nnew-key = 1', "lock_forms"),
@@ -933,6 +934,7 @@ def test_a_uv_key_this_reader_does_not_know_is_said(tool: str) -> None:
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?lfs=true#0a" }', "lock_forms"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?path=x%2Ffoo.whl#0a" }', "archive_sources"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { path = "foo-1-py3-none-any.whl" }', "archive_sources"),
+        ('[[package]]\nname = "foo"\nversion = "1"\nsource = { url = "https://h.example/foo-1-py3-none-any.whl" }', "archive_sources"),
         ('[[package]]\nname = "foo"\nversion = "1"\nsource = { git = "https://h.example/r?subdirectory=x&rev=v1#0a" }', None),
     ],
 )
@@ -1090,7 +1092,8 @@ def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
             (),
         ),
         ("environments = [\"sys_platform == 'linux'\"]", "", ("settings_changed",), ()),
-        ("environments = [\"sys_platform == 'linux'\"]", "supported-markers = [\"sys_platform == 'linux'\"]", (), ()),
+        ("environments = [\"sys_platform == 'linux'\"]", "supported-markers = [\"sys_platform == 'linux'\"]", (), ("resolution_settings",)),
+        ('dependency-metadata = [{ name = "foo" }]', '[[manifest.dependency-metadata]]\nname = "foo"', (), ("resolution_settings",)),
         ('dependency-metadata = [{ name = "foo" }]', "", ("settings_changed",), ()),
         # Codex CP1 third review 4: a setting written out counts, uv's default included
         ('resolution = "highest"', '[options]\nresolution-mode = "lowest"', ("settings_changed",), ("resolution_settings",)),
@@ -1099,6 +1102,7 @@ def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
         # uv writes a date in full, so it is said to be unchecked and nothing is sent
         ('exclude-newer = "2026-01-01"', '[options]\nexclude-newer = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
         ('exclude-newer-package = { idna = "2026-01-01" }', "", ("settings_changed",), ()),
+        ("exclude-newer-package = {}", "", (), ()),
         ("", '[options.exclude-newer-package]\nidna = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
         # a setting only the lock shows may come from uv.toml, the user's own settings or the command line
         ("", '[options]\nresolution-mode = "lowest"', (), ("resolution_settings",)),
@@ -1107,7 +1111,8 @@ def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
 def test_the_settings_the_lock_was_resolved_under_are_compared(
     tool: str, head: str, stale: tuple[str, ...], unchecked: tuple[str, ...]
 ) -> None:
-    """Fable on the fixes, 4: `uv lock --check` of real uv 0.11.29 calls each change of these stale."""
+    """Fable on the fixes, 4: `uv lock --check` of real uv 0.11.29 calls each change of these stale. One that limits the lock is
+    said even when both sides agree: a Windows answer from a Linux-only lock is not checked (Codex CP1 fifth review, 2)."""
     graph_ = _fresh("", "", tool, head)
     assert (graph_.stale, graph_.unchecked) == (stale, unchecked)
 
