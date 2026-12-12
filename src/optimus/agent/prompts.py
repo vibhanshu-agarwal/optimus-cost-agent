@@ -197,6 +197,7 @@ DEPS: conflicts [module=<folder>]   artifacts reached at more than one version
 DEPS: compatibility [module=<folder>]   Java and Spring support facts with their sources
 DEPS: advice [module=<folder>] [prerelease] [unsupported]   Spring Cloud advice with dated sources
 DEPS: diff <group>:<artifact> <version> [module=<folder>]   what managing it at that version would change
+DEPS: diff module=uv:<folder> module=uv:<folder>   what differs between two uv locks of one project
 DEPS: advisories [module=<folder>]   OSV advisory coverage for the runtime components
 DEPS: lookup <group>:<artifact> [prerelease]   the published versions
 Dependency results are a static estimate from the declared POMs, not a resolved build; they may be cut and say so.

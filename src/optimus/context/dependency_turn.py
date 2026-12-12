@@ -35,6 +35,7 @@ from context_engine.dependency_evidence import (
 )
 from context_engine.maven_model import CoordinateRejected, check_artifact, check_group, coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
+from optimus_security.dependency_policy import reserved_for_pypi
 
 SECTION_MAX_BYTES: Final = 8 * 1024
 SECTION_MAX_TOKENS: Final = 2048
@@ -61,6 +62,7 @@ _NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _GA = re.compile(rf"({_GROUP}):({_NAME})")
 _VERSION = re.compile(_NAME)
 _SELECTOR = re.compile(r"module=(\S{1,200})")
+PYPI_LOOKUP_SELECTOR: Final = "uv:."  # the one project whose lock admits a `lookup pypi:<name>`
 # How long a source observation backs a plan, from when it was observed (the Gateway's own ceilings; the snapshot's undated rule).
 _VALIDITY = {"OSV": timedelta(hours=6), "Initializr": timedelta(hours=24), "Central": timedelta(hours=24)}
 _SNAPSHOT_VALIDITY = timedelta(days=UNDATED_ROW_DAYS)
@@ -313,20 +315,25 @@ class DependencyTurn:
             return f"Refused: {self._off or 'dependency.unavailable'}", None
         operation, kwargs, selector = parsed
         result: OperationResult = getattr(session, operation)(phase="explicit", **kwargs)
-        block = self._block(render(result, RESULT_MAX_BYTES), result, session, "explicit", selector)
+        if operation == "lookup" and reserved_for_pypi(kwargs["group"]):
+            selector = PYPI_LOOKUP_SELECTOR  # the root uv lock admitted it, so it is bound (Plan 12.18, Codex CP1 major 1)
+        block = self._block(render(result, RESULT_MAX_BYTES), result, session, "explicit", selector, kwargs.get("against"))
         return block.text, block
 
-    def _block(self, text: str, result: OperationResult, session: Any, phase: str, selector: str | None) -> EvidenceBlock:
+    def _block(
+        self, text: str, result: OperationResult, session: Any, phase: str, selector: str | None, against: str | None = None
+    ) -> EvidenceBlock:
         inputs: Mapping[str, str] = {}
         models: Mapping[str, str] = {}
         module = None
         profiles: tuple[str, ...] = ()
         # every block depends on the workspace names that decided what could be looked up (CP2 Fable review of 4a3a9bb, 2)
         inputs = dict(getattr(session, "name_reads", {}))
-        if result.operation != "lookup":
-            for path, value in getattr(session, "selection_reads", {}).get(selector, {}).items():
-                # two scans that disagree on a file bind a value no read can match (Codex CP2 second re-review 2)
-                inputs[path] = value if inputs.get(path, value) == value else "reason:conflicting_reads"
+        if result.operation != "lookup" or selector is not None:
+            for side in (selector,) if against is None else (selector, against):
+                for path, value in getattr(session, "selection_reads", {}).get(side, {}).items():
+                    # two scans that disagree on a file bind a value no read can match (Codex CP2 second re-review 2)
+                    inputs[path] = value if inputs.get(path, value) == value else "reason:conflicting_reads"
             estimate = session.estimate(selector, phase=phase)
             if hasattr(estimate, "models"):
                 models = {str(identity): sha for identity, sha in estimate.models.items()}
@@ -340,7 +347,7 @@ class DependencyTurn:
             text=text,
             operation=result.operation,
             phase=phase,
-            selector=selector,
+            selector=selector if against is None else f"{selector} -> {against}",
             module=module,
             inputs=inputs,
             models=models,
@@ -463,16 +470,23 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
     if not tokens or tokens[0].lower() not in OPERATIONS:
         return "unknown dependency operation; use one of " + ", ".join(OPERATIONS)
     operation, rest = tokens[0].lower(), tokens[1:]
-    selector = None
+    selectors: list[str] = []
     flags: set[str] = set()
     positional: list[str] = []
     for token in rest:
         if (match := _SELECTOR.fullmatch(token)) is not None:
-            selector = match.group(1)
+            selectors.append(match.group(1))
         elif token.lower() in {"prerelease", "unsupported"}:
             flags.add(token.lower())
         else:
             positional.append(token)
+    selector = selectors[0] if selectors else None
+    if operation == "diff" and not positional and not flags and len(selectors) == 2:  # two uv locks, or one for two targets
+        if not all(side.startswith("uv:") for side in selectors):
+            return "deps diff compares two modules only when both are uv: modules"
+        return operation, {"selector": selector, "against": selectors[1]}, selector
+    if len(selectors) > 1:
+        return f"deps {operation} takes one module"
     kwargs: dict[str, Any] = {}
     needs = {"why": 1, "diff": 2, "lookup": 1}.get(operation, 0)
     if len(positional) != needs:

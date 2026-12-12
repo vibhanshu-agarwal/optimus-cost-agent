@@ -217,8 +217,17 @@ def _private(run: _Run, group: str) -> None:
         raise _Refused(403, "dependency_denied", "private_group")
 
 
+def _listed_name(run: _Run, name: str) -> None:
+    """The per-name deny, then the public listing: a Python name has no direct or verified-Central origin, so the listing the
+    host requires is required here too (Plan 12.18, Codex CP1 minor 1)."""
+    if run.routes.policy.private_denies(pypi_group(name)):
+        raise _Refused(403, "dependency_denied", "private_group")
+    if not run.routes.policy.publicly_listed(pypi_group(name)):
+        raise _Refused(403, "dependency_denied", "unlisted_name")
+
+
 def _pypi_identity(run: _Run, item: object) -> tuple[str, str]:
-    """A normalized Python name and canonical version, refused (never normalized) otherwise; then the per-name deny."""
+    """A normalized Python name and canonical version, refused (never normalized) otherwise; then the per-name policy."""
     if not isinstance(item, dict) or set(item) != {"name", "version"}:
         raise _Refused(400, "invalid_request", "identity_malformed")
     version = item["version"]
@@ -228,8 +237,7 @@ def _pypi_identity(run: _Run, item: object) -> tuple[str, str]:
         raise _Refused(400, "invalid_request", "coordinate_rejected") from None
     if not isinstance(version, str) or len(version) > 48 or not _PYPI_VERSION.fullmatch(version):
         raise _Refused(400, "invalid_request", "coordinate_rejected")
-    if run.routes.policy.private_denies(pypi_group(name)):
-        raise _Refused(403, "dependency_denied", "private_group")
+    _listed_name(run, name)
     return name, version
 
 
@@ -345,8 +353,7 @@ def _pypi_publication(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
         name = check_pypi_name(body["name"])
     except NameRejected:
         raise _Refused(400, "invalid_request", "coordinate_rejected") from None
-    if run.routes.policy.private_denies(pypi_group(name)):
-        raise _Refused(403, "dependency_denied", "private_group")
+    _listed_name(run, name)
     run.check()
     run.charge()
     path = f"/pypi/{name}/json"

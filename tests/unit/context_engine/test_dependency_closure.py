@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+from collections import deque
 from collections.abc import Callable
 
 import pytest
@@ -547,3 +549,75 @@ def test_every_accepted_conflict_holds_in_the_kept_graph(repo: Callable[[], Repo
         assert len(conflict.versions) > 1
         for path in conflict.paths:
             assert all(hop in kept for hop in zip(path, path[1:], strict=False)), path
+
+
+def test_a_conflict_suppressed_by_a_cut_that_later_goes_is_reconsidered() -> None:
+    """Codex CP1 review major 2: a's second request is below b:1. b looks conflicted, so a's is cut; then c's conflict cuts
+    b's second request, b is expanded again, and a's conflict is back in the kept graph."""
+    repo = Repo(
+        pom("org.app:app:1", deps="".join(dep(f"org.p:{name}:1") for name in ("pa", "pb", "pc", "pe"))),
+        pom("org.p:pa:1", deps=dep("org.a:a:1")),
+        pom("org.p:pb:1", deps=dep("org.b:b:1")),
+        pom("org.b:b:1", deps=dep("org.a:a:2")),
+        pom("org.p:pc:1", deps=dep("org.p:pd:1")),
+        pom("org.p:pd:1", deps=dep("org.c:c:1")),
+        pom("org.c:c:1", deps=dep("org.b:b:2")),
+        pom("org.p:pe:1", deps=dep("org.p:pf:1")),
+        pom("org.p:pf:1", deps=dep("org.p:pg:1")),
+        pom("org.p:pg:1", deps=dep("org.c:c:2")),
+        *(pom(f"org.{name}:{name}:{version}") for name, version in (("a", 1), ("a", 2), ("b", 2), ("c", 2))),
+    )
+    result = walk(repo, "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.a", "a"), ("org.c", "c")]
+
+
+def _requested(result, root: str) -> dict[tuple[str, str], set[str]]:  # type: ignore[no-untyped-def]
+    """Each key's versions requested in the kept graph from a requester the walk may expand."""
+    cut = {conflict.key for conflict in result.conflicts}
+    reached, pending, found = {root}, deque([root]), {}
+    while pending:
+        node = pending.popleft()
+        for edge in result.edges:
+            if str(edge.source) == node and (node == root or edge.source.key not in cut):
+                found.setdefault(edge.target.key, set()).add(edge.target.version)
+                if str(edge.target) not in reached:
+                    reached.add(str(edge.target))
+                    pending.append(str(edge.target))
+    return found
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_no_disagreement_in_the_kept_graph_is_silent(seed: int) -> None:
+    """Codex CP1 review major 2, as a property over random graphs: every reported conflict holds once every reported conflict
+    is cut, and a disagreement still visible there that no consistent cut can report is stated as uncertain precedence."""
+    rng = random.Random(seed)
+    keys = [f"org.k{i}:k{i}" for i in range(7)]
+    models = [pom("org.app:app:1", deps="".join(dep(f"org.r{i}:r{i}:1") for i in range(4)))]
+    models += [pom(f"org.r{i}:r{i}:1", deps=dep(f"{rng.choice(keys)}:{rng.randint(1, 2)}")) for i in range(4)]
+    for key in keys:
+        for version in (1, 2):
+            below = rng.sample(keys, rng.randint(0, 2))
+            models.append(pom(f"{key}:{version}", deps="".join(dep(f"{k}:{rng.randint(1, 2)}") for k in below)))
+    result = walk(Repo(*models), "org.app:app:1")
+    requested = _requested(result, "org.app:app:1")
+    for conflict in result.conflicts:
+        assert len(requested.get(conflict.key, ())) > 1, conflict.key
+    stated = {stop.subject.rsplit(":", 1)[0] for stop in result.frontier if stop.reason == "uncertain_precedence"}
+    silent = {key for key, versions in requested.items() if len(versions) > 1} - {conflict.key for conflict in result.conflicts}
+    assert {":".join(key) for key in silent} <= stated
+
+
+def test_a_key_that_holds_up_its_own_disagreement_does_not_suppress_another() -> None:
+    """k's second request is below k:1, so k can never be cut and reported; j's, also below k:1, is then kept and must be."""
+    repo = Repo(
+        pom("org.app:app:1", deps=dep("org.p:pa:1") + dep("org.p:pb:1")),
+        pom("org.p:pa:1", deps=dep("org.k:k:1")),
+        pom("org.k:k:1", deps=dep("org.k:k:2") + dep("org.j:j:1")),
+        pom("org.p:pb:1", deps=dep("org.p:pc:1")),
+        pom("org.p:pc:1", deps=dep("org.p:pd:1")),
+        pom("org.p:pd:1", deps=dep("org.j:j:2")),
+        *(pom(gav) for gav in ("org.k:k:2", "org.j:j:1", "org.j:j:2")),
+    )
+    result = walk(repo, "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.j", "j")]
+    assert ("uncertain_precedence", "org.k:k:2") in {(stop.reason, stop.subject) for stop in result.frontier}

@@ -1293,7 +1293,7 @@ def test_a_gradle_subproject_is_selected_by_its_directory(online: World, tmp_pat
     files = {"app/build.gradle": GRADLE_BUILD, "gradle/libs.versions.toml": GRADLE_CATALOG, "app/gradle.lockfile": GRADLE_LOCK}
     session = online.session(workspace(tmp_path, files))
     result = session.inventory("app", phase="explicit")
-    assert result.rows[0] == "module app"
+    assert result.rows[0] == "module app [basis: declared]"
     assert "declared module org.x:lib:2 in runtimeOnly at app/build.gradle:3 via libs.lib [basis: declared]" in result.rows
 
 
@@ -1888,3 +1888,123 @@ def test_every_maven_row_carries_its_basis(online: World, tmp_path: Path) -> Non
     assert results["inventory"].rows[0].endswith("[basis: declared]")
     assert results["advice"].rows[0].endswith("[basis: declared]")  # the baseline is what the build declares
     assert all(row.endswith("[basis: estimate]") for row in results["advisories"].rows)  # identities from the estimate
+
+
+NESTED_GRADLE = {f"services/x/{name}": data for name, data in GRADLE_FILES.items()}
+
+
+@pytest.mark.parametrize("before", [None, b"include 'core'\n"], ids=["no_settings", "settings"])
+def test_a_nested_build_that_names_a_project_after_selection_sends_nothing(online: World, tmp_path: Path, before: bytes | None) -> None:
+    """Codex CP1 review blocker 1: the files a Gradle selection was decided from, absent ones included, are read again
+    before every later send, so a lock name that became a project name after the inventory is never sent."""
+    files = NESTED_GRADLE | ({"services/x/settings.gradle": before} if before is not None else {})
+    root = workspace(tmp_path, files)
+    session = online.session(root)
+    assert session.inventory("gradle:services/x", phase="explicit").status != "failed"
+    (root / "services" / "x" / "settings.gradle").write_bytes(b"include 'lib'\n")
+    result = session.advisories("gradle:services/x", phase="explicit")
+    assert "org.x:lib:2: failed dependency.workspace_changed [basis: lock]" in result.rows
+    assert "dependency.workspace_changed" in (session.lookup("org.x", "lib", phase="explicit").reason or "")
+    session.advice("gradle:services/x", phase="explicit", boot="4.1.3")
+    assert online.sent() == []
+
+
+def test_a_build_above_the_selected_gradle_module_names_local_projects_too(tmp_path: Path) -> None:
+    """Codex CP1 review blocker 1, the rest of the class: the selected module may be a subproject of a nested build, whose
+    settings file is in a folder above it."""
+    files = {f"services/x/app/{name}": data for name, data in GRADLE_FILES.items()}
+    files["services/x/settings.gradle"] = (
+        b"if (ci) {\n  rootProject.name = 'b'\n} else {\n  rootProject.name = 'x'\n}\ninclude 'app', 'lib'\n"
+    )
+    row = ("POST", "https://api.osv.dev/v1/querybatch", osv_request("org.x:a:1"), 200, b'{"results": [{}]}')
+    for rig in world([*controls(), row]):
+        result = rig.session(workspace(tmp_path, files)).advisories("gradle:services/x/app", phase="explicit")
+        for name in ("b:1", "lib:2"):
+            assert f"org.x:{name}: not_queried dependency.not_looked_up [basis: lock]" in result.rows
+        assert rig.sent() == ["https://api.osv.dev/v1/querybatch"]
+
+
+LOCAL_IDNA = b'"idna @ file:///work/idna"'
+MEMBER_LOCK = (
+    PYPI_LOCK
+    + b"""
+[[package]]
+name = "core"
+version = "1.0"
+source = { editable = "libs/core" }
+dependencies = [{ name = "idna" }]
+"""
+)
+REFERENCED = {
+    "dependencies": {"pyproject.toml": PYPI_PYPROJECT.replace(b'"idna"', LOCAL_IDNA)},
+    "extra": {"pyproject.toml": PYPI_PYPROJECT + b"[project.optional-dependencies]\nx = [" + LOCAL_IDNA + b"]\n"},
+    "group": {"pyproject.toml": PYPI_PYPROJECT + b"[dependency-groups]\ng = [" + LOCAL_IDNA + b"]\n"},
+    "override": {"pyproject.toml": PYPI_PYPROJECT + b"[tool.uv]\noverride-dependencies = [" + LOCAL_IDNA + b"]\n"},
+    "member": {
+        "uv.lock": MEMBER_LOCK,
+        "libs/core/pyproject.toml": b'[project]\nname = "core"\nversion = "1.0"\ndependencies = [' + LOCAL_IDNA + b"]\n",
+    },
+}
+
+
+@pytest.mark.parametrize("where", REFERENCED)
+def test_a_name_the_project_now_takes_from_a_direct_reference_is_never_sent(tmp_path: Path, where: str) -> None:
+    """Codex CP1 review blocker 2: `idna` becomes `idna @ file:///...` with no relock. The lock still records it from PyPI;
+    the project's own declaration decides, so neither an advisory nor a lookup names it."""
+    files = {**PYPI_FILES, **REFERENCED[where]}
+    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+        session = live.session(workspace(tmp_path, files))
+        result = session.advisories(UV_LINUX, phase="explicit")
+        assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up [basis: lock]"
+        assert _row(result, "requests==2.32.3").startswith("requests==2.32.3: no_match")
+        assert session.lookup("pypi", "idna", phase="explicit").reason == "not looked up (dependency.origin_unknown)"
+        assert len(live.sent()) == 1
+
+
+def test_a_workspace_members_project_is_bound_like_the_root(pypi_online: World, tmp_path: Path) -> None:
+    """Codex CP1 review blocker 2: a member's project file that cannot be used, or changes after the estimate, stops the send."""
+    member = {"uv.lock": MEMBER_LOCK, "libs/core/pyproject.toml": b"[project\n"}
+    broken = pypi_online.session(workspace(tmp_path / "broken", {**PYPI_FILES, **member})).advisories(UV_LINUX, phase="explicit")
+    assert _row(broken, "idna==3.10") == "idna==3.10: failed dependency.uv_project_unavailable [basis: lock]"
+    root = workspace(tmp_path / "changed", {**PYPI_FILES, "uv.lock": MEMBER_LOCK})
+    session = pypi_online.session(root)
+    session.inventory(UV_LINUX, phase="explicit")
+    (root / "libs" / "core").mkdir(parents=True)
+    (root / "libs" / "core" / "pyproject.toml").write_bytes(b'[project]\nname = "core"\n')
+    changed = session.advisories(UV_LINUX, phase="explicit")
+    assert _row(changed, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
+    assert pypi_online.sent() == []
+
+
+def test_a_diff_of_two_uv_lock_projections(online: World, tmp_path: Path) -> None:
+    """Codex CP1 review major 5: the plan's `lock` cell for comparable locks. One project's lock is compared for two targets,
+    or two locks of one project; anything else is refused."""
+    newer = UV_LOCK.replace(b'name = "urllib3"\nversion = "2.2.2"', b'name = "urllib3"\nversion = "2.3.0"')
+    files = {**UV_FILES, "next/pyproject.toml": UV_PYPROJECT, "next/uv.lock": newer, "other/pyproject.toml": UV_PYPROJECT.replace(b'"app"', b'"b"', 1),
+             "other/uv.lock": UV_LOCK.replace(b'"app"', b'"b"'), "g/build.gradle": GRADLE_BUILD}  # fmt: skip
+    session = online.session(workspace(tmp_path, files))
+    target = session.diff(selector=UV_LINUX, against="uv:.,python=3.12.4,platform=win32", phase="explicit")
+    assert target.status == "ok" and target.rows[1:] == ("added colorama==0.4.6 from pypi [basis: lock]",)
+    locks = session.diff(selector=UV_LINUX, against="uv:next,python=3.12.4,platform=linux", phase="explicit")
+    assert locks.rows[1:] == ("changed urllib3 2.2.2 -> 2.3.0 [basis: lock]",) and locks.labels == (UV_LABEL,)
+    other = session.diff(selector=UV_LINUX, against="uv:other", phase="explicit")
+    assert (other.operation, other.status, other.reason) == ("diff", "failed", "dependency.uv_locks_not_comparable")
+    gradle = session.diff(selector=UV_LINUX, against="gradle:g", phase="explicit")
+    assert (gradle.status, gradle.reason) == ("failed", "dependency.uv_locks_not_comparable")
+    missing = session.diff(selector=UV_LINUX, against="uv:absent", phase="explicit")
+    assert (missing.operation, missing.reason) == ("diff", "dependency.uv_project_missing")
+    assert not [url for url in online.sent() if "osv" in url or "pypi" in url]
+
+
+@pytest.mark.parametrize(("selector", "files"), [("gradle:.", GRADLE_FILES), (UV_LINUX, UV_FILES)], ids=["gradle", "uv"])
+def test_every_gradle_and_uv_row_carries_its_basis(online: World, tmp_path: Path, selector: str, files: dict[str, bytes]) -> None:
+    """Fable slice 4b review 1: the plan labels every item, and the first row of an inventory is one too."""
+    session = online.session(workspace(tmp_path, files))
+    results = [
+        getattr(session, name)(selector, phase="explicit") for name in ("inventory", "conflicts", "compatibility", "advice", "advisories")
+    ]
+    results.append(session.why("pypi", "requests", selector, phase="explicit"))
+    if selector == UV_LINUX:
+        results.append(session.diff(selector=selector, against="uv:.", phase="explicit"))
+    assert [row for result in results for row in result.rows if not BASIS.search(row)] == []
+    assert results[0].rows and results[3].rows and results[4].rows

@@ -32,7 +32,7 @@ POLICY = parse_policy(
     {
         "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
-        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
         "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
         "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "10",
@@ -967,4 +967,17 @@ def test_a_pypi_publication_repeats_the_name_grammar_and_the_per_name_deny(rig: 
     assert rig.post(PYPI_ROUTE, {**common, "name": "corp-billing"})[1]["rule_id"] == "private_group"
     assert rig.post(PYPI_ROUTE, {**common, "name": "Requests"})[1]["rule_id"] == "coordinate_rejected"
     assert rig.post(MAVEN_ROUTE, {**common, "name": "requests"})[1]["rule_id"] == "action_malformed"
+    assert rig.transport.calls == []
+
+
+def test_a_python_name_the_policy_does_not_list_is_refused_by_the_gateway_itself(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP1 review minor 1: Python has no direct or verified-Central origin, so a signed request for an unlisted name is
+    refused at both handlers before anything is reserved."""
+    monkeypatch.setattr(DependencyPolicy, "publicly_listed", lambda self, group: group == "pypi.idna")
+    assert rig.open()[0] == 200
+    common = {"run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000)}
+    lookup = rig.post(PYPI_ROUTE, {**common, "action": "pypi_publication", "name": "requests"})
+    batch = _pypi_batch(rig, [{"name": "idna", "version": "3.10"}, {"name": "requests", "version": "2.32.3"}])
+    for status, reply in (lookup, batch):
+        assert (status, reply["rule_id"], reply["sends"]) == (403, "unlisted_name", 0)
     assert rig.transport.calls == []

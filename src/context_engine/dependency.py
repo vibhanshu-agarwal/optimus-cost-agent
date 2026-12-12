@@ -627,7 +627,9 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
     conflicts = _conflicts(wanted, root, list(edges))
     stopped = {conflict.key for conflict in conflicts}
     kept_nodes, kept_edges = _prune_below(root, nodes, list(edges.values()), stopped)
-    for identity, path in skipped.items():  # skipped online, yet not an accepted conflict: its precedence is unknown
+    # skipped online, yet not a reported conflict: its precedence is unknown. Every disagreement left in the kept graph is
+    # stated here, since its version dequeued last saw both requests and was skipped.
+    for identity, path in skipped.items():
         if identity in kept_nodes and identity.key not in stopped:
             frontier.append(FrontierStop("uncertain_precedence", str(identity), _names(path)))
     for conflict in conflicts:
@@ -642,16 +644,22 @@ def _names(path: tuple[Coordinate, ...]) -> tuple[str, ...]:
     return tuple(str(identity) for identity in path)
 
 
+_Requests = dict[str, list[tuple[Coordinate, ...]]]  # a requested version -> the paths of its requests
+
+
 def _conflicts(
     wanted: Mapping[tuple[str, str], Mapping[str, list[tuple[Coordinate, ...]]]],
     root: Coordinate,
     edges: list[tuple[Coordinate, Coordinate]],
 ) -> tuple[Conflict, ...]:
-    """Unmanaged version disagreements, shallowest first. A request counts when its requester is reachable from the root over
-    the walk's edges without crossing an earlier accepted conflict's key, whatever path first reached it (#866). A conflict
-    is kept only if it still holds once every accepted conflict's subtree is pruned, its own key included (Fable CP1 Major
-    1): one that does not is dropped and the pass repeats without it. Each requester is listed with its shortest path over
-    the kept edges, ties broken by the walk's own order."""
+    """Unmanaged version disagreements. A request counts when its requester is reachable from the root over the walk's edges
+    without crossing a reported conflict's key, whatever path first reached it (#866). A conflict is reported only if it still holds once every reported conflict's subtree is cut, its
+    own key included (Fable CP1 Major 1), and one that a cut suppressed counts again when that cut goes (Codex CP1 major 2).
+
+    Cutting more keys only ever removes requests, so the set is found between two bounds: ``low``, the keys that hold
+    whatever else is cut, and ``high``, the keys some cut allows. Where they differ, keys suppress each other, and the
+    shallowest is taken first. Each requester is listed with its shortest path over the kept edges, ties broken by the walk's
+    own order."""
     candidates = sorted(
         (key for key, versions in wanted.items() if len(versions) > 1),
         key=lambda key: (min(len(path) for paths in wanted[key].values() for path in paths), key),
@@ -659,23 +667,39 @@ def _conflicts(
     outgoing: dict[Coordinate, list[Coordinate]] = {}
     for source, target in edges:
         outgoing.setdefault(source, []).append(target)
-    dropped: set[tuple[str, str]] = set()
-    while True:
-        accepted: list[tuple[str, str]] = []
-        witness = _witnesses(root, outgoing, set())
+
+    def disagreeing(cut: set[tuple[str, str]], *, own: bool) -> dict[tuple[str, str], _Requests]:
+        """Each key still requested at two versions with ``cut`` cut and, with ``own``, the key itself cut too."""
+        witness = _witnesses(root, outgoing, cut)
+        found = {}
         for key in candidates:
-            if key not in dropped and len(_live(wanted[key], root, witness, set(accepted))) > 1:
-                accepted.append(key)
-                witness = _witnesses(root, outgoing, set(accepted))
-        final = {key: _live(wanted[key], root, witness, set(accepted)) for key in accepted}
-        failing = {key for key, live in final.items() if len(live) < 2}
-        if not failing:
-            return tuple(
-                Conflict(key, versions, tuple(_names(path) for version in versions for path in final[key][version]))
-                for key in sorted(final)
-                for versions in [tuple(sorted(final[key]))]
-            )
-        dropped |= failing  # grows every round, so the loop ends within len(candidates) rounds
+            live = _live(wanted[key], root, witness, cut)
+            if own and len(live) > 1 and key not in cut:
+                live = _live(wanted[key], root, _witnesses(root, outgoing, cut | {key}), cut | {key})
+            if len(live) > 1:
+                found[key] = live
+        return found
+
+    taken: set[tuple[str, str]] = set()
+    while True:
+        low = set(taken)
+        while True:
+            high = taken | set(disagreeing(low, own=True))
+            raised = taken | set(disagreeing(high, own=True))
+            if raised == low:
+                break
+            low = raised  # only ever grows, within the candidates
+        between = [key for key in candidates if key in high and key not in low]
+        if not between:
+            break
+        taken.add(between[0])  # grows every round, so the loop ends within len(candidates) rounds
+    reported = low & set(disagreeing(low, own=True))  # a taken key that the other cuts emptied is not a conflict
+    final = disagreeing(reported, own=False)
+    return tuple(
+        Conflict(key, versions, tuple(_names(path) for version in versions for path in final[key][version]))
+        for key in sorted(reported)
+        for versions in [tuple(sorted(final[key]))]
+    )
 
 
 def _live(
@@ -683,9 +707,9 @@ def _live(
     root: Coordinate,
     witness: Mapping[Coordinate, tuple[Coordinate, ...]],
     blocked: set[tuple[str, str]],
-) -> dict[str, list[tuple[Coordinate, ...]]]:
+) -> _Requests:
     """Each requested version whose requester is reached and not blocked, with its sorted shortest paths."""
-    live: dict[str, list[tuple[Coordinate, ...]]] = {}
+    live: _Requests = {}
     for version, paths in requests.items():
         requesters = dict.fromkeys(path[-2] for path in paths)
         found = {(*witness[r], paths[0][-1]) for r in requesters if r in witness and (r == root or r.key not in blocked)}

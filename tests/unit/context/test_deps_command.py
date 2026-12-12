@@ -461,11 +461,14 @@ def test_the_runs_own_stop_discards_a_reply_in_flight(online: World, tmp_path: P
     def factory(settings: Any, **kw: Any) -> Any:
         post = inner(settings, **kw)
 
-        def in_transport(raw: bytes, **kwargs: Any) -> Any:
-            if kw.get("path") != gi.PATH and json.loads(raw).get("action") not in ("open", "cancel") and not fired:
-                fired.append(True)
-                run.cancel()
-            return post(raw, **kwargs)
+        def in_transport(raw: bytes, *, claim: Any = None, **kwargs: Any) -> Any:
+            def claimed() -> None:
+                claim()
+                if kw.get("path") != gi.PATH and json.loads(raw).get("action") != "open" and not fired:
+                    fired.append(True)
+                    run.cancel()  # the claim was made: this cancel comes between it and the first byte
+
+            return post(raw, claim=claimed if claim is not None else None, **kwargs)
 
         return in_transport
 

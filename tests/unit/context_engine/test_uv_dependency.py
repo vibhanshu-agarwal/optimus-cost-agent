@@ -192,8 +192,9 @@ def test_the_module_uses_only_the_stdlib_and_packaging() -> None:
     tree = ast.parse(Path(uv_module.__file__).read_text(encoding="utf-8"))
     roots = {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
     roots |= {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    stdlib = {"__future__", "dataclasses", "functools", "re", "tomllib", "collections", "typing"}
+    stdlib = {"__future__", "dataclasses", "functools", "re", "tomllib", "collections", "typing", "urllib"}
     assert roots <= stdlib | {"packaging", "context_engine"}
+    assert not any(isinstance(node, ast.ImportFrom) and node.module == "urllib.request" for node in ast.walk(tree))
 
 
 def test_pyproject_reads_requirements_extras_groups_and_the_workspace() -> None:
@@ -316,7 +317,7 @@ def test_inventory_why_conflicts_and_diff_carry_their_basis() -> None:
     assert "fork numpy: several versions in the lock for different targets [basis: lock]" in conflicts.rows
     changed = graph(WINDOWS_311)
     diff = uv_diff_result(projected, changed)
-    assert "changed numpy 2.1.0 -> 1.26.4 [basis: lock]" in diff.rows and "added colorama==0.4.6 [basis: lock]" in diff.rows
+    assert "changed numpy 2.1.0 -> 1.26.4 [basis: lock]" in diff.rows and "added colorama==0.4.6 from pypi [basis: lock]" in diff.rows
 
 
 def test_this_repository_s_own_lock_projects_without_a_false_stale_reading() -> None:
@@ -413,3 +414,111 @@ def test_a_marker_that_decides_differently_is_still_stale() -> None:
     lock = parse_uv_lock((PROBES / "markers.uv.lock").read_bytes())
     projected = project_lock(lock, project, member="probe", target=target_environment(python="3.12.4", platform="linux"))
     assert projected.stale == ("requires_dist_changed",)
+
+
+# The `requires-dist` forms real uv 0.11.29 wrote for these requirements on 2026-12-12 (`uv lock --offline`; only the folder is shortened).
+REV = "13d9836fca7356dba0ad3243cb9b84067d63fe07"  # pragma: allowlist secret - a synthetic commit id
+REFERENCES = {
+    "file": ("foo @ file:///C:/work/loc/foo", 'directory = "C:/work/loc/foo"'),
+    "relative": ("foo @ file:///C:/work/loc/foo", 'directory = "../loc/foo"'),
+    "git": ("foo @ git+file:///C:/work/loc/foo", 'git = "file:///C:/work/loc/foo"'),
+    "git_rev": (f"foo @ git+file:///C:/work/loc/foo@{REV}", f'git = "file:///C:/work/loc/foo?rev={REV}"'),
+    "url": ("foo @ https://example.invalid/foo-1.0-py3-none-any.whl", 'url = "https://example.invalid/foo-1.0-py3-none-any.whl"'),
+    "index": ("foo", ""),
+}
+
+
+def _reference_stale(requirement: str, locked: str, sources: str = "") -> tuple[str, ...]:
+    project = f'[project]\nname = "app"\nversion = "1"\ndependencies = ["{requirement}"]\n{sources}'
+    lock = (
+        'version = 1\n\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n\n[package.metadata]\n'
+        'requires-dist = [{ name = "foo"' + (f", {locked}" if locked else "") + " }]\n"
+    )
+    return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None).stale
+
+
+@pytest.mark.parametrize("declared", REFERENCES)
+@pytest.mark.parametrize("locked", REFERENCES)
+def test_a_direct_reference_is_part_of_a_requirements_identity(declared: str, locked: str) -> None:
+    """Codex CP1 review blocker 2: `foo` changed to `foo @ file:///...` (or to another reference) without a relock is stale."""
+    same = declared == locked or {declared, locked} == {"file", "relative"}
+    assert _reference_stale(REFERENCES[declared][0], REFERENCES[locked][1]) == (() if same else ("requires_dist_changed",))
+
+
+def test_a_uv_source_matches_the_reference_uv_locked_for_it() -> None:
+    sources = '[tool.uv.sources]\nfoo = { path = "../loc/foo" }\n'
+    assert _reference_stale("foo", 'directory = "../loc/foo"', sources) == ()
+    assert _reference_stale("foo", "", sources) == ("requires_dist_changed",)  # the source was added without a relock
+
+
+def test_every_direct_reference_a_project_declares_is_named() -> None:
+    """Codex CP1 review blocker 2: wherever uv would read it from, its name is local."""
+    project = parse_pyproject(
+        b"""[project]
+name = "app"
+dependencies = ["plain", "one @ file:///x/one"]
+[project.optional-dependencies]
+x = ["two @ https://example.invalid/two.whl"]
+[dependency-groups]
+g = ["three @ git+https://example.invalid/three"]
+[tool.uv]
+dev-dependencies = ["four @ file:///x/four"]
+override-dependencies = ["five @ file:///x/five"]
+constraint-dependencies = ["six @ file:///x/six", "plain<3"]
+[tool.uv.sources]
+seven = { path = "../seven" }
+"""
+    )
+    assert project.local_names == {"app", "one", "two", "three", "four", "five", "six", "seven"}
+
+
+@pytest.mark.parametrize(
+    ("declared", "locked", "stale"),
+    [
+        ("python_full_version == '3.12.2'", "python_full_version == '3.12.3'", True),
+        ("python_full_version >= '3.12.2'", "python_full_version > '3.12.2'", True),
+        ("python_full_version > '3.12.2'", "python_full_version >= '3.12.3'", False),  # the same final releases
+        ("python_version >= '3.12'", "python_full_version >= '3.12'", False),  # uv's own rewrite
+        ("python_version == '3.40'", "python_version == '3.41'", True),  # past the sampled minors
+        ("python_version <= '3.40'", "python_version < '3.42'", True),  # they differ only on 3.41, which neither names
+        ("platform_machine == 'riscv64'", "platform_machine == 'ppc64le'", True),  # names outside the samples
+        ("sys_platform == 'cygwin'", "sys_platform == 'freebsd'", True),
+        ("platform_machine == 'riscv64'", "platform_machine == 'riscv64'", False),
+    ],
+)
+def test_a_marker_change_the_samples_cannot_show_is_stale(declared: str, locked: str, stale: bool) -> None:
+    """Codex CP1 review major 3: two markers are the same only when their equality is shown, not when no sample differs."""
+    lock = LOCK.replace(b"sys_platform == 'win32'", locked.encode())
+    pyproject = PYPROJECT.replace(b"sys_platform == 'win32'", declared.encode())
+    assert graph(pyproject=pyproject, lock=lock).stale == (("requires_dist_changed",) if stale else ())
+
+
+def test_a_diff_compares_sources_and_every_version_of_a_name() -> None:
+    """Codex CP1 review major 5: a package that moves to another index at the same version is a change."""
+    moved = LOCK.replace(
+        b'name = "urllib3"\nversion = "2.2.2"\nsource = { registry = "https://pypi.org/simple" }',
+        b'name = "urllib3"\nversion = "2.2.2"\nsource = { registry = "https://pypi.acme.example/simple" }',
+    )
+    assert moved != LOCK
+    rows = uv_diff_result(graph(), graph(lock=moved)).rows
+    assert rows[1:] == ("changed urllib3 2.2.2 from pypi -> 2.2.2 from registry:pypi.acme.example [basis: lock]",)
+    assert rows[0].startswith("compare app==0.1.0 for ") and rows[0].endswith(" [basis: lock]")
+
+
+def test_direct_is_the_package_the_project_asks_for_not_every_version_of_its_name() -> None:
+    """Fable slice 4b review 5: the project asks for urllib3 1.26 and requests brings in 2.2.2; only the first is direct."""
+    lock = LOCK.replace(
+        b'    { name = "requests" },\n]', b'    { name = "requests" },\n    { name = "urllib3", version = "1.26.0" },\n]', 1
+    ).replace(b'dependencies = [{ name = "urllib3" }, ', b'dependencies = [{ name = "urllib3", version = "2.2.2" }, ')
+    lock += b'\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\nsource = { registry = "https://pypi.org/simple" }\n'
+    rows = uv_inventory_result(graph(lock=lock)).rows
+    assert "dep urllib3==1.26.0 from pypi (direct) [basis: lock]" in rows
+    assert "dep urllib3==2.2.2 from pypi (transitive) [basis: lock]" in rows
+
+
+def test_a_name_at_one_version_from_two_sources_is_not_a_fork() -> None:
+    """Fable slice 4b review 5: the conflicts row says "several versions", so it counts versions, not packages."""
+    other = b'\n[[package]]\nname = "requests"\nversion = "2.32.3"\nsource = { registry = "https://pypi.acme.example/simple" }\n'
+    lock = LOCK.replace(b'    { name = "requests" },\n]', f'    {{ name = "requests", source = {PYPI} }},\n]'.encode(), 1) + other
+    projected = graph(lock=lock)
+    assert "requests==2.32.3" in names(projected) and projected.forks == ("numpy",)

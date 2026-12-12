@@ -273,56 +273,58 @@ _NAMING = re.compile(r"\binclude|\brootProject\b|\bapply\s*\(?\s*from\b")
 
 @dataclass(frozen=True)
 class GradleSettings:
-    """The project names a settings file declares: the root's name, if set, and every included project path. ``unknown``
-    is set when a name cannot be read from literals (then no name is certain and nothing may be looked up publicly)."""
+    """The project names a settings file declares: every name it may give the root, and every included project path.
+    ``unknown`` is set when a name cannot be read from literals (then no name is certain and nothing may be looked up
+    publicly)."""
 
-    root: str | None
+    roots: tuple[str, ...]
     projects: tuple[str, ...]
     unknown: str | None
 
     def names(self, folder: str) -> tuple[str, ...]:
-        """Every local project name: the root (its folder's name when unset) and each segment of each project path, since
-        ``include 'web:api'`` also creates ``web``."""
+        """Every local project name: the folder's name (the root's when no assignment runs), every name an assignment may
+        give the root (Codex CP1 blocker 1), and each segment of each project path, since ``include 'web:api'`` also creates
+        ``web``."""
         segments = (part for path in self.projects for part in path.split(":") if part)
-        return tuple(dict.fromkeys((self.root or folder, *segments)))
+        return tuple(dict.fromkeys((folder, *self.roots, *segments)))
 
 
 def parse_settings(data: bytes) -> GradleSettings:
     """Literal ``rootProject.name`` and ``include`` statements, anywhere in the file (a conditional include still names a
     project: counting it only widens protection). Anything that could add or rename a project is ``unknown``."""
     if len(data) > MAX_BUILD_BYTES:
-        return GradleSettings(None, (), "settings_too_large")
+        return GradleSettings((), (), "settings_too_large")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        return GradleSettings(None, (), "settings_malformed")
-    root: str | None = None
+        return GradleSettings((), (), "settings_malformed")
+    roots: list[str] = []
     projects: list[str] = []
     for kind, segment, _line in _segments(text):
         if kind == "close":
             continue
         if kind != "statement" and not segment.startswith(("include", "project(")):
             if _NAMING.search(segment):
-                return GradleSettings(None, (), "unrecognized_settings_form")
+                return GradleSettings((), (), "unrecognized_settings_form")
             continue
         if segment.startswith("includeBuild"):
-            return GradleSettings(None, (), "included_build")  # a composite build brings projects named elsewhere
+            return GradleSettings((), (), "included_build")  # a composite build brings projects named elsewhere
         if re.match(r"project\s*\(.*\)\s*\.\s*name\s*=", segment):
-            return GradleSettings(None, (), "renamed_project")
+            return GradleSettings((), (), "renamed_project")
         if found := _ROOT_NAME.match(segment):
             literal = _QUOTED.fullmatch(found.group(1).strip())
             if literal is None:
-                return GradleSettings(None, (), "dynamic_root_name")
-            root = literal.group(2)
+                return GradleSettings((), (), "dynamic_root_name")
+            roots.append(literal.group(2))
         elif found := _INCLUDE.match(segment):
             arguments = [argument.strip() for argument in found.group(2).split(",")]
             literals = [_QUOTED.fullmatch(argument) for argument in arguments]
             if not all(literals):
-                return GradleSettings(None, (), "dynamic_include")
+                return GradleSettings((), (), "dynamic_include")
             projects += [literal.group(2).lstrip(":") for literal in literals if literal is not None]
         elif _NAMING.search(segment):
-            return GradleSettings(None, (), "unrecognized_settings_form")
-    return GradleSettings(root, tuple(dict.fromkeys(projects)), None)
+            return GradleSettings((), (), "unrecognized_settings_form")
+    return GradleSettings(tuple(dict.fromkeys(roots)), tuple(dict.fromkeys(projects)), None)
 
 
 # --- the dependency lock --------------------------------------------------------------------------------------------
@@ -710,7 +712,7 @@ def gradle_inventory_result(module: str, scan: GradleScan | None, lock: GradleLo
     """One module's Gradle inventory: its declarations and its lock by configuration. Never a resolved graph."""
     if scan is None and lock is None:
         return failed("inventory", "gradle_inputs_missing")
-    rows = [f"module {module or '.'}"]
+    rows = [f"module {module or '.'} [basis: declared]"]
     frontier: list[str] = []
     if scan is not None:
         rows += [_row(declaration) for declaration in scan.declarations]

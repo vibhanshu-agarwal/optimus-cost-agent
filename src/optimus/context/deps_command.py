@@ -33,6 +33,7 @@ HELP: Final = (
     "- `/deps inventory` lists the module's declared dependencies; `/deps conflicts` and `/deps compatibility` check them.\n"
     "- `/deps why <group:artifact>` explains why a dependency is on the classpath.\n"
     "- `/deps diff <group:artifact> <version>` compares the module with that version.\n"
+    "- `/deps diff module=uv:<folder> module=uv:<folder>` compares two uv locks of one project.\n"
     "- `/deps advice [prerelease] [unsupported]` suggests a Spring Boot and Cloud baseline.\n"
     "- `/deps advisories` lists known advisories for the resolved dependencies.\n"
     "- `/deps lookup <group:artifact> [prerelease]` lists the published versions of that coordinate.\n"

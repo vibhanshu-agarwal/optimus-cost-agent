@@ -118,7 +118,8 @@ class DependencyPolicy:
 
     def publicly_listed(self, group: str) -> bool:
         """The host's listed-group origin: under a public group and not denied. It permits a lookup; it proves nothing about
-        publication. The Gateway never requires it, since a verified-Central or direct identity may sit outside the list."""
+        publication. The Gateway requires it for Python names alone: a verified-Central or direct Maven identity may sit
+        outside the list."""
         return not self.private_denies(group) and any(_under(group, public) for public in self.public_groups)
 
     def projection(self) -> str:

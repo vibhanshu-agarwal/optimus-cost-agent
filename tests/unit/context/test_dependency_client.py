@@ -158,7 +158,7 @@ def _policy_env() -> dict[str, str]:
     return {
         "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
-        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
         "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
         "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "10",
@@ -875,3 +875,55 @@ def test_the_hosts_canonical_python_version_is_the_gateways(version: str) -> Non
     from optimus_gateway.dependency_routes import _PYPI_VERSION
 
     assert dc.canonical_pypi_version(version) == bool(_PYPI_VERSION.fullmatch(version))
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"], ids=["connect", "tls"])
+@pytest.mark.parametrize("request_number", [1, 2], ids=["attestation", "open"])
+def test_a_cancel_while_the_connection_is_set_up_writes_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, scheme: str, request_number: int
+) -> None:
+    """Codex CP1 review major 4: the last cancel check is made after the connection and TLS are set up and before the first
+    byte, so a cancel that returned during either never sees the request leave."""
+    stopped, opened, connections, written = threading.Event(), [], [], []
+
+    class Socket(socket.socket):
+        def connect(self, address) -> None:
+            super().connect(address)
+            connections.append(self)
+            if scheme == "http" and len(connections) == request_number:
+                stopped.set()
+
+        def sendall(self, data) -> None:  # type: ignore[override]
+            written.append(connections.index(self) + 1)
+            super().sendall(data)
+
+    class Tls:
+        def wrap_socket(self, sock, *, server_hostname):  # the fixture Gateway speaks plain HTTP: only the timing is TLS's
+            if len(connections) == request_number:
+                stopped.set()
+            return sock
+
+    monkeypatch.setattr(savings_report, "_new_socket", Socket)
+    monkeypatch.setattr(savings_report.ssl, "create_default_context", Tls)
+    monkeypatch.setitem(routes_test.dr._ACTIONS, "open", lambda run, body: opened.append(body) or {"status": "open"})
+    client = _client(rig)
+    client._settings = client._settings.model_copy(update={"gateway_url": f"{scheme}://127.0.0.1:{rig.port}"})
+    with pytest.raises(dc.DependencyStop, match="dependency.cancelled"):
+        client.open_run(session_id="s", mode=ExecutionMode.AGENT, stop_requested=stopped.is_set)
+    assert len(connections) == request_number and request_number not in written and opened == []
+
+
+def test_a_cancel_while_a_read_connects_writes_nothing(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same for a run already open: `stop` returns while a read is connecting, and the read never leaves."""
+    run = _open(_client(rig))
+    real = savings_report._connect
+
+    def connect(*args):
+        sock = real(*args)
+        run.stop()
+        return sock
+
+    monkeypatch.setattr(savings_report, "_connect", connect)
+    with pytest.raises(dc.DependencyStop, match="dependency.cancelled"):
+        run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")
+    assert rig.transport.calls == []

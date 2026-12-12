@@ -177,10 +177,14 @@ class DependencyClient:
         nonce = gateway_identity.new_nonce()
         identity_post = self._post_factory(self._settings, timeout=gateway_identity.READ_SECONDS, path=gateway_identity.PATH)
         setup_deadline = min(run_deadline, started + AUTOMATIC_SECONDS)  # attestation and open together (Codex CP2 4th re-review 2)
-        if stop_requested is not None and stop_requested():  # the last check before the attestation's transport (Codex re-review 1)
-            raise DependencyStop("dependency.cancelled")
+
+        def claim() -> None:  # before the attestation's transport (Codex re-review 1) and again before its first byte
+            if stop_requested is not None and stop_requested():
+                raise DependencyStop("dependency.cancelled")
+
+        claim()
         try:
-            status, reply = identity_post(build_request(nonce), deadline=setup_deadline)
+            status, reply = identity_post(build_request(nonce), deadline=setup_deadline, claim=claim)
         except ReportTransportError as exc:
             raise DependencyStop(f"dependency.transport:{exc}") from None
         if status != 200:
@@ -192,8 +196,7 @@ class DependencyClient:
             raise DependencyStop(
                 f"dependency.{reason}_mismatch" if reason in {"identity", "policy"} else "dependency.attestation_unsupported"
             ) from None
-        if stop_requested is not None and stop_requested():
-            raise DependencyStop("dependency.cancelled")
+        claim()
         run = DependencyRun(
             self,
             binding,
@@ -644,20 +647,16 @@ class DependencyRun:
                 PROOF_HEADER: self._binding.sign(incarnation=self._incarnation, route=route, raw_body=raw),
             }
             post = self._post(route)  # it may wait for the run's lock: done before the last checks (Codex CP2 4th re-review 1)
-            # The last checks, after every wait: nothing between them and the transport can block.
+            # The last checks, after every wait.
             if ready is not None:
                 ready()
             if not after_cancel:
                 if deadline - self._client._monotonic() <= 0:
                     raise DependencyStop("dependency.deadline")
-                # The transport-start claim, under the lock `stop` takes (the command's stop is read under its own lock):
-                # a cancel that has returned is seen here; a request that claimed first may leave, its reply then discarded
-                # (Codex Task 5 second re-review 1).
-                with self._lock:
-                    if self._cancelled or self._stop_requested():
-                        raise DependencyStop("dependency.cancelled")
+                self._claim()
             try:
-                status, reply = post(raw, headers=headers, deadline=deadline)
+                # claimed again once the connection is set up, before the first byte (Plan 12.18, Codex CP1 major 4)
+                status, reply = post(raw, headers=headers, deadline=deadline, claim=None if after_cancel else self._claim)
             except ReportTransportError as exc:
                 raise DependencyStop(f"dependency.transport:{exc}") from None
         finally:
@@ -671,6 +670,14 @@ class DependencyRun:
         if not isinstance(reply, dict) or reply.get("run_id") != self.run_id or reply.get("action") != action:
             raise DependencyStop("dependency.reply_malformed")
         return reply
+
+    def _claim(self) -> None:
+        """The transport-start claim, under the lock `stop` takes (the command's stop is read under its own lock): a cancel
+        that has returned is seen here; a request that claimed first may leave, its reply then discarded (Codex Task 5 second
+        re-review 1)."""
+        with self._lock:
+            if self._cancelled or self._stop_requested():
+                raise DependencyStop("dependency.cancelled")
 
     def _post(self, route: str) -> Post:
         with self._lock:

@@ -99,19 +99,21 @@ from context_engine.maven_workspace import (
 from context_engine.uv_dependency import (
     UV_LABEL,
     UvGraph,
+    UvLock,
     UvRejected,
     parse_pyproject,
     parse_uv_lock,
     project_lock,
     target_environment,
     uv_conflicts_result,
+    uv_diff_result,
     uv_failed,
     uv_frontier,
     uv_inventory_result,
     uv_why_result,
 )
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
-from optimus.context.dependency_turn import DependencyTurn, receipt_id, verify_receipt
+from optimus.context.dependency_turn import PYPI_LOOKUP_SELECTOR, DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_GROUP, PYPI_ROUTE, reserved_for_pypi
@@ -201,6 +203,24 @@ class UvEstimate:
     local: frozenset[str] = frozenset()  # Python names never sent: projects, members, uv sources, non-PyPI lock packages
     public: frozenset[tuple[str, str]] = frozenset()  # (name, version) the lock records from public PyPI
     reads: Mapping[str, str] = field(default_factory=dict)  # the project and lock files this estimate read, by digest
+
+
+def _digest(read: Callable[[str], bytes], path: str) -> str:
+    """A file's content sha256 now, or ``reason:<code>`` when it cannot be read: the form every bound read is kept in."""
+    try:
+        return hashlib.sha256(read(path)).hexdigest()
+    except WorkspaceUnavailable as error:
+        return f"reason:{error.reason}"
+
+
+def _member_projects(lock: UvLock, lock_folder: str) -> set[str]:
+    """The project file of each local package in the lock that is inside the workspace; one outside it cannot be read here."""
+    folders = (
+        normalize_selector(posixpath.join(lock_folder, package.source_key.partition("=")[2]))
+        for package in lock.packages
+        if package.source == "workspace"
+    )
+    return {posixpath.join(folder, UV_PROJECT) for folder in folders if folder is not None}
 
 
 @dataclass(frozen=True)
@@ -351,6 +371,9 @@ class DependencySession:
         # each selector's ecosystem decision: the Maven selector and None, or the Gradle estimate or why there is none
         self._routes: dict[str | None, tuple[str | None, GradleEstimate | UvEstimate | OperationResult | None]] = {}
         self._probe_reads: dict[str | None, Mapping[str, str]] = {}  # the build files the decision read, bound like the rest
+        # every file a Gradle selection was decided from, absent ones included: each name check reads them again, so a name
+        # that became a project's after the selection is never sent (Codex CP1 blocker 1)
+        self._gradle_reads: dict[str, str] = {}
 
     def verified_models(self) -> Mapping[Coordinate, PomModel]:
         """A read-only snapshot of the models this session verified from Central, by identity (#864 item 3)."""
@@ -430,7 +453,7 @@ class DependencySession:
                 elif chosen == "maven":
                     route = plain, None
                 elif chosen == "uv":
-                    route = selector, self._uv(directory, project, locks, uv_files, check, reads, options)
+                    route = selector, self._uv(directory, project, locks, uv_files, read, check, reads, options)
                 else:
                     route = selector, self._gradle(directory, builds, read, check, reads)
         except DependencyStop as stop:
@@ -438,6 +461,8 @@ class DependencySession:
                 return selector, failed("inventory", stop.reason)
             route = selector, failed("inventory", stop.reason)
         self._probe_reads[selector] = reads
+        if isinstance(route[1], GradleEstimate):
+            self._gradle_reads = {**reads, **self._gradle_reads}  # two selections that disagree keep the first: the check stops
         if route[1] is not None:
             self.selection_reads[selector] = reads
         self._routes[selector] = route
@@ -489,19 +514,21 @@ class DependencySession:
         return GradleEstimate(directory, scan, lock, tuple(limits))
 
     def _nested_settings(self, directory: str, read: Callable[[str], bytes | None], reads: Mapping[str, str]) -> str | None:
-        """A nested build's own settings name local projects too (Fable CP1 minor 1): register them before any send, or the
-        reason the estimate is refused when they cannot be read."""
-        paths = [posixpath.join(directory, name) for name in GRADLE_SETTINGS]
-        data = {settings: read(settings) for settings in paths}
-        present = [settings for settings in paths if reads[settings] != "reason:missing"]
-        if not present:
-            return None
-        if len(present) > 1 or data[present[0]] is None:
-            return "gradle_nested_settings_unavailable"
-        parsed = parse_settings(data[present[0]] or b"")
-        if parsed.unknown is not None:
-            return f"gradle_nested_settings_{parsed.unknown}"
-        self.run.register_local_names(parsed.names(posixpath.basename(directory)))
+        """A nested build's own settings name local projects too (Fable CP1 minor 1), in the selected folder or any above it
+        (Codex CP1 blocker 1): register them before any send, or the reason the estimate is refused when they cannot be
+        read. The root's own settings belong to the name inventory."""
+        while directory:
+            paths = [posixpath.join(directory, name) for name in GRADLE_SETTINGS]
+            data = {settings: read(settings) for settings in paths}
+            present = [settings for settings in paths if reads[settings] != "reason:missing"]
+            if len(present) > 1 or (present and data[present[0]] is None):
+                return "gradle_nested_settings_unavailable"
+            if present:
+                parsed = parse_settings(data[present[0]] or b"")
+                if parsed.unknown is not None:
+                    return f"gradle_nested_settings_{parsed.unknown}"
+                self.run.register_local_names(parsed.names(posixpath.basename(directory)))
+            directory = posixpath.dirname(directory)
         return None
 
     def _uv(
@@ -510,6 +537,7 @@ class DependencySession:
         project_path: str,
         locks: tuple[str, ...],
         files: Mapping[str, bytes | None],
+        read: Callable[[str], bytes | None],
         check: Callable[[], None],
         reads: Mapping[str, str],
         options: _UvOptions,
@@ -531,18 +559,28 @@ class DependencySession:
         try:
             project = parse_pyproject(project_data)
             lock = parse_uv_lock(lock_data)
+            # the root's and every workspace member's own names are local too, whatever the lock says of them; a project
+            # file that is there and cannot be used stops every PyPI send (Codex CP1 blocker 2)
+            bound = {project_path: reads[project_path], lock_path: reads[lock_path]}
+            local = set(project.local_names)
+            for path in sorted({UV_PROJECT, *_member_projects(lock, posixpath.dirname(lock_path))} - {project_path}):
+                check()
+                data = files[path] if path in files else read(path)
+                bound[path] = reads[path]
+                if data is None:
+                    continue
+                try:
+                    other = parse_pyproject(data, names_only=True)
+                except UvRejected:
+                    bound[path] = "reason:unusable"
+                    continue
+                local |= other.local_names
+                if path == UV_PROJECT:  # the workspace root's sources apply to its members
+                    project = replace(project, sources=tuple(sorted({*project.sources, *other.sources})))
             check()
             graph = project_lock(lock, project, member=project.name, target=options.target, extras=options.extras, groups=options.groups)
         except UvRejected as error:
             return uv_failed("inventory", error)
-        bound = {path: reads[path] for path in dict.fromkeys((project_path, UV_PROJECT, lock_path))}
-        local = {project.name, *project.sources}
-        if project_path != UV_PROJECT and reads[UV_PROJECT] != "reason:missing":
-            try:  # the root project's names are local too; a root that cannot be used stops every PyPI send
-                root = parse_pyproject(files[UV_PROJECT] or b"")
-                local |= {root.name, *root.sources}
-            except UvRejected:
-                bound[UV_PROJECT] = "reason:unusable"
         local |= {package.name for package in lock.packages if not package.public}
         public = {(package.name, package.version) for package in lock.packages if package.public and package.version}
         return UvEstimate(directory, graph, options.target, frozenset(local), frozenset(public), bound)
@@ -699,8 +737,20 @@ class DependencySession:
             return uv_conflicts_result(estimate.graph)
         return conflicts_result(estimate.closure)
 
-    def diff(self, group: str, artifact: str, version: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
-        """The estimate with ``group:artifact`` managed at ``version`` in the selected module, against the current one."""
+    def diff(
+        self,
+        group: str = "",
+        artifact: str = "",
+        version: str = "",
+        selector: str | None = None,
+        *,
+        phase: Phase,
+        against: str | None = None,
+    ) -> OperationResult:
+        """The estimate with ``group:artifact`` managed at ``version`` in the selected module, against the current one; or,
+        with ``against``, two uv lock projections of one project (the plan's `lock` cell, Codex CP1 major 5)."""
+        if against is not None:
+            return self._diff_locks(selector, against, phase)
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation="diff")
@@ -724,6 +774,20 @@ class DependencySession:
         except DependencyStop as stop:
             return failed("diff", stop.reason)
         return diff_result(estimate.closure, after, f"manage {group}:{artifact} at {version} in {root}")
+
+    def _diff_locks(self, selector: str | None, against: str, phase: Phase) -> OperationResult:
+        """Two locks of one project, or one lock for two targets or selections. Nothing is resolved, so nothing else compares."""
+        sides = []
+        for side in (selector, against):
+            estimate = self.estimate(side, phase=phase)
+            if isinstance(estimate, OperationResult):
+                return replace(estimate, operation="diff")
+            if not isinstance(estimate, UvEstimate):
+                return failed("diff", "dependency.uv_locks_not_comparable")
+            sides.append(estimate.graph)
+        if sides[0].root.name != sides[1].root.name:
+            return failed("diff", "dependency.uv_locks_not_comparable")
+        return uv_diff_result(*sides)
 
     def compatibility(
         self, selector: str | None = None, *, phase: Phase, boot: str | None = None, starters: tuple[str, ...] = ()
@@ -858,11 +922,9 @@ class DependencySession:
 
     def _uv_register(self, estimate: UvEstimate, phase: Phase) -> str | None:
         """Register the workspace's names and the lock's Python names with the run, or the reason nothing may be sent."""
-        # A project or lock that could not be used may hold a local name. A missing root project holds none (Fable CP1 Major
-        # 3); `_uv_ready` stops the send if one appears after the estimate.
-        if any(
-            digest.startswith("reason:") and (path, digest) != (UV_PROJECT, "reason:missing") for path, digest in estimate.reads.items()
-        ):
+        # A project or lock that could not be used may hold a local name. A missing root or member project holds
+        # none (Fable CP1 Major 3); `_uv_ready` stops the send if one appears after the estimate.
+        if any(digest.startswith("reason:") and digest != "reason:missing" for digest in estimate.reads.values()):
             return "dependency.uv_project_unavailable"
         try:
             self._register_first(phase)
@@ -877,13 +939,8 @@ class DependencySession:
 
         def ready() -> None:
             self._check_names(phase)
-            for path, digest in estimate.reads.items():
-                try:
-                    now = hashlib.sha256(self._read_file(path)).hexdigest()
-                except WorkspaceUnavailable as error:
-                    now = f"reason:{error.reason}"
-                if now != digest:
-                    raise DependencyStop("dependency.workspace_changed")
+            if any(_digest(self._read_file, path) != seen for path, seen in estimate.reads.items()):
+                raise DependencyStop("dependency.workspace_changed")
 
         return ready
 
@@ -892,7 +949,7 @@ class DependencySession:
         PyPI. No direct grant names a Python name."""
         name = re.sub(r"[-_.]+", "-", artifact).lower()
         # shortcut: provenance comes from the root `uv.lock` only; a nested lock is not read (Task 3 exclusion)
-        estimate = self.estimate("uv:.", phase=phase) if group == PYPI_GROUP and grant is None else None
+        estimate = self.estimate(PYPI_LOOKUP_SELECTOR, phase=phase) if group == PYPI_GROUP and grant is None else None
         if not isinstance(estimate, UvEstimate):
             reason = estimate.reason if isinstance(estimate, OperationResult) and estimate.reason else "dependency.origin_unknown"
             return pypi_lookup_result(name, Observed("not_looked_up", reason=reason))
@@ -998,7 +1055,9 @@ class DependencySession:
                     check()
                     return self._read_file(path)
 
-                if self._names == "ok":
+                if any(_digest(read, path) != seen for path, seen in self._gradle_reads.items()):
+                    self._names = "dependency.workspace_changed"
+                elif self._names == "ok":
                     if self._inventory(read)[4] != self.name_reads:
                         self._names = "dependency.workspace_changed"
                 else:

@@ -31,7 +31,21 @@ from optimus.context.dependency_turn import (
 from optimus.guardrails.file_policy import FilePolicy
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_gateway import dependency_routes as dr
-from tests.unit.context.test_dependency_service import APP, GRADLE_FILES, TODAY, World, controls, dep, pom, workspace, world
+from tests.unit.context.test_dependency_service import (
+    APP,
+    GRADLE_FILES,
+    PYPI_FILES,
+    TODAY,
+    UV_FILES,
+    UV_LINUX,
+    World,
+    controls,
+    dep,
+    pom,
+    pypi_lookup_world,
+    workspace,
+    world,
+)
 from tests.unit.optimus_gateway.test_dependency_routes import NOW_MS
 
 NOW = datetime.fromtimestamp(NOW_MS / 1000, tz=UTC)  # the fixture Gateway's wall clock: every observation carries it
@@ -592,3 +606,46 @@ def test_the_turns_stop_flag_reaches_the_real_open(online: World, tmp_path: Path
     assert isinstance(stopped, str) and stopped.startswith("dependency.")
     assert posts == [] and online.sent() == []  # refused before the attestation's transport (Fable CP1 minor 10)
     assert not isinstance(turn._start(lambda: False), str)  # the same start opens when nothing asked it to stop
+
+
+@pytest.mark.parametrize("changed", ["uv.lock", "pyproject.toml"])
+def test_a_python_lookup_binds_the_project_and_lock_that_admitted_it(tmp_path: Path, changed: str) -> None:
+    """Codex CP1 review major 1: `DEPS: lookup pypi:<name>` is admitted by the root lock, so an approval checks it again."""
+    from tests.unit.optimus_gateway.test_dependency_routes import pypi_file, pypi_page
+
+    for live in pypi_lookup_world(pypi_page(**{"2_32_3": [pypi_file()]})):
+        root = workspace(tmp_path, PYPI_FILES)
+        svc = service(live, root)
+        turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+        text, block = turn.run("lookup pypi:requests")
+        assert block is not None and "latest stable 2.32.3" in text
+        assert block.inputs["uv.lock"] == hashlib.sha256(PYPI_FILES["uv.lock"]).hexdigest() and "pyproject.toml" in block.inputs
+        turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+        _, receipt = turn.binding()
+        assert receipt is not None and svc.verify(receipt) is None
+        (root / changed).write_bytes(PYPI_FILES[changed] + b"\n")
+        assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_diff_of_two_uv_locks_binds_both_projections(online: World, tmp_path: Path) -> None:
+    """Codex CP1 review major 5: the request form names two uv modules and no coordinate, and the receipt binds both inputs."""
+    root = workspace(tmp_path, {**UV_FILES, **{f"next/{name}": data for name, data in UV_FILES.items()}})
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, block = turn.run(f"diff module={UV_LINUX} module=uv:next,python=3.12.4,platform=win32")
+    assert block is not None and "added colorama==0.4.6" in text
+    assert {"uv.lock", "pyproject.toml", "next/uv.lock", "next/pyproject.toml"} <= set(block.inputs)
+    turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+    _, receipt = turn.binding()
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "next" / "uv.lock").write_bytes(b"version = 1\n")
+    assert svc.verify(receipt) == "dependency.input_changed"
+    for argument in (
+        "diff module=uv:.",  # one lock is no comparison
+        "diff module=uv:. module=maven:.",
+        "diff module=uv:. module=uv:a module=uv:b",
+        "diff org.x:a 2 module=uv:. module=uv:a",
+        "why org.x:a module=uv:. module=uv:a",
+    ):
+        refused, none = turn.run(argument)
+        assert refused.startswith("Refused: ") and none is None, argument

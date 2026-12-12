@@ -126,7 +126,7 @@ class ReportTransportError(Exception):
     """The Gateway could not be reached, or its reply was not a report this contract knows."""
 
 
-Post = Callable[..., tuple[int, Any]]  # post(body, *, headers=None, deadline=None)
+Post = Callable[..., tuple[int, Any]]  # post(body, *, headers=None, deadline=None, claim=None)
 
 
 def gateway_post(
@@ -145,12 +145,20 @@ def gateway_post(
     The request asks the Gateway to close the connection, and its reply must carry exactly one Content-Length.
 
     A call may add ``headers`` (never one of the fixed ones) and an earlier monotonic ``deadline`` (Plan 12.17 Task 2: the
-    dependency client signs each body and bounds each exchange by its operation deadline)."""
+    dependency client signs each body and bounds each exchange by its operation deadline). ``claim`` is the caller's last
+    check, run once the connection and TLS are set up and before the first byte is written; what it raises ends the call with
+    nothing sent (Plan 12.18, Codex CP1 major 4)."""
     settings.validate_trusted_gateway()
     parts = urlsplit(settings.gateway_url.rstrip("/") + path)
     host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
 
-    def post(body: bytes, *, headers: Mapping[str, str] | None = None, deadline: float | None = None) -> tuple[int, Any]:
+    def post(
+        body: bytes,
+        *,
+        headers: Mapping[str, str] | None = None,
+        deadline: float | None = None,
+        claim: Callable[[], None] | None = None,
+    ) -> tuple[int, Any]:
         deadline = min(time.monotonic() + timeout, deadline if deadline is not None else float("inf"))
 
         def left() -> float:
@@ -180,6 +188,8 @@ def gateway_post(
                 sock.settimeout(left())
                 sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
             sock.settimeout(left())
+            if claim is not None:
+                claim()
             sock.sendall(head.encode("latin-1") + body)
             return _bounded_reply(sock, left, max_reply_bytes)
         except TimeoutError:

@@ -380,8 +380,8 @@ def test_an_unpinned_or_convention_baseline_stays_unknown(data: bytes) -> None:
 
 def test_settings_name_the_root_project_and_literal_includes() -> None:
     settings = parse_settings(b"rootProject.name = 'shop'\ninclude 'core', ':web:api'\ninclude(\"tools\")\n// include 'hidden'\n")
-    assert (settings.root, settings.projects, settings.unknown) == ("shop", ("core", "web:api", "tools"), None)
-    assert settings.names("ignored") == ("shop", "core", "web", "api", "tools")  # `web:api` also creates `web`
+    assert (settings.roots, settings.projects, settings.unknown) == (("shop",), ("core", "web:api", "tools"), None)
+    assert settings.names("folder") == ("folder", "shop", "core", "web", "api", "tools")  # `web:api` also creates `web`
     assert parse_settings(b"include 'core'\n").names("checkout") == ("checkout", "core")  # the root defaults to its folder
 
 
@@ -403,3 +403,16 @@ def test_settings_name_the_root_project_and_literal_includes() -> None:
 )
 def test_settings_a_name_cannot_be_read_from_are_unknown(data: bytes, reason: str) -> None:
     assert parse_settings(data).unknown == reason
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"if (ci) {\n  rootProject.name = 'shop-ci'\n} else {\n  rootProject.name = 'shop'\n}\n",
+        b"rootProject.name = 'shop-ci'\nrootProject.name = 'shop'\n",
+    ],
+)
+def test_every_literal_root_name_is_protected(data: bytes) -> None:
+    """Codex CP1 review blocker 1: a conditional settings file keeps every name it may take, and the folder's own name,
+    which applies when no assignment runs."""
+    assert parse_settings(data).names("folder") == ("folder", "shop-ci", "shop")
