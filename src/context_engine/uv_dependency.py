@@ -1237,7 +1237,8 @@ def project_lock(
     nodes.pop(id(root), None)
     projects, base = ((root, project), *workspace), settled or project
     # uv takes a folder whose file it cannot read for a package, so only a bare file says that it is none (the same review)
-    read = {folder: item for folder, item in (beside or {}).items() if item.bare or item.installed is not False}
+    # and one that does not name its project may be any name here
+    read = {folder: item for folder, item in (beside or {}).items() if item.name and (item.bare or item.installed is not False)}
     read |= {posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(

@@ -2483,6 +2483,21 @@ def test_the_file_of_a_path_the_lock_has_no_package_for_is_read(
     assert len(pypi_online.sent()) == (not said)
 
 
+def test_a_path_the_lock_has_no_package_for_names_itself_or_stops_the_lookup(pypi_online: World, tmp_path: Path) -> None:
+    """Codex on the checkpoint 2 follow-ups: uv settles the kind of a Poetry project without a `[project]` table, whose own name this
+    reader does not take, and that name may be one the lock takes from PyPI."""
+    project = PYPI_PYPROJECT.replace(b'"idna", ', b'"idna", "spare; python_version < \'3\'", ', 1) + b'spare = { path = "vendor/spare" }\n'
+    row = b'    { name = "spare", marker = "python_full_version < \'3\'", directory = "vendor/spare" },\n'
+    lock = PYPI_FILES["uv.lock"].replace(b"requires-dist = [\n", b"requires-dist = [\n" + row, 1)
+    for number, (own, sent) in enumerate(((b'[tool.poetry]\nname = "idna"\nversion = "1"\n', 0), (SPARE, 1))):
+        files = {"pyproject.toml": project, "uv.lock": lock, "vendor/spare/pyproject.toml": own}
+        result = pypi_online.session(workspace(tmp_path / str(number), files)).advisories(UV_LINUX, phase="explicit")
+        assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == (
+            [] if sent else ["lock not fully checked: outside_packages"]
+        )
+        assert len(pypi_online.sent()) == sent
+
+
 def test_the_file_of_a_path_the_lock_has_no_package_for_is_read_again_before_a_send(pypi_online: World, tmp_path: Path) -> None:
     """Its digest is bound to the estimate, as every other project file's is."""
     project = PYPI_PYPROJECT.replace(b'"idna", ', b'"idna", "spare; python_version < \'3\'", ', 1) + b'spare = { path = "vendor/spare" }\n'
