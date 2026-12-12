@@ -21,10 +21,11 @@ import os
 import posixpath
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
+from fnmatch import fnmatchcase
 from importlib import resources
 from types import MappingProxyType
 from typing import Any
@@ -98,8 +99,10 @@ from context_engine.maven_workspace import (
 )
 from context_engine.uv_dependency import (
     UV_LABEL,
+    LockPackage,
     UvGraph,
     UvLock,
+    UvProject,
     UvRejected,
     parse_pyproject,
     parse_uv_lock,
@@ -110,6 +113,7 @@ from context_engine.uv_dependency import (
     uv_failed,
     uv_frontier,
     uv_inventory_result,
+    uv_status,
     uv_why_result,
 )
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
@@ -152,6 +156,22 @@ def workspace_reader(policy: FilePolicy) -> Callable[[str], bytes]:
         return data
 
     return read
+
+
+def workspace_folders(policy: FilePolicy) -> Callable[[str], tuple[str, ...] | None]:
+    """The names of the folders directly in a workspace folder, or None when it cannot be listed. Only a file read through the
+    policy says what is in them."""
+
+    def names(folder: str) -> tuple[str, ...] | None:
+        try:
+            with os.scandir(reachable_path(policy.root / folder)) as entries:
+                return tuple(sorted(entry.name for entry in entries if entry.is_dir()))
+        except FileNotFoundError, NotADirectoryError:
+            return ()
+        except OSError:
+            return None
+
+    return names
 
 
 def _absent(path: str | os.PathLike[str]) -> bool:
@@ -203,6 +223,7 @@ class UvEstimate:
     local: frozenset[str] = frozenset()  # Python names never sent: projects, members, uv sources, non-PyPI lock packages
     public: frozenset[tuple[str, str]] = frozenset()  # (name, version) the lock records from public PyPI
     reads: Mapping[str, str] = field(default_factory=dict)  # the project and lock files this estimate read, by digest
+    listed: Mapping[str, tuple[str, ...] | None] = field(default_factory=dict)  # the folders a member pattern was matched in
 
 
 def _digest(read: Callable[[str], bytes], path: str) -> str:
@@ -213,14 +234,11 @@ def _digest(read: Callable[[str], bytes], path: str) -> str:
         return f"reason:{error.reason}"
 
 
-def _member_projects(lock: UvLock, lock_folder: str) -> set[str]:
-    """The project file of each local package in the lock that is inside the workspace; one outside it cannot be read here."""
-    folders = (
-        normalize_selector(posixpath.join(lock_folder, package.source_key.partition("=")[2]))
-        for package in lock.packages
-        if package.source == "workspace"
-    )
-    return {posixpath.join(folder, UV_PROJECT) for folder in folders if folder is not None}
+def _local_packages(lock: UvLock, lock_folder: str) -> dict[str, LockPackage]:
+    """Each local package in the lock by its project file; one outside the workspace cannot be read here."""
+    local = ((package.source_key.partition("=")[2], package) for package in lock.packages if package.source == "workspace")
+    folders = ((normalize_selector(posixpath.join(lock_folder, folder)), package) for folder, package in local)
+    return {posixpath.join(folder, UV_PROJECT): package for folder, package in folders if folder is not None}
 
 
 @dataclass(frozen=True)
@@ -305,6 +323,7 @@ class DependencyService:
             return stop.reason
         session = DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
         session.root_name = self._policy.root.name  # a Gradle root project without a set name is named after its folder
+        session.folders = workspace_folders(self._policy)
         return session
 
     def clock(self) -> float:
@@ -361,6 +380,7 @@ class DependencySession:
         # every workspace file the name inventory read: content sha256 or "reason:<code>", bound into every block (Task 4, A2)
         self.name_reads: Mapping[str, str] = {}
         self.root_name = ""
+        self.folders: Callable[[str], tuple[str, ...] | None] = lambda folder: None  # what a uv member pattern matches against
         # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
         self._scan_lock = threading.Lock()
         self._scans_started = 0
@@ -564,39 +584,80 @@ class DependencySession:
             bound = {project_path: reads[project_path], lock_path: reads[lock_path]}
             local = set(project.local_names)
             projects = {project_path: project}
-            workspace_root = posixpath.join(posixpath.dirname(lock_path), UV_PROJECT)
-            for path in sorted({UV_PROJECT, *_member_projects(lock, posixpath.dirname(lock_path))} - {project_path}):
-                check()
-                data = files[path] if path in files else read(path)
-                bound[path] = reads[path]
-                if data is None:
-                    continue
-                try:
-                    projects[path] = parse_pyproject(data, names_only=True)
-                except UvRejected:
-                    bound[path] = "reason:unusable"
-                    continue
-                local |= projects[path].local_names
+            folder = posixpath.dirname(lock_path)
+            workspace_root = posixpath.join(folder, UV_PROJECT)
+            packages = _local_packages(lock, folder)
+
+            def take(paths: Iterable[str]) -> None:
+                for path in sorted(set(paths) - bound.keys()):
+                    check()
+                    data = files[path] if path in files else read(path)
+                    bound[path] = reads[path]
+                    if data is None:
+                        continue
+                    try:
+                        projects[path] = parse_pyproject(data, names_only=True)
+                    except UvRejected:
+                        bound[path] = "reason:unusable"
+                        continue
+                    local.update(projects[path].local_names)
+
+            take({UV_PROJECT, workspace_root, *packages})
+            base = projects.get(workspace_root)
+            listed: dict[str, tuple[str, ...] | None] = {}
+            declared = self._declared_members(base, folder, listed)
+            take(declared or ())
             check()
-            if (base := projects.get(workspace_root)) is not None:  # its sources and constraints apply to every member
-                projects = {
-                    path: replace(item, sources={**base.sources, **item.sources}, constraints=base.constraints)
-                    for path, item in projects.items()
-                }
+            locked = {path for path, package in packages.items() if package.name in lock.members}
+            if base is not None:  # its sources apply to the members of its workspace, its constraints to the whole lock
+                for path, item in projects.items():
+                    own = {**base.sources, **item.sources} if path in locked else item.sources
+                    projects[path] = replace(item, sources=own, constraints=base.constraints)
             graph = project_lock(
                 lock,
-                projects.pop(project_path),
+                projects[project_path],
                 member=project.name,
                 target=options.target,
                 extras=options.extras,
                 groups=options.groups,
-                workspace=tuple(projects.values()),
+                workspace=tuple(
+                    (package, projects[path]) for path, package in packages.items() if path in projects and path != project_path
+                ),
             )
+            if len(packages) != sum(package.source == "workspace" for package in lock.packages):
+                graph = replace(graph, unchecked=(*graph.unchecked, "outside_packages"))  # what they declare now cannot be read
+            if declared is None:  # a member that is not in the lock may have a name the lock takes from PyPI
+                graph = replace(graph, unchecked=(*graph.unchecked, "workspace_members"))
+            elif (declared & projects.keys()) - {workspace_root} != locked - {workspace_root}:
+                graph = replace(graph, stale=tuple(dict.fromkeys((*graph.stale, "members_changed"))))
         except UvRejected as error:
             return uv_failed("inventory", error)
         local |= {package.name for package in lock.packages if not package.public}
         public = {(package.name, package.version) for package in lock.packages if package.public and package.version}
-        return UvEstimate(directory, graph, options.target, frozenset(local), frozenset(public), bound)
+        return UvEstimate(directory, graph, options.target, frozenset(local), frozenset(public), bound, listed)
+
+    def _declared_members(self, root: UvProject | None, lock_folder: str, listed: dict[str, tuple[str, ...] | None]) -> set[str] | None:
+        """The project files the workspace root may take as members now, or None when that cannot be established; each folder
+        a pattern is matched in is added to ``listed`` (Codex CP1 re-review, 2)."""
+        # shortcut: a pattern is read for its last folder only (`packages/*`); a workspace with any other one gets no public
+        # lookup. An excluded pattern is not read either: what it leaves out then reads as a changed workspace.
+        if root is None:
+            return None
+        found: set[str | None] = set()
+        for pattern in root.workspace_members:
+            above, _, last = pattern.rstrip("/").rpartition("/")
+            folder = normalize_selector(posixpath.join(lock_folder, above))
+            if folder is None or set(above) & set("*?[]{}") or set(last) & set("[]{}") or "**" in last:
+                return None
+            names: Iterable[str] = (last,)
+            if set(last) & set("*?"):
+                listed[folder] = inside = self.folders(folder)
+                if inside is None:
+                    return None
+                names = (name for name in inside if fnmatchcase(name, last))
+            found.update(normalize_selector(posixpath.join(folder, name)) for name in names)
+        found -= {normalize_selector(posixpath.join(lock_folder, pattern)) for pattern in root.workspace_excluded} - {None}
+        return {posixpath.join(folder, UV_PROJECT) for folder in found if folder is not None} if None not in found else None
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
         try:
@@ -939,6 +1000,12 @@ class DependencySession:
         # none (Fable CP1 Major 3); `_uv_ready` stops the send if one appears after the estimate.
         if any(digest.startswith("reason:") and digest != "reason:missing" for digest in estimate.reads.values()):
             return "dependency.uv_project_unavailable"
+        # A lock the project has moved away from no longer says where a name comes from, and one that cannot be compared may
+        # hide a local name; a conditional source's own name is local already (Codex CP1 re-review, 2 and 4).
+        if estimate.graph.stale:
+            return "dependency.uv_lock_stale"
+        if set(estimate.graph.unchecked) - {"conditional_sources"}:
+            return "dependency.uv_lock_unchecked"
         try:
             self._register_first(phase)
         except DependencyStop as stop:
@@ -952,7 +1019,9 @@ class DependencySession:
 
         def ready() -> None:
             self._check_names(phase)
-            if any(_digest(self._read_file, path) != seen for path, seen in estimate.reads.items()):
+            if any(_digest(self._read_file, path) != seen for path, seen in estimate.reads.items()) or any(
+                self.folders(folder) != seen for folder, seen in estimate.listed.items()
+            ):
                 raise DependencyStop("dependency.workspace_changed")
 
         return ready
@@ -1219,7 +1288,7 @@ def _with_graph(result: OperationResult, estimate: UvEstimate) -> OperationResul
     """A uv advisory answer carries what its graph could not follow or found stale (Fable CP1 Major 2): an identity behind
     an undecided edge was never queried, so the answer is partial and says so."""
     graph = estimate.graph
-    status = "partial" if graph.frontier or graph.stale else result.status
+    status = "partial" if uv_status(graph) == "partial" else result.status
     return replace(result, status=status, frontier=(*result.frontier, *uv_frontier(graph)), labels=(*result.labels, UV_LABEL))
 
 

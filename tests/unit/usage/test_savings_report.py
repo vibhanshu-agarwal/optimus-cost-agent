@@ -252,6 +252,16 @@ def test_a_spent_deadline_is_a_timeout_before_any_socket_operation(gateway):
         sr.gateway_post(settings, timeout=0)(b"{}")
 
 
+def test_the_time_the_callers_last_check_takes_counts_before_the_first_byte(gateway):
+    """Plan 12.18, Codex CP1 re-review 1: the check now reads workspace files, so it may outlast the deadline."""
+    settings, behaviour = gateway
+    behaviour["reply"] = (200, [b"{}"], 0)
+
+    with pytest.raises(sr.ReportTransportError, match="timeout"):
+        sr.gateway_post(settings, timeout=0.3)(b"{}", claim=lambda: time.sleep(0.5))
+    assert "auth" not in behaviour  # nothing was received
+
+
 def test_a_read_stalled_near_the_deadline_stops_at_it(gateway):
     settings, behaviour = gateway
     behaviour["reply"] = (200, [b'{"a": ', b"1}"], 3)  # half the body, then a stall far past the deadline

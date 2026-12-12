@@ -34,12 +34,14 @@ from optimus.context.dependency_service import (
     REACTOR,
     DependencyService,
     DependencySession,
+    UvEstimate,
     _verified_model,
     workspace_reader,
 )
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
 from optimus.guardrails.pre_tool import PreToolGuard
+from optimus.usage import savings_report
 from optimus_gateway import dependency_routes as dr
 from optimus_gateway.dependency_cache import DependencyCache, InMemoryCacheClient
 from optimus_gateway.dependency_fixture import FixtureTransport
@@ -896,9 +898,13 @@ def test_a_cancel_while_the_names_are_checked_stops_the_request(online: World, t
     def post(route: str) -> Any:
         send = real_post(route)
 
-        def recorded(raw: bytes, **kwargs: Any) -> Any:
-            posted.append(json.loads(raw)["action"])
-            return send(raw, **kwargs)
+        def recorded(raw: bytes, *, claim: Any = None, **kwargs: Any) -> Any:
+            def claimed() -> None:
+                if claim is not None:
+                    claim()
+                posted.append(json.loads(raw)["action"])  # the request leaves now
+
+            return send(raw, claim=claimed, **kwargs)
 
         return recorded
 
@@ -921,9 +927,13 @@ def _post_hook(session: DependencySession, hook: Any) -> list[str]:
             fired[0] = True
             hook()
 
-        def recorded(raw: bytes, **kwargs: Any) -> Any:
-            posted.append(json.loads(raw)["action"])
-            return send(raw, **kwargs)
+        def recorded(raw: bytes, *, claim: Any = None, **kwargs: Any) -> Any:
+            def claimed() -> None:
+                if claim is not None:
+                    claim()
+                posted.append(json.loads(raw)["action"])  # the request leaves now
+
+            return send(raw, claim=claimed, **kwargs)
 
         return recorded
 
@@ -1571,6 +1581,21 @@ PYPI_LOCK = (
 ]
 """,
         1,
+    ).replace(
+        b"""    { name = "requests", specifier = ">=2" },
+]
+
+[package.metadata.requires-dev]
+test = [{ name = "pytest", specifier = ">=8" }]
+""",
+        b"""    { name = "requests", specifier = ">=2" },
+    { name = "idna" },
+    { name = "corp-billing" },
+    { name = "internal-lib" },
+    { name = "acme-tool", index = "https://pkgs.corp.example/simple" },
+]
+""",
+        1,
     )
     + b"""
 [[package]]
@@ -1933,6 +1958,8 @@ name = "core"
 version = "1.0"
 source = { editable = "libs/core" }
 dependencies = [{ name = "idna" }]
+[package.metadata]
+requires-dist = [{ name = "idna" }]
 """
 )
 REFERENCED = {
@@ -1950,15 +1977,16 @@ REFERENCED = {
 @pytest.mark.parametrize("where", REFERENCED)
 def test_a_name_the_project_now_takes_from_a_direct_reference_is_never_sent(tmp_path: Path, where: str) -> None:
     """Codex CP1 review blocker 2: `idna` becomes `idna @ file:///...` with no relock. The lock still records it from PyPI;
-    the project's own declaration decides, so neither an advisory nor a lookup names it."""
+    the project has moved away from that lock, so neither an advisory nor a lookup is sent from it (its re-review, 4)."""
     files = {**PYPI_FILES, **REFERENCED[where]}
-    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+    for live in pypi_world():
         session = live.session(workspace(tmp_path, files))
         result = session.advisories(UV_LINUX, phase="explicit")
-        assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up [basis: lock]"
-        assert _row(result, "requests==2.32.3").startswith("requests==2.32.3: no_match")
-        assert session.lookup("pypi", "idna", phase="explicit").reason == "not looked up (dependency.origin_unknown)"
-        assert len(live.sent()) == 1
+        assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_stale [basis: lock]"
+        assert session.lookup("pypi", "idna", phase="explicit").reason == "not looked up (dependency.uv_lock_stale)"
+        estimate = session.estimate(UV_LINUX, phase="explicit")
+        assert isinstance(estimate, UvEstimate) and "idna" in estimate.local  # and the name itself is local
+        assert live.sent() == []
 
 
 def test_a_workspace_members_project_is_bound_like_the_root(pypi_online: World, tmp_path: Path) -> None:
@@ -1999,7 +2027,7 @@ name = "idna"
 version = "3.10"
 source = { registry = "https://pypi.org/simple" }
 """
-    app = b'[project]\nname = "app"\nversion = "0.1.0"\n'
+    app = b'[project]\nname = "app"\nversion = "0.1.0"\n[tool.uv.workspace]\nmembers = ["libs/core"]\n'
     files = {"pyproject.toml": app, "uv.lock": lock, "libs/core/pyproject.toml": member}
 
     def stale(name: str, change: dict[str, bytes], selector: str) -> str:
@@ -2051,3 +2079,223 @@ def test_every_gradle_and_uv_row_carries_its_basis(online: World, tmp_path: Path
         results.append(session.diff(selector=selector, against="uv:.", phase="explicit"))
     assert [row for result in results for row in result.rows if not BASIS.search(row)] == []
     assert results[0].rows and results[3].rows and results[4].rows
+
+
+def _on_connect(monkeypatch: pytest.MonkeyPatch, hook: Any) -> None:
+    """Run ``hook`` once, after the connection to the Gateway is open and before anything is written to it."""
+    real, pending = savings_report._connect, [hook]
+
+    def connect(*args: Any) -> Any:
+        sock = real(*args)
+        while pending:
+            pending.pop()()
+        return sock
+
+    monkeypatch.setattr(savings_report, "_connect", connect)
+
+
+@pytest.mark.parametrize("case", ["maven", "gradle", "uv", "uv_lookup"])
+def test_a_workspace_change_while_the_request_connects_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """Codex CP1 re-review 1: the last look at the workspace follows the connection, so a name that became local meanwhile
+    never leaves."""
+    files: dict[str, dict[str, bytes]] = {
+        "maven": {"pom.xml": pom("com.acme:agg:1", packaging="pom", modules="<module>b</module>")},
+        "gradle": {"settings.gradle": b"include 'core'\n", **GRADLE_FILES},
+        "uv": PYPI_FILES,
+        "uv_lookup": PYPI_FILES,
+    }
+    for live in pypi_world(policy=EVERY_POLICY):
+        root = workspace(tmp_path, files[case])
+        session = live.session(root)
+
+        def becomes_local(root: Path = root) -> None:
+            if case == "maven":
+                (root / "b").mkdir()
+                (root / "b" / "pom.xml").write_bytes(pom("org.x:lib:1"))
+            elif case == "gradle":
+                (root / "settings.gradle").write_bytes(b"include 'core', 'lib'\n")
+            else:
+                (root / "pyproject.toml").write_bytes(PYPI_PYPROJECT.replace(b'"idna"', LOCAL_IDNA))
+
+        _on_connect(monkeypatch, becomes_local)
+        if case == "gradle":
+            result = session.advisories("gradle:.", phase="explicit")
+            assert "org.x:lib:2: failed dependency.workspace_changed [basis: lock]" in result.rows
+        elif case == "uv":
+            result = session.advisories(UV_LINUX, phase="explicit")
+            assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
+        else:
+            name = ("org.x", "lib") if case == "maven" else ("pypi", "idna")
+            assert "dependency.workspace_changed" in (session.lookup(*name, phase="explicit").reason or "")
+        assert live.sent() == []
+
+
+EVERY_POLICY = parse_policy(
+    {
+        "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.x,pypi",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme,pypi.corp-billing",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "200",
+        "OPTIMUS_GATEWAY_DEPENDENCY_MAX_SENDS_PER_RUN": "400",
+    }
+)
+assert isinstance(EVERY_POLICY, DependencyPolicy)
+
+STALE_PROJECTS = {
+    "version": PYPI_PYPROJECT.replace(b'"idna"', b'"idna==3.11"'),
+    "removed": PYPI_PYPROJECT.replace(b'"idna", ', b""),
+    "python": PYPI_PYPROJECT.replace(b">=3.11", b">=3.12"),
+    "constraint": PYPI_PYPROJECT + b'[tool.uv]\nconstraint-dependencies = ["idna<4"]\n',
+}
+
+
+@pytest.mark.parametrize("change", STALE_PROJECTS)
+def test_nothing_is_sent_from_a_lock_the_project_has_moved_away_from(pypi_online: World, tmp_path: Path, change: str) -> None:
+    """Codex CP1 re-review 4: the old lock stays readable here and says it is stale; its identities are not sent."""
+    assert STALE_PROJECTS[change] != PYPI_PYPROJECT
+    session = pypi_online.session(workspace(tmp_path, {**PYPI_FILES, "pyproject.toml": STALE_PROJECTS[change]}))
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_stale [basis: lock]"
+    assert any(line.startswith("lock stale: ") for line in result.frontier)
+    assert session.lookup("pypi", "idna", phase="explicit").reason == "not looked up (dependency.uv_lock_stale)"
+    assert "dep idna==3.10 from pypi (direct) [basis: lock]" in session.inventory(UV_LINUX, phase="explicit").rows
+    assert pypi_online.sent() == []
+
+
+def _uv_workspace(members: bytes, table: bytes = b"") -> dict[str, bytes]:
+    """A root and one member, `libs/core`, as real uv 0.11.29 locks them."""
+    lock = MEMBER_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app", "core"]\n\n[[package]]', 1)
+    return {
+        "pyproject.toml": PYPI_PYPROJECT + b"[tool.uv.workspace]\nmembers = [" + members + b"]\n" + table,
+        "uv.lock": lock,
+        "libs/core/pyproject.toml": b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["idna"]\n',
+    }
+
+
+MEMBERS = {
+    "named": (b'"libs/core"', b""),
+    "pattern": (b'"libs/*"', b""),
+    "dotted": (b'"./libs/c?re/"', b""),
+    "excluded": (b'"libs/*"', b'exclude = ["libs/old"]\n'),
+}
+
+
+@pytest.mark.parametrize("members", MEMBERS)
+def test_a_workspace_whose_members_the_lock_holds_is_looked_up(pypi_online: World, tmp_path: Path, members: str) -> None:
+    files = _uv_workspace(*MEMBERS[members])
+    if members == "excluded":
+        files["libs/old/pyproject.toml"] = b'[project]\nname = "old"\n'
+    files["libs/notes/readme.md"] = b"no project here"
+    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10").startswith("idna==3.10: no_match"), result.frontier
+
+
+@pytest.mark.parametrize("folder", ["idna", ".idna"])
+@pytest.mark.parametrize("members", [b'"libs/core", "packages/{}"', b'"libs/core", "packages/*"', b'"libs/core", "packages/*i?na"'])
+def test_a_member_added_without_a_relock_sends_nothing(pypi_online: World, tmp_path: Path, members: bytes, folder: str) -> None:
+    """Codex CP1 re-review 2: the new member is in no lock, so only the workspace root says its name is local.
+    Real uv 0.11.29 takes a hidden folder that has a project file too."""
+    files = {
+        **_uv_workspace(members.replace(b"{}", folder.encode())),
+        f"packages/{folder}/pyproject.toml": b'[project]\nname = "idna"\nversion = "1"\n',
+    }
+    session = pypi_online.session(workspace(tmp_path, files))
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_stale [basis: lock]"
+    assert any(line.startswith("lock stale: members_changed") for line in result.frontier)
+    assert session.lookup("pypi", "idna", phase="explicit").reason == "not looked up (dependency.uv_lock_stale)"
+    estimate = session.estimate(UV_LINUX, phase="explicit")
+    assert isinstance(estimate, UvEstimate) and "idna" in estimate.local and f"packages/{folder}/pyproject.toml" in estimate.reads
+    assert pypi_online.sent() == []
+
+
+@pytest.mark.parametrize("change", ["removed", "renamed", "dropped"])
+def test_a_member_the_workspace_no_longer_has_makes_the_lock_stale(pypi_online: World, tmp_path: Path, change: str) -> None:
+    """Codex CP1 re-review, answer 3: its folder is gone, it has another name, or the root no longer lists it."""
+    files = _uv_workspace(b"" if change == "dropped" else b'"libs/*"')
+    if change == "removed":
+        del files["libs/core/pyproject.toml"]
+    elif change == "renamed":
+        files["libs/core/pyproject.toml"] = files["libs/core/pyproject.toml"].replace(b'"core"', b'"core-next"')
+    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+    assert any(line.startswith("lock stale: members_changed") for line in result.frontier) and pypi_online.sent() == []
+
+
+@pytest.mark.parametrize("added", ["folder", "file"])
+def test_a_member_that_appears_after_the_estimate_sends_nothing(pypi_online: World, tmp_path: Path, added: str) -> None:
+    """Codex CP1 re-review 2: the folders a pattern was matched in are looked at again, and so is each project file that was
+    not there."""
+    root = workspace(tmp_path, {**_uv_workspace(b'"libs/*"'), "libs/idna/readme.md": b"not yet"})
+    session = pypi_online.session(root)
+    session.inventory(UV_LINUX, phase="explicit")
+    if added == "folder":
+        (root / "libs" / "new").mkdir()
+    else:
+        (root / "libs" / "idna" / "pyproject.toml").write_bytes(b'[project]\nname = "idna"\n')
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
+    assert pypi_online.sent() == []
+
+
+@pytest.mark.parametrize("members", [b'"libs/core", "**/api"', b'"libs/[a-c]ore"', b'"lib*/core"', b'"../core"', b'"libs/**"'])
+def test_members_that_cannot_be_established_send_nothing(pypi_online: World, tmp_path: Path, members: bytes) -> None:
+    """Codex CP1 re-review 2: the local answer stays, marked partial, and nothing is looked up."""
+    session = pypi_online.session(workspace(tmp_path, _uv_workspace(members)))
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_unchecked [basis: lock]"
+    inventory = session.inventory(UV_LINUX, phase="explicit")
+    assert inventory.status == "partial" and "dep idna==3.10 from pypi (direct) [basis: lock]" in inventory.rows
+    assert any(line.startswith("lock not fully checked: workspace_members") for line in inventory.frontier)
+    assert pypi_online.sent() == []
+
+
+def test_the_roots_sources_do_not_reach_a_local_package_outside_its_workspace(online: World, tmp_path: Path) -> None:
+    """Real uv 0.11.29: a path dependency that is no member keeps its own sources, and the lock records what they say."""
+    root = PYPI_PYPROJECT + b'idna = { path = "vendored/idna" }\n'
+    lock = MEMBER_LOCK.replace(b'    { name = "idna" },\n    { name = "corp-billing" },\n    { name = "internal-lib" },\n    { name = "acme-tool", index',
+                               b'    { name = "idna", directory = "vendored/idna" },\n    { name = "corp-billing" },\n    { name = "internal-lib" },\n    { name = "acme-tool", index', 1)  # fmt: skip
+    assert lock != MEMBER_LOCK
+    own = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["idna"]\n'
+    session = online.session(workspace(tmp_path, {"pyproject.toml": root, "uv.lock": lock, "libs/core/pyproject.toml": own}))
+    assert not [line for line in session.inventory(UV_LINUX, phase="explicit").frontier if line.startswith("lock ")]
+
+
+def test_a_local_package_outside_the_workspace_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
+    """The class of Codex CP1 re-review 2: its project file cannot be read, so a name it makes local now would go unseen."""
+    outside = MEMBER_LOCK.replace(b'"libs/core"', b'"../core"')
+    result = pypi_online.session(workspace(tmp_path, {**PYPI_FILES, "uv.lock": outside})).advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_unchecked [basis: lock]"
+    assert any(line.startswith("lock not fully checked: outside_packages") for line in result.frontier)
+    assert pypi_online.sent() == []
+
+
+def test_a_folder_that_cannot_be_listed_establishes_no_members(pypi_online: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = pypi_online.session(workspace(tmp_path, _uv_workspace(b'"libs/*"')))
+
+    def denied(path: Any) -> Any:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(dependency_service.os, "scandir", denied)
+    result = session.advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_unchecked [basis: lock]"
+    assert pypi_online.sent() == []
+
+
+def test_a_conditional_source_keeps_its_own_name_here_and_lets_the_others_go(tmp_path: Path) -> None:
+    """Codex CP1 re-review 6: the name of a conditional source is local already, so the rest of the lock still serves."""
+    source = b"""idna = { git = "https://host.example/o/r", marker = "sys_platform == 'linux'" }\n"""
+    files = {**PYPI_FILES, "pyproject.toml": PYPI_PYPROJECT + source}
+    for live in pypi_world(("requests", "2.32.3"), ("urllib3", "2.2.2"), slots={"results": [{}, {}]}):
+        result = live.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+        assert _row(result, "idna==3.10") == "idna==3.10: not_queried dependency.not_looked_up [basis: lock]"
+        assert _row(result, "requests==2.32.3").startswith("requests==2.32.3: no_match")
+        assert result.status == "partial" and len(live.sent()) == 1
+
+
+def test_the_typed_result_carries_each_rows_basis(online: World, tmp_path: Path) -> None:
+    """Plan 12.18's operation rules: the basis is in the typed result too (Codex CP1 re-review 8)."""
+    result = online.session(workspace(tmp_path, UV_FILES)).inventory(UV_LINUX, phase="explicit")
+    assert result.bases == ("lock", "declared", *("lock",) * (len(result.rows) - 2))
+    assert OperationResult("inventory", "ok", ("x [basis: guess]", "y")).bases == (None, None)

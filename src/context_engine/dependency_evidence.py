@@ -18,7 +18,7 @@ from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast, get_args
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
@@ -638,6 +638,10 @@ class AdvisoryCoverage:
 # --- operation results and rendering ----------------------------------------------------------------------------------
 
 
+Basis = Literal["declared", "estimate", "lock", "published", "native", "native-only"]
+_BASIS = re.compile(r" \[basis: (" + "|".join(get_args(Basis)) + r")\]\Z")
+
+
 @dataclass(frozen=True)
 class OperationResult:
     operation: Operation
@@ -650,8 +654,10 @@ class OperationResult:
     labels: tuple[str, ...] = (STATIC_LABEL,)
     coverage: Mapping[str, int] = field(default_factory=dict)
 
-
-Basis = Literal["declared", "estimate", "lock", "published", "native", "native-only"]
+    @property
+    def bases(self) -> tuple[Basis | None, ...]:
+        """Each row's basis, typed. The row's own label is the one carrier, so every view shows the same basis."""
+        return tuple(cast(Basis, found.group(1)) if (found := _BASIS.search(row)) else None for row in self.rows)
 
 
 def based(row: str, basis: Basis) -> str:

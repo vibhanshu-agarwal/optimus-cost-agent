@@ -267,10 +267,53 @@ def _versioned(group: str, artifact: str, version: str | None) -> CatalogLibrary
 _INCLUDE = re.compile(r"(include|includeFlat)\b\s*\(?(.*?)\)?\s*$", re.S)
 _ROOT_NAME = re.compile(r"rootProject\s*\.\s*name\s*=\s*(.+)$", re.S)
 _QUOTED = re.compile(r"""(['"])([^'"$\\]*)\1""")
-# Anything else that could add or rename a project (Fable CP1 minor 1 and its fix review 1): `settings.include`,
-# `getRootProject().setName`, `findProject(':a').name`, `project(':a').with { name = }`, `apply from`.
-_NAMING = re.compile(r"(?i:rootProject)|\binclude|\bfindProject\b|\bproject\s*[('\"]|\bapply\s*\(?\s*from\b")
-_PLACING = re.compile(r"project\s*\([^()]*\)\s*\.\s*(?:projectDir|buildFileName)\s*=")  # moves a project, and names nothing
+# Only the statements below are read. Any other one could add or rename a project, so it makes the names unknown (Codex CP1
+# re-review, 3: `apply([from: 'names.gradle'])` runs a script that may name anything).
+_PLACING = re.compile(r"project\s*\([^()]*\)\s*\.\s*(?:projectDir|buildFileName)\s*=\s*(.+)$", re.S)  # moves a project, names nothing
+_VARIABLE = re.compile(r"(?:def|val|var|final|String|boolean|Boolean)\s+\w+(?:\s*:\s*\w+)?\s*=\s*(.+)$", re.S)
+_BRANCH = re.compile(r"(?:else\s+)?if\s*\((.*)\)$|else$", re.S)
+_HARMLESS = re.compile(r"""import\s[\w.* ]+$|@(?:file\s*:\s*)?Suppress\s*\([^()]*\)$|enableFeaturePreview\s*\(?\s*(['"])\w+\1\s*\)?$""")
+# Blocks about plugins, repositories and caches: what is in them names no project unless it reaches for the settings.
+_NEUTRAL = {
+    "pluginManagement", "dependencyResolutionManagement", "buildscript", "buildCache", "develocity", "gradleEnterprise", "toolchainManagement",
+}  # fmt: skip
+_TEXT = re.compile(r"""(['"])(?:\\.|(?!\1).)*\1""", re.S)
+_REACHING = re.compile(  # on code whose strings are emptied; `/` may open a regular expression that hides code
+    r"(?i:rootProject)|\binclude(?:Flat|Build)?\b|\b(?:get)?[sS]ettings\b|\bproject\s*[('\"]|['\"]\s*\(|/"
+    r"|\b(?:findProject|gradle|getGradle|apply|evaluate|this|owner|delegate|invokeMethod|metaClass)\b"
+)
+_CALL = re.compile(r"(\w+)\s*\(|\b(?!return\b|in\b)(\w+)\s+['\"]")  # `f(x)` and Groovy's `f 'x'`
+_PLAIN_CALLS = {
+    "getenv", "getProperty", "hasProperty", "toBoolean", "equals", "startsWith", "endsWith", "contains", "file", "File", "exists",
+}  # fmt: skip
+# A settings plugin is code that can include projects; these are known not to.
+_SETTINGS_PLUGIN = re.compile(
+    r"""id\s*\(?\s*(['"])([\w.-]+)\1\s*\)?(?:\s*version\s*\(?\s*(['"])[^'"$]*\3\s*\)?)?(?:\s*apply\s*\(?\s*(?:true|false)\s*\)?)?$"""
+)
+_KNOWN_SETTINGS_PLUGINS = {
+    "org.gradle.toolchains.foojay-resolver",
+    "org.gradle.toolchains.foojay-resolver-convention",
+    "com.gradle.develocity",
+    "com.gradle.enterprise",
+    "com.gradle.common-custom-user-data-gradle-plugin",
+}
+
+
+def _reaches(code: str) -> bool:
+    """Whether a statement could touch the settings: judged without its strings, unless one holds an expression."""
+    return _REACHING.search(_TEXT.sub("''", code)) is not None or ("${" in code and _REACHING.search(code) is not None)
+
+
+def _plain(expression: str) -> bool:
+    """An expression that reads a value and can do nothing else: literals, names and a few known calls."""
+    if "${" in expression or _reaches(expression):
+        return False
+    return {name for pair in _CALL.findall(_TEXT.sub("''", expression)) for name in pair if name} <= _PLAIN_CALLS
+
+
+def _known_plugin(statement: str) -> bool:
+    found = _SETTINGS_PLUGIN.match(statement)
+    return found is not None and found.group(2) in _KNOWN_SETTINGS_PLUGINS
 
 
 @dataclass(frozen=True)
@@ -292,8 +335,9 @@ class GradleSettings:
 
 
 def parse_settings(data: bytes) -> GradleSettings:
-    """Literal ``rootProject.name`` and ``include`` statements, anywhere in the file (a conditional include still names a
-    project: counting it only widens protection). Anything that could add or rename a project is ``unknown``."""
+    """Literal ``rootProject.name`` and ``include`` statements, at the top level or in an ``if`` (a conditional include still
+    names a project: counting it only widens protection). The file is read from a closed list of statements: one that is not on
+    it could add or rename a project, so it makes every name ``unknown``."""
     if len(data) > MAX_BUILD_BYTES:
         return GradleSettings((), (), "settings_too_large")
     try:
@@ -302,18 +346,31 @@ def parse_settings(data: bytes) -> GradleSettings:
         return GradleSettings((), (), "settings_malformed")
     roots: list[str] = []
     projects: list[str] = []
+    unknown = GradleSettings((), (), "unrecognized_settings_form")
+    blocks: list[str] = []  # the open blocks: "if", "plugins" or "neutral"
     for kind, segment, _line in _segments(text):
         if kind == "close":
-            continue
-        if kind != "statement" and not segment.startswith(("include", "project(")):
-            if _NAMING.search(segment):
-                return GradleSettings((), (), "unrecognized_settings_form")
-            continue
-        if segment.startswith("includeBuild"):
+            if not blocks:
+                return unknown
+            blocks.pop()
+        elif segment.startswith("includeBuild"):
             return GradleSettings((), (), "included_build")  # a composite build brings projects named elsewhere
-        if re.match(r"project\s*\(.*\)\s*\.\s*name\s*=", segment):
+        elif (inside := next((block for block in blocks if block != "if"), None)) is not None:
+            if _reaches(segment) if inside == "neutral" else kind == "open" or not _known_plugin(segment):
+                return unknown
+            if kind == "open":
+                blocks.append(inside)
+        elif kind == "open":
+            branch = _BRANCH.match(segment)
+            if branch is not None and _plain(branch.group(1) or ""):
+                blocks.append("if")
+            elif segment == "plugins" or segment in _NEUTRAL:
+                blocks.append("plugins" if segment == "plugins" else "neutral")
+            else:
+                return unknown
+        elif re.match(r"project\s*\(.*\)\s*\.\s*name\s*=", segment):
             return GradleSettings((), (), "renamed_project")
-        if found := _ROOT_NAME.match(segment):
+        elif found := _ROOT_NAME.match(segment):
             literal = _QUOTED.fullmatch(found.group(1).strip())
             if literal is None:
                 return GradleSettings((), (), "dynamic_root_name")
@@ -324,8 +381,13 @@ def parse_settings(data: bytes) -> GradleSettings:
             if not all(literals):
                 return GradleSettings((), (), "dynamic_include")
             projects += [literal.group(2).lstrip(":") for literal in literals if literal is not None]
-        elif _NAMING.search(_PLACING.sub("", segment, count=1)):
-            return GradleSettings((), (), "unrecognized_settings_form")
+        elif found := _PLACING.match(segment) or _VARIABLE.match(segment):
+            if not _plain(found.group(1)):
+                return unknown
+        elif not _HARMLESS.match(segment):
+            return unknown
+    if blocks:
+        return unknown  # the file ends inside a block
     return GradleSettings(tuple(dict.fromkeys(roots)), tuple(dict.fromkeys(projects)), None)
 
 

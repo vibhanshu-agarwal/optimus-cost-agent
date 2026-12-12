@@ -647,16 +647,21 @@ class DependencyRun:
                 PROOF_HEADER: self._binding.sign(incarnation=self._incarnation, route=route, raw_body=raw),
             }
             post = self._post(route)  # it may wait for the run's lock: done before the last checks (Codex CP2 4th re-review 1)
-            # The last checks, after every wait.
-            if ready is not None:
-                ready()
-            if not after_cancel:
+
+            def claim() -> None:
+                """The last checks, after every wait: the transport runs them once the connection is set up, right before the
+                first byte, so a file that changed while it connected stops the send (Codex CP1 re-review, 1). It then checks
+                the deadline itself, so the time they take counts."""
+                if ready is not None:
+                    ready()
+                self._claim()
+
+            if not after_cancel:  # a run out of time or already stopped opens no connection
                 if deadline - self._client._monotonic() <= 0:
                     raise DependencyStop("dependency.deadline")
                 self._claim()
             try:
-                # claimed again once the connection is set up, before the first byte (Plan 12.18, Codex CP1 major 4)
-                status, reply = post(raw, headers=headers, deadline=deadline, claim=None if after_cancel else self._claim)
+                status, reply = post(raw, headers=headers, deadline=deadline, claim=None if after_cancel else claim)
             except ReportTransportError as exc:
                 raise DependencyStop(f"dependency.transport:{exc}") from None
         finally:

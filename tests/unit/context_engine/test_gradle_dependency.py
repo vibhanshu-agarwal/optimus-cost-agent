@@ -406,6 +406,24 @@ def test_settings_name_the_root_project_and_literal_includes() -> None:
         (b"include ':a'\nproject(':a').with {\n  name = 'b'\n}\n", "unrecognized_settings_form"),
         (b'include(":a")\nproject(":a").apply { name = "b" }\n', "unrecognized_settings_form"),
         (b"include ':a'\ndef p = project(':a')\np.name = 'b'\n", "unrecognized_settings_form"),
+        # Codex CP1 re-review 3: only the statements the parser knows are read
+        (b"apply([from: 'names.gradle'])\n", "unrecognized_settings_form"),
+        (b"apply plugin: 'com.acme.modules'\n", "unrecognized_settings_form"),
+        (b"plugins {\n  id 'com.acme.modules' version '1'\n}\n", "unrecognized_settings_form"),
+        (b"plugins {\n  id('com.gradle.develocity') version '4' ; include 'lib'\n}\n", "unrecognized_settings_form"),
+        (b"evaluate(new File('names.gradle'))\n", "unrecognized_settings_form"),
+        (b"def names = load('names.txt')\n", "unrecognized_settings_form"),
+        (b"def names = /'/\ninclude 'lib'\ndef more = /'/\n", "unrecognized_settings_form"),  # a regular expression that hides code
+        (b"def x = \"${include('lib')}\"\n", "unrecognized_settings_form"),
+        (b"def add() {\n  return 'x'\n}\n", "unrecognized_settings_form"),
+        (b"if (add()) {\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  include 'lib'\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  repositories {\n    getSettings().include('lib')\n  }\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  'include'('lib')\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  def x = \"${settings.include('lib')}\"\n}\n", "unrecognized_settings_form"),
+        (b"gradle.beforeProject { }\n", "unrecognized_settings_form"),
+        (b"include 'a'\n}\n", "unrecognized_settings_form"),
+        (b"include 'a'\nif (ci) {\n", "unrecognized_settings_form"),
     ],
 )
 def test_settings_a_name_cannot_be_read_from_are_unknown(data: bytes, reason: str) -> None:
@@ -429,3 +447,43 @@ def test_a_project_s_folder_can_be_set_without_stopping_lookups() -> None:
     """The common non-renaming form stays readable: only the folder moves, not the name."""
     data = b"include ':a'\nproject(':a').projectDir = file('modules/a')\nproject(':a').buildFileName = 'a.gradle'\n"
     assert parse_settings(data).unknown is None and parse_settings(data).names("folder") == ("folder", "a")
+
+
+COMMON_SETTINGS = b"""import java.nio.file.Files
+@file:Suppress("UnstableApiUsage")
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        maven { url = uri("https://plugins.gradle.org/m2/") }
+        mavenCentral { content { includeGroupByRegex("com\\\\.acme.*"); includeGroup("org.x") } }
+    }
+    plugins { id("com.acme.modules") version "1" }
+}
+buildscript { dependencies { classpath "org.x:y:1" } }
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "0.8.0"
+    id 'com.gradle.develocity' version '4.0' apply false
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    versionCatalogs { create("libs") { from(files("gradle/libs.versions.toml")) } }
+}
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+def ci = System.getenv('CI') != null
+val local: String = "dev"
+rootProject.name = "shop"
+include("core")
+if (ci && System.getenv("X") == 'y') {
+    include 'ci-tools'
+} else if (!ci) {
+    include 'dev-tools'
+}
+project(':core').projectDir = new File(settingsDir, 'modules/core')
+"""
+
+
+def test_the_usual_settings_statements_stay_readable() -> None:
+    """Codex CP1 re-review 3: the closed list covers what ordinary settings files hold, so their names stay known."""
+    settings = parse_settings(COMMON_SETTINGS)
+    assert settings.unknown is None
+    assert settings.names("folder") == ("folder", "shop", "core", "ci-tools", "dev-tools")

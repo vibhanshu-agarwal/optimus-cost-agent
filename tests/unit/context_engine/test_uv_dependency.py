@@ -11,6 +11,7 @@ import context_engine.uv_dependency as uv_module
 from context_engine.uv_dependency import (
     UV_LABEL,
     UvGraph,
+    UvProject,
     UvRejected,
     parse_pyproject,
     parse_uv_lock,
@@ -18,7 +19,9 @@ from context_engine.uv_dependency import (
     target_environment,
     uv_conflicts_result,
     uv_diff_result,
+    uv_frontier,
     uv_inventory_result,
+    uv_status,
     uv_why_result,
 )
 
@@ -432,7 +435,8 @@ REFERENCES = {
 def _reference_stale(requirement: str, locked: str, sources: str = "") -> tuple[str, ...]:
     project = f'[project]\nname = "app"\nversion = "1"\ndependencies = ["{requirement}"]\n{sources}'
     lock = (
-        'version = 1\n\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n\n[package.metadata]\n'
+        'version = 1\n[manifest]\nmembers = ["app", "foo"]\n\n'
+        '[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n\n[package.metadata]\n'
         'requires-dist = [{ name = "foo"' + (f", {locked}" if locked else "") + " }]\n"
     )
     return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None).stale
@@ -512,7 +516,8 @@ def test_an_override_or_constraint_changed_without_a_relock_is_stale(declared: s
 
 
 def test_another_members_changed_requirements_make_the_lock_stale() -> None:
-    """Fable on the CP1 fixes, 3: the lock is one answer for the whole workspace; a local package outside it is not compared."""
+    """Fable on the CP1 fixes, 3: the lock is one answer for the whole workspace, and real uv 0.11.29 records the requirements
+    of a local package outside it (`lib`) too."""
     lock = parse_uv_lock(
         b'version = 1\n[manifest]\nmembers = ["app", "core"]\n'
         b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
@@ -522,9 +527,16 @@ def test_another_members_changed_requirements_make_the_lock_stale() -> None:
     app, core, lib = (parse_pyproject(f'[project]\nname = "{name}"\nversion = "1"\n'.encode()) for name in ("app", "core", "lib"))
     asks = '[project]\nname = "{}"\nversion = "1"\ndependencies = ["idna"]\n'
     changed = {name: parse_pyproject(asks.format(name).encode()) for name in ("core", "lib")}
-    assert project_lock(lock, app, member="app", target=None, workspace=(core, lib)).stale == ()
-    assert project_lock(lock, app, member="app", target=None, workspace=(core, changed["lib"])).stale == ()
-    assert project_lock(lock, app, member="app", target=None, workspace=(changed["core"], lib)).stale == ("requires_dist_changed",)
+    packages = {package.name: package for package in lock.packages}
+
+    def stale(core: UvProject, lib: UvProject) -> tuple[str, ...]:
+        beside = ((packages["core"], core), (packages["lib"], lib))
+        return project_lock(lock, app, member="app", target=None, workspace=beside).stale
+
+    assert stale(core, lib) == ()
+    assert stale(core, changed["lib"]) == stale(changed["core"], lib) == ("requires_dist_changed",)
+    renamed = parse_pyproject(b'[project]\nname = "core-next"\nversion = "1"\n')
+    assert stale(renamed, lib) == ("members_changed",)  # Codex CP1 re-review, answer 3: the folder keeps its place in the lock
 
 
 def test_every_direct_reference_a_project_declares_is_named() -> None:
@@ -561,6 +573,22 @@ seven = { path = "../seven" }
         ("sys_platform == 'cygwin'", "sys_platform == 'freebsd'", True),
         ("platform_machine == 'riscv64'", "platform_machine == 'riscv64'", False),
         ("extra == 'linux' or os_name == 'nt'", "extra == 'posix' or os_name == 'nt'", True),  # no sample selects an extra
+        ("platform_machine in 'x86_64'", "platform_machine == 'x86_64'", True),  # Codex CP1 re-review 5: `x86` tells them apart
+        ("platform_machine not in 'x86_64'", "platform_machine != 'x86_64'", True),
+        ("platform_machine in 'x86_64'", "platform_machine in 'x86_64'", False),
+        (
+            "platform_machine < 'x86_64'",
+            "platform_machine == 'arm64' or platform_machine == 'aarch64' or platform_machine == 'AMD64'",
+            True,
+        ),
+        ("platform_machine >= 'x86_64'", "platform_machine == 'x86_64'", True),  # equal for every sampled name
+        ("platform_machine == 'x86_64' or platform_machine != 'x86_64'", "platform_machine == 'x86_64'", True),
+        (
+            "platform_machine != 'x86_64'",
+            "platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'arm64'",
+            True,
+        ),  # every sampled name, but not every name
+        ("platform_system == 'Windows'", "sys_platform == 'win32'", False),  # uv's own rewrite
     ],
 )
 def test_a_marker_change_the_samples_cannot_show_is_stale(declared: str, locked: str, stale: bool) -> None:
@@ -612,3 +640,85 @@ def test_a_diff_lists_versions_in_version_order() -> None:
         return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
 
     assert uv_diff_result(two("1.10", "1.9"), two("1.10", "1.11")).rows[1:] == ("changed x 1.9, 1.10 -> 1.10, 1.11 [basis: lock]",)
+
+
+@pytest.mark.parametrize("changed", ["marker", "extra", "group"])
+def test_a_conditional_source_is_reported_as_unchecked(changed: str) -> None:
+    """Codex CP1 re-review 6: uv writes one requirement per condition, so the lock cannot be read as fresh or as stale for that
+    name; every other name is still compared."""
+    sources = f"""[tool.uv.sources]\nfoo = {{ git = "https://host.example/o/r", {changed} = "x" }}\n"""
+    if changed == "marker":
+        sources = sources.replace('"x"', "\"sys_platform == 'linux'\"")
+
+    def projected(requirement: str, locked: str) -> UvGraph:
+        project = f'[project]\nname = "app"\nversion = "1"\ndependencies = ["foo", "{requirement}"]\n{sources}'
+        lock = (
+            'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n[package.metadata]\n'
+            f'requires-dist = [{{ name = "bar" }}, {{ name = "foo", {locked} }}]\n'
+        )
+        return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None)
+
+    for locked in ('git = "https://host.example/o/r"', 'git = "https://host.example/other"'):
+        graph_ = projected("bar", locked)
+        assert (graph_.stale, graph_.unchecked, uv_status(graph_)) == ((), ("conditional_sources",), "partial")
+        assert "lock not fully checked: conditional_sources; it may be out of date" in uv_frontier(graph_)
+    assert projected("bar>1", locked).stale == ("requires_dist_changed",)
+
+
+def test_a_tag_and_a_branch_of_one_name_are_two_sources() -> None:
+    """Codex CP1 re-review 6."""
+    sources = '[tool.uv.sources]\nfoo = { git = "https://host.example/o/r", branch = "release" }\n'
+    assert _reference_stale("foo", 'git = "https://host.example/o/r?branch=release"', sources) == ()
+    assert _reference_stale("foo", 'git = "https://host.example/o/r?tag=release"', sources) == ("requires_dist_changed",)
+
+
+def test_requirements_kept_outside_the_project_table_are_unchecked() -> None:
+    """The class of Codex CP1 re-review 6: a build backend holds them, so nothing here shows whether the lock still fits."""
+    project = b'[project]\nname = "app"\ndynamic = ["version", "dependencies"]\n'
+    lock = b'version = 1\n[[package]]\nname = "app"\nsource = { editable = "." }\n[package.metadata]\nrequires-dist = [{ name = "idna" }]\n'
+    graph_ = project_lock(parse_uv_lock(lock), parse_pyproject(project), member="app", target=None)
+    assert (graph_.stale, graph_.unchecked) == ((), ("dynamic_requirements",))
+
+
+def test_requires_python_is_compared_for_the_whole_workspace() -> None:
+    """Real uv 0.11.29 locks the versions every member admits."""
+    lock = parse_uv_lock(
+        b'version = 1\nrequires-python = ">=3.12, <3.14"\n[manifest]\nmembers = ["app", "core"]\n'
+        b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { editable = "core" }\n'
+    )
+
+    def stale(app: str, core: str) -> tuple[str, ...]:
+        named = '[project]\nname = "{}"\nversion = "1"\nrequires-python = "{}"\n'
+        one, two = (parse_pyproject(named.format(*pair).encode()) for pair in (("app", app), ("core", core)))
+        return project_lock(lock, one, member="app", target=None, workspace=((lock.packages[1], two),)).stale
+
+    assert stale(">=3.12", ">=3.11,<3.14") == ()
+    assert stale(">=3.12", ">=3.11") == stale(">=3.13", "<3.14") == ("requires_python_changed",)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ('git = "https://host.example/o/r#aaa"', 'git = "https://host.example/o/r#bbb"'),
+        ('git = "https://USERINFO@host.example/o/r#aaa"', 'git = "https://host.example/fork/r#aaa"'),
+        ('registry = "https://host.example/one/simple"', 'registry = "https://host.example/two/simple"'),
+        ('url = "https://host.example/a.zip"', 'url = "https://host.example/b.zip"'),
+    ],
+    ids=["commit", "repository", "registry", "url"],
+)
+def test_a_diff_shows_a_move_within_one_kind_of_source(before: str, after: str) -> None:
+    """Codex CP1 re-review 7: the same version from another repository, commit or index path is a change, shown without the
+    address, which can carry a credential."""
+
+    def locked(source: str) -> UvGraph:
+        text = 'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "foo" }]\n'
+        text += f'[[package]]\nname = "foo"\nversion = "1.0"\nsource = {{ {source.replace("USERINFO", "bot" + ":" + "k3y")} }}\n'
+        return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
+
+    result = uv_diff_result(locked(before), locked(after))
+    assert result.rows[1:] == ("changed foo 1.0 -> 1.0 (another address or revision of its source) [basis: lock]",)
+    assert uv_diff_result(locked(before), locked(before)).rows[1:] == ()
+    assert "k3y" not in repr(result)
+    pypi = [locked(f'registry = "https://pypi.org/simple{end}"') for end in ("", "/")]
+    assert uv_diff_result(*pypi).rows[1:] == ()  # one index, spelled two ways

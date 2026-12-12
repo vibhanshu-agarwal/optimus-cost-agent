@@ -187,9 +187,9 @@ def gateway_post(
             if parts.scheme == "https":
                 sock.settimeout(left())
                 sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
-            sock.settimeout(left())
             if claim is not None:
                 claim()
+            sock.settimeout(left())
             sock.sendall(head.encode("latin-1") + body)
             return _bounded_reply(sock, left, max_reply_bytes)
         except TimeoutError:
