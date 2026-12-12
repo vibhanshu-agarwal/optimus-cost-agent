@@ -87,6 +87,13 @@ _GIT_SCHEMES = (*_WEB_SCHEMES, "ssh", "git", "git+http", "git+https", "git+ssh")
 _LIMIT = r"(?:==|!=|<=|>=|~=|<|>) *[0-9A-Za-z.!*+-]{1,18}"  # a longer number may be one that uv does not hold
 _ARCHIVE = r"[0-9A-Za-z._-]+\.(?:whl|zip|tgz|tbz|txz|tlz|tar(?:\.[0-9a-z]+)?)(?![0-9A-Za-z._-])"  # uv takes such a name for a file
 _PLAIN = re.compile(rf"(?!(?i:{_ARCHIVE}))[0-9A-Za-z._-]+(?:\[[^\]]+\])? *(?:{_LIMIT}(?: *, *{_LIMIT})*)?")
+# the closed form of a bare file: the keys, and the one spelling of each text that uv reads there. uv does not read the rest
+_BARE_KEYS = frozenset(
+    """name version requires-python dependencies description readme license authors maintainers keywords classifiers urls""".split()  # noqa: SIM905
+)
+_BARE_NAME, _BARE_VERSION = r"[0-9A-Za-z]+(?:[._-][0-9A-Za-z]+)*", r"[0-9]{1,18}(?:\.[0-9]{1,18})*"
+_BARE_LIMITS = rf" *(?:==|!=|<=|>=|<|>) *{_BARE_VERSION}(?: *, *(?:==|!=|<=|>=|<|>) *{_BARE_VERSION})*"
+_BARE_REQUIREMENT = re.compile(rf"(?!(?i:{_ARCHIVE})){_BARE_NAME}(?:{_BARE_LIMITS})?")
 _EMPTY = re.compile(r"\s*[0-9A-Za-z._-]+\s*(?:\[[^\]]*\]\s*)?\(\s*\)")
 _LONG = re.compile(r"[0-9]{19}")
 _WINDOWS = default_environment()["os_name"] == "nt"
@@ -347,7 +354,20 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         frozenset(item for item in named.items() if item[0] != name),
         loose,
         aliases,
-        not unread and not (tool.keys() & _TOOL_COMPARED or "dependency-groups" in tool),
+        not unread and not tool.keys() - {"package"} and "poetry" not in tables and _is_bare(document),
+    )
+
+
+def _is_bare(document: Mapping[str, Any]) -> bool:
+    """Whether what uv reads outside `[tool]` is there in its plainest spelling: `packaging` takes many that uv refuses. The
+    two agree on a name, which every `[project]` has."""
+    project = document.get("project", {})
+    return (
+        not document.keys() - {"project", "tool"}
+        and not project.keys() - _BARE_KEYS
+        and re.fullmatch(_BARE_VERSION, project.get("version", "")) is not None
+        and ("requires-python" not in project or re.fullmatch(_BARE_LIMITS, project["requires-python"]) is not None)
+        and all(map(_BARE_REQUIREMENT.fullmatch, project.get("dependencies", [])))
     )
 
 
@@ -1238,9 +1258,9 @@ def project_lock(
                 queue.append((child, unseen))
     nodes.pop(id(root), None)
     projects, base = ((root, project), *workspace), settled or project
-    # only a bare file that says its folder is no package settles it: uv takes one whose file it cannot read for a package, and what
+    # only a bare file that says its folder is no package settles it, and it has a name: uv takes one whose file it cannot read for a package, and what
     # builds a package may give it any name, which uv does not compare when nothing is built (the same review)
-    read = {folder: item for folder, item in (beside or {}).items() if item.name and item.bare and item.installed is False}
+    read = {folder: item for folder, item in (beside or {}).items() if item.bare and item.installed is False}
     read |= {posixpath.normpath(package.source_key.partition("=")[2]): item for package, item in projects}
     selection = ", ".join([*(f"extra {extra}" for extra in extras), *(f"group {group}" for group in groups)])
     return UvGraph(

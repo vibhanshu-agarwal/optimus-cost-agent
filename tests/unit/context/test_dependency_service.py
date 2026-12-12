@@ -2464,9 +2464,10 @@ BUILT = SPARE + b'[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hat
         ("vendor/spare", None, ["lock not fully checked: outside_packages"]),
         ("vendor/spare", b"[project\n", ["lock not fully checked: outside_packages"]),
         ("vendor/spare", VIRTUAL + b'managed = "no"\n', ["lock not fully checked: outside_packages"]),
+        ("vendor/spare", VIRTUAL.replace(b'"1"', b'"1\\u00a0"'), ["lock not fully checked: outside_packages"]),
         ("../spare", VIRTUAL, ["lock stale: requires_dist_changed", "lock not fully checked: outside_packages"]),
     ],
-    ids=["as_locked", "unsaid", "built", "moved", "missing", "broken", "refused", "outside"],
+    ids=["as_locked", "unsaid", "built", "moved", "missing", "broken", "refused", "spelled", "outside"],
 )
 def test_the_file_of_a_path_the_lock_has_no_package_for_is_read(
     pypi_online: World, tmp_path: Path, path: str, there: bytes | None, said: list[str]

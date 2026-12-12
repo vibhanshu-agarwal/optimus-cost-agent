@@ -1744,17 +1744,58 @@ def test_a_backslash_parts_folders_on_windows_alone(monkeypatch: pytest.MonkeyPa
         ("x = 2026-01-01", True),
         ("x = " + "[" * 40 + "]" * 40, False),
         ("[tool.ruff]\nline-length = 140", True),
-        ("[tool.uv.pip]\nstrict = true", True),
+        ("[tool.uv]\npackage = false", True),
+        ("[tool.uv]\nmanaged = true", False),
+        ("[tool.uv.pip]\nstrict = true", False),
+        ("[build-system]", False),
+        ("[other]", False),
+        ("[dependency-groups]", False),
+        ('[tool.poetry]\nname = "app"', False),
         ("[tool.uv]\nsources = {}", False),
         ("[tool.uv]\ndev-dependencies = []", False),
     ],
 )
 def test_a_file_is_bare_when_uv_can_only_read_it(table: str, bare: bool) -> None:
     """Codex on the checkpoint 2 follow-ups: uv's TOML reader holds 64 bits, and it reads nothing under its own keys here."""
-    head = '[project]\nname = "app"\nversion = "1"\n' if not table.startswith("x") else 'project = { name = "app", version = "1" }\n'
+    head = '[project]\nname = "app"\nversion = "1"\n' + ("[tool.other]\n" if table.startswith("x") else "")
     project = parse_pyproject(f"{head}{table}\n".encode())
     assert project.bare is bare
     assert project.unread == (("resolution_settings",) if table.startswith("x") and not bare else ())  # said in any file
+
+
+@pytest.mark.parametrize(
+    ("project", "bare"),
+    [
+        ('name = "a"\nversion = "1"', True),
+        ('name = "My.App_1"\nversion = "1.20.3"\nrequires-python = ">=3.12, <4"\ndescription = "José"\nreadme = "x.md"', True),
+        ('name = "a"\nversion = "1"\ndependencies = ["idna", "foo-bar >=1.2,!=1.3", "x==1"]', True),
+        ('name = "a"\nversion = "1\\u00a0"', False),  # uv takes ASCII blanks alone, and here no blank passes
+        ('name = "a"\nversion = " 1"', False),
+        ('name = "a"\nversion = "1\\n"', False),
+        ('name = "a"\nversion = "1.0a1"', False),
+        ('name = "a"\nversion = "\\u0661"', False),
+        ('name = "a"\nversion = "1"\nrequires-python = ">=3.12\\u00a0"', False),
+        ('name = "a"\nversion = "1"\nrequires-python = "~=3.12"', False),
+        ('name = "a"\nversion = "1"\ndependencies = ["idna\\u00a0>=1"]', False),
+        ('name = "a"\nversion = "1"\ndependencies = ["idna[x]"]', False),
+        ('name = "a"\nversion = "1"\ndependencies = ["idna; python_version > \'3\'"]', False),
+        ('name = "a"\nversion = "1"\ndependencies = ["idna.whl"]', False),
+        ('name = "a"\nversion = "1"\noptional-dependencies = {}', False),
+        ('name = "a"\nversion = "1"\ndynamic = []', False),
+        ('name = "a"\ndynamic = ["version"]', False),
+    ],
+)
+def test_a_bare_file_is_in_one_closed_plain_form(project: str, bare: bool) -> None:
+    """Codex on the checkpoint 2 follow-ups: `packaging` reads more spellings than uv does, so only those both surely read count."""
+    try:
+        found = parse_pyproject(f"[project]\n{project}\n[tool.uv]\npackage = false\n".encode()).bare
+    except UvRejected:
+        found = False
+    assert found is bare
+
+
+def test_a_file_without_a_project_table_is_never_bare() -> None:
+    assert parse_pyproject(b"[tool.uv]\npackage = false\n", names_only=True).bare is False
 
 
 @pytest.mark.parametrize(("kind", "said"), [("virtual", ("resolution_settings",)), ("directory", ())])
