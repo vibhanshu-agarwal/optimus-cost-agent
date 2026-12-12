@@ -612,7 +612,7 @@ class DependencySession:
             if base is not None:  # its sources apply to the members of its workspace, its constraints to the whole lock
                 for path, item in projects.items():
                     own = {**base.sources, **item.sources} if path in locked else item.sources
-                    projects[path] = replace(item, sources=own, constraints=base.constraints)
+                    projects[path] = replace(item, sources=own, constraints=base.constraints, settings=base.settings)
             graph = project_lock(
                 lock,
                 projects[project_path],
@@ -656,7 +656,8 @@ class DependencySession:
                     return None
                 names = (name for name in inside if fnmatchcase(name, last))
             found.update(normalize_selector(posixpath.join(folder, name)) for name in names)
-        found -= {normalize_selector(posixpath.join(lock_folder, pattern)) for pattern in root.workspace_excluded} - {None}
+        literal = (pattern for pattern in root.workspace_excluded if not set(pattern) & set("*?[]{}"))
+        found -= {normalize_selector(posixpath.join(lock_folder, pattern)) for pattern in literal} - {None}
         return {posixpath.join(folder, UV_PROJECT) for folder in found if folder is not None} if None not in found else None
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:
@@ -1001,10 +1002,11 @@ class DependencySession:
         if any(digest.startswith("reason:") and digest != "reason:missing" for digest in estimate.reads.values()):
             return "dependency.uv_project_unavailable"
         # A lock the project has moved away from no longer says where a name comes from, and one that cannot be compared may
-        # hide a local name; a conditional source's own name is local already (Codex CP1 re-review, 2 and 4).
+        # hide a local name; a conditional source's own name is local already (Codex CP1 re-review, 2 and 4), and a setting
+        # chooses among versions, not where a name comes from.
         if estimate.graph.stale:
             return "dependency.uv_lock_stale"
-        if set(estimate.graph.unchecked) - {"conditional_sources"}:
+        if set(estimate.graph.unchecked) - {"conditional_sources", "resolution_settings"}:
             return "dependency.uv_lock_unchecked"
         try:
             self._register_first(phase)

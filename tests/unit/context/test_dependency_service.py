@@ -2211,6 +2211,40 @@ def test_a_member_added_without_a_relock_sends_nothing(pypi_online: World, tmp_p
     assert pypi_online.sent() == []
 
 
+def test_an_excluded_pattern_hides_no_member(pypi_online: World, tmp_path: Path) -> None:
+    """Fable on the fixes, 5: uv reads `[old]` as a pattern, which does not name the folder of that name."""
+    files = {
+        **_uv_workspace(b'"libs/*"', b'exclude = ["libs/[old]"]\n'),
+        "libs/[old]/pyproject.toml": b'[project]\nname = "idna"\nversion = "1"\n',
+    }
+    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_stale [basis: lock]"
+    assert pypi_online.sent() == []
+
+
+@pytest.mark.parametrize("setting", ["", 'resolution = "lowest"\n'])
+def test_a_setting_the_lock_shows_alone_is_said_and_stops_nothing(pypi_online: World, tmp_path: Path, setting: str) -> None:
+    """Fable on the fixes, 4: the names and versions still come from the lock; the answer says what was not checked."""
+    files = _uv_workspace(b'"libs/*"')
+    files["uv.lock"] = files["uv.lock"].replace(b"[manifest]", b'[options]\nresolution-mode = "lowest-direct"\n[manifest]', 1)
+    files["pyproject.toml"] = files["pyproject.toml"].replace(
+        b"[tool.uv.workspace]", b"[tool.uv]\n" + setting.encode() + b"[tool.uv.workspace]", 1
+    )
+    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+    assert _row(result, "idna==3.10").startswith("idna==3.10: no_match") and result.status == "partial"
+    assert "lock not fully checked: resolution_settings; it may be out of date" in result.frontier
+
+
+def test_a_member_is_read_under_its_root_s_settings(pypi_online: World, tmp_path: Path) -> None:
+    files = _uv_workspace(b'"libs/*"')
+    files["pyproject.toml"] = files["pyproject.toml"].replace(
+        b"[tool.uv.workspace]", b'[tool.uv]\nresolution = "lowest"\n[tool.uv.workspace]', 1
+    )
+    result = pypi_online.session(workspace(tmp_path, files)).advisories("uv:libs/core,python=3.12.4,platform=linux", phase="explicit")
+    assert any(line.startswith("lock stale: settings_changed") for line in result.frontier), result.frontier
+    assert pypi_online.sent() == []
+
+
 @pytest.mark.parametrize("change", ["removed", "renamed", "dropped"])
 def test_a_member_the_workspace_no_longer_has_makes_the_lock_stale(pypi_online: World, tmp_path: Path, change: str) -> None:
     """Codex CP1 re-review, answer 3: its folder is gone, it has another name, or the root no longer lists it."""

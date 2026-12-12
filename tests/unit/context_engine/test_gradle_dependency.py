@@ -424,6 +424,35 @@ def test_settings_name_the_root_project_and_literal_includes() -> None:
         (b"gradle.beforeProject { }\n", "unrecognized_settings_form"),
         (b"include 'a'\n}\n", "unrecognized_settings_form"),
         (b"include 'a'\nif (ci) {\n", "unrecognized_settings_form"),
+        # Fable on the fixes, 1: code that reaches the settings by a name in a string, or that a string hides
+        (b"def z = getProperty('rootProject').name = 'lib'\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  getProperty('rootProject').name = 'lib'\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  scriptTarget['rootProject'].name = 'lib'\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  properties['rootProject'].setName('lib')\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  def p = properties\n  p.get('rootProject').name = 'lib'\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  x.'rootProject'.name = 'lib'\n}\n", "unrecognized_settings_form"),
+        (b'def note = """6" pipe""" + include("lib")\n', "unrecognized_settings_form"),
+        (b"def note = '''a' + '''\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  \\u0069nclude 'lib'\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  repositories {\n    addNames 'lib'\n  }\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  addNames<Local>('lib')\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  run file('names.gradle')\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  load names\n}\n", "unrecognized_settings_form"),
+        (b"def x = \"${load('names')}\"\n", "unrecognized_settings_form"),
+        (b'def x = "${a ? {b} : c}"\n', "unrecognized_settings_form"),
+        (b"import static com.acme.Names.file\n", "unrecognized_settings_form"),
+        (b"import com.acme.file\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  properties.each {\n    it.value.name = 'lib'\n  }\n}\n", "unrecognized_settings_form"),
+        (b"pluginManagement {\n  x['a'].name = 'lib'\n}\n", "unrecognized_settings_form"),
+        # the same class, found by attacking the fix: a renamed import, an escape read before the code is, a string this reader
+        # would take for a comment or end too early, and a call inside a project's path
+        (b"import org.gradle.kotlin.dsl.apply as set\n", "unrecognized_settings_form"),
+        (b"// \\u000a include 'lib'\n", "unrecognized_settings_form"),
+        (b"def x = '\\u0027 + include(\\u0027lib\\u0027) + \\u0027'\n", "unrecognized_settings_form"),
+        (b"def x = $//a/$; include 'lib'\n", "unrecognized_settings_form"),
+        (b'def x = "${\'"\'}" + include("lib") + "${\'"\'}"\n', "unrecognized_settings_form"),
+        (b'def x = "${\'"\'} \' // " + include("lib")\n', "unrecognized_settings_form"),
+        (b"project(\"${include 'lib'}\").projectDir = file('x')\n", "unrecognized_settings_form"),
     ],
 )
 def test_settings_a_name_cannot_be_read_from_are_unknown(data: bytes, reason: str) -> None:
@@ -441,6 +470,73 @@ def test_every_literal_root_name_is_protected(data: bytes) -> None:
     """Codex CP1 review blocker 1: a conditional settings file keeps every name it may take, and the folder's own name,
     which applies when no assignment runs."""
     assert parse_settings(data).names("folder") == ("folder", "shop-ci", "shop")
+
+
+def test_an_include_may_run_over_several_lines() -> None:
+    assert parse_settings(b"include ':a',\n    // the web one\n    ':b:c'\nrootProject.name = 'shop'\n").names("f") == (
+        "f",
+        "shop",
+        "a",
+        "b",
+        "c",
+    )
+    assert parse_settings(b"include ':a',\n").unknown == "dynamic_include"
+
+
+ORDINARY = {
+    "groovy": """import org.gradle.api.initialization.resolve.RepositoriesMode
+pluginManagement {
+    repositories {
+        maven { url 'https://host.example/one' }
+        maven {
+            name = 'corp'
+            url = uri("${System.getenv('CORP') ?: 'https://host.example'}/maven")
+            credentials { username = System.getProperty('corp.user'); password = providers.gradleProperty('corp.pass').get() }
+            content { includeGroupByRegex 'com\\\\.acme.*'; excludeGroup 'org.other' }
+        }
+        gradlePluginPortal()
+    }
+    plugins { id 'org.springframework.boot' version '4.1.3' apply false }
+    resolutionStrategy { eachPlugin { if (requested.id.namespace == 'com.acme') { useModule("com.acme:gradle:${requested.version}") } } }
+}
+plugins { id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0' }
+dependencyResolutionManagement {
+    repositoriesMode.set(org.gradle.api.initialization.resolve.RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { mavenCentral() }
+    versionCatalogs { create('libs') { from(files('gradle/other.versions.toml')); version('boot', '4.1.3'); library('web', 'org.x', 'web').versionRef('boot') } }
+}
+toolchainManagement {
+    jvm { javaRepositories { repository('foojay') { resolverClass = org.gradle.toolchains.foojay.FoojayToolchainResolver } } }
+}
+def ci = System.getenv('CI') != null
+if (ci) { include 'ci-tools' }
+rootProject.name = 'shop'
+include 'lib'
+""",
+    "kotlin": """@file:Suppress("UnstableApiUsage")
+pluginManagement {
+    repositories { google(); mavenCentral(); maven("https://host.example/maven") { authentication { create<BasicAuthentication>("basic") } } }
+    plugins { id("org.springframework.boot") version "4.1.3" apply false }
+}
+plugins { id("com.gradle.develocity") version "4.0" }
+develocity { buildScan { termsOfUseUrl = "https://gradle.com/terms-of-service"; publishing.onlyIf { System.getenv("CI") != null } } }
+val ci: String = System.getenv("CI") ?: "no"
+val url = "https://host.example/${System.getenv("AREA") ?: 'a'}/x"
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+rootProject.name = "shop"
+if (ci == "yes") { include("ci-tools") }
+include(
+    "lib",
+)
+""",
+}
+
+
+@pytest.mark.parametrize("language", ORDINARY)
+def test_an_ordinary_settings_file_is_read(language: str) -> None:
+    """Fable on the fixes, 3: the closed list must hold what real settings files say, or lookups stop for no reason."""
+    settings = parse_settings(ORDINARY[language].encode())
+    assert settings.unknown is None and set(settings.names("shop")) == {"shop", "lib", "ci-tools"}
 
 
 def test_a_project_s_folder_can_be_set_without_stopping_lookups() -> None:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -269,22 +270,42 @@ _ROOT_NAME = re.compile(r"rootProject\s*\.\s*name\s*=\s*(.+)$", re.S)
 _QUOTED = re.compile(r"""(['"])([^'"$\\]*)\1""")
 # Only the statements below are read. Any other one could add or rename a project, so it makes the names unknown (Codex CP1
 # re-review, 3: `apply([from: 'names.gradle'])` runs a script that may name anything).
-_PLACING = re.compile(r"project\s*\([^()]*\)\s*\.\s*(?:projectDir|buildFileName)\s*=\s*(.+)$", re.S)  # moves a project, names nothing
+_PLACING = re.compile(r"project\s*\([^(){]*\)\s*\.\s*(?:projectDir|buildFileName)\s*=\s*(.+)$", re.S)  # moves a project, names nothing
 _VARIABLE = re.compile(r"(?:def|val|var|final|String|boolean|Boolean)\s+\w+(?:\s*:\s*\w+)?\s*=\s*(.+)$", re.S)
 _BRANCH = re.compile(r"(?:else\s+)?if\s*\((.*)\)$|else$", re.S)
-_HARMLESS = re.compile(r"""import\s[\w.* ]+$|@(?:file\s*:\s*)?Suppress\s*\([^()]*\)$|enableFeaturePreview\s*\(?\s*(['"])\w+\1\s*\)?$""")
-# Blocks about plugins, repositories and caches: what is in them names no project unless it reaches for the settings.
+# an import is read only from packages that cannot hold a project's own code under a known call's name
+_HARMLESS = re.compile(
+    r"""import\s(?:static\s)?(?:com\.gradle|org\.gradle|java|javax|kotlin)\.[\w.*]+$|@(?:file\s*:\s*)?Suppress\s*\([^()]*\)$|enableFeaturePreview\s*\(?\s*(['"])\w+\1\s*\)?$"""
+)
+# Blocks about plugins, repositories and caches: what is in them names no project while every call in it is a known one.
 _NEUTRAL = {
     "pluginManagement", "dependencyResolutionManagement", "buildscript", "buildCache", "develocity", "gradleEnterprise", "toolchainManagement",
 }  # fmt: skip
 _TEXT = re.compile(r"""(['"])(?:\\.|(?!\1).)*\1""", re.S)
-_REACHING = re.compile(  # on code whose strings are emptied; `/` may open a regular expression that hides code
-    r"(?i:rootProject)|\binclude(?:Flat|Build)?\b|\b(?:get)?[sS]ettings\b|\bproject\s*[('\"]|['\"]\s*\(|/"
-    r"|\b(?:findProject|gradle|getGradle|apply|evaluate|this|owner|delegate|invokeMethod|metaClass)\b"
+# An expression inside a string. A quote within one of its own strings is not read: this reader would lose its place.
+_TEMPLATE = re.compile(r"""\$\{((?:[^{}'"]|'[^'"{}]*'|"[^'"{}]*")*)\}""")
+# These read a value and nothing else; `getProperty` and `get` on anything else may fetch the settings by a name in a string.
+_READS = re.compile(r"(?<![\w.])System\s*\.\s*get(?:env|Property)\b(?=\s*\()|\.\s*get\s*\(\s*\)|\bapply\s+false\b")
+# Words that lead to the settings, and forms that may hide one: `/` and `$/` open a string, `[` and `.'x'` read by name.
+_REACHING = re.compile(
+    r"(?i:rootProject)|\binclude(?:Flat|Build)?\b|\b(?:get)?[sS]ettings\b|\bproject\s*[('\"]|['\"]\s*\(|\.\s*['\"]|[$/\[]"
+    r"|\b(?:findProject|(?<!org\.)gradle|apply|evaluate|this|thisObject|owner|delegate|metaClass|properties|binding|scriptTarget"
+    r"|startParameter)\b"
 )
-_CALL = re.compile(r"(\w+)\s*\(|\b(?!return\b|in\b)(\w+)\s+['\"]")  # `f(x)` and Groovy's `f 'x'`
+# `f(x)` and `f<T>(x)`, then Groovy's `f x`, where neither word is one of the language's own
+_CALL = re.compile(
+    r"(\w+)\s*(?:<[^<>()]*>\s*)?\("
+    r"|\b(?!(?:return|new|in|as|is|to|instanceof|def|val|var|final|else|String|boolean|Boolean)\b)(\w+)\s+"
+    r"(?=['\"]|(?!(?:in|as|is|to|instanceof|else)\b)\w)"
+)
 _PLAIN_CALLS = {
-    "getenv", "getProperty", "hasProperty", "toBoolean", "equals", "startsWith", "endsWith", "contains", "file", "File", "exists",
+    "if", "when", "file", "files", "File", "exists", "uri", "url", "hasProperty", "gradleProperty", "systemProperty", "environmentVariable", "orElse", "getOrElse", "getOrNull",
+    "isPresent", "toBoolean", "toString", "trim", "equals", "startsWith", "endsWith", "contains", "isEmpty", "isNotEmpty", "isNullOrEmpty",
+    "mavenCentral", "mavenLocal", "google", "gradlePluginPortal", "maven", "ivy", "flatDir", "dirs", "credentials", "create", "artifactUrls", "classpath",
+    "includeGroup", "includeGroupByRegex", "includeGroupAndSubgroups", "includeModule", "includeModuleByRegex", "includeVersion", "includeVersionByRegex",
+    "excludeGroup", "excludeGroupByRegex", "excludeGroupAndSubgroups", "excludeModule", "excludeModuleByRegex", "excludeVersion", "excludeVersionByRegex",
+    "set", "from", "version", "library", "bundle", "plugin", "alias", "id", "versionRef", "withoutVersion", "strictly", "require", "prefer", "reject", "useModule", "useVersion",
+    "repository", "local", "remote", "server", "tag", "value", "link", "termsOfUseUrl", "termsOfUseAgree", "termsOfServiceUrl", "termsOfServiceAgree",
 }  # fmt: skip
 # A settings plugin is code that can include projects; these are known not to.
 _SETTINGS_PLUGIN = re.compile(
@@ -299,16 +320,29 @@ _KNOWN_SETTINGS_PLUGINS = {
 }
 
 
-def _reaches(code: str) -> bool:
-    """Whether a statement could touch the settings: judged without its strings, unless one holds an expression."""
-    return _REACHING.search(_TEXT.sub("''", code)) is not None or ("${" in code and _REACHING.search(code) is not None)
-
-
-def _plain(expression: str) -> bool:
-    """An expression that reads a value and can do nothing else: literals, names and a few known calls."""
-    if "${" in expression or _reaches(expression):
+def _plain(code: str) -> bool:
+    """Code that cannot add or rename a project: every call in it, and in its strings' expressions, is a known one, and
+    nothing leads to the settings. A triple-quoted string is refused, since this reader would lose its place in it."""
+    inside = _TEMPLATE.findall(code)
+    if "'''" in code or '"""' in code or code.count("${") != len(inside) or not all(map(_plain, inside)):
         return False
-    return {name for pair in _CALL.findall(_TEXT.sub("''", expression)) for name in pair if name} <= _PLAIN_CALLS
+    bare = _READS.sub("", _TEXT.sub("''", code))
+    return _REACHING.search(bare) is None and {name for pair in _CALL.findall(bare) for name in pair if name} <= _PLAIN_CALLS
+
+
+def _continued(segments: Iterable[tuple[str, str, int]]) -> Iterator[tuple[str, str]]:
+    """The segments, with a statement that ends in a comma joined to the one after it (``include 'a',`` over two lines)."""
+    held = ""
+    for kind, segment, _line in segments:
+        if held and kind == "close":
+            yield "statement", held
+        segment, held = f"{held} {segment}".strip() if kind != "close" else segment, ""
+        if kind == "statement" and segment.endswith(","):
+            held = segment
+        else:
+            yield kind, segment
+    if held:
+        yield "statement", held
 
 
 def _known_plugin(statement: str) -> bool:
@@ -347,8 +381,10 @@ def parse_settings(data: bytes) -> GradleSettings:
     roots: list[str] = []
     projects: list[str] = []
     unknown = GradleSettings((), (), "unrecognized_settings_form")
+    if "\\u" in text:
+        return unknown  # older Groovy reads these before anything else, so one can end a string or a comment
     blocks: list[str] = []  # the open blocks: "if", "plugins" or "neutral"
-    for kind, segment, _line in _segments(text):
+    for kind, segment in _continued(_segments(text)):
         if kind == "close":
             if not blocks:
                 return unknown
@@ -356,7 +392,7 @@ def parse_settings(data: bytes) -> GradleSettings:
         elif segment.startswith("includeBuild"):
             return GradleSettings((), (), "included_build")  # a composite build brings projects named elsewhere
         elif (inside := next((block for block in blocks if block != "if"), None)) is not None:
-            if _reaches(segment) if inside == "neutral" else kind == "open" or not _known_plugin(segment):
+            if not _plain(segment) if inside == "neutral" else kind == "open" or not _known_plugin(segment):
                 return unknown
             if kind == "open":
                 blocks.append(inside)
@@ -376,7 +412,10 @@ def parse_settings(data: bytes) -> GradleSettings:
                 return GradleSettings((), (), "dynamic_root_name")
             roots.append(literal.group(2))
         elif found := _INCLUDE.match(segment):
-            arguments = [argument.strip() for argument in found.group(2).split(",")]
+            listed = found.group(2).strip()
+            arguments = [
+                argument.strip() for argument in (listed[:-1] if segment.endswith(")") and listed.endswith(",") else listed).split(",")
+            ]
             literals = [_QUOTED.fullmatch(argument) for argument in arguments]
             if not all(literals):
                 return GradleSettings((), (), "dynamic_include")

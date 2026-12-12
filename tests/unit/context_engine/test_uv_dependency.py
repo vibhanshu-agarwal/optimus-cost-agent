@@ -196,7 +196,7 @@ def test_the_module_uses_only_the_stdlib_and_packaging() -> None:
     tree = ast.parse(Path(uv_module.__file__).read_text(encoding="utf-8"))
     roots = {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
     roots |= {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    stdlib = {"__future__", "dataclasses", "functools", "re", "tomllib", "collections", "typing", "urllib"}
+    stdlib = {"__future__", "dataclasses", "functools", "math", "re", "tomllib", "collections", "typing", "urllib"}
     assert roots <= stdlib | {"packaging", "context_engine"}
     assert not any(isinstance(node, ast.ImportFrom) and node.module == "urllib.request" for node in ast.walk(tree))
 
@@ -722,3 +722,147 @@ def test_a_diff_shows_a_move_within_one_kind_of_source(before: str, after: str) 
     assert "k3y" not in repr(result)
     pypi = [locked(f'registry = "https://pypi.org/simple{end}"') for end in ("", "/")]
     assert uv_diff_result(*pypi).rows[1:] == ()  # one index, spelled two ways
+
+
+def _fresh(declared: str, locked: str, tool: str = "", lock_head: str = "") -> UvGraph:
+    """One project and its lock: a declared requirement beside the lock's record of it, and each side's settings."""
+    project = f'[project]\nname = "app"\nversion = "1"\ndependencies = [{declared}]\n[tool.uv]\n{tool}\n'
+    lock = f'version = 1\n{lock_head}\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
+    lock += f"[package.metadata]\nrequires-dist = [{locked}]\n"
+    return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None)
+
+
+@pytest.mark.parametrize(
+    ("declared", "locked"),
+    [
+        ("python_version < '3.13' and platform_machine == 's390x'", "python_full_version < '3.13' and platform_machine == 's390x'"),
+        ("sys_platform == 'cygwin' and platform_machine == 'armv7l'", "platform_machine == 'armv7l' and sys_platform == 'cygwin'"),
+        (
+            "platform_machine == 'ppc64le' or platform_machine == 'i686' and python_version >= '3.13'",
+            "(python_full_version >= '3.13' and platform_machine == 'i686') or platform_machine == 'ppc64le'",
+        ),
+        ("'win32' == sys_platform and '3.13' > python_version", "python_full_version < '3.13' and sys_platform == 'win32'"),
+        (
+            "implementation_name == 'graalpy' and python_version < '3.13'",
+            "python_full_version < '3.13' and implementation_name == 'graalpy'",
+        ),
+    ],
+)
+def test_uvs_spelling_of_an_unchanged_marker_is_fresh(declared: str, locked: str) -> None:
+    """Fable on the fixes, 2: each pair is real uv 0.11.29 output, on a platform no fixed sample holds."""
+    assert _fresh(f'"foo; {declared}"', f'{{ name = "foo", marker = "{locked}" }}').stale == ()
+    for old, new in (("s390x", "s390"), ("cygwin", "ios"), ("i686", "i386"), ("win32", "win64"), ("graalpy", "pyston")):
+        if old in declared:
+            assert _fresh(f'"foo; {declared}"', f'{{ name = "foo", marker = "{locked.replace(old, new)}" }}').stale == (
+                "requires_dist_changed",
+            )
+
+
+@pytest.mark.parametrize(
+    ("declared", "locked"),
+    [
+        ("platform_system == 'FreeBSD'", "platform_system == 'SunOS'"),
+        ("python_full_version in '3.12.123'", "python_full_version == '3.12.1' or python_full_version == '3.12.123'"),
+    ],
+)
+def test_a_marker_no_sample_can_settle_is_compared_by_its_text(declared: str, locked: str) -> None:
+    assert _fresh(f'"foo; {declared}"', f'{{ name = "foo", marker = "{locked}" }}').stale == ("requires_dist_changed",)
+    assert _fresh(f'"foo; {declared}"', f'{{ name = "foo", marker = "{declared}" }}').stale == ()
+
+
+@pytest.mark.parametrize(("floor", "stale"), [("3.12", ()), ("3.7", ("requires_dist_changed",))])
+def test_a_marker_every_admitted_python_meets_is_no_marker(floor: str, stale: tuple[str, ...]) -> None:
+    """Real uv 0.11.29 drops it from the lock."""
+    project = f'[project]\nname = "app"\nversion = "1"\nrequires-python = ">={floor}"\ndependencies = ["foo; python_version >= \'3.8\'"]\n'
+    lock = f'version = 1\nrequires-python = ">={floor}"\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
+    lock += '[package.metadata]\nrequires-dist = [{ name = "foo" }]\n'
+    assert project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None).stale == stale
+
+
+def test_a_marker_naming_too_many_targets_is_stale_not_slow() -> None:
+    names = [f"m{n}" for n in range(400)]
+    declared, locked = (" or ".join(f"platform_machine == '{name}'" for name in side) for side in (names, names[::-1]))
+    assert _fresh(f'"foo; {declared}"', f'{{ name = "foo", marker = "{locked}" }}').stale == ("requires_dist_changed",)
+
+
+@pytest.mark.parametrize(
+    ("declared", "locked"),
+    [
+        (">=1.0.0-rc1", ">=1.0.0rc1"),
+        (">=v1.0,<2.0.0", ">=1.0,<2.0.0"),
+        ("==1.0+Local-1", "==1.0+local.1"),
+        ("==1.0-1", "==1.0.post1"),
+        ("!=1.2.0,>=01", ">=1,!=1.2.0"),
+        ("==v1.0.*", "==1.0.*"),
+        ("===not-a-version", "===not-a-version"),
+    ],
+)
+def test_uvs_spelling_of_an_unchanged_version_is_fresh(declared: str, locked: str) -> None:
+    """Fable on the fixes, 7, from real uv 0.11.29."""
+    assert _fresh(f'"foo{declared}"', f'{{ name = "foo", specifier = "{locked}" }}').stale == ()
+    assert _fresh(f'"foo{declared}"', '{ name = "foo", specifier = ">=3" }').stale == ("requires_dist_changed",)
+
+
+def test_a_version_range_on_a_source_is_not_in_the_lock() -> None:
+    """Real uv 0.11.29 drops the range of a requirement a source answers, but not of one an index answers."""
+    path, index = '[tool.uv.sources]\nfoo = { path = "foo" }', '[tool.uv.sources]\nfoo = { index = "corp" }'
+    assert _fresh('"foo>=1"', '{ name = "foo", directory = "foo" }', path).stale == ()
+    assert _fresh('"foo>=1"', '{ name = "foo", index = "https://host.example/simple" }', index).stale == ("requires_dist_changed",)
+
+
+@pytest.mark.parametrize(
+    ("tool", "head", "stale", "unchecked"),
+    [
+        ('exclude-dependencies = ["Foo.Bar"]', '[manifest]\nexcludes = ["foo-bar"]', (), ()),
+        ('exclude-dependencies = ["idna"]', "", ("constraints_changed",), ()),
+        ('exclude-dependencies = ["foo"]\n[tool.uv.sources]\nfoo = { path = "foo" }', '[manifest]\nexcludes = ["foo"]', (), ()),
+        ("", '[manifest]\nexcludes = ["idna"]', ("constraints_changed",), ()),
+        ('resolution = "lowest"', '[options]\nresolution-mode = "lowest"', (), ()),
+        ('resolution = "lowest"', "", ("settings_changed",), ()),
+        (
+            'resolution = "highest"\nprerelease = "if-necessary-or-explicit"\nfork-strategy = "requires-python"\nenvironments = []',
+            "",
+            (),
+            (),
+        ),
+        ("environments = [\"sys_platform == 'linux'\"]", "", ("settings_changed",), ()),
+        ("environments = [\"sys_platform == 'linux'\"]", "supported-markers = [\"sys_platform == 'linux'\"]", (), ()),
+        ('dependency-metadata = [{ name = "foo" }]', "", ("settings_changed",), ()),
+        # uv writes the date in full, and a setting may come from uv.toml, the user's own settings or the command line
+        ('exclude-newer = "2026-01-01"', '[options]\nexclude-newer = "2026-01-01T18:30:00Z"', (), ("resolution_settings",)),
+        ("", '[options]\nresolution-mode = "lowest"', (), ("resolution_settings",)),
+    ],
+)
+def test_the_settings_the_lock_was_resolved_under_are_compared(
+    tool: str, head: str, stale: tuple[str, ...], unchecked: tuple[str, ...]
+) -> None:
+    """Fable on the fixes, 4: `uv lock --check` of real uv 0.11.29 calls each change of these stale."""
+    graph_ = _fresh("", "", tool, head)
+    assert (graph_.stale, graph_.unchecked) == (stale, unchecked)
+
+
+def test_a_project_with_another_version_than_its_lock_is_stale() -> None:
+    def stale(version: str, locked: str) -> tuple[str, ...]:
+        lock = f'version = 1\n[[package]]\nname = "app"\n{locked}\nsource = {{ virtual = "." }}\n'
+        project = f'[project]\nname = "app"\n{version}\n'
+        return project_lock(parse_uv_lock(lock.encode()), parse_pyproject(project.encode()), member="app", target=None).stale
+
+    assert stale('version = "1.0.0-rc1"', 'version = "1.0.0rc1"') == stale('dynamic = ["version"]', "") == ()
+    assert stale('version = "2"', 'version = "1"') == stale('version = "2"', "") == ("members_changed",)
+    with pytest.raises(UvRejected, match="pyproject_malformed"):
+        parse_pyproject(b'[project]\nname = "app"\nversion = "not a version"\n')
+
+
+def test_a_diff_shows_a_move_beside_another_change() -> None:
+    """Fable on the fixes, 6."""
+
+    def forked(first: str, second: str) -> UvGraph:
+        text = 'version = 1\n[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [\n'
+        text += f'{{ name = "foo", version = "1.0", source = {{ git = "{first}" }} }}, {{ name = "foo", version = "{second}", source = {{ git = "x" }} }}]\n'
+        text += f'[[package]]\nname = "foo"\nversion = "1.0"\nsource = {{ git = "{first}" }}\n'
+        text += f'[[package]]\nname = "foo"\nversion = "{second}"\nsource = {{ git = "x" }}\n'
+        return project_lock(parse_uv_lock(text.encode()), parse_pyproject(b'[project]\nname = "app"\n'), member="app", target=None)
+
+    moved = "changed foo 1.0, 2.0 -> 1.0, 3.0 (another address or revision of its source) [basis: lock]"
+    assert uv_diff_result(forked("a", "2.0"), forked("b", "3.0")).rows[1:] == (moved,)
+    assert uv_diff_result(forked("a", "2.0"), forked("a", "3.0")).rows[1:] == ("changed foo 1.0, 2.0 -> 1.0, 3.0 [basis: lock]",)
