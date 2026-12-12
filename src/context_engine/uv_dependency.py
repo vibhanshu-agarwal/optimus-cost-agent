@@ -149,12 +149,14 @@ class UvProject:
     unread: tuple[str, ...] = ()  # why what this file says of the resolution cannot be compared
     configured: bool = False  # it has a `[tool.uv]` table, so uv looks for its settings no further up
     addresses: Mapping[str, str] = field(default_factory=dict)  # an index's name -> its address, spelled as a lock's reference
+    installed: bool | None = None  # whether uv installs the project itself; None when this file does not say
+    heads: bool = False  # it has a workspace table, which uv refuses in a member
 
     def under(self, root: UvProject) -> UvProject:
         """This member with its workspace root's sources, its own first. uv looks a root source's index up in the member's table
         first, so a name that both give another address is said (Fable on the fifth review's fixes)."""
         moved = any(root.addresses.get(name, address) != address for name, address in self.addresses.items())
-        unread = (*self.unread, "resolution_settings") if moved else self.unread
+        unread = (*self.unread, *["resolution_settings"] * moved, *["workspace_members"] * (self.heads and self is not root))
         return replace(self, sources={**root.sources, **self.sources}, unread=unread)
 
     @property
@@ -295,6 +297,8 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         tuple(unread),
         configured,
         {name: _index_reference(url) for name, url in addresses.items()},
+        tool["package"] if isinstance(tool.get("package"), bool) else True if "build-system" in document else None,
+        "workspace" in tool,
     )
 
 
@@ -324,7 +328,7 @@ def _source_reference(entry: object, addresses: Mapping[str, str], base: str) ->
     if not isinstance(entry, dict) or not any(key in entry and entry.keys() - {key} <= beside for key, beside in _SOURCE_KEYS.items()):
         return _CONDITIONAL  # a condition, or a form that is not read, such as an archive inside a Git repository
     if entry.get("workspace") is True:
-        return _WORKSPACE
+        return _WORKSPACE if entry.get("editable") is not False else _CONDITIONAL  # uv locks such a member as another kind
     text = {key: value for key, value in entry.items() if isinstance(value, str)}
     folder = text.get("subdirectory", "")
     if "git" in text:
@@ -748,7 +752,10 @@ def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...
         locked_as = lock.settings.get(word, usual)
         if locked_as is None or usual is not None and locked_as != value:
             reasons.append("settings_changed")
+    named = {item for project in (root, *(project for _, project in projects)) for item in project.sources.items()}
     for package, project in projects:
+        if _kind_changed(package, project, lock, named):
+            reasons.append("members_changed")
         # a version left to the build backend now is not the one the lock holds (Codex CP1 fourth review, 6)
         if project.name and project.name != package.name or project.version != (package.version or ""):
             reasons.append("members_changed")
@@ -761,6 +768,17 @@ def _stale(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...
         if not _same_groups(project.groups, package.requires_dev or {}, project, lock):
             reasons.append("requires_dev_changed")
     return tuple(dict.fromkeys(reasons))
+
+
+def _kind_changed(package: LockPackage, project: UvProject, lock: UvLock, sources: set[tuple[str, str]]) -> bool:
+    """Whether uv 0.11.29 installs this local package now and the lock says otherwise (`virtual`), or the reverse. A member that
+    does not say is installed once a source names it; a conditional source is said as unchecked."""
+    if package.name not in lock.members and not package.at_root:  # a path dependency: the source that asks for it is compared
+        return package.source_key.startswith("directory=") and project.installed is False
+    if project.installed is None and (project.name, _CONDITIONAL) in sources:
+        return False
+    installed = (project.name, _WORKSPACE) in sources if project.installed is None else project.installed
+    return installed == package.source_key.startswith("virtual=")
 
 
 def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str, ...]:
@@ -783,6 +801,8 @@ def _unchecked(projects: _Projects, lock: UvLock, root: UvProject) -> tuple[str,
             found.append("resolution_settings")
         if project.dynamic:
             found.append("dynamic_requirements")
+    if any(name in lock.members and source.startswith("local ") for name, source in named):  # uv wants `workspace = true` there
+        found.append("workspace_members")
     return tuple(dict.fromkeys(found))
 
 

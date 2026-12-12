@@ -645,6 +645,11 @@ class DependencySession:
                 graph = replace(graph, unchecked=(*graph.unchecked, "outside_packages"))  # what they declare now cannot be read
             if elsewhere:
                 graph = replace(graph, unchecked=tuple(dict.fromkeys((*graph.unchecked, "resolution_settings"))))
+            for path in (declared or set()) - projects.keys():  # uv refuses a member's folder without a usable project file,
+                above, name = posixpath.split(posixpath.dirname(path))  # but passes over one that is not there, or hidden
+                listed[above] = inside = self.folders(above)
+                if inside is None or name in inside and not (name.startswith(".") and reads[path] == "reason:missing"):
+                    declared = None
             if declared is None:  # a member that is not in the lock may have a name the lock takes from PyPI
                 graph = replace(graph, unchecked=(*graph.unchecked, "workspace_members"))
             elif (declared & projects.keys()) - {workspace_root} != locked - {workspace_root}:
@@ -659,8 +664,8 @@ class DependencySession:
         """The project files the workspace root may take as members now, or None when that cannot be established; each folder
         a pattern is matched in is added to ``listed`` (Codex CP1 re-review, 2)."""
         # shortcut: a pattern is read for its last folder only (`packages/*`); a workspace with any other one gets no public
-        # lookup. An excluded pattern is not read either: what it leaves out then reads as a changed workspace.
-        if root is None:
+        # lookup, and neither does one that excludes by a pattern.
+        if root is None or any(set(pattern) & set("*?[]{}") for pattern in root.workspace_excluded):
             return None
         found: set[str | None] = set()
         for pattern in root.workspace_members:
@@ -675,8 +680,7 @@ class DependencySession:
                     return None
                 names = (name for name in inside if fnmatchcase(name, last))
             found.update(normalize_selector(posixpath.join(folder, name)) for name in names)
-        literal = (pattern for pattern in root.workspace_excluded if not set(pattern) & set("*?[]{}"))
-        found -= {normalize_selector(posixpath.join(lock_folder, pattern)) for pattern in literal} - {None}
+        found -= {normalize_selector(posixpath.join(lock_folder, pattern)) for pattern in root.workspace_excluded} - {None}
         return {posixpath.join(folder, UV_PROJECT) for folder in found if folder is not None} if None not in found else None
 
     def _estimate(self, selector: str | None, phase: Phase, profiles: frozenset[str]) -> Estimate | OperationResult:

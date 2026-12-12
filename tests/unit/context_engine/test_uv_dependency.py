@@ -41,6 +41,9 @@ fast = ["orjson>=3"]
 test = ["pytest>=8", {include-group = "lint"}]
 lint = ["ruff"]
 
+[build-system]
+requires = ["hatchling"]
+
 [tool.uv.workspace]
 members = ["libs/*"]
 
@@ -532,7 +535,7 @@ def test_another_members_changed_requirements_make_the_lock_stale() -> None:
     lock = parse_uv_lock(
         b'version = 1\n[manifest]\nmembers = ["app", "core"]\n'
         b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
-        b'[[package]]\nname = "core"\nversion = "1"\nsource = { editable = "core" }\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { virtual = "core" }\n'
         b'[[package]]\nname = "lib"\nversion = "1"\nsource = { editable = "lib" }\n'
     )
     app, core, lib = (parse_pyproject(f'[project]\nname = "{name}"\nversion = "1"\n'.encode()) for name in ("app", "core", "lib"))
@@ -548,6 +551,34 @@ def test_another_members_changed_requirements_make_the_lock_stale() -> None:
     assert stale(core, changed["lib"]) == stale(changed["core"], lib) == ("requires_dist_changed",)
     renamed = parse_pyproject(b'[project]\nname = "core-next"\nversion = "1"\n')
     assert stale(renamed, lib) == ("members_changed",)  # Codex CP1 re-review, answer 3: the folder keeps its place in the lock
+
+
+@pytest.mark.parametrize("member", [True, False])
+@pytest.mark.parametrize(
+    ("says", "named", "kind"),
+    [
+        ("", False, "virtual"),
+        ("", True, "editable"),
+        ("[build-system]", False, "editable"),
+        ("[tool.uv]\npackage = true", False, "editable"),
+        ("[build-system]\n[tool.uv]\npackage = false", True, "virtual"),
+    ],
+)
+def test_a_member_that_uv_would_lock_as_another_kind_is_stale(says: str, named: bool, kind: str, member: bool) -> None:
+    """Fable on the sixth review's fixes, 2: as real uv 0.11.29 locks each one, `directory` for a member its source calls not
+    editable. A path dependency is what its source says, unless it says itself that it is no package."""
+    source = "[tool.uv.sources]\ncore = { workspace = true }" * named
+    app = parse_pyproject(f'[project]\nname = "app"\nversion = "1"\n{source}'.encode())
+    core = parse_pyproject(f'[project]\nname = "core"\nversion = "1"\n{says}'.encode())
+    members = '[manifest]\nmembers = ["app", "core"]' * member
+    for locked in ("virtual", "editable", "directory"):
+        lock = parse_uv_lock(
+            f'version = 1\n{members}\n[[package]]\nname = "app"\nversion = "1"\nsource = {{ virtual = "." }}\n'
+            f'[[package]]\nname = "core"\nversion = "1"\nsource = {{ {locked} = "core" }}\n'.encode()
+        )
+        changed = (locked == "virtual") != (kind == "virtual") if member else locked == "directory" and "false" in says
+        stale = project_lock(lock, app, member="app", target=None, workspace=((lock.packages[1], core),)).stale
+        assert stale == (("members_changed",) if changed else ()), locked
 
 
 def test_every_direct_reference_a_project_declares_is_named() -> None:
@@ -685,7 +716,7 @@ def test_a_tag_and_a_branch_of_one_name_are_two_sources() -> None:
 
 def test_requirements_kept_outside_the_project_table_are_unchecked() -> None:
     """The class of Codex CP1 re-review 6: a build backend holds them, so nothing here shows whether the lock still fits."""
-    project = b'[project]\nname = "app"\nrequires-python = ">=3.12"\ndynamic = ["version", "dependencies"]\n'
+    project = b'[project]\nname = "app"\nrequires-python = ">=3.12"\ndynamic = ["version", "dependencies"]\n[build-system]\n'
     lock = (
         b'version = 1\nrequires-python = ">=3.12"\n[[package]]\nname = "app"\nsource = { editable = "." }\n'
         b'[package.metadata]\nrequires-dist = [{ name = "idna" }]\n'
@@ -699,7 +730,7 @@ def test_requires_python_is_compared_for_the_whole_workspace() -> None:
     lock = parse_uv_lock(
         b'version = 1\nrequires-python = ">=3.12, <3.14"\n[manifest]\nmembers = ["app", "core"]\n'
         b'[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
-        b'[[package]]\nname = "core"\nversion = "1"\nsource = { editable = "core" }\n'
+        b'[[package]]\nname = "core"\nversion = "1"\nsource = { virtual = "core" }\n'
     )
 
     def stale(app: str, core: str) -> tuple[str, ...]:

@@ -1415,6 +1415,9 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["requests>=2", "colorama; sys_platform == 'win32'"]
 
+[build-system]
+requires = ["hatchling"]
+
 [dependency-groups]
 test = ["pytest>=8"]
 """
@@ -1564,6 +1567,9 @@ name = "app"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["requests>=2", "idna", "corp-billing", "internal-lib", "acme-tool", "colorama; sys_platform == 'win32'"]
+
+[build-system]
+requires = ["hatchling"]
 
 [[tool.uv.index]]
 name = "corp"
@@ -2022,7 +2028,7 @@ source = { virtual = "." }
 [[package]]
 name = "core"
 version = "1.0"
-source = { editable = "libs/core" }
+source = { virtual = "libs/core" }
 dependencies = [{ name = "idna" }]
 [package.metadata]
 requires-dist = [{ name = "idna" }]
@@ -2172,7 +2178,7 @@ def _uv_workspace(members: bytes, table: bytes = b"") -> dict[str, bytes]:
     """A root and one member, `libs/core`, as real uv 0.11.29 locks them."""
     lock = MEMBER_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app", "core"]\n\n[[package]]', 1)
     return {
-        "pyproject.toml": PYPI_PYPROJECT + b"[tool.uv.workspace]\nmembers = [" + members + b"]\n" + table,
+        "pyproject.toml": PYPI_PYPROJECT + b"core = { workspace = true }\n[tool.uv.workspace]\nmembers = [" + members + b"]\n" + table,
         "uv.lock": lock,
         "libs/core/pyproject.toml": b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["idna"]\n',
     }
@@ -2191,7 +2197,7 @@ def test_a_workspace_whose_members_the_lock_holds_is_looked_up(pypi_online: Worl
     files = _uv_workspace(*MEMBERS[members])
     if members == "excluded":
         files["libs/old/pyproject.toml"] = b'[project]\nname = "old"\n'
-    files["libs/notes/readme.md"] = b"no project here"
+    files["libs/.notes/readme.md"] = b"no project here"  # uv passes over a hidden folder without one
     result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
     assert _row(result, "idna==3.10").startswith("idna==3.10: no_match"), result.frontier
 
@@ -2215,15 +2221,40 @@ def test_a_member_added_without_a_relock_sends_nothing(pypi_online: World, tmp_p
     assert pypi_online.sent() == []
 
 
-def test_an_excluded_pattern_hides_no_member(pypi_online: World, tmp_path: Path) -> None:
-    """Fable on the fixes, 5: uv reads `[old]` as a pattern, which does not name the folder of that name."""
-    files = {
-        **_uv_workspace(b'"libs/*"', b'exclude = ["libs/[old]"]\n'),
-        "libs/[old]/pyproject.toml": b'[project]\nname = "idna"\nversion = "1"\n',
-    }
-    result = pypi_online.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
-    assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.uv_lock_stale [basis: lock]"
-    assert pypi_online.sent() == []
+CORE = b'[project]\nname = "core"\nversion = "1.0"\ndependencies = ["idna"]\n'
+EXCLUDES = b"[tool.uv.workspace]\nexclude = "
+# what is edited after the lock, the file's text before and after it, and how the product says what real uv 0.11.29 refuses
+WORKSPACE_EDITS: dict[str, tuple[str, bytes, bytes, str]] = {
+    "as locked": ("pyproject.toml", b"", b"", ""),
+    "member excluded by a pattern": ("pyproject.toml", b"[tool.uv.workspace]\n", EXCLUDES + b'["libs/c*"]\n', "not fully checked: workspace_members"),
+    "everything excluded": ("pyproject.toml", b"[tool.uv.workspace]\n", EXCLUDES + b'["libs/*"]\n', "not fully checked: workspace_members"),
+    "folder without a project": ("libs/old/readme.md", b"", b"left by a branch switch", "not fully checked: workspace_members"),
+    "hidden folder without a project": ("libs/.old/readme.md", b"", b"x", ""),
+    "nested workspace": ("libs/core/pyproject.toml", b"[project]", b"[tool.uv.workspace]\n[project]", "not fully checked: workspace_members"),
+    "member by its path": ("pyproject.toml", b"core = { workspace = true }", b'core = { path = "libs/core", editable = true }', "stale: members_changed, not fully checked: workspace_members"),
+    "member not editable": ("pyproject.toml", b"workspace = true }", b"workspace = true, editable = false }", "not fully checked: conditional_sources"),
+    "member editable": ("pyproject.toml", b"workspace = true }", b"workspace = true, editable = true }", ""),
+    "root no package": ("pyproject.toml", b"[tool.uv.workspace]", b"[tool.uv]\npackage = false\n[tool.uv.workspace]", "stale: members_changed"),
+    "root without its build system": ("pyproject.toml", b'[build-system]\nrequires = ["hatchling"]\n', b"", "stale: members_changed"),
+    "member no package": ("libs/core/pyproject.toml", b"[project]", b"[tool.uv]\npackage = false\n[project]", "stale: members_changed"),
+    "member with a build system": ("libs/core/pyproject.toml", b"[project]", b'[build-system]\nrequires = ["hatchling"]\n[project]', ""),
+    "member no source names": ("pyproject.toml", b"core = { workspace = true }\n", b"", "stale: members_changed"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("edited", WORKSPACE_EDITS)
+def test_an_edit_of_the_workspace_that_uv_refuses_sends_nothing(tmp_path: Path, edited: str) -> None:
+    """Fable on the sixth review's fixes, 1 to 5. The root is a package and its source names the member, so uv locks both as editable."""
+    path, was, now, said = WORKSPACE_EDITS[edited]
+    files = _uv_workspace(b'"libs/*"')
+    text = files.get(path, b"")
+    assert was in text
+    files[path] = text.replace(was, now, 1) if was else text + now
+    for live in pypi_world():
+        result = live.session(workspace(tmp_path, files)).advisories(UV_LINUX, phase="explicit")
+        lines = [line.partition("; ")[0] for line in result.frontier if line.startswith("lock ")]
+        assert lines == [f"lock {part}" for part in said.split(", ") if part]
+        assert len(live.sent()) == (0 if said else 1)
 
 
 def test_a_setting_the_lock_shows_alone_is_said_and_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
@@ -2272,13 +2303,13 @@ def test_a_member_the_workspace_no_longer_has_makes_the_lock_stale(pypi_online: 
 def test_a_member_that_appears_after_the_estimate_sends_nothing(pypi_online: World, tmp_path: Path, added: str) -> None:
     """Codex CP1 re-review 2: the folders a pattern was matched in are looked at again, and so is each project file that was
     not there."""
-    root = workspace(tmp_path, {**_uv_workspace(b'"libs/*"'), "libs/idna/readme.md": b"not yet"})
+    root = workspace(tmp_path, {**_uv_workspace(b'"libs/*"'), "libs/.idna/readme.md": b"not yet"})
     session = pypi_online.session(root)
     session.inventory(UV_LINUX, phase="explicit")
     if added == "folder":
         (root / "libs" / "new").mkdir()
     else:
-        (root / "libs" / "idna" / "pyproject.toml").write_bytes(b'[project]\nname = "idna"\n')
+        (root / "libs" / ".idna" / "pyproject.toml").write_bytes(b'[project]\nname = "idna"\n')
     result = session.advisories(UV_LINUX, phase="explicit")
     assert _row(result, "idna==3.10") == "idna==3.10: failed dependency.workspace_changed [basis: lock]"
     assert pypi_online.sent() == []
@@ -2310,7 +2341,9 @@ def test_the_roots_sources_do_not_reach_a_local_package_outside_its_workspace(on
 def test_a_local_dependency_moved_to_another_folder_of_its_name_sends_nothing(pypi_online: World, tmp_path: Path) -> None:
     """Real uv 0.11.29 calls the lock stale: the versions below the dependency are the old folder's. A member's path is from
     the member's own folder, and the lock's from the lock."""
-    root = PYPI_PYPROJECT.replace(b'"idna", "corp', b'"corp') + b'[tool.uv.workspace]\nmembers = ["libs/core"]\n'
+    root = (
+        PYPI_PYPROJECT.replace(b'"idna", "corp', b'"corp') + b'core = { workspace = true }\n[tool.uv.workspace]\nmembers = ["libs/core"]\n'
+    )
     lock = MEMBER_LOCK.replace(b'    { name = "idna" },\n    { name = "corp-billing" },\n    { name = "internal-lib" },\n    { name = "acme-tool", index',
                                b'    { name = "corp-billing" },\n    { name = "internal-lib" },\n    { name = "acme-tool", index', 1)  # fmt: skip
     lock = lock.replace(b"[[package]]", b'[manifest]\nmembers = ["app", "core"]\n\n[[package]]', 1)
@@ -2327,7 +2360,7 @@ def test_a_local_dependency_moved_to_another_folder_of_its_name_sends_nothing(py
 
 def test_the_roots_sources_reach_the_members_of_its_workspace(online: World, tmp_path: Path) -> None:
     """A member asks for `near` and only the root says where it is, as real uv 0.11.29 accepts and records; its own source wins."""
-    root = PYPI_PYPROJECT + b'near = { path = "near" }\n[tool.uv.workspace]\nmembers = ["libs/core"]\n'
+    root = PYPI_PYPROJECT + b'near = { path = "near" }\ncore = { workspace = true }\n[tool.uv.workspace]\nmembers = ["libs/core"]\n'
     lock = MEMBER_LOCK.replace(b"[[package]]", b'[manifest]\nmembers = ["app", "core"]\n\n[[package]]', 1)
     was = b'[package.metadata]\nrequires-dist = [{ name = "idna" }]\n'
     assert lock.count(was) == 1
@@ -2407,6 +2440,7 @@ MOVED = {  # what changed since the lock, and how it is said
     "direct url": (PYPI_PYPROJECT, ARCHIVE.replace(b'path = "', b'url = "https://host.example/'), "not fully checked: archive_sources"),
     "group range": (PYPI_PYPROJECT + b'[tool.uv.dependency-groups]\ntest = { requires-python = ">=3.14" }\n', b"", "not fully checked: group_python"),
     "dynamic version": (PYPI_PYPROJECT.replace(b'version = "0.1.0"', b'dynamic = ["version"]'), b"", "stale: members_changed"),
+    "no package": (PYPI_PYPROJECT + b"[tool.uv]\npackage = false\n", b"", "stale: members_changed"),
 }  # fmt: skip
 
 
