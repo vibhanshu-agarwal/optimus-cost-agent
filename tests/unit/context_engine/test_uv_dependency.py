@@ -662,7 +662,8 @@ def test_an_archive_s_folder_is_part_of_its_source() -> None:
     row = '[[package]]\nname = "foo"\nversion = "1"\nsource = {{ url = "https://h.example/a.zip", subdirectory = {} }}\n'
     one, two = (parse_uv_lock(("version = 1\n" + row.format(folder)).encode()) for folder in ('"one"', '"two"'))
     assert one.packages[0].source == "url" and one.packages[0].source_key != two.packages[0].source_key
-    turned = parse_uv_lock(b'version = 1\n[[package]]\nname = "foo"\nsource = { subdirectory = "one", url = "https://h.example/a.zip" }\n')
+    other_order = row.replace("url = ", "subdirectory = {}, url = ").replace(", subdirectory = {} }}", " }}")
+    turned = parse_uv_lock(("version = 1\n" + other_order.format('"one"')).encode())
     assert one.unread == turned.unread == ("archive_sources",) and turned.packages[0].source_key == one.packages[0].source_key
     with pytest.raises(UvRejected, match="lock_malformed"):
         parse_uv_lock(("version = 1\n" + row.format("1")).encode())
