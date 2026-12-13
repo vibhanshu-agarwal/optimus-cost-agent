@@ -781,7 +781,7 @@ def ensure_memory_redis(root: Path, *, start: bool = True, log: Callable[[str], 
     try:
         _literal, config, refusal = read_memory_index_config(root)
     except MemoryIndexConfigError as exc:
-        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc.code})")
+        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc})")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
     return _ensure_dedicated_redis(
@@ -794,7 +794,7 @@ def ensure_memory_store_redis(root: Path, *, start: bool = True, log: Callable[[
     try:
         _literal, config, refusal = read_memory_store_config(root)
     except MemoryStoreConfigError as exc:
-        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc.code})")
+        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc})")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
     return _ensure_dedicated_redis(

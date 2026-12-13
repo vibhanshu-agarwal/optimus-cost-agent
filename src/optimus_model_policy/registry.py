@@ -89,7 +89,8 @@ SUMMARY_FIXTURE_DIGEST = (
 
 
 class RegistryError(Exception):
-    """The registry could not be loaded. ``code`` is ``YAML_REJECTED``, ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``."""
+    """The registry could not be loaded. ``code`` is ``YAML_REJECTED``, ``OVERRIDE_READ_FAILED``, ``OVERRIDE_NOT_UTF8``,
+    ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``."""
 
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
@@ -188,6 +189,20 @@ class _StrictLoader(yaml.SafeLoader):
 
 def _load_yaml(path: Path) -> tuple[dict[str, Any], bytes]:
     raw = path.read_bytes()
+    return _parse_yaml(raw, path.name), raw
+
+
+def _load_operator_yaml(path: Path) -> tuple[dict[str, Any], bytes]:
+    """`_load_yaml` for the one file the operator writes by hand (#726): one that cannot be read, or is not UTF-8, is refused
+    by name, never with its contents. Both details are safe to show (`binding.refusal_text`)."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise RegistryError("OVERRIDE_READ_FAILED", f"cannot read {path.name}") from exc
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise RegistryError("OVERRIDE_NOT_UTF8", f"{path.name} is not valid UTF-8") from None
     return _parse_yaml(raw, path.name), raw
 
 
@@ -560,16 +575,16 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
     :param overrides: Optional trusted override paths (packaged overlays, fixtures). Skip None entries.
     :param operator: The operator's override, composed last, or None.
     :returns: The validated snapshot, effective policy identity and input provenance.
-    :raises OSError: If an input file cannot be read.
-    :raises RegistryError: If an input is invalid YAML, the operator's override sets a context budget, or the combined
-        policy fails schema validation.
+    :raises OSError: If the defaults or a trusted override cannot be read.
+    :raises RegistryError: If an input is invalid YAML, the operator's override cannot be read or sets a context budget,
+        or the combined policy fails schema validation.
     """
     base, base_raw = _load_yaml(defaults)
     combined = base
     input_hashes = [(defaults.name, hashlib.sha256(base_raw).hexdigest())]
     layers = [(path, False) for path in overrides if path is not None] + ([(operator, True)] if operator is not None else [])
     for path, is_operator in layers:
-        extra, extra_raw = _load_yaml(path)
+        extra, extra_raw = _load_operator_yaml(path) if is_operator else _load_yaml(path)
         if is_operator:
             _refuse_operator_budget(extra, path.name)  # checked on the same bytes the input hash records
         combined = _combine(combined, extra)

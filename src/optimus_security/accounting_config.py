@@ -32,8 +32,8 @@ _HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")
 
 
 class AccountingConfigError(ValueError):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
 
 
@@ -58,6 +58,8 @@ def _file_bytes(path: Path, limit: int) -> bytes | None:
         data = path.read_bytes()
     except FileNotFoundError:
         return None
+    except OSError as exc:  # #726: named, never its contents
+        raise AccountingConfigError("read_failed", f"cannot read {path.name}") from exc
     if len(data) > limit:
         raise AccountingConfigError("too_large")
     return data
