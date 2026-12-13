@@ -439,7 +439,7 @@ def test_the_list_of_shown_rules_is_every_rule_a_definition_can_break() -> None:
         "client_mcp.ipc_stop_incomplete",
         "client_mcp.ipc_timeout",
     }
-    assert written - elsewhere == errors._CLIENT_MCP_DEFINITION_RULES  # a new ID anywhere in Optimus must join one of the two
+    assert written - elsewhere == errors._CLIENT_MCP_DEFINITION_RULES  # a new ID in any other tracked Optimus module must join one
     for rule_id in errors._CLIENT_MCP_DEFINITION_RULES:
         shown = errors.error_response(1, errors.client_mcp_definition_refusal(rule_id)[0])
         assert shown["error"]["data"] == {"reason": rule_id}  # the sanitizer keeps it
