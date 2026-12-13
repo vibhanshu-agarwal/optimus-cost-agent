@@ -85,7 +85,7 @@ from optimus.mcp.client_disposition import ClientMcpRuntime
 from optimus.mcp.client_supervisor import MCPSupervisorState
 from optimus.redis.runtime import RedisRuntime, RedisRuntimeShutdownIncomplete
 from optimus_model_policy import RegistryError, binding
-from optimus_model_policy.binding import APPROVAL_LITERAL_NAME, COMPOSITION_LITERAL_NAME, BindingError
+from optimus_model_policy.binding import APPROVAL_LITERAL_NAME, COMPOSITION_LITERAL_NAME, BindingError, refusal_text
 from optimus_model_policy.test_profiles import TEST_PROFILE_NAMES
 from optimus_security.accounting_config import SECURITY_LITERAL_NAME as ACCOUNTING_LITERAL_NAME
 from optimus_security.dependency_attestation import LaunchBinding
@@ -926,7 +926,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"optimus-agent: AGENT_MODEL_INVALID: {exc}", file=sys.stderr)
         return 2
     except (BindingError, RegistryError) as exc:
-        print(f"optimus-agent: MODEL_REGISTRY_INVALID: {exc.code}", file=sys.stderr)
+        print(f"optimus-agent: MODEL_REGISTRY_INVALID: {refusal_text(exc)}", file=sys.stderr)
         return 2
     except StageCLaunchError as exc:
         print(f"optimus-agent: {exc.code}", file=sys.stderr)

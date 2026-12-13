@@ -74,6 +74,7 @@ from optimus_model_policy.binding import (
     approval_literal,
     auto_approval_literal,
     operator_override,
+    refusal_text,
     trusted_approval_literal,
     use_operator_override,
 )
@@ -303,7 +304,7 @@ def _checked_config_bytes(
         if platform != "win32":
             _validate_posix_permissions(fd)
         else:
-            _validate_windows_permissions(resolved, fd, adapter=win32_security_adapter)
+            _validate_windows_permissions(fd, adapter=win32_security_adapter)
         if not read:
             return None
         try:
@@ -343,7 +344,7 @@ def _validate_posix_permissions(fd: int) -> None:
         )
 
 
-def _validate_windows_permissions(file_path: Path, fd: int, *, adapter: object | None = None) -> None:
+def _validate_windows_permissions(fd: int, *, adapter: object | None = None) -> None:
     """Windows: check the opened file's DACL, or ask an injected adapter (tests).
 
     Allow current user, SYSTEM, and Administrators. Reject read/write allow
@@ -353,7 +354,7 @@ def _validate_windows_permissions(file_path: Path, fd: int, *, adapter: object |
         # Use the injected adapter for testing.
         check = getattr(adapter, "check_file_permissions", None)
         if check is not None:
-            result = check(file_path)
+            result = check(fd)  # #726: the opened file, as the real check below gets
             if result is not True:
                 raise LaunchGateError(
                     code="CONFIG_FILE_PERMISSIONS_TOO_OPEN",
@@ -862,7 +863,7 @@ def resolve_launch_candidate(
             registry_literal = approval_literal(compose_test_profile_snapshot(test_profile))
             security_literals[TEST_PROFILE_LITERAL_NAME] = test_profile
     except (BindingError, RegistryError) as exc:
-        raise LaunchGateError(code="MODEL_REGISTRY_INVALID", detail=exc.code) from exc
+        raise LaunchGateError(code="MODEL_REGISTRY_INVALID", detail=refusal_text(exc)) from exc
     if registry_literal is not None:
         security_literals[APPROVAL_LITERAL_NAME] = registry_literal
 
@@ -889,7 +890,7 @@ def resolve_launch_candidate(
     try:
         accounting_literal = config_literal(accounting_root(operator_paths.config_root))
     except AccountingConfigError as exc:
-        raise LaunchGateError(code="ACCOUNTING_CONFIG_INVALID", detail=exc.code) from exc
+        raise LaunchGateError(code="ACCOUNTING_CONFIG_INVALID", detail=str(exc)) from exc
     if accounting_literal is not None:
         security_literals[ACCOUNTING_LITERAL_NAME] = accounting_literal
 
@@ -898,7 +899,7 @@ def resolve_launch_candidate(
     try:
         memory_index_literal = memory_index_config_literal(memory_index_root(operator_paths.config_root))
     except MemoryIndexConfigError as exc:
-        raise LaunchGateError(code="MEMORY_INDEX_CONFIG_INVALID", detail=exc.code) from exc
+        raise LaunchGateError(code="MEMORY_INDEX_CONFIG_INVALID", detail=str(exc)) from exc
     if memory_index_literal is not None:
         security_literals[MEMORY_INDEX_LITERAL_NAME] = memory_index_literal
 
@@ -907,7 +908,7 @@ def resolve_launch_candidate(
     try:
         memory_store_literal = memory_store_config_literal(memory_store_root(operator_paths.config_root))
     except MemoryStoreConfigError as exc:
-        raise LaunchGateError(code="MEMORY_STORE_CONFIG_INVALID", detail=exc.code) from exc
+        raise LaunchGateError(code="MEMORY_STORE_CONFIG_INVALID", detail=str(exc)) from exc
     if memory_store_literal is not None:
         security_literals[MEMORY_STORE_LITERAL_NAME] = memory_store_literal
 

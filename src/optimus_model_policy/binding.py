@@ -67,6 +67,7 @@ __all__ = [
     "issue_disclosure",
     "operator_override",
     "payload_digest",
+    "refusal_text",
     "route_digest",
     "trusted_approval_literal",
     "trusted_snapshot",
@@ -151,6 +152,13 @@ def trusted_snapshot() -> RegistrySnapshot | None:
     if not ENFORCEMENT_ACTIVE:
         return None
     return compose_trusted_snapshot(packaged_defaults(), _operator_override)
+
+
+def refusal_text(exc: Exception) -> str:
+    """What a launch may show for a refused registry: its code alone, since a detail can quote the file. A file that could
+    not be read as text has only its name in the detail, so that is shown too (#726)."""
+    code = getattr(exc, "code", type(exc).__name__)
+    return str(exc) if code in ("OVERRIDE_READ_FAILED", "OVERRIDE_NOT_UTF8") else code
 
 
 def approval_literal(snapshot: RegistrySnapshot) -> str:

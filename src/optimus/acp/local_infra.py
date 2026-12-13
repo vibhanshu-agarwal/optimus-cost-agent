@@ -617,6 +617,9 @@ def gateway_accounting(
     try:
         current = config_literal(accounting_dir)
     except AccountingConfigError as exc:
+        if exc.code == "read_failed":  # #726: going on without accounting would lose the Gateway's usage stream for the session
+            raise
+        log(f"optimus-agent: the accounting configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current != approved:
         log("optimus-agent: the accounting configuration is not the approved one; the Gateway starts without accounting.")
@@ -633,6 +636,7 @@ def gateway_memory_index(
     try:
         current = memory_index_config_literal(root)
     except MemoryIndexConfigError as exc:
+        log(f"optimus-agent: the context index configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current is None and approved is None:
         return None, None
@@ -651,6 +655,7 @@ def gateway_memory_store(
     try:
         current = memory_store_config_literal(root)
     except MemoryStoreConfigError as exc:
+        log(f"optimus-agent: the memory store configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current is None and approved is None:
         return None, None
@@ -781,7 +786,7 @@ def ensure_memory_redis(root: Path, *, start: bool = True, log: Callable[[str], 
     try:
         _literal, config, refusal = read_memory_index_config(root)
     except MemoryIndexConfigError as exc:
-        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc.code})")
+        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc})")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
     return _ensure_dedicated_redis(
@@ -794,7 +799,7 @@ def ensure_memory_store_redis(root: Path, *, start: bool = True, log: Callable[[
     try:
         _literal, config, refusal = read_memory_store_config(root)
     except MemoryStoreConfigError as exc:
-        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc.code})")
+        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc})")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
     return _ensure_dedicated_redis(

@@ -88,6 +88,7 @@ from optimus_model_policy.binding import (
     BindingError,
     auto_approval_literal,
     operator_override,
+    refusal_text,
     trusted_approval_literal,
     use_operator_override,
 )
@@ -1250,7 +1251,7 @@ def _cmd_run_gateway(
         print(f"optimus-trust run-gateway: {exc.user_message}", file=sys.stderr)
         return 2
     except (BindingError, RegistryError, LaunchGateError) as exc:
-        print(f"optimus-trust run-gateway: model registry is not trustworthy ({exc.code}).", file=sys.stderr)
+        print(f"optimus-trust run-gateway: model registry is not trustworthy ({refusal_text(exc)}).", file=sys.stderr)
         return 2
 
     workspace_identity = resolve_workspace_identity(workspace_root)

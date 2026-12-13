@@ -89,7 +89,8 @@ SUMMARY_FIXTURE_DIGEST = (
 
 
 class RegistryError(Exception):
-    """The registry could not be loaded. ``code`` is ``YAML_REJECTED``, ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``."""
+    """The registry could not be loaded. ``code`` is ``YAML_REJECTED``, ``OVERRIDE_READ_FAILED``, ``OVERRIDE_NOT_UTF8``,
+    ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``."""
 
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
@@ -191,6 +192,21 @@ def _load_yaml(path: Path) -> tuple[dict[str, Any], bytes]:
     return _parse_yaml(raw, path.name), raw
 
 
+def _load_operator_yaml(path: Path) -> tuple[dict[str, Any], bytes]:
+    """`_load_yaml` for the one file the operator writes by hand (#726): one that cannot be read, or is not UTF-8, is refused
+    by name, never with its contents. Both details are safe to show (`binding.refusal_text`)."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise RegistryError("OVERRIDE_READ_FAILED", f"cannot read {path.name}") from exc
+    try:
+        raw.decode("utf-8")
+        return _parse_yaml(raw, path.name), raw
+    except UnicodeDecodeError:
+        raw = b""  # refused below, outside the handler: this exception holds the whole file, and this frame did
+    raise RegistryError("OVERRIDE_NOT_UTF8", f"{path.name} is not valid UTF-8")
+
+
 def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
     """The strict loader on bytes already read (a launch-bound override is parsed from exactly the bytes it verified)."""
     try:
@@ -201,7 +217,8 @@ def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
             loader.dispose()
     except RegistryError:
         raise
-    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+    # All but the first are PyYAML's raw conversion errors (#726); ArithmeticError is a float too large to represent.
+    except (yaml.YAMLError, ValueError, LookupError, ArithmeticError, RecursionError) as exc:
         raise RegistryError("YAML_REJECTED", f"{name}: {exc}") from exc
     if data is None:
         data = {}
@@ -560,22 +577,23 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
     :param overrides: Optional trusted override paths (packaged overlays, fixtures). Skip None entries.
     :param operator: The operator's override, composed last, or None.
     :returns: The validated snapshot, effective policy identity and input provenance.
-    :raises OSError: If an input file cannot be read.
-    :raises RegistryError: If an input is invalid YAML, the operator's override sets a context budget, or the combined
-        policy fails schema validation.
+    :raises OSError: If the defaults or a trusted override cannot be read.
+    :raises RegistryError: If an input is invalid YAML, the operator's override cannot be read or sets a context budget,
+        or the combined policy fails schema validation.
     """
     base, base_raw = _load_yaml(defaults)
     combined = base
     input_hashes = [(defaults.name, hashlib.sha256(base_raw).hexdigest())]
     layers = [(path, False) for path in overrides if path is not None] + ([(operator, True)] if operator is not None else [])
     for path, is_operator in layers:
-        extra, extra_raw = _load_yaml(path)
+        extra, extra_raw = _load_operator_yaml(path) if is_operator else _load_yaml(path)
         if is_operator:
             _refuse_operator_budget(extra, path.name)  # checked on the same bytes the input hash records
         combined = _combine(combined, extra)
         input_hashes.append((path.name, hashlib.sha256(extra_raw).hexdigest()))
     try:
         policy = Policy.model_validate(combined)
-    except ValidationError as exc:
+        effective_hash = _canonical_hash(policy)
+    except (ValidationError, UnicodeEncodeError) as exc:  # the second: text with a lone surrogate cannot be hashed (#726)
         raise RegistryError("SCHEMA_INVALID", str(exc)) from exc
-    return RegistrySnapshot(policy=policy, effective_hash=_canonical_hash(policy), input_hashes=tuple(input_hashes))
+    return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))

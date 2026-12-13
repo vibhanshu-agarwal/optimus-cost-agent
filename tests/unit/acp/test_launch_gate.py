@@ -493,7 +493,7 @@ class TestConfigFilePermissions:
         f.write_text("test", encoding="utf-8")
 
         class PassingAdapter:
-            def check_file_permissions(self, path: Path) -> bool:
+            def check_file_permissions(self, fd: int) -> bool:
                 return True
 
         # Should not raise.
@@ -507,7 +507,7 @@ class TestConfigFilePermissions:
         f.write_text("test", encoding="utf-8")
 
         class FailingAdapter:
-            def check_file_permissions(self, path: Path) -> str:
+            def check_file_permissions(self, fd: int) -> str:
                 return "Everyone has read access"
 
         with pytest.raises(LaunchGateError) as exc_info:

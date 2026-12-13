@@ -208,10 +208,11 @@ def test_run_gateway_parses_the_file_it_checked(monkeypatch, tmp_path: Path) -> 
 class _SwappingWindowsAdapter:
     """Stands in for the Windows DACL check on any platform: it passes, then swaps the file."""
 
-    def __init__(self, path: Path) -> None:
-        self.path = path
+    def __init__(self, path: Path, checked: list[int]) -> None:
+        self.path, self.checked = path, checked
 
-    def check_file_permissions(self, _path: Path) -> bool:
+    def check_file_permissions(self, fd: int) -> bool:
+        self.checked.append(os.fstat(fd).st_size)  # #726 site 4: it gets the opened file, as the real check does
         with contextlib.suppress(PermissionError):  # Windows: the open handle refuses the replace
             _write(self.path, B)
         return True
@@ -233,10 +234,9 @@ def test_each_platform_branch_reads_through_the_handle_it_checked(monkeypatch, t
 
         monkeypatch.setattr(launch_gate, "_validate_posix_permissions", posix_stand_in)
     else:
-        adapter = _SwappingWindowsAdapter(path)
+        adapter = _SwappingWindowsAdapter(path, checked)
     text = launch_gate.read_config_file_checked(path, platform_name=branch, win32_security_adapter=adapter)
-    assert text == _text(A)
-    assert checked == ([len(_text(A).encode())] if branch == "posix" else [])
+    assert (text, checked) == (_text(A), [len(_text(A).encode())])
 
 
 @pytest.mark.parametrize("branch", ["posix", "win32"])
@@ -268,7 +268,7 @@ def test_a_path_that_opens_as_something_else_is_refused_before_any_check_or_read
     monkeypatch.setattr(launch_gate.os, "open", recording_open)
     monkeypatch.setattr(launch_gate.os, "close", recording_close)
     monkeypatch.setattr(launch_gate, "_validate_posix_permissions", lambda fd: calls.append("posix"))
-    adapter = SimpleNamespace(check_file_permissions=lambda _path: calls.append("win32") or True)
+    adapter = SimpleNamespace(check_file_permissions=lambda _fd: calls.append("win32") or True)
     with pytest.raises(launch_gate.LaunchGateError) as refused:
         launch_gate.read_config_file_checked(path, platform_name=branch, win32_security_adapter=adapter)
     assert refused.value.code == "CONFIG_FILE_NOT_REGULAR" and calls == []
@@ -358,7 +358,7 @@ def test_the_not_utf8_refusal_does_not_carry_the_files_bytes(tmp_path: Path) -> 
     """A UnicodeDecodeError holds the whole file in `.object`, so the refusal may not keep it, even as its context."""
     path = tmp_path / ".env.gateway"
     path.write_bytes(_text(A).encode() + b"\xff")
-    adapter = SimpleNamespace(check_file_permissions=lambda _path: True)
+    adapter = SimpleNamespace(check_file_permissions=lambda _fd: True)
     with pytest.raises(launch_gate.LaunchGateError) as refused:
         launch_gate.read_config_file_checked(path, platform_name="win32", win32_security_adapter=adapter)
     assert refused.value.code == "CONFIG_FILE_NOT_UTF8"

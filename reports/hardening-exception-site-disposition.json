@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:16422bca17ae9eeee6e2306113dc37ac14bafd922ed9cfde07251f23ff29f73d",
+  "source_sha256": "sha256:d4f25f95fd42fa0d793d32ece7f2d53cd6a61a98b094ea984b98d5f215c53f09",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -1815,7 +1815,7 @@
       "path": "src/optimus/acp/launch_approval_cli.py",
       "symbol": "optimus.acp.launch_approval_cli._cmd_mcp_review",
       "kind": "except",
-      "line": 892,
+      "line": 893,
       "column": 9,
       "fingerprint": "sha256:b53f02d1c536f14198d8b7856a5609f9dd7bf428572e56288baaa5d5406163eb",
       "occurrence": 1,
@@ -2234,7 +2234,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.ensure_local_gateway",
       "kind": "except",
-      "line": 1236,
+      "line": 1241,
       "column": 5,
       "fingerprint": "sha256:1fe6452d3fe1f8ecb506b5204a6ceda807ec89eb4c6a7f9d19173722f66fb56e",
       "occurrence": 1,
@@ -2255,7 +2255,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.ensure_local_gateway",
       "kind": "except",
-      "line": 1244,
+      "line": 1249,
       "column": 13,
       "fingerprint": "sha256:9b5f2df96476d01f64605a6639957be1b2e09592bf65c650af477753cb4b16a4",
       "occurrence": 1,
