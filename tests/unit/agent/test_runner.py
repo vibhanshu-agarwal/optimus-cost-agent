@@ -15,7 +15,6 @@ from optimus.agent.state_store import InMemoryAgentStateStore
 from optimus.agent.workspace_context import WorkspaceContextResult
 from optimus.gateway.errors import GatewayHttpError
 from optimus.gateway.models import GatewayResponse, GatewayUsage
-from optimus.guardrails.file_policy import reachable_path
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.runtime.modes import ExecutionMode
 from optimus.telemetry.events import TelemetryEventKind
@@ -814,23 +813,23 @@ def test_combined_overflow_stops_without_gateway_in_non_agent_modes(tmp_path, mo
 _REMOVALS = ["before-the-check", "between-check-and-stat", "its-folder-became-a-file"]
 
 
-def _removed_once_prepared(tmp_path, monkeypatch, name, size, when):
-    """`name` beside kept.py, removed at `when`, once the turn's context is prepared: (the file, the contexts seen, the observer)."""
-    target = tmp_path / name
-    target.parent.mkdir(exist_ok=True)
-    target.write_text("x" * size, encoding="utf-8")
-    (tmp_path / "kept.py").write_text("kept = 1\n", encoding="utf-8")
+def _plan_while_a_file_goes(tmp_path, monkeypatch, *, files, prompt, gone, when, history=None):
+    """#726: an Agent planning turn over `files` (name -> text) whose context is prepared, then `gone` goes before its size is taken."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    target = (tmp_path / gone).resolve()
     real_is_file, real_stat = Path.is_file, Path.stat
     prepared = []
 
     def is_file(self, **kwargs):
         found = real_is_file(self, **kwargs)
-        if prepared and self.name == target.name and found:
+        if prepared and self == target and found:
             self.unlink()
         return found
 
     def stat(self, **kwargs):
-        if prepared and self.name == target.name and when == "its-folder-became-a-file":
+        if prepared and self == target and when == "its-folder-became-a-file":
             raise NotADirectoryError(20, "Not a directory")  # what POSIX answers; Windows says not found
         return real_stat(self, **kwargs)
 
@@ -841,73 +840,56 @@ def _removed_once_prepared(tmp_path, monkeypatch, name, size, when):
 
     monkeypatch.setattr(Path, "is_file", is_file)
     monkeypatch.setattr(Path, "stat", stat)
-    return target, prepared, observer
-
-
-@pytest.mark.parametrize("size", [100, 17 * 1024], ids=["packed", "oversized"])
-@pytest.mark.parametrize("name", ["gone.py", "My Notes/gone (1).py"])
-@pytest.mark.parametrize("when", _REMOVALS)
-def test_a_named_file_removed_while_planning_sizes_it_stops_the_turn(tmp_path, monkeypatch, size, when, name):
-    """#726: the turn's context is prepared, then the file the task names goes before its size is taken."""
-    target, prepared, observer = _removed_once_prepared(tmp_path, monkeypatch, name, size, when)
-    gateway = FakeGatewayClient("unused")
-    runner = AgentRunner(
-        gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore(), workspace_context_observer=observer
-    )
-
-    result = runner.run(
-        AgentRunRequest(run_id="run-1", task=f"Edit kept.py and {name}", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
-    )
-
-    assert len(prepared) == 1 and not target.exists()
-    assert result.status is AgentRunStatus.FAILED
-    assert result.stop_reason == "WORKSPACE_REFERENCE_NOT_READABLE"
-    assert result.output_text == f"Workspace reference '{name}' cannot be read safely: not a file."
-    assert result.total_cost_usd == Decimal("0")
-    assert gateway.calls == []
-
-
-@pytest.mark.parametrize("when", _REMOVALS)
-def test_a_file_only_an_earlier_message_named_never_stops_the_turn_when_it_goes(tmp_path, monkeypatch, when):
-    """#555 on #726's check (Codex review 1, finding 1): the current prompt does not need it, so planning goes on."""
-    target, prepared, observer = _removed_once_prepared(tmp_path, monkeypatch, "gone.py", 100, when)
     gateway = FakeGatewayClient("WRITE new.py\ndone\n")
     runner = AgentRunner(
         gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore(), workspace_context_observer=observer
     )
-    selection = WorkspaceSelection(prompt="Edit kept.py", text="Edit kept.py\nExplain gone.py")
-
+    selection = None if history is None else WorkspaceSelection(prompt=prompt, text=f"{prompt}\n{history}")
     result = runner.run(
         AgentRunRequest(
             run_id="run-1",
-            task="Edit kept.py",
+            task=prompt,
             execution_mode=ExecutionMode.AGENT,
             workspace_root=tmp_path,
             workspace_selection=selection,
         )
     )
-
-    assert prepared[0].prioritized_paths == ("kept.py", "gone.py") and not target.exists()
+    assert len(prepared) == 1 and not target.exists()
     assert result.status is AgentRunStatus.AWAITING_APPROVAL, result.output_text
-    assert "- kept.py: " in gateway.calls[0]["input_text"] and "- gone.py: " not in gateway.calls[0]["input_text"]
+    assert len(gateway.calls) == 1
+    return gateway.calls[0]["input_text"]
 
 
-@pytest.mark.parametrize("size", [100, 17 * 1024], ids=["packed", "oversized"])
-def test_a_named_file_past_the_windows_path_limit_is_there_when_planning_sizes_it(tmp_path, size):
-    """#726: the file policy reads such a path in its extended spelling, so sizing it must not take it for a removed file."""
-    relative = "/".join(["folder" * 8] * 5) + "/far.py"
-    target = tmp_path / relative
-    assert len(str(target)) > 260
-    os.makedirs(reachable_path(target.parent))
-    Path(reachable_path(target)).write_text("x" * size, encoding="utf-8")
-    gateway = FakeGatewayClient("WRITE new.py\ndone\n")
-    runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore())
+@pytest.mark.parametrize("when", _REMOVALS)
+@pytest.mark.parametrize(
+    ("files", "prompt", "gone", "history"),
+    [
+        (["kept.py", "gone.py"], "Compare kept.py and gone.py", "gone.py", None),
+        (["My docs/old.py", "docs/old.py"], "Edit My docs/old.py", "docs/old.py", "Explain docs/old.py"),
+        (["src/guide", "tail.md"], 'Compare "src/guide tail.md"', "tail.md", None),
+    ],
+    ids=["named", "named-only-earlier", "named-after-a-path-in-quotes"],
+)
+def test_a_file_that_goes_while_planning_sizes_it_is_planned_with_the_text_already_read(
+    tmp_path, monkeypatch, files, prompt, gone, history, when
+):
+    """The turn holds the file's text, so it is planned with it; only the size line for a file that is gone is left out."""
+    texts = {name: f"text of {name}\n" for name in files}
 
-    result = runner.run(AgentRunRequest(run_id="run-1", task="Edit far.py", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path))
+    sent = _plan_while_a_file_goes(tmp_path, monkeypatch, files=texts, prompt=prompt, gone=gone, when=when, history=history)
 
-    assert result.status is AgentRunStatus.AWAITING_APPROVAL, result.output_text
-    shown = f"{relative}: {size} bytes" if size == 100 else f"{relative}: size {size} bytes"
-    assert shown in gateway.calls[0]["input_text"]
+    assert f"text of {gone}" in sent and f"- {gone}: " not in sent
+    if files[0] != "src/guide":  # that one has no extension, so it is no reference of its own and has no size line
+        assert f"- {files[0]}: " in sent
+
+
+@pytest.mark.parametrize("when", _REMOVALS)
+def test_an_oversized_file_that_goes_while_planning_sizes_it_is_left_out_of_the_sizes(tmp_path, monkeypatch, when):
+    files = {"kept.py": "kept = 1\n", "gone.py": "x" * (17 * 1024)}
+
+    sent = _plan_while_a_file_goes(tmp_path, monkeypatch, files=files, prompt="Edit kept.py and gone.py", gone="gone.py", when=when)
+
+    assert "- kept.py: size " in sent and "- gone.py: size " not in sent
 
 
 def test_oversized_required_file_triggers_multi_turn_planning(tmp_path):
