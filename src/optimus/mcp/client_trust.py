@@ -208,13 +208,13 @@ class ClientMcpDurableStore:
                 effect_ceiling=data["effect_ceiling"],
                 record_hmac=str(data["record_hmac"]),
             )
-            if not re.fullmatch(r"[0-9a-f]{64}", record.record_hmac):  # compare_digest raises on non-ASCII text
-                raise ValueError("the record HMAC is not 64 hex digits")
-        except (KeyError, OverflowError, RecursionError, TypeError, ValueError) as exc:
-            raise ClientMcpTrustError("RECORD_CORRUPT") from exc
+            if not re.fullmatch(r"[0-9a-f]{64}", data["record_hmac"]):  # compare_digest raises on non-ASCII text
+                raise ValueError
+            expected = compute_record_hmac(record, hmac_key=hmac_key)  # here: a field can parse and still fail to encode
+        except KeyError, OverflowError, RecursionError, TypeError, ValueError:
+            raise ClientMcpTrustError("RECORD_CORRUPT") from None  # the cause can hold the stored value
         if record.policy_compatibility != MCP_POLICY_COMPATIBILITY:
             raise ClientMcpTrustError("POLICY_MISMATCH")
-        expected = compute_record_hmac(record, hmac_key=hmac_key)
         if not hmac.compare_digest(expected, record.record_hmac):
             raise ClientMcpTrustError("INTEGRITY_FAILURE")
         return record

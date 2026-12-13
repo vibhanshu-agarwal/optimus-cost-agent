@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:ef2a01b177ff805a194faed4fc67cba6f6a381b1f8b6984a5860c661f07691b2",
+  "source_sha256": "sha256:16422bca17ae9eeee6e2306113dc37ac14bafd922ed9cfde07251f23ff29f73d",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -8021,7 +8021,7 @@
       "source_review_status": "source_review",
       "owning_issue": 881,
       "behavior_owner": "Client MCP trust store #881",
-      "rationale": "An ordinary keyring failure on the record read becomes the fixed typed store refusal, which differs from an absent record. The backend exception is neither chained nor logged.",
+      "rationale": "An ordinary keyring failure on the record read becomes the fixed typed store refusal, which differs from an absent record. Raised from None, so a rendered traceback omits the backend exception; it stays as the implicit context. Optimus logs only the fixed code.",
       "evidence": "client_trust.py _read; tests/unit/mcp/test_client_trust.py::test_a_keyring_that_cannot_be_read_is_a_typed_refusal_without_the_backend_text; tests/unit/acp/test_session_new_mcp_refusals.py::test_session_new_names_the_cause_and_the_next_step",
       "disposition": "translate"
     },

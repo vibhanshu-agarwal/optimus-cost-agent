@@ -81,7 +81,7 @@ _CLIENT_MCP_TRUST_REFUSALS = {
     ),
     "RECORD_CORRUPT": f"the stored approval of the MCP server you just allowed cannot be read; {_RECORD_STEP}",
     "CREDENTIAL_STORE_READ_FAILED": (
-        "a stored approval of the MCP server you just allowed could not be looked up in the operating system credential store; "
+        "the credential store lookup for any stored approval of the MCP server you just allowed failed; "
         "start the session again and reject that server to skip the lookup"
     ),
     "POLICY_MISMATCH": f"the policy version in the stored approval of the MCP server you just allowed does not match the current version; {_RECORD_STEP}",

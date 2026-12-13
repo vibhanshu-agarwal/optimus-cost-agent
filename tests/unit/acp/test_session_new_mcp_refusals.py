@@ -161,7 +161,7 @@ def _lock_file_is_a_folder(path: Path) -> Iterator[None]:
         ("RECORD_CORRUPT", f"{_STORED} cannot be read; {_REJECT}"),
         (
             "CREDENTIAL_STORE_READ_FAILED",
-            "a stored approval of the MCP server you just allowed could not be looked up in the operating system credential store; "
+            "the credential store lookup for any stored approval of the MCP server you just allowed failed; "
             "start the session again and reject that server to skip the lookup",
         ),
         ("POLICY_MISMATCH", f"the policy version in {_STORED} does not match the current version; {_REJECT}"),
@@ -192,6 +192,14 @@ async def test_session_new_names_the_cause_and_the_next_step(
     for stored in (_PLANTED, *agent.keyring._store.values(), address[1]):
         assert stored not in json.dumps(response) + caplog.text
     assert set(agent.sessions._sessions) == open_before  # refused, not half-open
+
+
+async def test_a_failed_lookup_is_named_when_no_approval_is_stored(agent: _Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+    address = await agent.approve_server()
+    del agent.keyring._store[address]
+    with _break("CREDENTIAL_STORE_READ_FAILED", agent, address, monkeypatch):
+        response = await agent.new_session()
+    assert response["error"]["data"] == {"reason": "CREDENTIAL_STORE_READ_FAILED"}
 
 
 @pytest.mark.parametrize("cause", ["INTEGRITY_FAILURE", "RECORD_CORRUPT", "CREDENTIAL_STORE_READ_FAILED", "POLICY_MISMATCH"])

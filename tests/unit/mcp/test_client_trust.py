@@ -142,9 +142,18 @@ def test_a_keyring_that_cannot_be_read_is_a_typed_refusal_without_the_backend_te
         {"record_hmac": "z" * 64},
         {"record_hmac": "ab"},
         {"record_hmac": None},
+        {"record_hmac": int("1" * 64)},
         {"schema_version": float("inf")},
     ],
-    ids=["signature-non-ascii", "signature-lone-surrogate", "signature-not-hex", "signature-short", "signature-null", "version-infinite"],
+    ids=[
+        "signature-non-ascii",
+        "signature-lone-surrogate",
+        "signature-not-hex",
+        "signature-short",
+        "signature-null",
+        "signature-number",
+        "version-infinite",
+    ],
 )
 def test_a_damaged_field_is_record_corrupt(tmp_path: Path, fields: dict[str, object]) -> None:
     _, client, keyring = _store(tmp_path)
@@ -162,6 +171,39 @@ def test_a_record_nested_past_the_parser_limit_is_record_corrupt(tmp_path: Path)
     with pytest.raises(ClientMcpTrustError) as refused:
         client.read("b" * 64, "tools", "f" * 64)
     assert refused.value.code == "RECORD_CORRUPT"
+
+
+def test_a_record_that_parses_but_is_nested_too_deep_to_sign_is_record_corrupt(tmp_path: Path) -> None:
+    """The encoder behind the HMAC stops at a shallower nesting than the parser, so the deepest parsable record fails there."""
+    _, client, keyring = _store(tmp_path)
+    record, address = _stored_record(client)
+
+    def stored(depth: int) -> str:
+        return json.dumps({**record.to_safe_dict(), "arguments": []}).replace(
+            '"arguments": []', f'"arguments": [{"[" * depth}{"]" * depth}]'
+        )
+
+    parses, fails = 1, 1_000_000
+    while fails - parses > 100:
+        depth = (parses + fails) // 2
+        try:
+            json.loads(stored(depth))
+            parses = depth
+        except RecursionError:
+            fails = depth
+    keyring.set_password(*address, stored(parses - 200))  # the margin covers the frames between here and the store
+    with pytest.raises(ClientMcpTrustError) as refused:
+        client.read("b" * 64, "tools", "f" * 64)
+    assert refused.value.code == "RECORD_CORRUPT"
+
+
+def test_a_corrupt_record_refusal_does_not_show_the_stored_value(tmp_path: Path) -> None:
+    _, client, keyring = _store(tmp_path)
+    record, address = _stored_record(client)
+    keyring.set_password(*address, json.dumps({**record.to_safe_dict(), "schema_version": "planted-stored-value"}))
+    with pytest.raises(ClientMcpTrustError) as refused:
+        client.read("b" * 64, "tools", "f" * 64)
+    assert "planted-stored-value" not in "".join(traceback.format_exception(refused.value))
 
 
 def test_records_are_keyed_by_workspace_name_and_identity(tmp_path: Path) -> None:
