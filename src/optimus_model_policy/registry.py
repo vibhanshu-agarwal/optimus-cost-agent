@@ -217,7 +217,8 @@ def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
             loader.dispose()
     except RegistryError:
         raise
-    except (yaml.YAMLError, ValueError, LookupError, RecursionError) as exc:  # the last three: PyYAML's raw conversion errors (#726)
+    # All but the first are PyYAML's raw conversion errors (#726); ArithmeticError is a float too large to represent.
+    except (yaml.YAMLError, ValueError, LookupError, ArithmeticError, RecursionError) as exc:
         raise RegistryError("YAML_REJECTED", f"{name}: {exc}") from exc
     if data is None:
         data = {}
@@ -592,6 +593,7 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
         input_hashes.append((path.name, hashlib.sha256(extra_raw).hexdigest()))
     try:
         policy = Policy.model_validate(combined)
-    except ValidationError as exc:
+        effective_hash = _canonical_hash(policy)
+    except (ValidationError, UnicodeEncodeError) as exc:  # the second: text with a lone surrogate cannot be hashed (#726)
         raise RegistryError("SCHEMA_INVALID", str(exc)) from exc
-    return RegistrySnapshot(policy=policy, effective_hash=_canonical_hash(policy), input_hashes=tuple(input_hashes))
+    return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))

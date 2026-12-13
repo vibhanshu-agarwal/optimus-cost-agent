@@ -179,8 +179,9 @@ def test_the_not_utf8_registry_refusal_does_not_carry_the_files_bytes(tmp_path) 
 
 @pytest.mark.parametrize(
     "value",
-    ["!!int synthcontents", "!!bool synthcontents", "!!float synthcontents", "!!int ''", "9" * 5000, "[" * 3000],
-    ids=["int", "bool", "float", "empty", "too-long", "too-deep"],
+    ["!!int synthcontents", "!!bool synthcontents", "!!float synthcontents", "!!int ''", "9" * 5000, "[" * 3000]
+    + ["!!float '" + "1:" * 400 + "1'"],
+    ids=["int", "bool", "float", "empty", "too-long", "too-deep", "too-large"],
 )
 def test_a_registry_override_value_yaml_cannot_convert_is_refused_without_the_value(monkeypatch, tmp_path, capsys, value) -> None:
     """Codex review 2: the YAML library raises its own plain errors here, and some of them quote the value."""
@@ -190,3 +191,13 @@ def test_a_registry_override_value_yaml_cannot_convert_is_refused_without_the_va
 
     err = capsys.readouterr().err
     assert "MODEL_REGISTRY_INVALID: YAML_REJECTED" in err and "synth" not in err and "Traceback" not in err
+
+
+def test_a_registry_override_with_text_that_cannot_be_encoded_is_refused(monkeypatch, tmp_path, capsys) -> None:
+    """A lone surrogate parses and validates, then cannot be hashed for the approval literal."""
+    _write(tmp_path / "config", REGISTRY, b'models: {anthropic/claude-haiku-5.5: {default_reasoning: "synthcontents \\ud800"}}\n')
+
+    assert _unreadable_launch(monkeypatch, tmp_path, "optimus-agent", _text(A).encode()) == 2
+
+    err = capsys.readouterr().err
+    assert "MODEL_REGISTRY_INVALID: SCHEMA_INVALID" in err and "synth" not in err and "Traceback" not in err
