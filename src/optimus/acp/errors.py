@@ -67,9 +67,11 @@ def select_acp_error(outcome: AcpErrorOutcome | GatewayFailureReason) -> JsonRpc
     assert_never(outcome)
 
 
-# #728: the client-MCP setup causes session/new may name. A code outside these tables is never shown, and every text is
-# fixed: the cause, and only a step that is true in every case. The full repair guidance is #883.
+# #728, #881: the client-MCP setup causes session/new, and the renewal at session/prompt, may name. A code outside these
+# tables is never shown, and every text is fixed: the cause, and only a step that is true in every case. The full repair
+# guidance is #883.
 # A record is read right after its server is allowed, so "just allowed" names the server, and rejecting it skips the read.
+# {again} is the request to repeat. Rejecting needs a new session: during a renewal it refuses the prompt.
 _RECORD_STEP = "start the session again and reject that server to skip its stored approval"
 _KEY_STEP = (
     "the approvals signing key cannot be read; run optimus-trust rotate-key. It invalidates every existing approval, and its "
@@ -85,20 +87,20 @@ _CLIENT_MCP_TRUST_REFUSALS = {
         "start the session again and reject that server to skip the lookup"
     ),
     "POLICY_MISMATCH": f"the policy version in the stored approval of the MCP server you just allowed does not match the current version; {_RECORD_STEP}",
-    "LOCK_CONTENTION": "the approvals store lock was busy; start the session again",
-    "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again",
+    "LOCK_CONTENTION": "the approvals store lock was busy; {again}",
+    "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; {again}",
     "APPROVAL_STORE_READ_FAILED": (
-        "the approvals signing key could not be read from the operating system credential store; start the session again when it can be read"
+        "the approvals signing key could not be read from the operating system credential store; {again} when it can be read"
     ),
     "HMAC_KEY_INVALID": _KEY_STEP,
     "HMAC_KEY_MISSING": _KEY_STEP,
 }
 _CLIENT_MCP_IPC_REFUSALS = {
-    "client_mcp.ipc_stop_incomplete": "the MCP review channel is still closing; start the session again",
+    "client_mcp.ipc_stop_incomplete": "the MCP review channel is still closing; {again}",
 }
 
 
-def client_mcp_setup_refusal(failure: Exception) -> tuple[JsonRpcError, str]:
+def client_mcp_setup_refusal(failure: Exception, *, again: str = "start the session again") -> tuple[JsonRpcError, str]:
     """The wire error for a failed client-MCP setup, and the one word to log: the table's code, or the class name."""
     # Imported here: framing imports this module and needs none of the MCP runtime.
     from optimus.mcp.client_trust import ClientMcpTrustError
@@ -110,7 +112,8 @@ def client_mcp_setup_refusal(failure: Exception) -> tuple[JsonRpcError, str]:
     }
     for code, text in tables.get(type(failure), {}).items():
         if code == str(failure):  # both types put their code, and nothing else, in their text
-            return JsonRpcError(code=INVALID_REQUEST, message=f"client MCP setup refused: {text}", data={"reason": code}), code
+            message = f"client MCP setup refused: {text.format(again=again)}"
+            return JsonRpcError(code=INVALID_REQUEST, message=message, data={"reason": code}), code
     return JsonRpcError(code=INVALID_REQUEST, message="invalid request"), type(failure).__name__
 
 
