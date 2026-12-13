@@ -18,9 +18,10 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from optimus.acp import bootstrap, launch_approval_cli, launch_approvals, trusted_paths
+from optimus.acp import bootstrap, launch_approvals, trusted_paths
 from optimus.acp.launch_approvals import KeyringApprovalStore
 from optimus.acp.spec import AcpDuplexAdapter, AcpOutboundChannel, InMemoryAcpSpecSessionStore
+from optimus.mcp.client_disposition import ClientMcpSessionState
 from optimus.mcp.client_trust import ClientMcpDurableRecord, ClientMcpDurableStore, ClientMcpTrustError
 from optimus.mcp.local_ipc import LocalIpcError, PendingClientMcpCandidateEndpoint
 from tests.support.contract_doubles import checked_agent_runner
@@ -30,8 +31,8 @@ from tests.unit.acp.test_spec_protocol import FakeRunner
 _KEY_ENTRY = ("optimus-cost-agent-approvals", "hmac_integrity_key")
 _PLANTED = "planted-value-that-must-not-appear"
 _ROTATE_THEN_RESTART = (
-    "run optimus-trust rotate-key, then approve again (rotation invalidates every existing approval); "
-    "restart running Optimus agents and Gateways before you approve again"
+    "run optimus-trust rotate-key, then approve again (rotation invalidates every existing approval): first the launch; "
+    "then restart running Optimus agents and Gateways, and allow each MCP server when asked"
 )
 _SERVER = {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1", "headers": []}
 
@@ -45,18 +46,15 @@ class _Agent:
         self.workspace = tmp_path / "workspace"
         self.workspace.mkdir()
         monkeypatch.setitem(sys.modules, "keyring", self.keyring)
-        for module in (trusted_paths, launch_approval_cli):
-            monkeypatch.setattr(module, "resolve_trusted_operator_roots", lambda **_: SimpleNamespace(approval_runtime_root=self.root))
+        monkeypatch.setattr(trusted_paths, "resolve_trusted_operator_roots", lambda **_: SimpleNamespace(approval_runtime_root=self.root))
         self.answer = "allow_once"
-        self.asked: list[dict[str, Any]] = []
         self._start()
 
     def _start(self) -> None:
         self.runtime = bootstrap.build_client_mcp_runtime(workspace_root=self.workspace, system_environ={})
         self.sessions = InMemoryAcpSpecSessionStore()
 
-        async def answer(_method: str, params: dict[str, Any]) -> dict[str, Any]:
-            self.asked.append(params)
+        async def answer(_method: str, _params: dict[str, Any]) -> dict[str, Any]:
             return {"outcome": {"outcome": "selected", "optionId": self.answer}}
 
         outbound = create_autospec(AcpOutboundChannel, instance=True, spec_set=True)
@@ -80,10 +78,12 @@ class _Agent:
         request = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(self.workspace), "mcpServers": [_SERVER]}}
         return (await self.adapter.handle_client_request(request)).response
 
+    async def open_session(self) -> ClientMcpSessionState:
+        return self.sessions.get((await self.new_session())["result"]["sessionId"]).client_mcp_state
+
     async def approve_server(self) -> tuple[str, str]:
         """What optimus-trust mcp review stores for the server: its keyring address."""
-        response = await self.new_session()
-        state = self.sessions.get(response["result"]["sessionId"]).client_mcp_state
+        state = await self.open_session()
         lease, capability = state.lease_for("tools"), state._capability_for("tools")
         store = self.other_process()
         trust = ClientMcpDurableStore(keyring_backend=self.keyring, hmac_key=store.hmac_key, locked_key=store.locked_key)
@@ -155,7 +155,10 @@ def _lock_file_is_a_folder(path: Path) -> Iterator[None]:
 @pytest.mark.parametrize(
     ("cause", "step"),
     [
-        ("INTEGRITY_FAILURE", "restart the Optimus agent. If this repeats, start the session again and reject that server"),
+        (
+            "INTEGRITY_FAILURE",
+            "(after a key rotation, approve its launch again first). If this repeats, start the session again and reject that server",
+        ),
         ("RECORD_CORRUPT", "start the session again and reject that server"),
         ("POLICY_MISMATCH", "start the session again and reject that server"),
         ("LOCK_CONTENTION", "start the session again"),
@@ -188,30 +191,19 @@ async def test_session_new_names_the_cause_and_the_next_step(
 async def test_rejecting_the_server_opens_the_session_without_it(agent: _Agent, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
     _break(cause, agent, await agent.approve_server(), monkeypatch)
     agent.answer = "reject_once"
-    assert "result" in await agent.new_session()
+    assert (await agent.open_session()).lease_for("tools") is None
 
 
 @pytest.mark.parametrize("cause", ["INTEGRITY_FAILURE", "HMAC_KEY_INVALID", "HMAC_KEY_MISSING"])
-async def test_a_restart_after_the_rotation_opens_the_session(agent: _Agent, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
+async def test_an_mcp_restart_after_the_rotation_opens_the_session(agent: _Agent, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
     _break(cause, agent, await agent.approve_server(), monkeypatch)
     assert "error" in await agent.new_session()
     if cause != "INTEGRITY_FAILURE":  # that cause is itself a rotation
         KeyringApprovalStore.rotate_key_entry(keyring_backend=agent.keyring, runtime_root=agent.root)
         assert "error" in await agent.new_session()  # the old approval, still refused until the restart
-    agent.restart()
-    assert "result" in await agent.new_session()
-
-
-@pytest.mark.parametrize("cause", ["RECORD_CORRUPT", "POLICY_MISMATCH"])
-async def test_a_manual_review_replaces_the_damaged_approval(agent: _Agent, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
-    _break(cause, agent, await agent.approve_server(), monkeypatch)
-    assert "error" in await agent.new_session()
-    monkeypatch.setattr(launch_approval_cli, "_require_tty", lambda: None)
-    monkeypatch.setattr("builtins.input", lambda _prompt="": "y")
-    command = ["--workspace-root", str(agent.workspace), "mcp", "review", "--no-ipc", "--effect-ceiling", "non_mutating"]
-    command += ["--server-name", "tools", "--canonical-target", _SERVER["url"], "--fingerprint", agent.asked[-1]["identityFingerprint"]]
-    assert launch_approval_cli.main(command) == 0
-    assert "result" in await agent.new_session()
+    agent.restart()  # the MCP runtime only: the launch approval is not part of this test
+    state = await agent.open_session()
+    assert state.lease_for("tools") is not None and state.durable_for("tools") is None  # allowed for this session only
 
 
 async def test_an_unknown_setup_failure_stays_generic_and_logs_only_its_class(

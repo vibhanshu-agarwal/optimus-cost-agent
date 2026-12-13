@@ -5,8 +5,6 @@ from enum import StrEnum
 from typing import Any, assert_never
 
 from optimus.gateway.errors import GatewayFailureReason
-from optimus.mcp.client_trust import ClientMcpTrustError
-from optimus.mcp.local_ipc import LocalIpcError
 from optimus.runtime.frozen_exception import frozen_exception
 from optimus_security.launch_manifest import APPROVAL_KEY_REPAIR
 from optimus_security.sanitization import sanitize_for_persistence
@@ -73,43 +71,46 @@ def select_acp_error(outcome: AcpErrorOutcome | GatewayFailureReason) -> JsonRpc
 # #728: the client-MCP setup causes session/new may name, each with its next step. A code outside this table is never
 # shown, and every text is fixed: none carries a server name, a path, a record or a credential.
 # A record is read right after its server is allowed, so "just allowed" names the server, and rejecting it skips the read.
-# mcp review is offered only with --no-ipc: nothing shows the user a pending candidate's address (#883).
-_RECORD_STEP = (
-    "start the session again and reject that server to open the session without it. optimus-trust mcp review --no-ipc can "
-    "replace the approval of a server that has no arguments or credentials"
+# optimus-trust mcp review is not offered: a user cannot get what it needs from the approval prompt (#883).
+_RECORD_STEP = "start the session again and reject that server to open the session without it"
+_KEY_STEP = (
+    f"{APPROVAL_KEY_REPAIR}: first the launch; then restart running Optimus agents and Gateways, and allow each MCP server when asked"
 )
-_KEY_STEP = f"{APPROVAL_KEY_REPAIR}; restart running Optimus agents and Gateways before you approve again"
-_CLIENT_MCP_SETUP_REFUSALS: dict[type[Exception], dict[str, str]] = {
-    ClientMcpTrustError: {
-        "INTEGRITY_FAILURE": (
-            "the stored approval of the MCP server you just allowed does not verify with the current approvals signing key; "
-            f"restart the Optimus agent. If this repeats, {_RECORD_STEP}"
-        ),
-        "RECORD_CORRUPT": f"the stored approval of the MCP server you just allowed cannot be read; {_RECORD_STEP}",
-        "POLICY_MISMATCH": (
-            f"the stored approval of the MCP server you just allowed was made under another policy version; {_RECORD_STEP}"
-        ),
-        "LOCK_CONTENTION": "another Optimus process is using the approvals store; start the session again",
-        "LOCK_FAILED": (
-            "the approvals lock file cannot be opened or locked; check access to the Optimus approvals folder, then start the session again"
-        ),
-        "APPROVAL_STORE_READ_FAILED": (
-            "the operating system credential store cannot be read; unlock or repair it, then start the session again"
-        ),
-        "HMAC_KEY_INVALID": _KEY_STEP,
-        "HMAC_KEY_MISSING": _KEY_STEP,
-    },
-    LocalIpcError: {
-        "client_mcp.ipc_stop_incomplete": (
-            "the MCP review channel is still closing; start the session again, and restart the Optimus agent if this repeats"
-        ),
-    },
+_CLIENT_MCP_TRUST_REFUSALS = {
+    "INTEGRITY_FAILURE": (
+        "the stored approval of the MCP server you just allowed does not verify with the current approvals signing key; restart "
+        f"the Optimus agent (after a key rotation, approve its launch again first). If this repeats, {_RECORD_STEP}"
+    ),
+    "RECORD_CORRUPT": f"the stored approval of the MCP server you just allowed cannot be read; {_RECORD_STEP}",
+    "POLICY_MISMATCH": f"the stored approval of the MCP server you just allowed was made under another policy version; {_RECORD_STEP}",
+    "LOCK_CONTENTION": "another Optimus process is using the approvals store; start the session again",
+    "LOCK_FAILED": (
+        "the approvals lock file cannot be opened or locked; check access to the Optimus approvals folder, then start the session again"
+    ),
+    "APPROVAL_STORE_READ_FAILED": (
+        "the operating system credential store cannot be read; unlock or repair it, then start the session again"
+    ),
+    "HMAC_KEY_INVALID": _KEY_STEP,
+    "HMAC_KEY_MISSING": _KEY_STEP,
+}
+_CLIENT_MCP_IPC_REFUSALS = {
+    "client_mcp.ipc_stop_incomplete": (
+        "the MCP review channel is still closing; start the session again, and restart the Optimus agent if this repeats"
+    ),
 }
 
 
 def client_mcp_setup_refusal(failure: Exception) -> tuple[JsonRpcError, str]:
     """The wire error for a failed client-MCP setup, and the one word to log: the table's code, or the class name."""
-    for code, text in _CLIENT_MCP_SETUP_REFUSALS.get(type(failure), {}).items():
+    # Imported here: framing imports this module and needs none of the MCP runtime.
+    from optimus.mcp.client_trust import ClientMcpTrustError
+    from optimus.mcp.local_ipc import LocalIpcError
+
+    tables: dict[type[Exception], dict[str, str]] = {
+        ClientMcpTrustError: _CLIENT_MCP_TRUST_REFUSALS,
+        LocalIpcError: _CLIENT_MCP_IPC_REFUSALS,
+    }
+    for code, text in tables.get(type(failure), {}).items():
         if code == str(failure):  # both types put their code, and nothing else, in their text
             return JsonRpcError(code=INVALID_REQUEST, message=f"client MCP setup refused: {text}", data={"reason": code}), code
     return JsonRpcError(code=INVALID_REQUEST, message="invalid request"), type(failure).__name__
