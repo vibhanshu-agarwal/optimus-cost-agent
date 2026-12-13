@@ -8343,6 +8343,22 @@
       "sanitizer": "allowlisted code or class name only",
       "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_a_cause_outside_the_table_is_never_named",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.launch_gate:resolve_launch_candidate:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: puts the accounting, memory index and memory store configuration errors' own text in the typed launch refusal (#726); that text is a fixed code, plus the file's name when the file cannot be read, never a path, a content or a value.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_config_reader_refusals.py::test_a_launch_refuses_a_configuration_it_cannot_read",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_model_policy.binding:refusal_text:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: returns a registry refusal's text only for the two codes whose detail is the override's file name, and the code alone for every other refusal, because those details can quote the file (#726).",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_config_reader_refusals.py::test_a_registry_override_value_yaml_cannot_convert_is_refused_without_the_value",
+      "evidence_tier": "unit"
     }
   ]
 }
