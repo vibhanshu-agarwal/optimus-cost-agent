@@ -1285,11 +1285,15 @@ def _cmd_run_gateway(
         hmac_key=hmac_key_source.hmac_key,
     )
     # #465 (ADR-036): the accounting a launch under this approval would serve, so an agent can still reuse this Gateway.
-    accounting_dir, accounting = gateway_accounting(
-        operator_paths.config_root,
-        None if approval is None else approval.security_literals.get(ACCOUNTING_LITERAL_NAME),
-        log=lambda msg: print(msg, file=sys.stderr),
-    )
+    try:
+        accounting_dir, accounting = gateway_accounting(
+            operator_paths.config_root,
+            None if approval is None else approval.security_literals.get(ACCOUNTING_LITERAL_NAME),
+            log=lambda msg: print(msg, file=sys.stderr),
+        )
+    except LocalInfrastructureError as exc:
+        print(f"optimus-trust run-gateway: {exc.code}: {exc.user_message}", file=sys.stderr)
+        return 2
 
     memory_dir, memory_index = gateway_memory_index(
         operator_paths.config_root,

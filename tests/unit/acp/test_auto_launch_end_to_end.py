@@ -45,6 +45,7 @@ from tests.unit.optimus_gateway.model_policy_support import SHARED_SECRET
 
 LUNA, HAIKU, GEMINI, JEV = "openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "google/gemini-4-hydrogen", "typesafe/jev-1.14"
 PLAN = "WRITE a.py\nCODE_NAME = 'TANGERINE-47'\n"
+STORE_NOTICE = "Memory: unavailable (the container is stopped). This session runs without memory."
 
 
 class Provider:
@@ -138,7 +139,9 @@ def launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         "OPTIMUS_API_KEY": SHARED_SECRET,
         "OPTIMUS_REDIS_URL": "redis://localhost:6379/0",
     }
-    server = build_configured_server(environ=environ, workspace_root=tmp_path, auto_composition=AutoComposition(snapshot))
+    server = build_configured_server(
+        environ=environ, workspace_root=tmp_path, auto_composition=AutoComposition(snapshot), memory_store_notice=STORE_NOTICE
+    )
     return server, provider, gateway, events, adapters
 
 
@@ -180,6 +183,8 @@ async def test_auto_turns_route_plan_compact_and_settle_through_the_real_launch_
     finally:
         reader.close()
         await asyncio.wait_for(serving, timeout=10)
+
+    assert str(writer.messages).count(STORE_NOTICE) == 1  # #726: the launch's reason reaches the panel, once a session
 
     # Each turn went to its own tier's model; Jev decided each; the Agent turn planned on its model.
     assert provider.messages[:2] == [LUNA, GEMINI] and provider.messages[-1] == LUNA and provider.decisions == 3

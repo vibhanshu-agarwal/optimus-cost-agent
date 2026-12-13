@@ -173,9 +173,10 @@ def test_an_accounting_file_that_stops_being_readable_after_approval_stops_the_l
     approved = accounting_config.config_literal(accounting_config.accounting_root(tmp_path))
     _fail_reads_of(monkeypatch, path)
 
-    with pytest.raises(accounting_config.AccountingConfigError) as stopped:
+    with pytest.raises(local_infra.LocalInfrastructureError) as stopped:
         _spawned_args(tmp_path, monkeypatch, config_root=tmp_path, usage_accounting=True, approved_accounting_config=approved)
-    assert stopped.value.code == "read_failed"
+    assert stopped.value.code == "ACCOUNTING_CONFIG_UNREADABLE"
+    _assert_names_only(stopped.value.user_message, path)
 
 
 def test_the_not_utf8_registry_refusal_does_not_carry_the_files_bytes(tmp_path) -> None:

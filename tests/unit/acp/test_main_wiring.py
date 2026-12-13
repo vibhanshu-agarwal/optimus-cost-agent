@@ -721,7 +721,7 @@ def test_a_person_in_the_editor_is_told_why_the_index_is_not_in_use(monkeypatch,
     assert "memory_index" not in served[0]
 
 
-def test_set_up_but_not_approved_says_how_to_approve_it(monkeypatch, tmp_path) -> None:
+def test_an_index_that_changed_during_the_launch_says_how_to_approve_it(monkeypatch, tmp_path) -> None:
     _authorize(monkeypatch, tmp_path, _base_env())
     monkeypatch.setattr(acp_main, "ensure_local_redis", lambda *a, **k: None)
 
@@ -732,9 +732,7 @@ def test_set_up_but_not_approved_says_how_to_approve_it(monkeypatch, tmp_path) -
     monkeypatch.setattr(acp_main, "gateway_memory_index", not_approved)
     served = _served_kwargs(monkeypatch)
     assert acp_main.main(["--no-auto-start", "--workspace-root", str(tmp_path)]) == 0
-    assert (
-        served[0]["memory_notice"] == acp_main.MEMORY_NOT_APPROVED_NOTICE and "optimus-trust approve" in acp_main.MEMORY_NOT_APPROVED_NOTICE
-    )
+    assert served[0]["memory_notice"] == acp_main.MEMORY_CHANGED_NOTICE and "optimus-trust approve" in acp_main.MEMORY_CHANGED_NOTICE
 
 
 def test_a_machine_that_never_set_it_up_is_told_setup_is_required_and_gets_no_index(monkeypatch, tmp_path) -> None:

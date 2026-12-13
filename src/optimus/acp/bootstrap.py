@@ -230,6 +230,7 @@ def build_configured_server(
     memory_index: tuple[Path, Path] | None = None,
     memory_store: Path | None = None,
     memory_notice: str | None = None,
+    memory_store_notice: str | None = None,
     borrowed_gateway_check: Callable[[], bool] | None = None,
     dependency_binding: LaunchBinding | str = "dependency.disabled",
 ) -> AcpStreamServer:
@@ -405,6 +406,7 @@ def build_configured_server(
             memory_factory=None if stage_c is not None else memory_factory,
             memory_extractor_factory=memory_extractor_factory,
             memory_notice=None if stage_c is not None else memory_notice,
+            memory_store_notice=None if stage_c is not None else memory_store_notice,
             failure_telemetry=harness.telemetry_writer,
             auto_router=auto,
             durable_capture=durable_capture,
