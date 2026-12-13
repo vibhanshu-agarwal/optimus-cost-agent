@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from optimus.acp import local_infra, memory_setup
+from optimus.acp.operator_paths import OperatorPathConfigurationError, resolve_authorized_operator_paths
+from optimus.acp.trusted_paths import TrustedOperatorRoots
 from optimus_gateway import __main__ as gateway_main
 from optimus_model_policy import binding, registry
 from optimus_model_policy.binding import OPERATOR_OVERRIDE_FILENAME
@@ -237,3 +239,36 @@ def test_a_registry_override_number_too_large_to_hash_is_refused(monkeypatch, tm
 
     err = capsys.readouterr().err
     assert "SCHEMA_INVALID" in err and "1000000" not in err and "0000" not in err and "Traceback" not in err
+
+
+def _unreachable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> None:
+    real = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        if self == directory:  # what Windows raises for a network share that refuses the sign-in, even when not strict
+            raise OSError(22, "synthrefused", str(self), 1326)
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+
+
+@pytest.mark.parametrize("command", ["optimus-agent", "run-gateway"])
+def test_a_configuration_directory_that_cannot_be_resolved_is_refused(monkeypatch, tmp_path, capsys, command) -> None:
+    """Site 8: `OPTIMUS_CONFIG_ROOT` on a share or drive Windows cannot open ended the command with a traceback."""
+    (tmp_path / "config").mkdir()
+    _unreachable(monkeypatch, tmp_path / "config")
+
+    assert _unreadable_launch(monkeypatch, tmp_path, command, _text(A).encode()) == 2
+
+    err = capsys.readouterr().err
+    assert "configuration directory cannot be opened" in err and "OPTIMUS_CONFIG_ROOT" in err
+    assert "Traceback" not in err and "synth" not in err
+
+
+def test_a_default_configuration_directory_that_cannot_be_resolved_is_refused(monkeypatch, tmp_path) -> None:
+    """The same for the operating system's own folder, which a company can redirect to a share."""
+    roots = TrustedOperatorRoots(default_config_root=tmp_path / "config", approval_runtime_root=tmp_path / "runtime")
+    _unreachable(monkeypatch, roots.default_config_root)
+
+    with pytest.raises(OperatorPathConfigurationError):
+        resolve_authorized_operator_paths(workspace_root=tmp_path / "workspace", snapshot_values={}, trusted_roots=roots)

@@ -20,6 +20,7 @@ from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
+from itertools import zip_longest
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
@@ -569,6 +570,11 @@ def _canonical_hash(policy: Policy) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _field(location: tuple[int | str, ...]) -> str:
+    """Where a schema error is, without the mapping key it refuses: pydantic places that key before its ``[key]`` marker."""
+    return ".".join(str(part) for part, after in zip_longest(location, location[1:]) if after != "[key]")
+
+
 def _refuse_operator_budget(layer: Mapping[str, Any], name: str) -> None:
     """Plan 12.15: a context budget acts only once it qualifies in the packaged defaults (#243), so an operator
     override may not set one for any model, not even as null or a packaged value."""
@@ -606,9 +612,10 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
     try:
         policy = Policy.model_validate(combined)
         effective_hash = _canonical_hash(policy)
-    except ValidationError as exc:  # its own text quotes the values, so only each field and message is kept (#726)
+        return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))
+    except ValidationError as exc:
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
-        raise RegistryError("SCHEMA_INVALID", "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in errors)) from None
-    except UnicodeEncodeError as exc:  # text with a lone surrogate cannot be hashed (#726)
-        raise RegistryError("SCHEMA_INVALID", str(exc)) from exc
-    return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))
+        detail = "; ".join(f"{_field(error['loc']) or 'registry'}: {error['msg']}" for error in errors)
+    except UnicodeEncodeError:  # text with a lone surrogate cannot be hashed
+        detail = "a text value cannot be encoded as UTF-8"
+    raise RegistryError("SCHEMA_INVALID", detail)  # outside the handlers: the caught error holds the file's values (#726)

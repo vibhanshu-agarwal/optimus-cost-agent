@@ -247,15 +247,21 @@ def resolve_authorized_operator_paths(
     if trusted_roots is None:
         trusted_roots = resolve_trusted_operator_roots(platform_name=platform_name or sys.platform)
     override = snapshot_values.get("OPTIMUS_CONFIG_ROOT", "").strip()
-    validated_config_root = (
-        validate_config_root_override(override, workspace_root=Path(workspace_root), platform_name=platform_name) if override else None
-    )
-    return resolve_operator_paths_from_trusted(
-        workspace_root=workspace_root,
-        trusted_roots=trusted_roots,
-        validated_config_root=validated_config_root,
-        platform_name=platform_name,
-    )
+    try:
+        validated_config_root = (
+            validate_config_root_override(override, workspace_root=Path(workspace_root), platform_name=platform_name) if override else None
+        )
+        return resolve_operator_paths_from_trusted(
+            workspace_root=workspace_root,
+            trusted_roots=trusted_roots,
+            validated_config_root=validated_config_root,
+            platform_name=platform_name,
+        )
+    except OSError as exc:  # #726: Windows raises while resolving a share or drive it cannot open
+        raise OperatorPathConfigurationError(
+            "The Optimus configuration directory cannot be opened. Check that its drive or network share is available, "
+            "or set OPTIMUS_CONFIG_ROOT to another absolute directory outside the workspace."
+        ) from exc
 
 
 def resolve_operator_paths_from_trusted(

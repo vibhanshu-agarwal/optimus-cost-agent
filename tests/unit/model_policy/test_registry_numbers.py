@@ -63,3 +63,21 @@ def test_the_shipped_registries_keep_their_reviewed_hashes() -> None:
     """#706: adopted compositions pin these, so the number check may not move them."""
     assert load_registry(packaged_defaults()).effective_hash == SHIPPED_DEFAULTS_HASH
     assert all(compose_test_profile_snapshot(name).effective_hash == profile.effective_hash for name, profile in TEST_PROFILES.items())
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("  medium: [us/beta, cn/alpha]\n", "  synthvalue: [us/beta]\n", "roles.[key]: "),
+        ('input_usd_per_million: "0.10"', "input_usd_per_million: synthvalue", "models.cn/alpha.prices.input_usd_per_million: "),
+        ("default_reasoning: high", 'default_reasoning: "synthvalue \\ud800"', "cannot be encoded as UTF-8"),
+    ],
+    ids=["map-key", "price", "surrogate"],
+)
+def test_a_schema_refusal_carries_none_of_the_files_values(tmp_path: Path, old: str, new: str, said: str) -> None:
+    """Codex, site 8 round 1: not in the detail, nor in an exception it keeps as its cause or context."""
+    with pytest.raises(RegistryError) as rejected:
+        load_registry(_write(tmp_path, "defaults.yaml", _edited(old, new)), None)
+    assert rejected.value.code == "SCHEMA_INVALID" and said in rejected.value.detail
+    assert "synth" not in rejected.value.detail and "ud800" not in ascii(rejected.value.detail)
+    assert rejected.value.__cause__ is None and rejected.value.__context__ is None
