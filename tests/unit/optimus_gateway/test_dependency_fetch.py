@@ -151,6 +151,14 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "100")
             self.end_headers()
             self.wfile.write(b"cut")
+        elif self.mode in {"stall_sized", "stall_unsized"}:
+            self.send_response(200)
+            if self.mode == "stall_sized":
+                self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"cut")
+            self.wfile.flush()
+            self.rfile.read(1)  # send nothing more until the client ends the connection
         elif self.mode == "drip_head":
             for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"y" * 40:  # each receive returns quickly; the head never ends
                 self.wfile.write(bytes([byte]))
@@ -221,7 +229,31 @@ def test_a_cut_body_is_never_a_reply(server) -> None:
     server.mode = "short"
     with pytest.raises(df.FetchStop) as stopped:
         df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 5)
-    assert stopped.value.reason in {"reply_incomplete", "transport_IncompleteRead"}
+    assert stopped.value.reason == "reply_incomplete"  # an early end before the deadline is not a deadline
+
+
+class _NoTimeoutSocket(socket.socket):
+    """Never times out by itself, so only the watchdog can end a stalled read."""
+
+    def settimeout(self, value: float | None) -> None:
+        return
+
+
+@pytest.mark.parametrize("mode", ["stall_sized", "stall_unsized"])
+def test_a_body_the_watchdog_cuts_is_a_deadline_never_a_reply(server, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """#879: the cut reads as an empty chunk, which looks like the end of the body with or without a Content-Length."""
+    server.mode = mode
+    plain = df._connect
+
+    def connect(host: str, timeout: float) -> socket.socket:
+        sock = _NoTimeoutSocket(fileno=plain(host, timeout).detach())
+        sock.setblocking(True)  # the descriptor of a socket with a timeout is non-blocking
+        return sock
+
+    monkeypatch.setattr(df, "_connect", connect)
+    with pytest.raises(df.FetchStop) as stopped:
+        df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 0.5)
+    assert (stopped.value.reason, stopped.value.transient) == ("deadline", True)
 
 
 def test_a_drip_stops_at_the_deadline(server) -> None:
