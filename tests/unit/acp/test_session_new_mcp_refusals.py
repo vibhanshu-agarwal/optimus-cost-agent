@@ -348,6 +348,7 @@ async def test_a_prompt_sent_again_renews_once_the_review_channel_has_closed(age
         _suspend(state)
         assert (await agent.prompt(session_id))["error"]["data"]["cause"] == "client_mcp.ipc_stop_incomplete"
     await asyncio.to_thread(owner.join, 5)
+    assert not owner.is_alive()
     assert "result" in await agent.prompt(session_id)
     assert not state.suspended and len(agent.runner.requests) == 1
 
@@ -390,11 +391,17 @@ async def test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_ref
         ),
     ],
 )
-async def test_an_unusable_definition_logs_only_its_rule_and_answers_as_before(
+async def test_an_unusable_definition_names_only_its_rule(
     agent: _Agent, caplog: pytest.LogCaptureFixture, server: dict[str, Any], rule_id: str
 ) -> None:
     with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
         response = await agent.new_session(server)
-    assert response["error"] == {"code": -32602, "message": "invalid request"}  # ADR-057 and Plan 11.7 v7: no data
+    assert response["error"] == {"code": -32602, "message": "invalid request", "data": {"reason": rule_id}}  # ADR-062
     assert [record.getMessage() for record in caplog.records] == [f"client MCP definition refused session/new ({rule_id})"]
-    assert _PLANTED not in caplog.text and agent.sessions._sessions == {}
+    assert _PLANTED not in json.dumps(response) + caplog.text and agent.sessions._sessions == {}
+
+
+async def test_a_definition_list_of_the_wrong_shape_still_answers_without_data(agent: _Agent) -> None:
+    params = {"cwd": str(agent.workspace), "mcpServers": {}}
+    response = (await agent.adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": params})).response
+    assert response["error"] == {"code": -32602, "message": "invalid request"}  # ADR-062 changes only the typed refusal

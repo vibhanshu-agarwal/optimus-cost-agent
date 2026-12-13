@@ -1613,7 +1613,7 @@ async def test_session_new_endpoint_the_url_parser_rejects_is_an_invalid_param(t
             "params": {"cwd": str(tmp_path), "mcpServers": [{"type": "http", "name": "tools", "url": url}]},
         },
     )
-    assert response["error"] == {"code": -32602, "message": "invalid request"}
+    assert response["error"] == {"code": -32602, "message": "invalid request", "data": {"reason": "client_mcp.invalid_url"}}  # ADR-062
     assert sessions._sessions == {}
     assert outbound.requests == []
 
@@ -2229,6 +2229,8 @@ async def test_session_new_failure_releases_closed_state_id(tmp_path, monkeypatc
         assert response["error"]["code"] == (-32602 if failure == "configuration" else -32600)
         expected_message = "client MCP runtime not configured" if failure == "runtime-missing" else "invalid request"
         assert response["error"]["message"] == expected_message
+        expected_data = {"reason": "client_mcp.duplicate_server_name"} if failure == "configuration" else None  # ADR-062
+        assert response["error"].get("data") == expected_data
         assert outbound.requests == []
         assert operations == []
         assert sessions._sessions == {}

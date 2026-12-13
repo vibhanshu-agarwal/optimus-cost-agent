@@ -2141,7 +2141,10 @@ class AcpDuplexAdapter:
                     runtime.disposition.attach_runtime_resolver(state, sdk_adapter=runtime.sdk_adapter)
                 except ClientMcpConfigError as exc:
                     _LOG.warning("client MCP definition refused session/new (%s)", exc.rule_id)
-                    return error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request"))
+                    # ADR-062: the rule ID is a literal in the source, never text from the definition.
+                    return error_response(
+                        request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request", data={"reason": exc.rule_id})
+                    )
                 except Exception as exc:
                     refusal_error, cause = client_mcp_setup_refusal(exc)
                     _LOG.warning("client MCP setup refused session/new (%s)", cause)
