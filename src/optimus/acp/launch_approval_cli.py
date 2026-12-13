@@ -393,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
     except WorkspaceRuntimeRootError as exc:
         print(f"optimus-trust: {exc.code}", file=sys.stderr)
         return 2
+    except OperatorPathConfigurationError as exc:
+        print(f"optimus-trust: {exc.user_message}", file=sys.stderr)
+        return exc.exit_code
 
     print(f"optimus-trust: unknown command '{args.command}'", file=sys.stderr)
     return 2

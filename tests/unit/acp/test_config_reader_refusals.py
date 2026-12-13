@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from optimus.acp import local_infra, memory_setup
+from optimus.acp import launch_approval_cli, local_infra, memory_setup
+from optimus.acp.operator_paths import OperatorPathConfigurationError, resolve_authorized_operator_paths
+from optimus.acp.trusted_paths import TrustedOperatorRoots
 from optimus_gateway import __main__ as gateway_main
 from optimus_model_policy import binding, registry
 from optimus_model_policy.binding import OPERATOR_OVERRIDE_FILENAME
@@ -237,3 +239,101 @@ def test_a_registry_override_number_too_large_to_hash_is_refused(monkeypatch, tm
 
     err = capsys.readouterr().err
     assert "SCHEMA_INVALID" in err and "1000000" not in err and "0000" not in err and "Traceback" not in err
+
+
+def _unreachable(monkeypatch: pytest.MonkeyPatch, directory: Path) -> None:
+    real = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        if self == directory:  # what Windows raises for a network share that refuses the sign-in, even when not strict
+            raise OSError(22, "synthrefused", str(self), 1326)
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+
+
+@pytest.mark.parametrize("command", ["optimus-agent", "run-gateway"])
+def test_a_configuration_directory_that_cannot_be_resolved_is_refused(monkeypatch, tmp_path, capsys, command) -> None:
+    """Site 8: `OPTIMUS_CONFIG_ROOT` on a share or drive Windows cannot open ended the command with a traceback."""
+    (tmp_path / "config").mkdir()
+    _unreachable(monkeypatch, tmp_path / "config")
+
+    assert _unreadable_launch(monkeypatch, tmp_path, command, _text(A).encode()) == 2
+
+    err = capsys.readouterr().err
+    assert "configuration directory cannot be opened" in err and "OPTIMUS_CONFIG_ROOT" in err
+    assert "Traceback" not in err and "synth" not in err
+
+
+@pytest.mark.parametrize("root", ["relative", "unreachable"])
+@pytest.mark.parametrize("command", ["approve", "run", "scoped-verify"])
+def test_optimus_trust_refuses_a_bad_configuration_directory(monkeypatch, tmp_path, capsys, command, root) -> None:
+    """Site 8: these commands resolve the directory before they open the approval store, and did not catch its refusal."""
+    config = tmp_path / "config"
+    monkeypatch.setenv("OPTIMUS_CONFIG_ROOT", "relative-config" if root == "relative" else str(config))
+    _unreachable(monkeypatch, config)
+    monkeypatch.setattr(launch_approval_cli, "_require_tty", lambda: None)
+    monkeypatch.setattr(launch_approval_cli.DurableWriteIntent, "read", lambda _receipt: None)
+    monkeypatch.setattr(launch_approval_cli, "_resolve_store", lambda *_a, **_k: pytest.fail("opened the approval store"))
+    rest = {
+        "approve": ["--mode", "durable"],
+        "run": ["--", "synthtarget"],
+        "scoped-verify": [str(tmp_path / "receipt"), "0" * 64],
+    }
+
+    assert launch_approval_cli.main(["--workspace-root", str(tmp_path), command, *rest[command]]) == 2
+
+    err = capsys.readouterr().err
+    assert err.startswith("optimus-trust: ") and "OPTIMUS_CONFIG_ROOT" in err and "synth" not in err
+
+
+def test_a_default_configuration_directory_that_cannot_be_resolved_is_refused(monkeypatch, tmp_path) -> None:
+    """The same for the operating system's own folder, which a company can redirect to a share."""
+    roots = TrustedOperatorRoots(default_config_root=tmp_path / "config", approval_runtime_root=tmp_path / "runtime")
+    _unreachable(monkeypatch, roots.default_config_root)
+
+    with pytest.raises(OperatorPathConfigurationError):
+        resolve_authorized_operator_paths(workspace_root=tmp_path / "workspace", snapshot_values={}, trusted_roots=roots)
+
+
+@pytest.mark.parametrize("override", [True, False])
+def test_a_workspace_that_cannot_be_resolved_is_not_blamed_on_the_configuration_directory(monkeypatch, tmp_path, override) -> None:
+    """Codex, site 8 round 2: the operator would be told to repair the wrong folder."""
+    roots = TrustedOperatorRoots(default_config_root=tmp_path / "config", approval_runtime_root=tmp_path / "runtime")
+    _unreachable(monkeypatch, tmp_path / "workspace")
+
+    with pytest.raises(OSError, match="synthrefused"):
+        resolve_authorized_operator_paths(
+            workspace_root=tmp_path / "workspace",
+            snapshot_values={"OPTIMUS_CONFIG_ROOT": str(tmp_path / "config")} if override else {},
+            trusted_roots=roots,
+        )
+
+
+@pytest.mark.parametrize("override", [True, False])
+def test_each_configuration_directory_lookup_is_translated_and_none_is_added(monkeypatch, tmp_path, override) -> None:
+    """Codex, site 8 round 4: a share can fail at any lookup, and one lookup more than before can refuse a launch that worked."""
+    config = tmp_path / "config"
+    roots = TrustedOperatorRoots(default_config_root=config, approval_runtime_root=tmp_path / "runtime")
+    real, seen, fail_at = Path.resolve, 0, 0
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        nonlocal seen
+        if self == config:
+            seen += 1
+            if seen == fail_at:
+                raise OSError(22, "synthrefused", str(self), 1326)
+        return real(self, strict)
+
+    def run(failing: int = 0) -> None:
+        nonlocal seen, fail_at
+        seen, fail_at = 0, failing
+        values = {"OPTIMUS_CONFIG_ROOT": str(config)} if override else {}
+        resolve_authorized_operator_paths(workspace_root=tmp_path / "workspace", snapshot_values=values, trusted_roots=roots)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    run()
+    assert seen == (4 if override else 1)  # what it was before the refusal was typed
+    for failing in range(1, seen + 1):
+        with pytest.raises(OperatorPathConfigurationError, match="cannot be opened"):
+            run(failing)
