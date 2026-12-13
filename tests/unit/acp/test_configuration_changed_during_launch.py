@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from optimus.acp import __main__ as acp_main
-from optimus.acp import local_infra
+from optimus.acp import local_infra, trusted_paths
 from optimus.acp.gateway_refusal import GatewayRefusalServer
 from optimus_model_policy.binding import APPROVAL_LITERAL_NAME, trusted_approval_literal
 from optimus_security import accounting_config
@@ -31,6 +31,13 @@ _CHANGES: dict[str, Change] = {
     "unreadable": _fail_reads_of,
 }
 _CODES = {"unreadable": "ACCOUNTING_CONFIG_UNREADABLE"}  # every other change: ACCOUNTING_CONFIG_CHANGED
+
+
+@pytest.fixture(autouse=True)
+def _own_posix_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The suite gives each test its own operator folders on Windows only; these tests write there, so never the real home."""
+    home = SimpleNamespace(home_dir=tmp_path.parent / f"{tmp_path.name}-home")
+    monkeypatch.setattr(trusted_paths, "_real_posix_home", lambda: home)
 
 
 def _config_root(workspace: Path) -> Path:
