@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:4ceebe92c09eb6cd55b383e891dd45b80824bbeec3ea4c32b572b073725e526a",
+  "source_sha256": "sha256:7bf6636f132276fecadf16470d4cb318fda75ecc19f8f87199c976dbc00ceca7",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -1815,7 +1815,7 @@
       "path": "src/optimus/acp/launch_approval_cli.py",
       "symbol": "optimus.acp.launch_approval_cli._cmd_mcp_review",
       "kind": "except",
-      "line": 893,
+      "line": 896,
       "column": 9,
       "fingerprint": "sha256:b53f02d1c536f14198d8b7856a5609f9dd7bf428572e56288baaa5d5406163eb",
       "occurrence": 1,
@@ -1828,7 +1828,7 @@
       "owning_issue": 334,
       "behavior_owner": "Client MCP review IPC",
       "rationale": "An unavailable or unreadable pending-snapshot RPC becomes a fixed exit-2 CLI refusal. The branch leaves the CLI before candidate binding, operator confirmation or a grant write. The sibling `LookupError` arm reports missing/expired separately.",
-      "evidence": "launch_approval_cli.py:848\u2013866,877\u2013895,916\u2013932; optimus/mcp/local_ipc.py:258\u2013299",
+      "evidence": "launch_approval_cli.py:851\u2013869,880\u2013898,919\u2013935; optimus/mcp/local_ipc.py:258\u2013299",
       "disposition": "translate"
     },
     {

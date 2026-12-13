@@ -77,6 +77,7 @@ def test_malformed_references_are_refused(tmp_path, mutate):
     with pytest.raises(RegistryError) as raised:
         load_references(_write(tmp_path, "version: 1\nreferences:\n" + mutate(_ENTRY)))
     assert raised.value.code in {"REFERENCES_INVALID", "YAML_REJECTED"}
+    assert raised.value.__cause__ is None and raised.value.__context__ is None  # either would hold the refused value
 
 
 def test_duplicate_ids_and_unordered_tiers_are_refused(tmp_path):

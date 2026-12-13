@@ -203,4 +203,5 @@ def _validated(data: dict[str, Any], name: str) -> ReferenceSet:
     try:
         return ReferenceSet.model_validate(data)
     except ValidationError as exc:
-        raise RegistryError("REFERENCES_INVALID", f"{name}: {exc.error_count()} error(s)") from None
+        errors = exc.error_count()
+    raise RegistryError("REFERENCES_INVALID", f"{name}: {errors} error(s)")  # outside the handler: the caught error holds the values

@@ -4865,14 +4865,6 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus_model_policy.registry:load_registry:exception_export",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection: load_registry wraps a schema validation failure of the curated, non-secret registry YAML in a typed RegistryError; production callers (launch gate, Gateway startup) export only its stable code, never the detail.",
-      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/acp/test_launch_gate_model_registry.py::test_an_untrustworthy_registry_blocks_launch",
-      "evidence_tier": "unit"
-    },
-    {
       "key": "tools.check_dependency_audit:main:stderr_export",
       "policy": "safe-by-construction",
       "rationale": "Only fixed diagnostics, pin counts and normalized public package, version and advisory IDs reach stderr. Raw tool output and exception metadata stay private.",
