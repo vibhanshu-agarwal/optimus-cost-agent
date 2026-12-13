@@ -6,6 +6,7 @@ import json
 import traceback
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -13,6 +14,7 @@ from optimus.acp.launch_approvals import (
     LAUNCH_POLICY_COMPATIBILITY,
     KeyringApprovalStore,
 )
+from optimus.mcp import client_trust
 from optimus.mcp.client_config import ClientMcpSafeIdentity
 from optimus.mcp.client_trust import (
     MCP_POLICY_COMPATIBILITY,
@@ -173,25 +175,13 @@ def test_a_record_nested_past_the_parser_limit_is_record_corrupt(tmp_path: Path)
     assert refused.value.code == "RECORD_CORRUPT"
 
 
-def test_a_record_that_parses_but_is_nested_too_deep_to_sign_is_record_corrupt(tmp_path: Path) -> None:
-    """The encoder behind the HMAC stops at a shallower nesting than the parser, so the deepest parsable record fails there."""
-    _, client, keyring = _store(tmp_path)
-    record, address = _stored_record(client)
-
-    def stored(depth: int) -> str:
-        return json.dumps({**record.to_safe_dict(), "arguments": []}).replace(
-            '"arguments": []', f'"arguments": [{"[" * depth}{"]" * depth}]'
-        )
-
-    parses, fails = 1, 1_000_000
-    while fails - parses > 100:
-        depth = (parses + fails) // 2
-        try:
-            json.loads(stored(depth))
-            parses = depth
-        except RecursionError:
-            fails = depth
-    keyring.set_password(*address, stored(parses - 200))  # the margin covers the frames between here and the store
+def test_a_record_that_parses_but_cannot_be_encoded_for_its_signature_is_record_corrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real one is nested between the parser's and the encoder's depth limits, which differ by platform."""
+    _, client, _keyring = _store(tmp_path)
+    _stored_record(client)
+    monkeypatch.setattr(client_trust, "compute_record_hmac", create_autospec(compute_record_hmac, side_effect=RecursionError))
     with pytest.raises(ClientMcpTrustError) as refused:
         client.read("b" * 64, "tools", "f" * 64)
     assert refused.value.code == "RECORD_CORRUPT"
