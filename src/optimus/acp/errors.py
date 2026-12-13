@@ -80,6 +80,10 @@ _CLIENT_MCP_TRUST_REFUSALS = {
         f"the stored approval of the MCP server you just allowed does not verify with the current approvals signing key; {_RECORD_STEP}"
     ),
     "RECORD_CORRUPT": f"the stored approval of the MCP server you just allowed cannot be read; {_RECORD_STEP}",
+    "CREDENTIAL_STORE_READ_FAILED": (
+        "a stored approval of the MCP server you just allowed could not be looked up in the operating system credential store; "
+        "start the session again and reject that server to skip the lookup"
+    ),
     "POLICY_MISMATCH": f"the policy version in the stored approval of the MCP server you just allowed does not match the current version; {_RECORD_STEP}",
     "LOCK_CONTENTION": "the approvals store lock was busy; start the session again",
     "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again",

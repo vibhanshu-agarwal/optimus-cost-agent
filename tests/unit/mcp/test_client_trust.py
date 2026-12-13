@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import traceback
 from dataclasses import replace
 from pathlib import Path
 
@@ -101,8 +103,6 @@ def test_hmac_tamper_rejects_durable_record(tmp_path: Path) -> None:
     entry_key = client.entry_key("b" * 64, identity.server_name, fingerprint)
     raw = keyring.get_password(client.service_name, entry_key)
     assert raw is not None
-    import json
-
     payload = json.loads(raw)
     flipped = "0" if payload["record_hmac"][-1] != "0" else "1"
     payload["record_hmac"] = payload["record_hmac"][:-1] + flipped
@@ -110,6 +110,58 @@ def test_hmac_tamper_rejects_durable_record(tmp_path: Path) -> None:
     with pytest.raises(ClientMcpTrustError) as exc_info:
         client.read("b" * 64, identity.server_name, fingerprint)
     assert exc_info.value.code == "INTEGRITY_FAILURE"
+
+
+def _stored_record(client: ClientMcpDurableStore) -> tuple[ClientMcpDurableRecord, tuple[str, str]]:
+    """One valid stored record, and its keyring address."""
+    record = ClientMcpDurableRecord.build(
+        workspace_digest="b" * 64, identity=_identity(), identity_fingerprint="f" * 64, hmac_key=b"0" * 32
+    )
+    client.write(record)
+    return record, (client.service_name, client.entry_key("b" * 64, "tools", "f" * 64))
+
+
+def test_a_keyring_that_cannot_be_read_is_a_typed_refusal_without_the_backend_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, client, keyring = _store(tmp_path)
+
+    def failing(_service: str, _key: str) -> str | None:
+        raise RuntimeError("planted-backend-text")
+
+    monkeypatch.setattr(keyring, "get_password", failing)
+    with pytest.raises(ClientMcpTrustError) as refused:
+        client.read("b" * 64, "tools", "f" * 64)
+    assert refused.value.code == "CREDENTIAL_STORE_READ_FAILED"
+    assert "planted-backend-text" not in "".join(traceback.format_exception(refused.value))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"record_hmac": chr(233) * 64},
+        {"record_hmac": chr(0xD800) * 64},
+        {"record_hmac": "z" * 64},
+        {"record_hmac": "ab"},
+        {"record_hmac": None},
+        {"schema_version": float("inf")},
+    ],
+    ids=["signature-non-ascii", "signature-lone-surrogate", "signature-not-hex", "signature-short", "signature-null", "version-infinite"],
+)
+def test_a_damaged_field_is_record_corrupt(tmp_path: Path, fields: dict[str, object]) -> None:
+    _, client, keyring = _store(tmp_path)
+    record, address = _stored_record(client)
+    keyring.set_password(*address, json.dumps({**record.to_safe_dict(), **fields}))
+    with pytest.raises(ClientMcpTrustError) as refused:
+        client.read("b" * 64, "tools", "f" * 64)
+    assert refused.value.code == "RECORD_CORRUPT"
+
+
+def test_a_record_nested_past_the_parser_limit_is_record_corrupt(tmp_path: Path) -> None:
+    _, client, keyring = _store(tmp_path)
+    _, address = _stored_record(client)
+    keyring.set_password(*address, "[" * 100000 + "]" * 100000)
+    with pytest.raises(ClientMcpTrustError) as refused:
+        client.read("b" * 64, "tools", "f" * 64)
+    assert refused.value.code == "RECORD_CORRUPT"
 
 
 def test_records_are_keyed_by_workspace_name_and_identity(tmp_path: Path) -> None:
