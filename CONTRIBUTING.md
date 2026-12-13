@@ -199,16 +199,18 @@ the one traceback that explains a failure (#741). Write everything to a kept fil
 status, then read back only the end. Set `LOG` to a new file outside the worktree for each run.
 
 ```bash
-uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 tests/unit/tools/test_run_context.py > "$LOG" 2>&1
-status=$?; tail -n 30 "$LOG"; echo "pytest exit: $status"
+status=0
+uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 tests/unit/tools/test_run_context.py > "$LOG" 2>&1 || status=$?
+tail -n 30 "$LOG"; echo "pytest exit: $status"
 ```
 
 ```powershell
-cmd /c "uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 tests/unit/tools/test_run_context.py > ""$LOG"" 2>&1"
-$status = $LASTEXITCODE; Get-Content $LOG -Tail 30; "pytest exit: $status"
+$env:PYTEST_LOG = $LOG
+cmd /d /v:off /c 'uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 tests/unit/tools/test_run_context.py > "%PYTEST_LOG%" 2>&1'
+$status = $LASTEXITCODE; Get-Content -LiteralPath $LOG -Tail 30; "pytest exit: $status"
 ```
 
-`cmd /c` is there because Windows PowerShell can stop at a program's first error-stream line when
+`cmd` is there because Windows PowerShell can stop at a program's first error-stream line when
 it redirects that stream itself. `verbosity_assertions=2` is needed with `-q`, which otherwise
 shortens compared values. Leave `--tb` at its default. Name the log file wherever the result is
 reported. The same applies to `tools.testing.run_profile`: its test sessions write failure text only
