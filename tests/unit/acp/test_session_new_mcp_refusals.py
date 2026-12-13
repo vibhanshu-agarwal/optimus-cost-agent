@@ -7,10 +7,10 @@ the signing key, the trust store and the disposition are the real ones.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import logging
-import re
 import sys
 import threading
 from collections.abc import Iterator
@@ -26,9 +26,7 @@ import pytest
 from optimus.acp import bootstrap, errors, launch_approvals, trusted_paths
 from optimus.acp.launch_approvals import KeyringApprovalStore
 from optimus.acp.spec import AcpDuplexAdapter, AcpOutboundChannel, InMemoryAcpSpecSessionStore
-from optimus.guardrails import prompt_injection
 from optimus.guardrails.prompt_injection import ConfigTrustScanner, TrustScanFinding, TrustScanResult, TrustScanVerdict
-from optimus.mcp import client_config
 from optimus.mcp.client_disposition import ClientMcpSessionState
 from optimus.mcp.client_trust import ClientMcpDurableRecord, ClientMcpDurableStore, ClientMcpTrustError
 from optimus.mcp.local_ipc import LocalIpcError, PendingClientMcpCandidateEndpoint
@@ -425,9 +423,22 @@ async def test_a_rule_id_holding_definition_text_is_never_shown(
 
 
 def test_the_list_of_shown_rules_is_every_rule_a_definition_can_break() -> None:
-    config, scanner = (Path(module.__file__).read_text(encoding="utf-8") for module in (client_config, prompt_injection))
-    written = set(re.findall(r'"(client_mcp\.[a-z_]+)"', config)) | set(re.findall(r'"(injection\.[a-z_]+)"', scanner))
-    assert written - {"injection.unscannable_path"} == errors._CLIENT_MCP_DEFINITION_RULES  # that one is for config files only
+    listing = Path(errors.__file__)
+    written = {
+        node.value
+        for path in listing.parents[1].rglob("*.py")
+        if path != listing
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(("client_mcp.", "injection."))
+    }
+    elsewhere = {  # no definition can break these: config files on disk, and the review channel
+        "injection.unscannable_path",
+        "client_mcp.ipc_network_endpoint",
+        "client_mcp.ipc_not_listening",
+        "client_mcp.ipc_stop_incomplete",
+        "client_mcp.ipc_timeout",
+    }
+    assert written - elsewhere == errors._CLIENT_MCP_DEFINITION_RULES  # a new ID anywhere in Optimus must join one of the two
     for rule_id in errors._CLIENT_MCP_DEFINITION_RULES:
         shown = errors.error_response(1, errors.client_mcp_definition_refusal(rule_id)[0])
         assert shown["error"]["data"] == {"reason": rule_id}  # the sanitizer keeps it

@@ -55,11 +55,11 @@ The following reading is the agent's, not the operator's words:
 | Option | For | Against |
 |---|---|---|
 | Keep the answer without data, and log the rule ID only | No wire change and no new record. Clients that compare the whole error are untouched. | The person still sees only "invalid request" and must find the log. |
-| **Rule ID as `data.reason`** (chosen) | Names the cause. `data.reason` is where the other refusals put theirs. Code and message are unchanged. | A client that compares the whole error sees a new field. Whether a client shows `data` is not established (#253). |
+| **Rule ID as `data.reason`** (chosen) | Names the cause. `data.reason` is where the other refusals put theirs. Code and message are unchanged. | A client that compares the whole error sees a new field. Whether current Zed shows `data.reason` is not verified (#253). |
 | Change the message as well | Visible in clients that show only the message. | Changes a message that ADR-057 and its tests keep. Needs reviewed text for every rule, and each text can claim more than the code knows. |
 
 The middle option was recommended because it names the cause and keeps the code and the message. It does change the no-data
-reply that ADR-057 adopted from the plan. A further record can extend it if clients turn out to hide `data`.
+reply that ADR-057 adopted from the plan. A further record can extend it if Zed turns out to hide `data.reason`.
 
 ## Consequences
 
