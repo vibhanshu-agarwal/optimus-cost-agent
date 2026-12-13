@@ -55,6 +55,7 @@ from optimus.acp.errors import (
     AcpOutboundError,
     AcpPeerResponseError,
     JsonRpcError,
+    client_mcp_definition_refusal,
     client_mcp_setup_refusal,
     error_response,
     outbound_error_response,
@@ -2141,8 +2142,10 @@ class AcpDuplexAdapter:
                     )
                     session.client_mcp_state = state
                     runtime.disposition.attach_runtime_resolver(state, sdk_adapter=runtime.sdk_adapter)
-                except ClientMcpConfigError:
-                    return error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request"))
+                except ClientMcpConfigError as exc:
+                    refusal_error, rule = client_mcp_definition_refusal(exc.rule_id)
+                    _LOG.warning("client MCP definition refused session/new (%s)", rule)
+                    return error_response(request.get("id"), refusal_error)
                 except Exception as exc:
                     refusal_error, cause = client_mcp_setup_refusal(exc)
                     _LOG.warning("client MCP setup refused session/new (%s)", cause)
@@ -2356,6 +2359,7 @@ class AcpDuplexAdapter:
             if cancelled:  # as the cancel handler does; the renewal never asks
                 self._reopen_cancelled.add(session_id)
                 reservation.cancel()
+            named: JsonRpcError | None = None
             try:
                 try:
                     outcome = await reservation
@@ -2365,13 +2369,16 @@ class AcpDuplexAdapter:
                     if current is not None and current.cancelling():
                         raise
                     return self._non_turn(success_response(request.get("id"), {"stopReason": "cancelled"}), ownership_slot)
-                except Exception:
+                except Exception as exc:
                     outcome = "outbound_failure"
+                    if session_id not in self._reopen_cancelled:  # an accepted cancel is the answer, not this failure
+                        named, cause = client_mcp_setup_refusal(exc, again="send the prompt again")
+                        _LOG.warning("client MCP renewal refused session/prompt (%s)", cause)
                 if session_id in self._reopen_cancelled:
                     state.restore_suspended()
                     return self._non_turn(success_response(request.get("id"), {"stopReason": "cancelled"}), ownership_slot)
                 if outcome != "allow":
-                    return self._mcp_refusal(request, session_id, "mcp_reopen_refused", ownership_slot)
+                    return self._mcp_refusal(request, session_id, "mcp_reopen_refused", ownership_slot, named=named)
             finally:
                 self._reopen_reservations.pop(session_id, None)
                 self._reopen_cancelled.discard(session_id)
@@ -2996,17 +3003,21 @@ class AcpDuplexAdapter:
         session_id: str,
         reason: str,
         ownership_slot: ResponseOwnershipSlot | None,
+        *,
+        named: JsonRpcError | None = None,
     ) -> ResponseEnvelope:
+        """`named` is `client_mcp_setup_refusal`'s answer; only an allowlisted cause (one with data) is shown (#881)."""
         self._pre_run_refused(request, session_id, reason)
         code = MCP_REOPEN_REFUSED if reason == "mcp_reopen_refused" else REQUEST_CANCELLED
+        message = "client MCP unavailable" if code == MCP_REOPEN_REFUSED else "session unavailable"
+        data = {"reason": reason}
+        if named is not None and named.data is not None:
+            message = named.message
+            data["cause"] = named.data["reason"]
         return self._non_turn(
             error_response(
                 request.get("id"),
-                JsonRpcError(
-                    code=code,
-                    message="client MCP unavailable" if code == MCP_REOPEN_REFUSED else "session unavailable",
-                    data={"reason": reason},
-                ),
+                JsonRpcError(code=code, message=message, data=data),
             ),
             ownership_slot,
         )

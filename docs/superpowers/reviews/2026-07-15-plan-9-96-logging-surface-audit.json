@@ -8339,9 +8339,17 @@
     {
       "key": "optimus.acp.spec:AcpDuplexAdapter._handle_session_new:logger_export",
       "policy": "safe-by-construction",
-      "rationale": "Inspection: logs one fixed phrase with an allowlisted client-MCP setup code or the exception's class name, never its text, a server name, a record or a credential.",
-      "sanitizer": "allowlisted code or class name only",
+      "rationale": "Inspection: logs one of two fixed templates with an allowlisted client-MCP setup code, an allowlisted definition rule ID or the exception's class name, never its text, a server name, a record or a credential. The test node proves the class name for an unknown setup cause. In the same file, test_session_new_names_the_cause_and_the_next_step proves the named causes, and test_an_unusable_definition_names_only_its_rule and test_a_rule_id_holding_definition_text_is_never_shown prove both definition outcomes.",
+      "sanitizer": "allowlisted code, rule ID or class name only",
       "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_a_cause_outside_the_table_is_never_named",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:AcpDuplexAdapter._handle_session_prompt:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: an exception that escapes a client-MCP renewal before an accepted cancel logs one fixed template with an allowlisted setup code or the exception's class name, never its text, a server name, a record or a credential. The test node proves the class name. In the same file, test_a_refused_renewal_names_the_cause_and_the_next_step proves the named causes, and test_a_rejected_renewal_answers_as_before and test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_refusal prove that a rejection and a cancel log nothing here.",
+      "sanitizer": "allowlisted code or class name only",
+      "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_an_unknown_renewal_failure_stays_generic_and_logs_only_its_class",
       "evidence_tier": "unit"
     },
     {

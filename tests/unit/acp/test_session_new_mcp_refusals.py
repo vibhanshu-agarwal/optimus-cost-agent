@@ -1,4 +1,5 @@
-"""#728: session/new names the cause of a refused client-MCP setup, with one fixed next step and no stored value.
+"""#728, #881: session/new, and the renewal at session/prompt, name the cause of a refused client-MCP setup, with one fixed next
+step and no stored value.
 
 The production wiring (build_client_mcp_runtime) on a fake keyring and a temporary approvals folder: the approvals lock,
 the signing key, the trust store and the disposition are the real ones.
@@ -6,11 +7,15 @@ the signing key, the trust store and the disposition are the real ones.
 
 from __future__ import annotations
 
+import ast
+import asyncio
 import json
 import logging
 import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from multiprocessing.connection import Client
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,15 +23,17 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from optimus.acp import bootstrap, launch_approvals, trusted_paths
+from optimus.acp import bootstrap, errors, launch_approvals, trusted_paths
 from optimus.acp.launch_approvals import KeyringApprovalStore
 from optimus.acp.spec import AcpDuplexAdapter, AcpOutboundChannel, InMemoryAcpSpecSessionStore
+from optimus.guardrails.prompt_injection import ConfigTrustScanner, TrustScanFinding, TrustScanResult, TrustScanVerdict
 from optimus.mcp.client_disposition import ClientMcpSessionState
 from optimus.mcp.client_trust import ClientMcpDurableRecord, ClientMcpDurableStore, ClientMcpTrustError
 from optimus.mcp.local_ipc import LocalIpcError, PendingClientMcpCandidateEndpoint
 from tests.support.contract_doubles import checked_agent_runner
 from tests.unit.acp.test_launch_approvals import FakeKeyring
 from tests.unit.acp.test_spec_protocol import FakeRunner
+from tools.tracked_repository_files import tracked_repository_files
 
 _KEY_ENTRY = ("optimus-cost-agent-approvals", "hmac_integrity_key")
 _PLANTED = "planted-value-that-must-not-appear"
@@ -50,6 +57,7 @@ class _Agent:
         monkeypatch.setitem(sys.modules, "keyring", self.keyring)
         monkeypatch.setattr(trusted_paths, "resolve_trusted_operator_roots", lambda **_: SimpleNamespace(approval_runtime_root=self.root))
         self.answer = "allow_once"
+        self.runner = FakeRunner()
         self.runtime = bootstrap.build_client_mcp_runtime(workspace_root=self.workspace, system_environ={})
         self.sessions = InMemoryAcpSpecSessionStore()
 
@@ -59,7 +67,7 @@ class _Agent:
         outbound = create_autospec(AcpOutboundChannel, instance=True, spec_set=True)
         outbound.request.side_effect = answer
         self.adapter = AcpDuplexAdapter(
-            runner=checked_agent_runner(FakeRunner()),
+            runner=checked_agent_runner(self.runner),
             workspace_root=self.workspace,
             sessions=self.sessions,
             outbound=outbound,
@@ -69,12 +77,24 @@ class _Agent:
     def other_process(self) -> KeyringApprovalStore:
         return KeyringApprovalStore(keyring_backend=self.keyring, runtime_root=self.root)
 
-    async def new_session(self) -> dict[str, Any]:
-        request = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(self.workspace), "mcpServers": [_SERVER]}}
+    async def new_session(self, server: dict[str, Any] = _SERVER) -> dict[str, Any]:
+        request = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(self.workspace), "mcpServers": [server]}}
         return (await self.adapter.handle_client_request(request)).response
 
     async def open_session(self) -> ClientMcpSessionState:
         return self.sessions.get((await self.new_session())["result"]["sessionId"]).client_mcp_state
+
+    async def suspended_session(self) -> tuple[str, ClientMcpSessionState]:
+        """An open session whose idle MCP servers were suspended: its next prompt must renew them."""
+        session_id = (await self.new_session())["result"]["sessionId"]
+        state = self.sessions.get(session_id).client_mcp_state
+        _suspend(state)
+        return session_id, state
+
+    async def prompt(self, session_id: str) -> dict[str, Any]:
+        params = {"sessionId": session_id, "prompt": [{"type": "text", "text": "hello"}]}
+        request = {"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": params}
+        return (await self.adapter.handle_client_request(request)).response
 
     async def approve_server(self) -> tuple[str, str]:
         """What optimus-trust mcp review stores for the server: its keyring address."""
@@ -91,6 +111,13 @@ class _Agent:
             )
         )
         return trust.service_name, trust.entry_key(lease.workspace_digest, "tools", lease.identity_fingerprint)
+
+
+def _suspend(state: ClientMcpSessionState) -> None:
+    state.register_close_hook(lambda: None, peer=True)
+    for hook in state.prepare_suspend():
+        hook()
+    assert state.complete_suspend(())
 
 
 @pytest.fixture
@@ -154,28 +181,30 @@ def _lock_file_is_a_folder(path: Path) -> Iterator[None]:
         path.rmdir()
 
 
-@pytest.mark.parametrize(
-    ("cause", "text"),
-    [
-        ("INTEGRITY_FAILURE", f"{_STORED} does not verify with the current approvals signing key; {_REJECT}"),
-        ("RECORD_CORRUPT", f"{_STORED} cannot be read; {_REJECT}"),
-        (
-            "CREDENTIAL_STORE_READ_FAILED",
-            "the credential store lookup for any stored approval of the MCP server you just allowed failed; "
-            "start the session again and reject that server to skip the lookup",
-        ),
-        ("POLICY_MISMATCH", f"the policy version in {_STORED} does not match the current version; {_REJECT}"),
-        ("LOCK_CONTENTION", "the approvals store lock was busy; start the session again"),
-        ("LOCK_FAILED", "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again"),
-        (
-            "APPROVAL_STORE_READ_FAILED",
-            "the approvals signing key could not be read from the operating system credential store; start the session again when it can be read",
-        ),
-        ("HMAC_KEY_INVALID", _ROTATE),
-        ("HMAC_KEY_MISSING", _ROTATE),
-        ("client_mcp.ipc_stop_incomplete", "the MCP review channel is still closing; start the session again"),
-    ],
-)
+_CAUSES = [
+    ("INTEGRITY_FAILURE", f"{_STORED} does not verify with the current approvals signing key; {_REJECT}"),
+    ("RECORD_CORRUPT", f"{_STORED} cannot be read; {_REJECT}"),
+    (
+        "CREDENTIAL_STORE_READ_FAILED",
+        "the credential store lookup for any stored approval of the MCP server you just allowed failed; "
+        "start the session again and reject that server to skip the lookup",
+    ),
+    ("POLICY_MISMATCH", f"the policy version in {_STORED} does not match the current version; {_REJECT}"),
+    ("LOCK_CONTENTION", "the approvals store lock was busy; start the session again"),
+    ("LOCK_FAILED", "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again when it can"),
+    (
+        "APPROVAL_STORE_READ_FAILED",
+        "the approvals signing key could not be read from the operating system credential store; start the session again when it can be read",
+    ),
+    ("HMAC_KEY_INVALID", _ROTATE),
+    ("HMAC_KEY_MISSING", _ROTATE),
+    ("client_mcp.ipc_stop_incomplete", "the MCP review channel is still closing; start the session again when it has closed"),
+]
+
+_CLEARS_IN_THE_OPEN_SESSION = {"LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED", "client_mcp.ipc_stop_incomplete"}
+
+
+@pytest.mark.parametrize(("cause", "text"), _CAUSES)
 async def test_session_new_names_the_cause_and_the_next_step(
     agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cause: str, text: str
 ) -> None:
@@ -254,3 +283,163 @@ async def test_a_cause_outside_the_table_is_never_named(
         response = await agent.new_session()
     assert response["error"] == {"code": -32600, "message": "invalid request"}
     assert [record.getMessage() for record in caplog.records] == [f"client MCP setup refused session/new ({type(failure).__name__})"]
+
+
+@pytest.mark.parametrize(("cause", "text"), _CAUSES)
+async def test_a_refused_renewal_names_the_cause_and_the_next_step(
+    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cause: str, text: str
+) -> None:
+    address = await agent.approve_server()
+    session_id, state = await agent.suspended_session()
+    with _break(cause, agent, address, monkeypatch), caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
+        response = await agent.prompt(session_id)
+
+    if cause in _CLEARS_IN_THE_OPEN_SESSION:
+        text = text.replace("start the session again", "send the prompt again")
+    assert response["error"] == {
+        "code": -32912,
+        "message": f"client MCP setup refused: {text}",
+        "data": {"reason": "mcp_reopen_refused", "cause": cause},
+    }
+    assert [record.getMessage() for record in caplog.records] == [f"client MCP renewal refused session/prompt ({cause})"]
+    for stored in (_PLANTED, *agent.keyring._store.values(), address[1]):
+        assert stored not in json.dumps(response) + caplog.text
+    assert state.suspended and agent.runner.requests == []  # refused, and the next prompt can renew again
+
+
+@pytest.mark.parametrize("failure", [RuntimeError(_PLANTED), LocalIpcError(_PLANTED), ClientMcpTrustError("HMAC_KEY_CHANGED")])
+async def test_an_unknown_renewal_failure_stays_generic_and_logs_only_its_class(
+    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure: Exception
+) -> None:
+    session_id, _ = await agent.suspended_session()
+    publish = create_autospec(PendingClientMcpCandidateEndpoint.publish, side_effect=failure)
+    monkeypatch.setattr(PendingClientMcpCandidateEndpoint, "publish", publish)
+    with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
+        response = await agent.prompt(session_id)
+    assert response["error"] == {"code": -32912, "message": "client MCP unavailable", "data": {"reason": "mcp_reopen_refused"}}
+    assert [record.getMessage() for record in caplog.records] == [f"client MCP renewal refused session/prompt ({type(failure).__name__})"]
+    assert _PLANTED not in json.dumps(response) + caplog.text
+
+
+async def test_a_rejected_renewal_answers_as_before(agent: _Agent, caplog: pytest.LogCaptureFixture) -> None:
+    session_id, _ = await agent.suspended_session()
+    agent.answer = "reject_once"
+    with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
+        response = await agent.prompt(session_id)
+    assert response["error"] == {"code": -32912, "message": "client MCP unavailable", "data": {"reason": "mcp_reopen_refused"}}
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("cause", ["LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED"])
+async def test_a_prompt_sent_again_renews_once_the_cause_has_cleared(agent: _Agent, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
+    address = await agent.approve_server()
+    session_id, state = await agent.suspended_session()
+    with monkeypatch.context() as patched, _break(cause, agent, address, patched):
+        assert (await agent.prompt(session_id))["error"]["data"]["cause"] == cause
+    assert "result" in await agent.prompt(session_id)
+    assert not state.suspended and len(agent.runner.requests) == 1
+
+
+async def test_a_prompt_sent_again_renews_once_the_review_channel_has_closed(agent: _Agent) -> None:
+    """A connected reviewer really holds the old listener open."""
+    session_id = (await agent.new_session())["result"]["sessionId"]
+    state = agent.sessions.get(session_id).client_mcp_state
+    endpoint = agent.runtime.candidate_endpoint
+    address, owner = endpoint.endpoint_address[1], endpoint._thread
+    with Client(address) as peer:
+        assert peer.poll(5) and peer.recv_bytes()  # the listener is now waiting for this peer's answer
+        _suspend(state)
+        assert (await agent.prompt(session_id))["error"]["data"]["cause"] == "client_mcp.ipc_stop_incomplete"
+    await asyncio.to_thread(owner.join, 5)
+    assert not owner.is_alive()
+    assert "result" in await agent.prompt(session_id)
+    assert not state.suspended and len(agent.runner.requests) == 1
+
+
+async def test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_refusal(
+    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    await agent.approve_server()
+    session_id, state = await agent.suspended_session()
+    entered, release = threading.Event(), threading.Event()
+
+    def failing_late(*_args: object) -> None:
+        entered.set()
+        assert release.wait(5)
+        raise ClientMcpTrustError("RECORD_CORRUPT")
+
+    monkeypatch.setattr(ClientMcpDurableStore, "read", create_autospec(ClientMcpDurableStore.read, side_effect=failing_late))
+    with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
+        prompt = asyncio.create_task(agent.prompt(session_id))
+        assert await asyncio.to_thread(entered.wait, 5)
+        await agent.adapter.handle_client_notification({"method": "session/cancel", "params": {"sessionId": session_id}})
+        release.set()
+        response = await asyncio.wait_for(prompt, 5)
+    assert response["result"] == {"stopReason": "cancelled"}
+    assert [record for record in caplog.records if record.name == "optimus.acp.spec"] == []  # asyncio reports the late failure itself
+    assert state.suspended
+
+
+@pytest.mark.parametrize(
+    ("server", "rule_id"),
+    [
+        ({"type": "http", "name": "tools", "url": f"ftp://{_PLANTED}/"}, "client_mcp.invalid_url"),
+        ({"type": "http", "name": "tools", "url": f"https://user:{_PLANTED}@mcp.example.com/"}, "client_mcp.invalid_url_userinfo"),
+        ({"type": _PLANTED, "name": "tools"}, "client_mcp.invalid_transport"),
+        ({"name": "tools", "command": f"dir/{_PLANTED}"}, "client_mcp.invalid_bare_command"),
+        ({"name": "tools", "command": "x", "env": [{"name": "PATH", "value": _PLANTED}]}, "client_mcp.injection_env_name"),
+        (
+            {"type": "http", "name": "tools", "url": f"https://mcp.example.com/{_PLANTED}", "headers": [{"name": "X\x1b", "value": "v"}]},
+            "injection.control_character",  # the scanner's own rule
+        ),
+    ],
+)
+async def test_an_unusable_definition_names_only_its_rule(
+    agent: _Agent, caplog: pytest.LogCaptureFixture, server: dict[str, Any], rule_id: str
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
+        response = await agent.new_session(server)
+    assert response["error"] == {"code": -32602, "message": "invalid request", "data": {"reason": rule_id}}  # ADR-062
+    assert [record.getMessage() for record in caplog.records] == [f"client MCP definition refused session/new ({rule_id})"]
+    assert _PLANTED not in json.dumps(response) + caplog.text and agent.sessions._sessions == {}
+
+
+async def test_a_definition_list_of_the_wrong_shape_still_answers_without_data(agent: _Agent) -> None:
+    params = {"cwd": str(agent.workspace), "mcpServers": {}}
+    response = (await agent.adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": params})).response
+    assert response["error"] == {"code": -32602, "message": "invalid request"}  # ADR-062 changes only the typed refusal
+
+
+async def test_a_rule_id_holding_definition_text_is_never_shown(
+    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def leaking(_self: object, text: str, *, subject: Any, source_path: str) -> TrustScanResult:
+        return TrustScanResult(TrustScanVerdict.BLOCK, subject, source_path, (TrustScanFinding(text, "reason", "excerpt"),))
+
+    monkeypatch.setattr(ConfigTrustScanner, "scan_text", create_autospec(ConfigTrustScanner.scan_text, side_effect=leaking))
+    with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
+        response = await agent.new_session({**_SERVER, "url": f"https://mcp.example.com/{_PLANTED}"})
+    assert response["error"] == {"code": -32602, "message": "invalid request"}
+    assert [record.getMessage() for record in caplog.records] == ["client MCP definition refused session/new (ClientMcpConfigError)"]
+
+
+def test_the_list_of_shown_rules_is_every_rule_a_definition_can_break() -> None:
+    listing = Path(errors.__file__).resolve()
+    written = {
+        node.value
+        for path in tracked_repository_files(listing.parents[3], pathspecs=("src/optimus",))
+        if path.suffix == ".py" and path != listing
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(("client_mcp.", "injection."))
+    }
+    elsewhere = {  # no definition can break these: config files on disk, and the review channel
+        "injection.unscannable_path",
+        "client_mcp.ipc_network_endpoint",
+        "client_mcp.ipc_not_listening",
+        "client_mcp.ipc_stop_incomplete",
+        "client_mcp.ipc_timeout",
+    }
+    assert written - elsewhere == errors._CLIENT_MCP_DEFINITION_RULES  # a new ID in any other tracked Optimus module must join one
+    for rule_id in errors._CLIENT_MCP_DEFINITION_RULES:
+        shown = errors.error_response(1, errors.client_mcp_definition_refusal(rule_id)[0])
+        assert shown["error"]["data"] == {"reason": rule_id}  # the sanitizer keeps it
