@@ -175,3 +175,18 @@ def test_the_not_utf8_registry_refusal_does_not_carry_the_files_bytes(tmp_path) 
     assert refused.value.__cause__ is None and refused.value.__context__ is None
     frames = [frame.frame for frame in refused.traceback if frame.path == Path(registry.__file__)]
     assert frames and "synth" not in repr([frame.f_locals for frame in frames])
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["!!int synthcontents", "!!bool synthcontents", "!!float synthcontents", "!!int ''", "9" * 5000, "[" * 3000],
+    ids=["int", "bool", "float", "empty", "too-long", "too-deep"],
+)
+def test_a_registry_override_value_yaml_cannot_convert_is_refused_without_the_value(monkeypatch, tmp_path, capsys, value) -> None:
+    """Codex review 2: the YAML library raises its own plain errors here, and some of them quote the value."""
+    _write(tmp_path / "config", REGISTRY, f"policy_version: {value}\n".encode())
+
+    assert _unreadable_launch(monkeypatch, tmp_path, "optimus-agent", _text(A).encode()) == 2
+
+    err = capsys.readouterr().err
+    assert "MODEL_REGISTRY_INVALID: YAML_REJECTED" in err and "synth" not in err and "Traceback" not in err

@@ -217,7 +217,7 @@ def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
             loader.dispose()
     except RegistryError:
         raise
-    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+    except (yaml.YAMLError, ValueError, LookupError, RecursionError) as exc:  # the last three: PyYAML's raw conversion errors (#726)
         raise RegistryError("YAML_REJECTED", f"{name}: {exc}") from exc
     if data is None:
         data = {}
