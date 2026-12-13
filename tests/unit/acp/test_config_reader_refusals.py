@@ -214,3 +214,26 @@ def test_a_registry_override_with_text_that_cannot_be_encoded_is_refused(monkeyp
 
     err = capsys.readouterr().err
     assert "MODEL_REGISTRY_INVALID: SCHEMA_INVALID" in err and "synth" not in err and "Traceback" not in err
+
+
+@pytest.mark.parametrize("command", ["optimus-agent", "run-gateway", "gateway"])
+@pytest.mark.parametrize(
+    "override",
+    [
+        'models: {anthropic/claude-haiku-5.5: {prices: {input_usd_per_million: "7e1000000"}}}',
+        "output_reserve_tokens: {implementer: 0x7" + "0" * 5000 + "}",
+    ],
+    ids=["price", "count"],
+)
+def test_a_registry_override_number_too_large_to_hash_is_refused(monkeypatch, tmp_path, capsys, started, command, override) -> None:  # noqa: F811
+    """Site 8: it passed validation, then hashing it for the approval literal ended the command with a traceback."""
+    path = _write(tmp_path / "config", REGISTRY, override.encode())
+
+    if command == "gateway":
+        argv = ["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", _manifest(None), "--registry-override", str(path)]
+        assert gateway_main.main(argv) == 2 and started == []
+    else:
+        assert _unreadable_launch(monkeypatch, tmp_path, command, _text(A).encode()) == 2
+
+    err = capsys.readouterr().err
+    assert "SCHEMA_INVALID" in err and "1000000" not in err and "0000" not in err and "Traceback" not in err

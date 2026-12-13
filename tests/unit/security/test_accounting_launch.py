@@ -364,11 +364,12 @@ def test_the_gateway_reports_against_the_approved_override_or_the_packaged_file(
     assert (None if captured[0] is None else [r.id for r in captured[0].references]) == (None if override is None else ["ref-override"])
 
 
-def test_an_approved_override_that_is_not_a_valid_reference_set_refuses_to_start(started, monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("override", [b"version: 1\nreferences: [{id: ref-x}]\n", _OVERRIDE.replace(b'input: "1"', b'input: "1e1000000"')])
+def test_an_approved_override_that_is_not_a_valid_reference_set_refuses_to_start(started, monkeypatch, tmp_path, capsys, override):
     monkeypatch.setattr(gateway_main, "_keyring_module", _Keyring("pw"))
     root = tmp_path / "accounting"
     _write_config(root)
-    (root / ac.REFERENCES_NAME).write_bytes(b"version: 1\nreferences: [{id: ref-x}]\n")
+    (root / ac.REFERENCES_NAME).write_bytes(override)
 
     assert _run(root, _serialized(accounting=ac.accounting_literal(root, ac.config_literal(root)))) == 2
     assert "savings references are not usable (REFERENCES_INVALID)" in capsys.readouterr().err and started == []

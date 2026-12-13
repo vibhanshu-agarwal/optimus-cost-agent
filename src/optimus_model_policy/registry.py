@@ -26,6 +26,7 @@ from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -255,11 +256,22 @@ def canonical_decimal(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
+def _writable[Number: (Decimal, int)](value: Number) -> Number:
+    """A number the hash could not write down (``1e1000000``, or a count past Python's digit limit) is refused here, by field,
+    where it once escaped raw from the hashing (#726). Anything that can be hashed passes."""
+    try:
+        canonical_decimal(value) if isinstance(value, Decimal) else str(value)
+    except ArithmeticError, ValueError:
+        raise ValueError("this number is too large") from None
+    return value
+
+
 _CanonicalJson = PlainSerializer(canonical_decimal, return_type=str, when_used="json")
-NonNegativeDecimal = Annotated[Decimal, Field(ge=0, allow_inf_nan=False), _CanonicalJson]
-PositiveDecimal = Annotated[Decimal, Field(gt=0, allow_inf_nan=False), _CanonicalJson]
-StrictCount = Annotated[int, Field(ge=0, strict=True)]
-PositiveCount = Annotated[int, Field(gt=0, strict=True)]
+_Writable = AfterValidator(_writable)
+NonNegativeDecimal = Annotated[Decimal, Field(ge=0, allow_inf_nan=False), _Writable, _CanonicalJson]
+PositiveDecimal = Annotated[Decimal, Field(gt=0, allow_inf_nan=False), _Writable, _CanonicalJson]
+StrictCount = Annotated[int, Field(ge=0, strict=True), _Writable]
+PositiveCount = Annotated[int, Field(gt=0, strict=True), _Writable]
 StrictFlag = Annotated[bool, Field(strict=True)]
 
 
@@ -594,6 +606,9 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
     try:
         policy = Policy.model_validate(combined)
         effective_hash = _canonical_hash(policy)
-    except (ValidationError, UnicodeEncodeError) as exc:  # the second: text with a lone surrogate cannot be hashed (#726)
+    except ValidationError as exc:  # its own text quotes the values, so only each field and message is kept (#726)
+        errors = exc.errors(include_url=False, include_context=False, include_input=False)
+        raise RegistryError("SCHEMA_INVALID", "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in errors)) from None
+    except UnicodeEncodeError as exc:  # text with a lone surrogate cannot be hashed (#726)
         raise RegistryError("SCHEMA_INVALID", str(exc)) from exc
     return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))

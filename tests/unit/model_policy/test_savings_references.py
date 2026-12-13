@@ -66,6 +66,7 @@ def test_a_missing_date_or_price_loads_and_is_left_for_the_report_to_call_unavai
         lambda e: e.replace("    unit:", "    colour: red\n    unit:"),
         lambda e: e.replace('"1.00"', "1.5"),
         lambda e: e.replace('"1.00"', '"-1"'),
+        lambda e: e.replace('"1.00"', '"1e1000000"'),  # #726: parsed, then raised raw while its snapshot ID was computed
         lambda e: e.replace("id: ref-a", "id: Ref A"),
         lambda e: e.replace("usd_per_million_tokens", "usd_per_token"),
         lambda e: e.replace('url: "https://example.test/prices"', 'evidence: docs/x.md, url: "https://example.test/p"'),
