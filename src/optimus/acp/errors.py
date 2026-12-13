@@ -6,6 +6,7 @@ from typing import Any, assert_never
 
 from optimus.gateway.errors import GatewayFailureReason
 from optimus.runtime.frozen_exception import frozen_exception
+from optimus_security.launch_manifest import APPROVAL_KEY_REPAIR
 from optimus_security.sanitization import sanitize_for_persistence
 
 PARSE_ERROR = -32700
@@ -65,6 +66,41 @@ def select_acp_error(outcome: AcpErrorOutcome | GatewayFailureReason) -> JsonRpc
         case AcpErrorOutcome.TURN_BUSY:
             return JsonRpcError(code=TURN_BUSY, message="a turn is already in progress")
     assert_never(outcome)
+
+
+# #728: the client-MCP setup causes session/new may name, each with its one next step. A code outside this table is never
+# shown, and every text is fixed: none carries a server name, a path, a record or a credential.
+_CLIENT_MCP_SETUP_REFUSALS = {
+    "INTEGRITY_FAILURE": (
+        "the stored approval of an MCP server does not verify with the current approvals signing key; restart the Optimus "
+        "agent, then run optimus-trust mcp review for that server"
+    ),
+    "RECORD_CORRUPT": "the stored approval of an MCP server cannot be read; run optimus-trust mcp review for that server",
+    "POLICY_MISMATCH": (
+        "the stored approval of an MCP server was made under another policy version; run optimus-trust mcp review for that server"
+    ),
+    "LOCK_CONTENTION": "another Optimus process is using the approvals store; start the session again",
+    "LOCK_FAILED": (
+        "the approvals lock file cannot be opened or locked; check access to the Optimus approvals folder, then start the session again"
+    ),
+    "APPROVAL_STORE_READ_FAILED": (
+        "the operating system credential store cannot be read; unlock or repair it, then start the session again"
+    ),
+    "HMAC_KEY_INVALID": APPROVAL_KEY_REPAIR,
+    "HMAC_KEY_MISSING": APPROVAL_KEY_REPAIR,
+    "client_mcp.ipc_stop_incomplete": (
+        "the MCP review channel is still closing; start the session again, and restart the Optimus agent if this repeats"
+    ),
+}
+
+
+def client_mcp_setup_refusal(failure: Exception) -> tuple[JsonRpcError, str]:
+    """The wire error for a failed client-MCP setup, and the one word to log: the allowlisted code, or the class name."""
+    code = getattr(failure, "code", None)
+    text = _CLIENT_MCP_SETUP_REFUSALS.get(code) if isinstance(code, str) else None
+    if text is None:
+        return JsonRpcError(code=INVALID_REQUEST, message="invalid request"), type(failure).__name__
+    return JsonRpcError(code=INVALID_REQUEST, message=f"client MCP setup refused: {text}", data={"reason": code}), str(code)
 
 
 @frozen_exception

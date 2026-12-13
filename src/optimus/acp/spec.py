@@ -55,6 +55,7 @@ from optimus.acp.errors import (
     AcpOutboundError,
     AcpPeerResponseError,
     JsonRpcError,
+    client_mcp_setup_refusal,
     error_response,
     outbound_error_response,
     select_acp_error,
@@ -2140,8 +2141,10 @@ class AcpDuplexAdapter:
                     runtime.disposition.attach_runtime_resolver(state, sdk_adapter=runtime.sdk_adapter)
                 except ClientMcpConfigError:
                     return error_response(request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request"))
-                except Exception:
-                    return error_response(request.get("id"), JsonRpcError(code=INVALID_REQUEST, message="invalid request"))
+                except Exception as exc:
+                    refusal_error, cause = client_mcp_setup_refusal(exc)
+                    _LOG.warning("client MCP setup refused session/new (%s)", cause)
+                    return error_response(request.get("id"), refusal_error)
             if self._memory_factory is not None:
                 # A session without an index keeps today's context; nothing about opening one refuses a session.
                 session.memory = await asyncio.to_thread(self._memory_factory, Path(cwd))

@@ -8335,6 +8335,14 @@
       "sanitizer": "request bodies from released contract coordinates only",
       "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_osv_requests_are_rebuilt_and_proven_through_the_pinned_probe_chain",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:AcpDuplexAdapter._handle_session_new:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: logs one fixed phrase with an allowlisted client-MCP setup code or the exception's class name, never its text, a server name, a record or a credential.",
+      "sanitizer": "allowlisted code or class name only",
+      "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_an_unknown_setup_failure_stays_generic_and_logs_only_its_class",
+      "evidence_tier": "unit"
     }
   ]
 }
