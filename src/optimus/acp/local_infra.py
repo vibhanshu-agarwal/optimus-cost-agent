@@ -617,6 +617,7 @@ def gateway_accounting(
     try:
         current = config_literal(accounting_dir)
     except AccountingConfigError as exc:
+        log(f"optimus-agent: the accounting configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current != approved:
         log("optimus-agent: the accounting configuration is not the approved one; the Gateway starts without accounting.")
@@ -633,6 +634,7 @@ def gateway_memory_index(
     try:
         current = memory_index_config_literal(root)
     except MemoryIndexConfigError as exc:
+        log(f"optimus-agent: the context index configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current is None and approved is None:
         return None, None
@@ -651,6 +653,7 @@ def gateway_memory_store(
     try:
         current = memory_store_config_literal(root)
     except MemoryStoreConfigError as exc:
+        log(f"optimus-agent: the memory store configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current is None and approved is None:
         return None, None

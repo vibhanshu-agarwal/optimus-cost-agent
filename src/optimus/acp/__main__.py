@@ -90,9 +90,7 @@ from optimus_model_policy.test_profiles import TEST_PROFILE_NAMES
 from optimus_security.accounting_config import SECURITY_LITERAL_NAME as ACCOUNTING_LITERAL_NAME
 from optimus_security.dependency_attestation import LaunchBinding
 from optimus_security.memory_index_config import SECURITY_LITERAL_NAME as MEMORY_INDEX_LITERAL_NAME
-from optimus_security.memory_index_config import MemoryIndexConfigError
 from optimus_security.memory_store_config import SECURITY_LITERAL_NAME as MEMORY_STORE_LITERAL_NAME
-from optimus_security.memory_store_config import MemoryStoreConfigError
 
 _OWNED_READER_TYPES = (StdioByteReader, StdioNdjsonLineReader)
 _FRAMED_WRITER_TYPE = StdioByteWriter
@@ -1291,11 +1289,6 @@ def main(argv: list[str] | None = None) -> int:
                     return code
             if getattr(exc, "_optimus_cleanup_only", False):
                 return 74
-            if isinstance(exc, (RegistryError, MemoryIndexConfigError, MemoryStoreConfigError)):
-                # #726: a configuration the gate passed is read again by pre-flight and the server, and may have changed since
-                detail = refusal_text(exc) if isinstance(exc, RegistryError) else str(exc)
-                print(f"optimus-agent: CONFIGURATION_UNUSABLE: {detail}", file=sys.stderr)
-                return 2
             raise
 
 

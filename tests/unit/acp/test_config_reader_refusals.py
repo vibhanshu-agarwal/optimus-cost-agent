@@ -5,19 +5,17 @@ each test drives a real entry point over a file that exists. Fake keyrings and s
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from optimus.acp import __main__ as acp_main
 from optimus.acp import local_infra, memory_setup
 from optimus_gateway import __main__ as gateway_main
-from optimus_model_policy import binding
+from optimus_model_policy import binding, registry
 from optimus_model_policy.binding import OPERATOR_OVERRIDE_FILENAME
+from optimus_model_policy.registry import RegistryError, load_registry
 from optimus_security import accounting_config, memory_index_config, memory_store_config
 from tests.unit.acp.conftest import FakeKeyring
 from tests.unit.acp.test_env_gateway_single_read import A, _text, _unreadable_launch
-from tests.unit.acp.test_main_wiring import _authorize, _base_env, _no_host_infrastructure, _patch_common  # noqa: F401 - fixture
 from tests.unit.optimus_gateway.test_main_model_registry import _manifest, started  # noqa: F401 - fixture
 
 REGISTRY = OPERATOR_OVERRIDE_FILENAME
@@ -62,7 +60,7 @@ def _fail_reads_of(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
 
 
 def _assert_names_only(err: str, path: Path) -> None:
-    assert path.name in err
+    assert path.name in err and str(path.parent) not in err
     assert "Traceback" not in err and "synth" not in err and "xe9" not in err
 
 
@@ -149,29 +147,31 @@ def test_memory_setup_and_its_redis_name_the_configuration_they_cannot_read(monk
     _assert_names_only(str(refused.value), path)
 
 
-@pytest.mark.usefixtures("isolated_windows_known_folders")
-@pytest.mark.parametrize("name", [REGISTRY, INDEX, STORE])
-@pytest.mark.parametrize("check_config", [False, True])
-def test_a_configuration_that_stops_being_readable_after_approval_ends_the_launch_typed(
-    monkeypatch, tmp_path, capsys, name, check_config
-) -> None:
-    """Pre-flight and the server composition read these files again after the gate has passed them."""
-    _authorize(monkeypatch, tmp_path, _base_env())
-    path = _write(tmp_path / "later", name)
+@pytest.mark.parametrize(
+    ("name", "compose"),
+    [
+        (ACCOUNTING, local_infra.gateway_accounting),
+        (INDEX, local_infra.gateway_memory_index),
+        (STORE, local_infra.gateway_memory_store),
+    ],
+)
+def test_a_configuration_that_stops_being_readable_after_approval_says_why_its_feature_is_off(monkeypatch, tmp_path, name, compose) -> None:
+    path = _write(tmp_path, name)
+    _fail_reads_of(monkeypatch, path)
+    lines: list[str] = []
 
-    def read_again(*_args: Any, **_kwargs: Any) -> None:
-        _fail_reads_of(monkeypatch, path)
-        if name == REGISTRY:
-            binding.use_operator_override(path)
-            binding.trusted_snapshot()
-        else:
-            (memory_index_config if name == INDEX else memory_store_config).read(path.parent)
+    assert compose(tmp_path, "the approved literal", log=lines.append) == (None, None)
 
-    _patch_common(monkeypatch, server_factory=read_again)
-    monkeypatch.setattr(acp_main, "run_preflight", read_again)
+    _assert_names_only("\n".join(lines), path)
+    assert "cannot read" in lines[0]
 
-    argv = ["--no-auto-start", *(["--check-config"] if check_config else []), "--workspace-root", str(tmp_path)]
-    assert acp_main.main(argv) == 2
-    err = capsys.readouterr().err
-    assert "cannot read" in err
-    _assert_names_only(err, path)
+
+def test_the_not_utf8_registry_refusal_does_not_carry_the_files_bytes(tmp_path) -> None:
+    """Codex review 1: a UnicodeDecodeError holds the whole file in `.object`, and the reader's frame held it too."""
+    path = _write(tmp_path, REGISTRY, b"# synthcontents caf\xe9\n")
+    with pytest.raises(RegistryError) as refused:
+        load_registry(binding.packaged_defaults(), operator=path)
+    assert refused.value.code == "OVERRIDE_NOT_UTF8"
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+    frames = [frame.frame for frame in refused.traceback if frame.path == Path(registry.__file__)]
+    assert frames and "synth" not in repr([frame.f_locals for frame in frames])

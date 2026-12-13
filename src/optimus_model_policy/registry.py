@@ -201,9 +201,10 @@ def _load_operator_yaml(path: Path) -> tuple[dict[str, Any], bytes]:
         raise RegistryError("OVERRIDE_READ_FAILED", f"cannot read {path.name}") from exc
     try:
         raw.decode("utf-8")
+        return _parse_yaml(raw, path.name), raw
     except UnicodeDecodeError:
-        raise RegistryError("OVERRIDE_NOT_UTF8", f"{path.name} is not valid UTF-8") from None
-    return _parse_yaml(raw, path.name), raw
+        raw = b""  # refused below, outside the handler: this exception holds the whole file, and this frame did
+    raise RegistryError("OVERRIDE_NOT_UTF8", f"{path.name} is not valid UTF-8")
 
 
 def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
