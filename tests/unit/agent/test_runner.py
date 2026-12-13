@@ -8,7 +8,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
-from optimus.agent.models import WRITE_GUARD_REFUSED, AgentApproval, AgentRunRequest, AgentRunStatus
+from optimus.agent.models import WRITE_GUARD_REFUSED, AgentApproval, AgentRunRequest, AgentRunStatus, WorkspaceSelection
 from optimus.agent.prompts import MULTI_TURN_PLANNER_PROMPT_VERSION
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import InMemoryAgentStateStore
@@ -808,6 +808,88 @@ def test_combined_overflow_stops_without_gateway_in_non_agent_modes(tmp_path, mo
     assert result.stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
     assert "together" in result.output_text
     assert gateway.calls == []
+
+
+_REMOVALS = ["before-the-check", "between-check-and-stat", "its-folder-became-a-file"]
+
+
+def _plan_while_a_file_goes(tmp_path, monkeypatch, *, files, prompt, gone, when, history=None):
+    """#726: an Agent planning turn over `files` (name -> text) whose context is prepared, then `gone` goes before its size is taken."""
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    target = (tmp_path / gone).resolve()
+    real_is_file, real_stat = Path.is_file, Path.stat
+    prepared = []
+
+    def is_file(self, **kwargs):
+        found = real_is_file(self, **kwargs)
+        if prepared and self == target and found:
+            self.unlink()
+        return found
+
+    def stat(self, **kwargs):
+        if prepared and self == target and when == "its-folder-became-a-file":
+            raise NotADirectoryError(20, "Not a directory")  # what POSIX answers; Windows says not found
+        return real_stat(self, **kwargs)
+
+    def observer(_request, context):
+        prepared.append(context)
+        if when == "before-the-check":
+            target.unlink()
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(Path, "stat", stat)
+    gateway = FakeGatewayClient("WRITE new.py\ndone\n")
+    runner = AgentRunner(
+        gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore(), workspace_context_observer=observer
+    )
+    selection = None if history is None else WorkspaceSelection(prompt=prompt, text=f"{prompt}\n{history}")
+    result = runner.run(
+        AgentRunRequest(
+            run_id="run-1",
+            task=prompt,
+            execution_mode=ExecutionMode.AGENT,
+            workspace_root=tmp_path,
+            workspace_selection=selection,
+        )
+    )
+    assert len(prepared) == 1 and not target.exists()
+    assert result.status is AgentRunStatus.AWAITING_APPROVAL, result.output_text
+    assert len(gateway.calls) == 1
+    return gateway.calls[0]["input_text"]
+
+
+@pytest.mark.parametrize("when", _REMOVALS)
+@pytest.mark.parametrize(
+    ("files", "prompt", "gone", "history"),
+    [
+        (["kept.py", "gone.py"], "Compare kept.py and gone.py", "gone.py", None),
+        (["My docs/old.py", "docs/old.py"], "Edit My docs/old.py", "docs/old.py", "Explain docs/old.py"),
+        (["src/guide", "tail.md"], 'Compare "src/guide tail.md"', "tail.md", None),
+    ],
+    ids=["named", "named-only-earlier", "named-after-a-path-in-quotes"],
+)
+def test_a_file_that_goes_while_planning_sizes_it_is_planned_with_the_text_already_read(
+    tmp_path, monkeypatch, files, prompt, gone, history, when
+):
+    """The turn holds the file's text, so it is planned with it; only the size line for a file that is gone is left out."""
+    texts = {name: f"text of {name}\n" for name in files}
+
+    sent = _plan_while_a_file_goes(tmp_path, monkeypatch, files=texts, prompt=prompt, gone=gone, when=when, history=history)
+
+    assert f"text of {gone}" in sent and f"- {gone}: " not in sent
+    if files[0] != "src/guide":  # that one has no extension, so it is no reference of its own and has no size line
+        assert f"- {files[0]}: " in sent
+
+
+@pytest.mark.parametrize("when", _REMOVALS)
+def test_an_oversized_file_that_goes_while_planning_sizes_it_is_left_out_of_the_sizes(tmp_path, monkeypatch, when):
+    files = {"kept.py": "kept = 1\n", "gone.py": "x" * (17 * 1024)}
+
+    sent = _plan_while_a_file_goes(tmp_path, monkeypatch, files=files, prompt="Edit kept.py and gone.py", gone="gone.py", when=when)
+
+    assert "- kept.py: size " in sent and "- gone.py: size " not in sent
 
 
 def test_oversized_required_file_triggers_multi_turn_planning(tmp_path):

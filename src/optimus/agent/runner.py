@@ -2162,7 +2162,9 @@ class AgentRunner:
             except ValueError:
                 continue
             if candidate.is_file():
-                sizes[relative_path] = candidate.stat().st_size
+                # One that goes between the check and stat has no size, like one gone before the check (#726).
+                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                    sizes[relative_path] = candidate.stat().st_size
         return sizes
 
     @staticmethod

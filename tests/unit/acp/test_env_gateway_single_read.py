@@ -308,3 +308,86 @@ def test_a_parsed_mapping_reports_the_same_values_and_provenance_as_the_file(tmp
     )
     assert secret_from_mapping == secret_from_file
     assert secret_from_mapping[1].layer is layer
+
+
+def _unreadable_launch(monkeypatch, tmp_path: Path, command: str, contents: bytes) -> int:
+    """#726: one real command entry point over a `.env.gateway` with these bytes. Nothing past the refusal may run."""
+    from optimus.acp import __main__ as acp_main
+
+    workspace, config = tmp_path / "workspace", tmp_path / "config"
+    workspace.mkdir()
+    path = (workspace if command == "run-gateway" else config) / ".env.gateway"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(contents)
+    path.chmod(0o600)
+    for name in _NAMES:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in _REQUIRED_LAUNCH_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("OPTIMUS_CONFIG_ROOT", str(config))
+    roots = TrustedOperatorRoots(default_config_root=config, approval_runtime_root=tmp_path / "runtime")
+
+    def unreachable(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("ran past the refusal")
+
+    if command == "run-gateway":
+        monkeypatch.setattr(launch_approval_cli.subprocess, "run", unreachable)
+        monkeypatch.setattr(launch_approval_cli, "_require_tty", lambda: None)
+        return launch_approval_cli._cmd_run_gateway(
+            workspace, bind_host="127.0.0.1", bind_port=8765, trusted_roots=roots, credential_keyring_backend=FakeKeyring()
+        )
+    monkeypatch.setattr(acp_main, "keyring", FakeKeyring())
+    monkeypatch.setattr(acp_main, "resolve_trusted_operator_roots", lambda **_: roots)
+    for name in ("ensure_local_redis", "ensure_local_phoenix", "ensure_local_gateway", "confirm_local_redis", "build_configured_server"):
+        monkeypatch.setattr(acp_main, name, unreachable)
+    return acp_main.main(["--workspace-root", str(workspace)])
+
+
+@pytest.mark.parametrize("command", ["optimus-agent", "run-gateway"])
+def test_an_env_gateway_that_is_not_utf8_is_refused_by_name_without_its_contents(monkeypatch, tmp_path, capsys, command) -> None:
+    contents = _text(A).encode() + b"NOTE=caf\xe9\n"  # saved as Latin-1
+
+    assert _unreadable_launch(monkeypatch, tmp_path, command, contents) == 2
+
+    err = capsys.readouterr().err
+    assert "CONFIG_FILE_NOT_UTF8" in err and ".env.gateway" in err and "not valid UTF-8" in err
+    assert "Traceback" not in err and "synth" not in err and "caf" not in err and "xe9" not in err
+
+
+def test_the_not_utf8_refusal_does_not_carry_the_files_bytes(tmp_path: Path) -> None:
+    """A UnicodeDecodeError holds the whole file in `.object`, so the refusal may not keep it, even as its context."""
+    path = tmp_path / ".env.gateway"
+    path.write_bytes(_text(A).encode() + b"\xff")
+    adapter = SimpleNamespace(check_file_permissions=lambda _path: True)
+    with pytest.raises(launch_gate.LaunchGateError) as refused:
+        launch_gate.read_config_file_checked(path, platform_name="win32", win32_security_adapter=adapter)
+    assert refused.value.code == "CONFIG_FILE_NOT_UTF8"
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+    frames = [frame.frame for frame in refused.traceback if frame.path == Path(launch_gate.__file__)]
+    assert frames and "synth" not in repr([frame.f_locals for frame in frames])  # nor its traceback (Codex review 1, finding 2)
+
+
+@pytest.mark.parametrize("command", ["optimus-agent", "run-gateway"])
+def test_an_env_gateway_whose_read_fails_is_refused(monkeypatch, tmp_path, capsys, command) -> None:
+    """The sibling of the same shape: the file opens and passes its checks, then the read itself fails (a locked range, a bad disk)."""
+
+    class FailingRead:
+        def __enter__(self) -> FailingRead:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            raise OSError(5, "synthread")
+
+    real_open = open
+    monkeypatch.setattr(
+        launch_gate, "open", lambda file, *a, **k: FailingRead() if isinstance(file, int) else real_open(file, *a, **k), raising=False
+    )
+
+    assert _unreadable_launch(monkeypatch, tmp_path, command, _text(A).encode()) == 2
+
+    err = capsys.readouterr().err
+    assert "CONFIG_FILE_READ_FAILED" in err and ".env.gateway" in err
+    assert "Traceback" not in err and "synth" not in err
