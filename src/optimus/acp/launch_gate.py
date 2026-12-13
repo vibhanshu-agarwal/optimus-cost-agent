@@ -254,7 +254,8 @@ def read_config_file_checked(
     try:
         return (contents or b"").decode("utf-8")
     except UnicodeDecodeError:
-        pass  # #726: refused below, outside the handler, because this exception holds the whole file in `.object`
+        # #726: refused below, outside the handler: this exception holds the whole file in `.object`, and this frame in `contents`
+        contents = None
     raise LaunchGateError(code="CONFIG_FILE_NOT_UTF8", detail=f"configuration file {file_path.name} is not valid UTF-8")
 
 

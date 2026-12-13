@@ -68,6 +68,7 @@ from optimus.agent.workspace_context import (
     WorkspaceReferenceStatus,
     assemble_workspace_context_for_prompt,
     blocking_from_diagnostics,
+    extract_file_references,
 )
 from optimus.gateway.attempts import (
     ROUTE_STOPPED_NO_RETRY,
@@ -2170,20 +2171,24 @@ class AgentRunner:
                 candidate.relative_to(root)
             except ValueError:
                 continue
-            reachable = Path(
-                reachable_path(candidate)
-            )  # as the file policy read it, so a long Windows path is not taken for a removed file
+            # As the file policy read it, so a long Windows path is not taken for a removed file. One gone since the check is left
+            # out, as if it had gone before it (#726).
+            reachable = Path(reachable_path(candidate))
             if reachable.is_file():
-                with contextlib.suppress(FileNotFoundError):  # removed since the check: left out, as if it had gone before it (#726)
+                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
                     sizes[relative_path] = reachable.stat().st_size
         return sizes
 
     def _vanished_file_stop(
         self, request: AgentRunRequest, workspace_context: WorkspaceContextResult, sizes: Mapping[str, int]
     ) -> AgentRunResult | None:
-        """#726: a file the task names that went after the context was prepared stops the turn before any model call, as one that
-        goes while the context is prepared does."""
-        gone = next((item for item in _required_references(workspace_context) if item.candidates[0] not in sizes), None)
+        """#726: a file the current prompt names that went after the context was prepared stops the turn before any model call, as one
+        that goes while the context is prepared does. One only earlier messages named never stops a turn (#555)."""
+        missing = [item for item in _required_references(workspace_context) if item.candidates[0] not in sizes]
+        known = {name for item in missing for name in (item.reference, item.candidates[0])}
+        prompt = request.task if request.workspace_selection is None else request.workspace_selection.prompt
+        named = extract_file_references(prompt, known.__contains__, known) if missing else ()
+        gone = next((item for item in missing if item.reference in named), None)
         if gone is None:
             return None
         stop_reason, message = blocking_from_diagnostics(

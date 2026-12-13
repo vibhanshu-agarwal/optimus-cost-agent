@@ -363,6 +363,8 @@ def test_the_not_utf8_refusal_does_not_carry_the_files_bytes(tmp_path: Path) -> 
         launch_gate.read_config_file_checked(path, platform_name="win32", win32_security_adapter=adapter)
     assert refused.value.code == "CONFIG_FILE_NOT_UTF8"
     assert refused.value.__cause__ is None and refused.value.__context__ is None
+    frames = [frame.frame for frame in refused.traceback if frame.path == Path(launch_gate.__file__)]
+    assert frames and "synth" not in repr([frame.f_locals for frame in frames])  # nor its traceback (Codex review 1, finding 2)
 
 
 @pytest.mark.parametrize("command", ["optimus-agent", "run-gateway"])
