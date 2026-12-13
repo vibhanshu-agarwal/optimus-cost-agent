@@ -108,7 +108,10 @@ def _break(cause: str, agent: _Agent, address: tuple[str, str], monkeypatch: pyt
     if cause == "INTEGRITY_FAILURE":
         KeyringApprovalStore.rotate_key_entry(keyring_backend=agent.keyring, runtime_root=agent.root)
     elif cause == "RECORD_CORRUPT":
-        stored[address] = _PLANTED
+        # #881: a signature outside ASCII; compare_digest raises TypeError on it.
+        stored[address] = json.dumps({**json.loads(stored[address]), "record_hmac": _PLANTED + chr(233)})
+    elif cause == "CREDENTIAL_STORE_READ_FAILED":
+        _fail_read_of(address, agent, monkeypatch)
     elif cause == "POLICY_MISMATCH":
         stored[address] = json.dumps({**json.loads(stored[address]), "policy_compatibility": _PLANTED})
     elif cause == "HMAC_KEY_INVALID":
@@ -116,14 +119,7 @@ def _break(cause: str, agent: _Agent, address: tuple[str, str], monkeypatch: pyt
     elif cause == "HMAC_KEY_MISSING":
         del stored[_KEY_ENTRY]
     elif cause == "APPROVAL_STORE_READ_FAILED":
-        read = agent.keyring.get_password
-
-        def locked(service: str, key: str) -> str | None:
-            if (service, key) == _KEY_ENTRY:
-                raise RuntimeError(_PLANTED)
-            return read(service, key)
-
-        monkeypatch.setattr(agent.keyring, "get_password", locked)
+        _fail_read_of(_KEY_ENTRY, agent, monkeypatch)
     elif cause == "LOCK_CONTENTION":
         monkeypatch.setattr(launch_approvals, "_LOCK_WAIT_SECONDS", 0.05)
         return agent.other_process()._service_lock()
@@ -135,6 +131,17 @@ def _break(cause: str, agent: _Agent, address: tuple[str, str], monkeypatch: pyt
     else:
         raise AssertionError(cause)
     return nullcontext()
+
+
+def _fail_read_of(entry: tuple[str, str], agent: _Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+    read = agent.keyring.get_password
+
+    def failing(service: str, key: str) -> str | None:
+        if (service, key) == entry:
+            raise RuntimeError(_PLANTED)
+        return read(service, key)
+
+    monkeypatch.setattr(agent.keyring, "get_password", failing)
 
 
 @contextmanager
@@ -152,6 +159,11 @@ def _lock_file_is_a_folder(path: Path) -> Iterator[None]:
     [
         ("INTEGRITY_FAILURE", f"{_STORED} does not verify with the current approvals signing key; {_REJECT}"),
         ("RECORD_CORRUPT", f"{_STORED} cannot be read; {_REJECT}"),
+        (
+            "CREDENTIAL_STORE_READ_FAILED",
+            "the credential store lookup for any stored approval of the MCP server you just allowed failed; "
+            "start the session again and reject that server to skip the lookup",
+        ),
         ("POLICY_MISMATCH", f"the policy version in {_STORED} does not match the current version; {_REJECT}"),
         ("LOCK_CONTENTION", "the approvals store lock was busy; start the session again"),
         ("LOCK_FAILED", "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again"),
@@ -182,7 +194,15 @@ async def test_session_new_names_the_cause_and_the_next_step(
     assert set(agent.sessions._sessions) == open_before  # refused, not half-open
 
 
-@pytest.mark.parametrize("cause", ["INTEGRITY_FAILURE", "RECORD_CORRUPT", "POLICY_MISMATCH"])
+async def test_a_failed_lookup_is_named_when_no_approval_is_stored(agent: _Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+    address = await agent.approve_server()
+    del agent.keyring._store[address]
+    with _break("CREDENTIAL_STORE_READ_FAILED", agent, address, monkeypatch):
+        response = await agent.new_session()
+    assert response["error"]["data"] == {"reason": "CREDENTIAL_STORE_READ_FAILED"}
+
+
+@pytest.mark.parametrize("cause", ["INTEGRITY_FAILURE", "RECORD_CORRUPT", "CREDENTIAL_STORE_READ_FAILED", "POLICY_MISMATCH"])
 async def test_rejecting_the_server_opens_the_session_without_it(agent: _Agent, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
     _break(cause, agent, await agent.approve_server(), monkeypatch)
     agent.answer = "reject_once"
@@ -192,15 +212,8 @@ async def test_rejecting_the_server_opens_the_session_without_it(agent: _Agent, 
 async def test_an_unknown_setup_failure_stays_generic_and_logs_only_its_class(
     agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    address = await agent.approve_server()
-    read = agent.keyring.get_password
-
-    def failing(service: str, key: str) -> str | None:
-        if (service, key) == address:  # the trust record itself: an untyped backend failure
-            raise RuntimeError(_PLANTED)
-        return read(service, key)
-
-    monkeypatch.setattr(agent.keyring, "get_password", failing)
+    publish = create_autospec(PendingClientMcpCandidateEndpoint.publish, side_effect=RuntimeError(_PLANTED))
+    monkeypatch.setattr(PendingClientMcpCandidateEndpoint, "publish", publish)
     with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
         response = await agent.new_session()
     assert response["error"] == {"code": -32600, "message": "invalid request"}

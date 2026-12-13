@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:d8829784853bbaede946d64badf26204e0787a3c375cf67b09c7f3adb2037aee",
+  "source_sha256": "sha256:d4f25f95fd42fa0d793d32ece7f2d53cd6a61a98b094ea984b98d5f215c53f09",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -1685,7 +1685,7 @@
       "path": "src/optimus/acp/errors.py",
       "symbol": "optimus.acp.errors.sanitize_protocol_error_message",
       "kind": "except",
-      "line": 151,
+      "line": 155,
       "column": 5,
       "fingerprint": "sha256:622c2c0939ef59628222f6a46d1df560d321300d5a640c0d6c3157af4b64e6a4",
       "occurrence": 1,
@@ -1711,7 +1711,7 @@
       "path": "src/optimus/acp/errors.py",
       "symbol": "optimus.acp.errors.sanitize_protocol_error_data",
       "kind": "except",
-      "line": 160,
+      "line": 164,
       "column": 5,
       "fingerprint": "sha256:71b4da7c411cb0a13390bfbaf025f5f8ca3fa4ac534f191a324776bee5839e33",
       "occurrence": 1,
@@ -7999,6 +7999,31 @@
       "evidence": "mcp/client_supervisor.py:128\u2013152,172\u2013195",
       "disposition": "contain",
       "test_scope": "Read-only source assessment. No branch coverage inferred."
+    },
+    {
+      "key": "sha256:45c11049ff98630d91335f404abbbd344cfac034628d81667b41c82a13420dce",
+      "path": "src/optimus/mcp/client_trust.py",
+      "symbol": "optimus.mcp.client_trust.ClientMcpDurableStore._read",
+      "kind": "except",
+      "line": 192,
+      "column": 9,
+      "fingerprint": "sha256:e1b83298031b61abdd4f9a248349608d02befc3340c9fce181d6e3c0f3d8db95",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "BLE001",
+          "effective": false
+        }
+      ],
+      "review_state": "source_reviewed",
+      "source_review_status": "source_review",
+      "owning_issue": 881,
+      "behavior_owner": "Client MCP trust store #881",
+      "rationale": "An ordinary keyring failure on the record read becomes the fixed typed store refusal, which differs from an absent record. Raised from None, so a rendered traceback omits the backend exception; it stays as the implicit context. Optimus logs only the fixed code.",
+      "evidence": "client_trust.py _read; tests/unit/mcp/test_client_trust.py::test_a_keyring_that_cannot_be_read_is_a_typed_refusal_without_the_backend_text; tests/unit/acp/test_session_new_mcp_refusals.py::test_session_new_names_the_cause_and_the_next_step",
+      "disposition": "translate"
     },
     {
       "key": "sha256:64be4f5efede26df203e7e4d2ed1434ca9f31433b39a9440fdb6e189ad8e7ae7",
