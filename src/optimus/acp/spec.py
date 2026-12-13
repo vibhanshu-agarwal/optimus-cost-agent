@@ -2302,7 +2302,8 @@ class AcpDuplexAdapter:
         )
         if memory_command is not None:
             if self._memory_extractor_factory is None:
-                memory_command = "Memory is unavailable in this session." if self._memory_store_configured else memory_commands.NOT_SET_UP
+                unconfigured = self._memory_store_notice or memory_commands.NOT_SET_UP
+                memory_command = "Memory is unavailable in this session." if self._memory_store_configured else unconfigured
             return await self._handle_memory_command(request, session_id, memory_command, ownership_slot, cancelled=cancelled)
 
         idle = self._idle_mcp.get(session_id)

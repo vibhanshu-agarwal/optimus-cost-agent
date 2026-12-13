@@ -1238,6 +1238,9 @@ def ensure_local_gateway(
                 if _tcp_reachable(host, port):
                     confirm_listener()
                     register_check(confirm_listener)
+                elif usage_accounting and config_root is not None:
+                    # The child reads the accounting file too, and exits when it is not the signed one: say so here (#726).
+                    _launch_accounting(config_root, approved_accounting_config)
                 return None
             if _tcp_reachable(host, port):
                 confirm_listener()

@@ -94,6 +94,40 @@ def test_accounting_that_changes_during_a_launch_is_refused_in_the_panel(
     _assert_names_only(err, path)
 
 
+@pytest.mark.parametrize("flags", [[], ["--check-config", "--strict"]], ids=["serve", "strict-check"])
+@pytest.mark.parametrize("how", _CHANGES)
+def test_accounting_that_changes_as_the_gateway_starts_is_the_stated_reason(
+    launch,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    capsys,
+    how,
+    flags,
+) -> None:
+    """The Gateway reads the file itself and exits when it is not the signed one; the reason used to stay in its log."""
+    path = _approve_with(tmp_path, ACCOUNTING)
+
+    class ExitedChild:
+        pid, returncode = 1, 2
+
+        def poll(self) -> int:
+            return 2
+
+    def start(*_args: Any, **_kwargs: Any) -> ExitedChild:
+        _CHANGES[how](monkeypatch, path)
+        return ExitedChild()
+
+    monkeypatch.setattr(local_infra.subprocess, "Popen", start)
+    monkeypatch.setattr(local_infra, "_tcp_reachable", lambda *_a, **_k: False)
+
+    assert acp_main.main([*flags, "--workspace-root", str(tmp_path)]) == (2 if flags else 0)
+
+    assert launch["built"] == [] and launch["preflight"] == [] and launch["delivery"] == []
+    assert flags or isinstance(launch["served"][0], GatewayRefusalServer)
+    err = capsys.readouterr().err
+    assert _CODES.get(how, "ACCOUNTING_CONFIG_CHANGED") in err and "Traceback" not in err and "synth" not in err
+
+
 def test_accounting_that_appears_during_a_launch_is_refused(launch, no_gateway_child, monkeypatch, tmp_path, capsys) -> None:  # noqa: F811
     root = _config_root(tmp_path)
     _after(monkeypatch, _BEFORE_IDENTITY, lambda: _write(root, ACCOUNTING))
