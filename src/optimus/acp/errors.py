@@ -70,7 +70,7 @@ def select_acp_error(outcome: AcpErrorOutcome | GatewayFailureReason) -> JsonRpc
 # #728: the client-MCP setup causes session/new may name. A code outside these tables is never shown, and every text is
 # fixed: the cause, and only a step that is true in every case. The full repair guidance is #883.
 # A record is read right after its server is allowed, so "just allowed" names the server, and rejecting it skips the read.
-_RECORD_STEP = "start the session again and reject that server to open the session without it"
+_RECORD_STEP = "start the session again and reject that server to skip its stored approval"
 _KEY_STEP = (
     "the approvals signing key cannot be read; run optimus-trust rotate-key. It invalidates every existing approval, and its "
     "output says what to approve and restart"
@@ -80,10 +80,12 @@ _CLIENT_MCP_TRUST_REFUSALS = {
         f"the stored approval of the MCP server you just allowed does not verify with the current approvals signing key; {_RECORD_STEP}"
     ),
     "RECORD_CORRUPT": f"the stored approval of the MCP server you just allowed cannot be read; {_RECORD_STEP}",
-    "POLICY_MISMATCH": f"the stored approval of the MCP server you just allowed was made under another policy version; {_RECORD_STEP}",
-    "LOCK_CONTENTION": "another Optimus process is using the approvals store; start the session again",
+    "POLICY_MISMATCH": f"the policy version in the stored approval of the MCP server you just allowed does not match the current version; {_RECORD_STEP}",
+    "LOCK_CONTENTION": "the approvals store lock was busy; start the session again",
     "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again",
-    "APPROVAL_STORE_READ_FAILED": "the operating system credential store cannot be read; start the session again when it can be",
+    "APPROVAL_STORE_READ_FAILED": (
+        "the approvals signing key could not be read from the operating system credential store; start the session again when it can be read"
+    ),
     "HMAC_KEY_INVALID": _KEY_STEP,
     "HMAC_KEY_MISSING": _KEY_STEP,
 }

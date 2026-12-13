@@ -30,8 +30,12 @@ from tests.unit.acp.test_spec_protocol import FakeRunner
 
 _KEY_ENTRY = ("optimus-cost-agent-approvals", "hmac_integrity_key")
 _PLANTED = "planted-value-that-must-not-appear"
-_REJECT = "start the session again and reject that server to open the session without it"
-_ROTATE = "run optimus-trust rotate-key. It invalidates every existing approval, and its output says what to approve and restart"
+_STORED = "the stored approval of the MCP server you just allowed"
+_REJECT = "start the session again and reject that server to skip its stored approval"
+_ROTATE = (
+    "the approvals signing key cannot be read; run optimus-trust rotate-key. It invalidates every existing approval, and its output "
+    "says what to approve and restart"
+)
 _SERVER = {"type": "http", "name": "tools", "url": "https://mcp.example.com/v1", "headers": []}
 
 
@@ -144,21 +148,24 @@ def _lock_file_is_a_folder(path: Path) -> Iterator[None]:
 
 
 @pytest.mark.parametrize(
-    ("cause", "step"),
+    ("cause", "text"),
     [
-        ("INTEGRITY_FAILURE", _REJECT),
-        ("RECORD_CORRUPT", _REJECT),
-        ("POLICY_MISMATCH", _REJECT),
-        ("LOCK_CONTENTION", "start the session again"),
-        ("LOCK_FAILED", "start the session again"),
-        ("APPROVAL_STORE_READ_FAILED", "start the session again when it can be"),
+        ("INTEGRITY_FAILURE", f"{_STORED} does not verify with the current approvals signing key; {_REJECT}"),
+        ("RECORD_CORRUPT", f"{_STORED} cannot be read; {_REJECT}"),
+        ("POLICY_MISMATCH", f"the policy version in {_STORED} does not match the current version; {_REJECT}"),
+        ("LOCK_CONTENTION", "the approvals store lock was busy; start the session again"),
+        ("LOCK_FAILED", "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again"),
+        (
+            "APPROVAL_STORE_READ_FAILED",
+            "the approvals signing key could not be read from the operating system credential store; start the session again when it can be read",
+        ),
         ("HMAC_KEY_INVALID", _ROTATE),
         ("HMAC_KEY_MISSING", _ROTATE),
-        ("client_mcp.ipc_stop_incomplete", "start the session again"),
+        ("client_mcp.ipc_stop_incomplete", "the MCP review channel is still closing; start the session again"),
     ],
 )
 async def test_session_new_names_the_cause_and_the_next_step(
-    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cause: str, step: str
+    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cause: str, text: str
 ) -> None:
     address = await agent.approve_server()
     open_before = set(agent.sessions._sessions)
@@ -168,7 +175,7 @@ async def test_session_new_names_the_cause_and_the_next_step(
     error = response["error"]
     assert error["code"] == -32600
     assert error["data"] == {"reason": cause}
-    assert error["message"].startswith("client MCP setup refused: ") and error["message"].endswith(step)
+    assert error["message"] == f"client MCP setup refused: {text}"
     assert [record.getMessage() for record in caplog.records] == [f"client MCP setup refused session/new ({cause})"]
     for stored in (_PLANTED, *agent.keyring._store.values(), address[1]):
         assert stored not in json.dumps(response) + caplog.text
