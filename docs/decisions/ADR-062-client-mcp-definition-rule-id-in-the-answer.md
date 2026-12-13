@@ -44,8 +44,9 @@ and the message "invalid request" stay. Every other no-data answer stays.
 
 The following reading is the agent's, not the operator's words:
 
-- "Fixed" means that the rule ID is written in the source. It never holds text from the server definition, such as a name,
-  an address, a command, a path or a credential. A test checks every place that creates a rule ID.
+- "Fixed" means that the answer shows only a rule ID from a list written in the source. Any other text is not shown, and
+  the answer then has no data, as before. So a name, an address, a command, a path or a credential from the definition
+  cannot reach `data.reason`.
 - "Every other no-data answer" includes a `mcpServers` value that is not a list, an invalid `cwd`, and malformed prompt and
   setter parameters.
 
@@ -57,19 +58,20 @@ The following reading is the agent's, not the operator's words:
 | **Rule ID as `data.reason`** (chosen) | Names the cause. `data.reason` is where the other refusals put theirs. Code and message are unchanged. | A client that compares the whole error sees a new field. Whether a client shows `data` is not established (#253). |
 | Change the message as well | Visible in clients that show only the message. | Changes a message that ADR-057 and its tests keep. Needs reviewed text for every rule, and each text can claim more than the code knows. |
 
-The middle option was recommended because it gives the cause without changing what ADR-057 settled. Its cost is small and
-can be extended later by a further record if clients turn out to hide `data`.
+The middle option was recommended because it names the cause and keeps the code and the message. It does change the no-data
+reply that ADR-057 adopted from the plan. A further record can extend it if clients turn out to hide `data`.
 
 ## Consequences
 
-- The rule ID becomes visible to clients, so renaming one is a wire change.
+- The rule ID becomes visible to clients, so renaming one is a wire change. A new rule must be added to the list to be shown.
 - With several servers in one request, the answer does not say which one was refused.
 - The Plan 11.7 v7 census and descriptors are unaffected: they cover `session/prompt`, not `session/new`.
 
 ## Open items
 
-1. **Shared source.** The operator's answer is quoted from the orchestrating session's message and recorded on issue #881.
-   A session export, checked against this quotation, is owed. Owner: the operator for the export and #881 for the check.
+1. **Shared source.** The operator's answer is quoted from the orchestrating session's message and
+   [recorded on issue #881](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/881#issuecomment-7675125417).
+   A session export, checked against the original question and answer, is owed. Owner: the operator for the export and #881 for the check.
 
 ## Authority and boundaries
 

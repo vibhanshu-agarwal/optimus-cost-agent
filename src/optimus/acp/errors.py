@@ -117,6 +117,41 @@ def client_mcp_setup_refusal(failure: Exception, *, again: str = "start the sess
     return JsonRpcError(code=INVALID_REQUEST, message="invalid request"), type(failure).__name__
 
 
+# ADR-062: the rules session/new may name when it refuses an MCP server definition. Any other text is never shown.
+_CLIENT_MCP_DEFINITION_RULES = frozenset(
+    {
+        "client_mcp.command_not_found",
+        "client_mcp.duplicate_env_name",
+        "client_mcp.duplicate_header_name",
+        "client_mcp.duplicate_server_name",
+        "client_mcp.injection_env_name",
+        "client_mcp.invalid_bare_command",
+        "client_mcp.invalid_named_values",
+        "client_mcp.invalid_server_name",
+        "client_mcp.invalid_stdio_args",
+        "client_mcp.invalid_stdio_command",
+        "client_mcp.invalid_transport",
+        "client_mcp.invalid_url",
+        "client_mcp.invalid_url_fragment",
+        "client_mcp.invalid_url_userinfo",
+        "injection.control_character",
+        "injection.exfiltration_endpoint",
+        "injection.fetch_execute_instruction",
+        "injection.ignore_previous",
+        "injection.secret_access_instruction",
+        "injection.unicode_confusable",
+        "injection.unicode_format_control",
+    }
+)
+
+
+def client_mcp_definition_refusal(rule_id: str) -> tuple[JsonRpcError, str]:
+    """The wire error for an unusable MCP server definition, and the one word to log: the listed rule, or the class name."""
+    if rule_id in _CLIENT_MCP_DEFINITION_RULES:
+        return JsonRpcError(code=INVALID_PARAMS, message="invalid request", data={"reason": rule_id}), rule_id
+    return JsonRpcError(code=INVALID_PARAMS, message="invalid request"), "ClientMcpConfigError"
+
+
 @frozen_exception
 @dataclass(frozen=True)
 class AcpOutboundError(Exception):

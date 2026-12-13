@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import copy
 import hmac
 import os
@@ -14,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from optimus.acp.errors import INVALID_PARAMS, JsonRpcError, error_response
 from optimus.mcp.client_config import (
     ClientMcpConfigError,
     ClientMcpConfigNormalizer,
@@ -789,79 +787,3 @@ def test_projected_explicit_empty_pathext_searches_the_bare_name_only(tmp_path: 
         entry, workspace_root=tmp_path, controlled_path=bare_view["PATH"], hmac_key=HMAC_KEY
     )[0]
     assert bare.safe_identity.canonical_target == os.path.normcase(str((competing / "captured-tool").resolve()))
-
-
-# ADR-062: session/new shows the rule ID to the client, so every one must be written in the source.
-_SRC = Path(__file__).parents[3] / "src"
-_SCANNER = _SRC / "optimus" / "guardrails" / "prompt_injection.py"
-_CONFIG = _SRC / "optimus" / "mcp" / "client_config.py"
-
-
-def _rule_ids(source: str, constructor: str, *, traced: dict[str, set[str]]) -> set[str]:
-    """Every rule ID `constructor` can be given in `source`. A rule ID that is not a literal fails.
-
-    A parameter is followed to the literals its callers pass; `traced` names the only other expressions allowed.
-    """
-    tree = ast.parse(source)
-    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
-
-    def literals(value: ast.expr, seen_in: ast.AST) -> set[str]:
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            return {value.value}
-        if ast.unparse(value) in traced:
-            return traced[ast.unparse(value)]
-        for function in functions:
-            keywords = {item.arg for item in function.args.kwonlyargs}
-            assigned = {node.id for node in ast.walk(function) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
-            if isinstance(value, ast.Name) and value.id in keywords - assigned and seen_in in ast.walk(function):
-                calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and ast.unparse(node.func) == function.name]
-                assert calls, function.name
-                return set().union(*(literals(next(k.value for k in call.keywords if k.arg == value.id), call) for call in calls))
-        raise AssertionError(f"rule ID is not a literal: {ast.unparse(value)}")
-
-    found = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == constructor]
-    assert found
-    return set().union(*(literals(node.args[0], node) for node in found))
-
-
-def _scanner_rule_ids() -> set[str]:
-    source = _SCANNER.read_text(encoding="utf-8")
-    table = next(
-        node.value for node in ast.parse(source).body if isinstance(node, ast.AnnAssign) and ast.unparse(node.target) == "_TEXT_RULES"
-    )
-    rows = {ast.literal_eval(row.elts[0]) for row in table.elts}  # literal_eval refuses anything but a literal
-    assert "for rule_id, pattern, reason in _TEXT_RULES:" in source
-    return _rule_ids(source, "TrustScanFinding", traced={"rule_id": rows})
-
-
-def _config_rule_ids(source: str) -> set[str]:
-    return _rule_ids(source, "ClientMcpConfigError", traced={"scan.findings[0].rule_id": _scanner_rule_ids()})
-
-
-def test_every_rule_id_is_a_literal_and_reaches_the_client_unchanged() -> None:
-    rule_ids = _config_rule_ids(_CONFIG.read_text(encoding="utf-8"))
-    assert {"client_mcp.invalid_url", "client_mcp.duplicate_env_name", "injection.ignore_previous"} <= rule_ids
-    for rule_id in rule_ids:
-        error = JsonRpcError(code=INVALID_PARAMS, message="invalid request", data={"reason": rule_id})
-        assert error_response(1, error)["error"]["data"] == {"reason": rule_id}
-
-
-def test_only_the_normalizer_creates_the_refusal() -> None:
-    creators = [path for path in _SRC.rglob("*.py") if "ClientMcpConfigError(" in path.read_text(encoding="utf-8")]
-    assert creators == [_CONFIG]
-
-
-@pytest.mark.parametrize(
-    ("literal", "value"),
-    [
-        ('raise ClientMcpConfigError("client_mcp.duplicate_server_name")', "raise ClientMcpConfigError(name)"),
-        ('raise ClientMcpConfigError("client_mcp.injection_env_name")', 'raise ClientMcpConfigError(f"client_mcp.{name}")'),
-        ('_require_str(entry.get("url"), rule_id="client_mcp.invalid_url")', '_require_str(entry.get("url"), rule_id=server_name)'),
-    ],
-    ids=["a value", "a formatted value", "a value passed through a helper"],
-)
-def test_a_rule_id_built_from_the_definition_is_caught(literal: str, value: str) -> None:
-    source = _CONFIG.read_text(encoding="utf-8")
-    assert source.count(literal) == 1
-    with pytest.raises(AssertionError, match="not a literal"):
-        _config_rule_ids(source.replace(literal, value))

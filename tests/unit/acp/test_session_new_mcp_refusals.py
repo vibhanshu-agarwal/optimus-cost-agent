@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sys
 import threading
 from collections.abc import Iterator
@@ -22,9 +23,12 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from optimus.acp import bootstrap, launch_approvals, trusted_paths
+from optimus.acp import bootstrap, errors, launch_approvals, trusted_paths
 from optimus.acp.launch_approvals import KeyringApprovalStore
 from optimus.acp.spec import AcpDuplexAdapter, AcpOutboundChannel, InMemoryAcpSpecSessionStore
+from optimus.guardrails import prompt_injection
+from optimus.guardrails.prompt_injection import ConfigTrustScanner, TrustScanFinding, TrustScanResult, TrustScanVerdict
+from optimus.mcp import client_config
 from optimus.mcp.client_disposition import ClientMcpSessionState
 from optimus.mcp.client_trust import ClientMcpDurableRecord, ClientMcpDurableStore, ClientMcpTrustError
 from optimus.mcp.local_ipc import LocalIpcError, PendingClientMcpCandidateEndpoint
@@ -405,3 +409,25 @@ async def test_a_definition_list_of_the_wrong_shape_still_answers_without_data(a
     params = {"cwd": str(agent.workspace), "mcpServers": {}}
     response = (await agent.adapter.handle_client_request({"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": params})).response
     assert response["error"] == {"code": -32602, "message": "invalid request"}  # ADR-062 changes only the typed refusal
+
+
+async def test_a_rule_id_holding_definition_text_is_never_shown(
+    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def leaking(_self: object, text: str, *, subject: Any, source_path: str) -> TrustScanResult:
+        return TrustScanResult(TrustScanVerdict.BLOCK, subject, source_path, (TrustScanFinding(text, "reason", "excerpt"),))
+
+    monkeypatch.setattr(ConfigTrustScanner, "scan_text", create_autospec(ConfigTrustScanner.scan_text, side_effect=leaking))
+    with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
+        response = await agent.new_session({**_SERVER, "url": f"https://mcp.example.com/{_PLANTED}"})
+    assert response["error"] == {"code": -32602, "message": "invalid request"}
+    assert [record.getMessage() for record in caplog.records] == ["client MCP definition refused session/new (ClientMcpConfigError)"]
+
+
+def test_the_list_of_shown_rules_is_every_rule_a_definition_can_break() -> None:
+    config, scanner = (Path(module.__file__).read_text(encoding="utf-8") for module in (client_config, prompt_injection))
+    written = set(re.findall(r'"(client_mcp\.[a-z_]+)"', config)) | set(re.findall(r'"(injection\.[a-z_]+)"', scanner))
+    assert written - {"injection.unscannable_path"} == errors._CLIENT_MCP_DEFINITION_RULES  # that one is for config files only
+    for rule_id in errors._CLIENT_MCP_DEFINITION_RULES:
+        shown = errors.error_response(1, errors.client_mcp_definition_refusal(rule_id)[0])
+        assert shown["error"]["data"] == {"reason": rule_id}  # the sanitizer keeps it

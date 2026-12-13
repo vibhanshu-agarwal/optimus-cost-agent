@@ -55,6 +55,7 @@ from optimus.acp.errors import (
     AcpOutboundError,
     AcpPeerResponseError,
     JsonRpcError,
+    client_mcp_definition_refusal,
     client_mcp_setup_refusal,
     error_response,
     outbound_error_response,
@@ -2140,11 +2141,9 @@ class AcpDuplexAdapter:
                     session.client_mcp_state = state
                     runtime.disposition.attach_runtime_resolver(state, sdk_adapter=runtime.sdk_adapter)
                 except ClientMcpConfigError as exc:
-                    _LOG.warning("client MCP definition refused session/new (%s)", exc.rule_id)
-                    # ADR-062: the rule ID is a literal in the source, never text from the definition.
-                    return error_response(
-                        request.get("id"), JsonRpcError(code=INVALID_PARAMS, message="invalid request", data={"reason": exc.rule_id})
-                    )
+                    refusal_error, rule = client_mcp_definition_refusal(exc.rule_id)
+                    _LOG.warning("client MCP definition refused session/new (%s)", rule)
+                    return error_response(request.get("id"), refusal_error)
                 except Exception as exc:
                     refusal_error, cause = client_mcp_setup_refusal(exc)
                     _LOG.warning("client MCP setup refused session/new (%s)", cause)
