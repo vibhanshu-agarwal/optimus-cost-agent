@@ -14,8 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import TimeoutError as RedisTimeoutError
+from redis.exceptions import RedisError
 
 from optimus.agent.directives import (
     AgentDirectiveParseError,
@@ -1439,7 +1438,7 @@ class AgentRunner:
             record = self._state_store.load_plan(run_id=request.run_id, plan_hash=request.approval.plan_hash or "")
         except KeyError:
             return self._missing_plan_result(request)
-        except (ConnectionError, TimeoutError, RedisConnectionError, RedisTimeoutError, RedisLoopOwnerClosed, CancelledError) as exc:
+        except (ConnectionError, TimeoutError, RedisError, RedisLoopOwnerClosed, CancelledError) as exc:
             # A closing Redis owner can cancel its read future. Both this and a failed read precede any directive.
             from optimus.acp.debug_trace import DiagnosticLevel, acp_debug_log
 
