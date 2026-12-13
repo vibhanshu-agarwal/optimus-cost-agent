@@ -16,6 +16,7 @@ from optimus_model_policy.registry import RegistryError, load_registry
 from optimus_security import accounting_config, memory_index_config, memory_store_config
 from tests.unit.acp.conftest import FakeKeyring
 from tests.unit.acp.test_env_gateway_single_read import A, _text, _unreadable_launch
+from tests.unit.acp.test_local_infra_model_registry import _spawned_args
 from tests.unit.optimus_gateway.test_main_model_registry import _manifest, started  # noqa: F401 - fixture
 
 REGISTRY = OPERATOR_OVERRIDE_FILENAME
@@ -150,7 +151,6 @@ def test_memory_setup_and_its_redis_name_the_configuration_they_cannot_read(monk
 @pytest.mark.parametrize(
     ("name", "compose"),
     [
-        (ACCOUNTING, local_infra.gateway_accounting),
         (INDEX, local_infra.gateway_memory_index),
         (STORE, local_infra.gateway_memory_store),
     ],
@@ -164,6 +164,18 @@ def test_a_configuration_that_stops_being_readable_after_approval_says_why_its_f
 
     _assert_names_only("\n".join(lines), path)
     assert "cannot read" in lines[0]
+
+
+@pytest.mark.parametrize("name", [ACCOUNTING, REFERENCES])
+def test_an_accounting_file_that_stops_being_readable_after_approval_stops_the_launch(monkeypatch, tmp_path, name) -> None:
+    """A Gateway without accounting loses its own usage stream for the session, so the launch must not go on quietly."""
+    path = _write(tmp_path, name)
+    approved = accounting_config.config_literal(accounting_config.accounting_root(tmp_path))
+    _fail_reads_of(monkeypatch, path)
+
+    with pytest.raises(accounting_config.AccountingConfigError) as stopped:
+        _spawned_args(tmp_path, monkeypatch, config_root=tmp_path, usage_accounting=True, approved_accounting_config=approved)
+    assert stopped.value.code == "read_failed"
 
 
 def test_the_not_utf8_registry_refusal_does_not_carry_the_files_bytes(tmp_path) -> None:

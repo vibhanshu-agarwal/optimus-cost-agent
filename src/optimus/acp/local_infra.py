@@ -617,6 +617,8 @@ def gateway_accounting(
     try:
         current = config_literal(accounting_dir)
     except AccountingConfigError as exc:
+        if exc.code == "read_failed":  # #726: going on without accounting would lose the Gateway's usage stream for the session
+            raise
         log(f"optimus-agent: the accounting configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current != approved:
