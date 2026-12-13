@@ -38,6 +38,7 @@ def _own_posix_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """The suite gives each test its own operator folders on Windows only; these tests write there, so never the real home."""
     home = SimpleNamespace(home_dir=tmp_path.parent / f"{tmp_path.name}-home")
     monkeypatch.setattr(trusted_paths, "_real_posix_home", lambda: home)
+    monkeypatch.delenv("OPTIMUS_CONFIG_ROOT", raising=False)  # the launch reads the process environment; the approval does not
 
 
 def _config_root(workspace: Path) -> Path:
