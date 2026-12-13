@@ -149,7 +149,7 @@ class AgentPlanRecord(BaseModel):
     session_id: str | None = None
     task: str = Field(min_length=1)
     execution_mode: ExecutionMode
-    workspace_root: str = Field(min_length=1)
+    workspace_root: str = Field(min_length=1, pattern=r"^[^\x00]*$")  # no path holds a NUL; on POSIX, resolving one raises
     plan_hash: str = Field(min_length=1)
     plan_text: str = Field(min_length=1)
     gateway_request_id: str = Field(min_length=1)
@@ -444,10 +444,10 @@ class RedisAgentStateStore:
             return self.submit(lambda: async_store.load_plan(run_id=run_id, plan_hash=plan_hash))
         key = _plan_key(run_id=run_id, plan_hash=plan_hash)
         try:
-            raw = self._required_sync_client.hgetall(key)
+            stored = _decode_mapping(self._required_sync_client.hgetall(key))
         except UnicodeDecodeError as exc:  # a decoding client fails inside the read
             raise _unreadable(run_id, exc) from None
-        return _stored_record(raw, run_id=run_id)
+        return _stored_record(stored, run_id=run_id)
 
     def latest_plan_for_run(self, *, run_id: str) -> AgentPlanRecord | None:
         async_store = self._async_store
@@ -515,10 +515,10 @@ class AsyncRedisAgentStateStore:
     async def load_plan(self, *, run_id: str, plan_hash: str) -> AgentPlanRecord:
         key = _plan_key(run_id=run_id, plan_hash=plan_hash)
         try:
-            raw = await self._client.hgetall(key)
+            stored = _decode_mapping(await self._client.hgetall(key))
         except UnicodeDecodeError as exc:  # a decoding client fails inside the read
             raise _unreadable(run_id, exc) from None
-        return _stored_record(raw, run_id=run_id)
+        return _stored_record(stored, run_id=run_id)
 
     async def latest_plan_for_run(self, *, run_id: str) -> AgentPlanRecord | None:
         raw = await self._client.hgetall(_latest_plan_key(run_id=run_id))
@@ -602,11 +602,11 @@ def _decode_mapping(raw: Mapping[bytes | str, bytes | str]) -> dict[str, str]:
     return decoded
 
 
-def _stored_record(raw: Mapping[bytes | str, bytes | str], *, run_id: str) -> AgentPlanRecord:
-    if not raw:
+def _stored_record(stored: dict[str, str], *, run_id: str) -> AgentPlanRecord:
+    if not stored:
         raise KeyError("stored plan not found")
     try:
-        return _record_from_mapping(_decode_mapping(raw))
+        return _record_from_mapping(stored)
     except (KeyError, ValueError, TypeError, ArithmeticError, RecursionError) as exc:
         raise _unreadable(run_id, exc) from None
 

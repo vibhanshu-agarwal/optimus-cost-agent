@@ -31,16 +31,26 @@ MISSING = "Plan approval expired or was not found. Re-run planning and approve t
 
 
 class _Redis(FakeAsyncRedis):
-    """Fails or damages the approved plan's read, or fails its save."""
+    """Fails or damages the approved plan's read, or fails its save before (``write``) or after (``reply``) it landed."""
 
-    def __init__(self, *, read: Exception | None = None, damage: dict[str, str] | None = None, write: Exception | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        read: Exception | None = None,
+        damage: dict[str, str] | None = None,
+        write: Exception | None = None,
+        reply: Exception | None = None,
+    ) -> None:
         super().__init__()
-        self.read, self.damage, self.write = read, damage, write
+        self.read, self.damage, self.write, self.reply = read, damage, write, reply
 
     async def hset(self, key, mapping):
         if self.write is not None:
             raise self.write
-        return await super().hset(key, mapping)
+        stored = await super().hset(key, mapping)
+        if self.reply is not None:
+            raise self.reply
+        return stored
 
     async def hgetall(self, key):
         if self.read is not None:
@@ -63,8 +73,8 @@ async def _prompt(adapter, outbound, session_id, request_id):
     return response, [n["params"]["update"] for n in outbound.notifications[sent:] if n["method"] == "session/update"]
 
 
-async def _drive(tmp_path, monkeypatch, client):
-    """Two approved turns: the first with ``client``'s fault, the second with the store healthy again."""
+async def _drive(tmp_path, monkeypatch, client, *, applied=False):
+    """An approved turn with ``client``'s fault; unless it still ``applied``, then one with the store healthy again."""
     runtime = RedisRuntime(pool=_Pool().checked, client=client.checked, owner=RedisLoopOwner(name="p726-owner"))
     monkeypatch.setattr(drive_module, "InMemoryAgentStateStore", runtime.sync_state_store)
     workspace, trace = tmp_path / "workspace", tmp_path / "trace.ndjson"
@@ -78,14 +88,16 @@ async def _drive(tmp_path, monkeypatch, client):
         new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(workspace), "mcpServers": []}}
         session_id = (await _rpc(adapter, new))["result"]["sessionId"]
         response, updates = await _prompt(adapter, outbound, session_id, 2)
-        assert list(workspace.iterdir()) == [] and runner.commands == []  # nothing applied, nothing staged, no TEST
+        # a stop applied nothing, staged nothing and ran no TEST
+        assert [file.name for file in workspace.iterdir()] == ["small.py"] * applied and runner.commands == [["pytest", "-q"]] * applied
         traced = trace.read_text(encoding="utf-8")
-        client.read = client.damage = client.write = None
-        again, _ = await _prompt(adapter, outbound, session_id, 3)
+        client.read = client.damage = client.write = client.reply = None
+        if not applied:
+            again, _ = await _prompt(adapter, outbound, session_id, 3)
+            assert again["result"]["_meta"] == {"runStopReason": None, "outcome": "completed"}  # the session plans and applies again
     finally:
         reset_debug_trace_context()
         runtime.close(timeout=5.0)
-    assert again["result"]["_meta"] == {"runStopReason": None, "outcome": "completed"}  # the session plans and applies again
     assert (workspace / "small.py").read_text(encoding="utf-8").strip() == "X = 1"
     assert MARK not in json.dumps([response, updates]) and MARK not in traced
     return response, updates, [json.loads(line)["data"] for line in traced.splitlines()]
@@ -124,8 +136,9 @@ async def test_any_other_redis_error_is_the_unavailable_store_stop(error, tmp_pa
         ({"gateway_request_ids": "5"}, "TypeError"),
         ({"gateway_request_ids": "[" * 200_000}, "RecursionError"),
         ({"context_digest": MARK}, "ValidationError"),
+        ({"workspace_root": MARK + chr(0)}, "ValidationError"),  # on POSIX, resolving it raises after the load
     ],
-    ids=["number", "mode", "cost", "json", "json-type", "json-depth", "digest"],
+    ids=["number", "mode", "cost", "json", "json-type", "json-depth", "digest", "workspace-nul"],
 )
 async def test_a_damaged_stored_plan_is_the_missing_plan_stop(damage, error_type, tmp_path, monkeypatch):
     response, updates, traced = await _drive(tmp_path, monkeypatch, _Redis(damage=damage))
@@ -149,4 +162,15 @@ async def test_a_plan_that_could_not_be_saved_records_why(tmp_path, monkeypatch)
     response, updates, traced = await _drive(tmp_path, monkeypatch, _Redis(write=redis_errors.ConnectionError(MARK)))
 
     _assert_stopped(response, updates, "PLAN_NOT_FOUND_OR_EXPIRED", MISSING)
+    assert {"operation": "save", "error_type": "ConnectionError", "outcome": "persistence_partial"} in traced
+
+
+async def test_a_saved_plan_whose_reply_was_lost_still_applies(tmp_path, monkeypatch):
+    """Why the uncertain save still asks: main completes this turn, and so must this."""
+    client = _Redis(reply=redis_errors.ConnectionError(MARK))
+
+    response, _, traced = await _drive(tmp_path, monkeypatch, client, applied=True)
+
+    assert response["result"]["_meta"] == {"runStopReason": None, "outcome": "completed"}
+    assert len(client.hsets) == 1  # the one uncertain write, never sent again
     assert {"operation": "save", "error_type": "ConnectionError", "outcome": "persistence_partial"} in traced
