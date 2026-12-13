@@ -278,7 +278,8 @@ def test_an_override_that_sets_a_context_budget_is_refused_in_both_compositions(
         for compose in (trusted_snapshot, auto_snapshot):
             with pytest.raises(RegistryError) as caught:
                 compose()
-            assert caught.value.code == "OVERRIDE_BUDGET_REFUSED" and HAIKU in caught.value.detail
+            assert caught.value.code == "OVERRIDE_BUDGET_REFUSED" and "model entry 1" in caught.value.detail
+            assert HAIKU not in caught.value.detail
     finally:
         use_operator_override(None)
 

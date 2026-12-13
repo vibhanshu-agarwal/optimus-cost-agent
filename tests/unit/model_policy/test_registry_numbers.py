@@ -21,23 +21,23 @@ _HUGE_COUNT = "0x1" + "0" * 5000  # YAML reads hex of any length; past 4,300 dec
 @pytest.mark.parametrize(
     ("old", "new", "field"),
     [
-        ('input_usd_per_million: "0.10"', 'input_usd_per_million: "7e1000000"', "models.cn/alpha.prices.input_usd_per_million"),
-        ('output_usd_per_million: "0.80"', 'output_usd_per_million: "7e1000000"', "models.us/beta.prices.output_usd_per_million"),
+        ('input_usd_per_million: "0.10"', 'input_usd_per_million: "7e1000000"', "models.entry 1.prices.input_usd_per_million"),
+        ('output_usd_per_million: "0.80"', 'output_usd_per_million: "7e1000000"', "models.entry 2.prices.output_usd_per_million"),
         (
             "    default_reasoning: high\n",
             '    default_reasoning: high\n    context_budget: {input_target_usd: "7e1000000"}\n',
             "input_target_usd",
         ),
         ("thresholds_usd: []", 'thresholds_usd: ["1", "7e1000000"]', "alerts.thresholds_usd.1"),
-        ("per_message_tokens: 8\n", f"per_message_tokens: {_HUGE_COUNT}\n", "estimators.fixture-bytes.per_message_tokens"),
-        ("fixed_tokens: 64\n", f"fixed_tokens: {_HUGE_COUNT}\n", "estimators.fixture-bytes.fixed_tokens"),
+        ("per_message_tokens: 8\n", f"per_message_tokens: {_HUGE_COUNT}\n", "estimators.entry 1.per_message_tokens"),
+        ("fixed_tokens: 64\n", f"fixed_tokens: {_HUGE_COUNT}\n", "estimators.entry 1.fixed_tokens"),
         ("implementer: 16384\n", f"implementer: {_HUGE_COUNT}\n", "output_reserve_tokens.implementer"),
         (
             "context_window_tokens: 300000",
             f"context_window_tokens: {_HUGE_COUNT}",
-            "models.cn/alpha.route.endpoints.0.context_window_tokens",
+            "models.entry 1.route.endpoints.0.context_window_tokens",
         ),
-        ("max_output_tokens: 32768", f"max_output_tokens: {_HUGE_COUNT}", "models.cn/alpha.route.endpoints.0.max_output_tokens"),
+        ("max_output_tokens: 32768", f"max_output_tokens: {_HUGE_COUNT}", "models.entry 1.route.endpoints.0.max_output_tokens"),
     ],
     ids=["input-price", "output-price", "budget", "alert", "message-count", "fixed-count", "reserve", "window", "max-output"],
 )
@@ -66,18 +66,48 @@ def test_the_shipped_registries_keep_their_reviewed_hashes() -> None:
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "said"),
+    ("code", "old", "new", "said"),
     [
-        ("  medium: [us/beta, cn/alpha]\n", "  synthvalue: [us/beta]\n", "roles.[key]: "),
-        ('input_usd_per_million: "0.10"', "input_usd_per_million: synthvalue", "models.cn/alpha.prices.input_usd_per_million: "),
-        ("default_reasoning: high", 'default_reasoning: "synthvalue \\ud800"', "cannot be encoded as UTF-8"),
+        ("SCHEMA_INVALID", "  medium: [us/beta, cn/alpha]\n", "  synthvalue: [us/beta]\n", "roles.entry 1.[key]: "),
+        (
+            "SCHEMA_INVALID",
+            'input_usd_per_million: "0.10"',
+            "input_usd_per_million: synthvalue",
+            "models.entry 1.prices.input_usd_per_million: ",
+        ),
+        ("SCHEMA_INVALID", "default_reasoning: high", 'default_reasoning: "synthvalue \\ud800"', "cannot be encoded as UTF-8"),
+        ("SCHEMA_INVALID", "fixture: true\n", "fixture: true\nsynthvalue: 1\n", "entry 4: Extra inputs are not permitted"),
+        ("SCHEMA_INVALID", "    tier: cheap\n", "    tier: cheap\n    synthvalue: 1\n", "models.entry 1.entry 3: Extra inputs"),
+        ("SCHEMA_INVALID", "  us/beta:\n", "  synth value:\n", "the id of model entry 2 must be non-empty with no whitespace"),
+        ("SCHEMA_INVALID", "  us/beta:\n", "  CN/Alpha:\n", "the ids of model entries 1 and 2 differ only by case"),
+        ("YAML_REJECTED", "fixture: true\n", "fixture: !synthvalue 1\n", "a tag is not allowed (line 3)"),
+        ("YAML_REJECTED", "fixture: true\n", "fixture: true\n7770777: 1\n", "a mapping key is not a string (line 4)"),
+        ("YAML_REJECTED", "fixture: true\n", "synthvalue: 1\nsynthvalue: 1\n", "a key appears twice (line 4)"),
+        ("YAML_REJECTED", "fixture: true\n", "fixture: {synthvalue: [\n", "defaults.yaml: ParserError (line "),
+        ("YAML_REJECTED", "fixture: true\n", "fixture: !!int synthvalue\n", "defaults.yaml: ValueError"),
     ],
-    ids=["map-key", "price", "surrogate"],
+    ids=[
+        "map-key",
+        "price",
+        "surrogate",
+        "unknown-field",
+        "unknown-model-field",
+        "model-id",
+        "model-ids-by-case",
+        "yaml-tag",
+        "yaml-key",
+        "yaml-duplicate",
+        "yaml-syntax",
+        "yaml-conversion",
+    ],
 )
-def test_a_schema_refusal_carries_none_of_the_files_values(tmp_path: Path, old: str, new: str, said: str) -> None:
-    """Codex, site 8 round 1: not in the detail, nor in an exception it keeps as its cause or context."""
+def test_a_refusal_carries_no_text_from_the_file(tmp_path: Path, code: str, old: str, new: str, said: str) -> None:
+    """Codex, site 8 rounds 1 and 2: neither in the detail nor in an exception it keeps as its cause or context. An entry is
+    named by its position, counted from 1 in the combined registry."""
     with pytest.raises(RegistryError) as rejected:
         load_registry(_write(tmp_path, "defaults.yaml", _edited(old, new)), None)
-    assert rejected.value.code == "SCHEMA_INVALID" and said in rejected.value.detail
-    assert "synth" not in rejected.value.detail and "ud800" not in ascii(rejected.value.detail)
+    detail = rejected.value.detail
+    assert rejected.value.code == code and said in detail
+    written = ("synth", "ud800", "alpha", "beta", "fixture-bytes", "777")
+    assert not [text for text in written if text in ascii(detail).lower()]
     assert rejected.value.__cause__ is None and rejected.value.__context__ is None

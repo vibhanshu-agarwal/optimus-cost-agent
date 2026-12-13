@@ -20,10 +20,9 @@ from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
-from itertools import zip_longest
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 import yaml
 from pydantic import (
@@ -92,7 +91,8 @@ SUMMARY_FIXTURE_DIGEST = (
 
 class RegistryError(Exception):
     """The registry could not be loaded. ``code`` is ``YAML_REJECTED``, ``OVERRIDE_READ_FAILED``, ``OVERRIDE_NOT_UTF8``,
-    ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``."""
+    ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``. ``detail`` never quotes the file: it names schema fields, and gives an
+    entry's position or a line number for anything else (#726)."""
 
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
@@ -155,6 +155,10 @@ _ALLOWED_TAGS = frozenset(
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
+def _line(node: yaml.Node) -> str:
+    return f"line {node.start_mark.line + 1}"
+
+
 class _StrictLoader(yaml.SafeLoader):
     """SafeLoader that also refuses anchors, aliases, merge keys, duplicates and non-plain tags."""
 
@@ -168,7 +172,7 @@ class _StrictLoader(yaml.SafeLoader):
 
     def construct_object(self, node: Any, deep: bool = False) -> Any:
         if node.tag not in _ALLOWED_TAGS and node.tag != _MERGE_TAG:
-            raise RegistryError("YAML_REJECTED", f"tag {node.tag!r} is not allowed")
+            raise RegistryError("YAML_REJECTED", f"a tag is not allowed ({_line(node)})")
         return super().construct_object(node, deep=deep)
 
     def construct_mapping(self, node: Any, deep: bool = False) -> dict[Hashable, Any]:
@@ -180,11 +184,11 @@ class _StrictLoader(yaml.SafeLoader):
                 raise RegistryError("YAML_REJECTED", "'<<' merge keys are not allowed")
             key = self.construct_object(key_node, deep=deep)
             if not isinstance(key, str):
-                raise RegistryError("YAML_REJECTED", f"mapping key {key!r} is not a string")
+                raise RegistryError("YAML_REJECTED", f"a mapping key is not a string ({_line(key_node)})")
             if key == "<<":
                 raise RegistryError("YAML_REJECTED", "'<<' merge keys are not allowed")
             if key in mapping:
-                raise RegistryError("YAML_REJECTED", f"duplicate key {key!r}")
+                raise RegistryError("YAML_REJECTED", f"a key appears twice ({_line(key_node)})")
             mapping[key] = self.construct_object(value_node, deep=deep)
         return mapping
 
@@ -221,12 +225,15 @@ def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
         raise
     # All but the first are PyYAML's raw conversion errors (#726); ArithmeticError is a float too large to represent.
     except (yaml.YAMLError, ValueError, LookupError, ArithmeticError, RecursionError) as exc:
-        raise RegistryError("YAML_REJECTED", f"{name}: {exc}") from exc
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        raise RegistryError("YAML_REJECTED", f"{name}: the document must be a mapping")
-    return data
+        mark = getattr(exc, "problem_mark", None)
+        detail = type(exc).__name__ + (f" (line {mark.line + 1})" if mark is not None else "")
+    else:
+        if data is None:
+            data = {}
+        if isinstance(data, dict):
+            return data
+        detail = "the document must be a mapping"
+    raise RegistryError("YAML_REJECTED", f"{name}: {detail}")  # outside the handler: the caught error quotes the file (#726)
 
 
 def _combine(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
@@ -523,14 +530,14 @@ class Policy(BaseModel):
 
     @model_validator(mode="after")
     def unambiguous_and_frozen(self) -> Policy:
-        seen: dict[str, str] = {}
-        for model_id in self.models:
+        seen: dict[str, int] = {}
+        for position, model_id in enumerate(self.models, 1):
             if not model_id or any(character.isspace() for character in model_id):
-                raise ValueError(f"model id {model_id!r} must be non-empty with no whitespace")
+                raise ValueError(f"the id of model entry {position} must be non-empty with no whitespace")
             folded = model_id.casefold()
             if folded in seen:
-                raise ValueError(f"model ids {seen[folded]!r} and {model_id!r} differ only by case")
-            seen[folded] = model_id
+                raise ValueError(f"the ids of model entries {seen[folded]} and {position} differ only by case")
+            seen[folded] = position
         for name in ("output_reserve_tokens", "estimators", "role_price_blends", "models", "roles"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         return self
@@ -570,9 +577,24 @@ def _canonical_hash(policy: Policy) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _field(location: tuple[int | str, ...]) -> str:
-    """Where a schema error is, without the mapping key it refuses: pydantic places that key before its ``[key]`` marker."""
-    return ".".join(str(part) for part, after in zip_longest(location, location[1:]) if after != "[key]")
+_SCHEMA_NAMES = frozenset(
+    [name for model in BaseModel.__subclasses__() if model.__module__ == __name__ for name in model.model_fields]
+    + [*Role, *get_args(ReserveClass), "[key]"]
+)
+"""What a refusal may name: the schema's own fields, role and reserve keys, and pydantic's marker for a refused key."""
+
+
+def _field(location: tuple[int | str, ...], data: Any) -> str:
+    """Where in ``data`` a schema error is. A key the schema does not define is the file's own text, so it is given as its
+    entry's position, counted from 1 (#726)."""
+    shown = []
+    for part in location:
+        known = isinstance(part, int) or part in _SCHEMA_NAMES
+        inside = isinstance(data, Mapping) and part in data
+        shown.append(str(part) if known else f"entry {list(data).index(part) + 1}" if inside else "entry")
+        if inside or (isinstance(data, list) and isinstance(part, int)):
+            data = data[part]
+    return ".".join(shown) or "registry"
 
 
 def _refuse_operator_budget(layer: Mapping[str, Any], name: str) -> None:
@@ -580,9 +602,11 @@ def _refuse_operator_budget(layer: Mapping[str, Any], name: str) -> None:
     override may not set one for any model, not even as null or a packaged value."""
     models = layer.get("models")
     if isinstance(models, Mapping):
-        for model_id, entry in models.items():
+        for position, entry in enumerate(models.values(), 1):
             if isinstance(entry, Mapping) and "context_budget" in entry:
-                raise RegistryError("OVERRIDE_BUDGET_REFUSED", f"{name}: an operator override may not set models.{model_id}.context_budget")
+                raise RegistryError(
+                    "OVERRIDE_BUDGET_REFUSED", f"{name}: an operator override may not set context_budget (model entry {position})"
+                )
 
 
 def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None = None) -> RegistrySnapshot:
@@ -615,7 +639,7 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
         return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))
     except ValidationError as exc:
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
-        detail = "; ".join(f"{_field(error['loc']) or 'registry'}: {error['msg']}" for error in errors)
+        detail = "; ".join(f"{_field(error['loc'], combined)}: {error['msg']}" for error in errors)
     except UnicodeEncodeError:  # text with a lone surrogate cannot be hashed
         detail = "a text value cannot be encoded as UTF-8"
     raise RegistryError("SCHEMA_INVALID", detail)  # outside the handlers: the caught error holds the file's values (#726)
