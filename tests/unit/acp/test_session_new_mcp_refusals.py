@@ -33,6 +33,7 @@ from optimus.mcp.local_ipc import LocalIpcError, PendingClientMcpCandidateEndpoi
 from tests.support.contract_doubles import checked_agent_runner
 from tests.unit.acp.test_launch_approvals import FakeKeyring
 from tests.unit.acp.test_spec_protocol import FakeRunner
+from tools.tracked_repository_files import tracked_repository_files
 
 _KEY_ENTRY = ("optimus-cost-agent-approvals", "hmac_integrity_key")
 _PLANTED = "planted-value-that-must-not-appear"
@@ -423,11 +424,11 @@ async def test_a_rule_id_holding_definition_text_is_never_shown(
 
 
 def test_the_list_of_shown_rules_is_every_rule_a_definition_can_break() -> None:
-    listing = Path(errors.__file__)
+    listing = Path(errors.__file__).resolve()
     written = {
         node.value
-        for path in listing.parents[1].rglob("*.py")
-        if path != listing
+        for path in tracked_repository_files(listing.parents[3], pathspecs=("src/optimus",))
+        if path.suffix == ".py" and path != listing
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(("client_mcp.", "injection."))
     }
