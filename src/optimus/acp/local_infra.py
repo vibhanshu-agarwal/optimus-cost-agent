@@ -1148,6 +1148,20 @@ def ensure_local_gateway(
         accounting_dir, accounting = _launch_accounting(config_root, approved_accounting_config)
     memory_dir, memory_index = (None, None) if config_root is None else gateway_memory_index(config_root, approved_memory_index, log=log)
     store_dir, memory_store = (None, None) if config_root is None else gateway_memory_store(config_root, approved_memory_store, log=log)
+    if expected_identity is not None:
+        for name, literal, file in (
+            ("memory_index", memory_index, "memory-index.json"),
+            ("memory_store", memory_store, "memory-store.json"),
+        ):
+            # This launch already told its Gateway's identity to every client, so the Gateway could only be refused afterwards,
+            # as a mismatch that blames some other running Gateway (#726).
+            if not gateway_identity.carries(expected_identity, name, literal, hmac_key=manifest_hmac_key):
+                raise LocalInfrastructureError(
+                    code="MEMORY_CONFIG_CHANGED",
+                    user_message=f"The {gateway_identity.FIELD_LABELS[name]} configuration ({file}) changed or could not be read while "
+                    "this agent was starting. Check the file and start again. If you changed it on purpose, run optimus-trust approve "
+                    "first.",
+                )
     manifest = build_gateway_child_manifest(
         workspace_digest=workspace_digest,
         security_snapshot_digest=security_snapshot_digest,

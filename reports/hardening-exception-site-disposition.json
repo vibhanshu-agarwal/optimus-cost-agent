@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:7ce9c699168259b95cce8be29f4b75610c5794183c3b39cb65d7e05e8852f56a",
+  "source_sha256": "sha256:59e393e703e9fc8f2fcdfe4c7fe8060a5f3bfe98c503d61f513002db582e6817",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -2234,7 +2234,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.ensure_local_gateway",
       "kind": "except",
-      "line": 1263,
+      "line": 1277,
       "column": 5,
       "fingerprint": "sha256:1fe6452d3fe1f8ecb506b5204a6ceda807ec89eb4c6a7f9d19173722f66fb56e",
       "occurrence": 1,
@@ -2255,7 +2255,7 @@
       "path": "src/optimus/acp/local_infra.py",
       "symbol": "optimus.acp.local_infra.ensure_local_gateway",
       "kind": "except",
-      "line": 1271,
+      "line": 1285,
       "column": 13,
       "fingerprint": "sha256:9b5f2df96476d01f64605a6639957be1b2e09592bf65c650af477753cb4b16a4",
       "occurrence": 1,

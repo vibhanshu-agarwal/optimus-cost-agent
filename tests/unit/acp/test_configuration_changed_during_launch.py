@@ -59,7 +59,7 @@ def _after(monkeypatch: pytest.MonkeyPatch, step: str, change: Callable[[], obje
 @pytest.fixture
 def no_gateway_child(monkeypatch: pytest.MonkeyPatch) -> None:
     def spawned(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("a Gateway was started without the approved accounting")
+        raise AssertionError("a Gateway was started without the approved configuration")
 
     monkeypatch.setattr(local_infra.subprocess, "Popen", spawned)
     monkeypatch.setattr(local_infra, "_tcp_reachable", lambda *_a, **_k: False)
@@ -200,6 +200,40 @@ def test_an_index_or_store_that_changes_during_a_launch_is_explained_in_the_pane
     assert "changed or could not be read" in text and path.name in text and "optimus-trust approve" in text
     assert "has not approved" not in text and "synth" not in text
     assert "memory_index" not in built and "memory_store" not in built
+
+
+@pytest.mark.parametrize("how", _CHANGES)
+@pytest.mark.parametrize("name", [INDEX, STORE])
+def test_an_index_or_store_that_changes_while_services_start_is_the_stated_reason(
+    launch,  # noqa: F811
+    no_gateway_child,
+    monkeypatch,
+    tmp_path,
+    capsys,
+    name,
+    how,
+) -> None:
+    """The launch has already named this feature to its Gateway, so it cannot go on. It used to blame a running Gateway."""
+    path = _approve_with(tmp_path, name)
+    _after(monkeypatch, _BEFORE_START, lambda: _CHANGES[how](monkeypatch, path))
+
+    assert acp_main.main(["--workspace-root", str(tmp_path)]) == 0
+
+    assert isinstance(launch["served"][0], GatewayRefusalServer) and launch["built"] == []
+    err = capsys.readouterr().err
+    assert "MEMORY_CONFIG_CHANGED" in err and ("context index" if name == INDEX else "memory store") in err
+    _assert_names_only(err, path)
+
+
+def test_a_running_gateway_is_still_reused_when_the_store_changes_while_services_start(launch, monkeypatch, tmp_path) -> None:  # noqa: F811
+    path = _approve_with(tmp_path, STORE)
+    _after(monkeypatch, _BEFORE_START, path.unlink)
+    monkeypatch.setattr(local_infra, "_tcp_reachable", lambda *_a, **_k: True)
+    monkeypatch.setattr(local_infra, "verify_local_gateway", lambda *_a, **_k: None)
+
+    assert acp_main.main(["--workspace-root", str(tmp_path)]) == 0
+
+    assert "memory-store.json" in launch["built"][0]["memory_store_notice"]
 
 
 def test_a_store_that_is_not_running_is_explained_in_the_panel(launch, monkeypatch, tmp_path) -> None:  # noqa: F811
