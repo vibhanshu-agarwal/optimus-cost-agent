@@ -6,7 +6,6 @@ from typing import Any, assert_never
 
 from optimus.gateway.errors import GatewayFailureReason
 from optimus.runtime.frozen_exception import frozen_exception
-from optimus_security.launch_manifest import APPROVAL_KEY_REPAIR
 from optimus_security.sanitization import sanitize_for_persistence
 
 PARSE_ERROR = -32700
@@ -68,35 +67,28 @@ def select_acp_error(outcome: AcpErrorOutcome | GatewayFailureReason) -> JsonRpc
     assert_never(outcome)
 
 
-# #728: the client-MCP setup causes session/new may name, each with its next step. A code outside this table is never
-# shown, and every text is fixed: none carries a server name, a path, a record or a credential.
+# #728: the client-MCP setup causes session/new may name. A code outside these tables is never shown, and every text is
+# fixed: the cause, and only a step that is true in every case. The full repair guidance is #883.
 # A record is read right after its server is allowed, so "just allowed" names the server, and rejecting it skips the read.
-# optimus-trust mcp review is not offered: a user cannot get what it needs from the approval prompt (#883).
 _RECORD_STEP = "start the session again and reject that server to open the session without it"
 _KEY_STEP = (
-    f"{APPROVAL_KEY_REPAIR}: first the launch; then restart running Optimus agents and Gateways, and allow each MCP server when asked"
+    "the approvals signing key cannot be read; run optimus-trust rotate-key. It invalidates every existing approval, and its "
+    "output says what to approve and restart"
 )
 _CLIENT_MCP_TRUST_REFUSALS = {
     "INTEGRITY_FAILURE": (
-        "the stored approval of the MCP server you just allowed does not verify with the current approvals signing key; restart "
-        f"the Optimus agent (after a key rotation, approve its launch again first). If this repeats, {_RECORD_STEP}"
+        f"the stored approval of the MCP server you just allowed does not verify with the current approvals signing key; {_RECORD_STEP}"
     ),
     "RECORD_CORRUPT": f"the stored approval of the MCP server you just allowed cannot be read; {_RECORD_STEP}",
     "POLICY_MISMATCH": f"the stored approval of the MCP server you just allowed was made under another policy version; {_RECORD_STEP}",
     "LOCK_CONTENTION": "another Optimus process is using the approvals store; start the session again",
-    "LOCK_FAILED": (
-        "the approvals lock file cannot be opened or locked; check access to the Optimus approvals folder, then start the session again"
-    ),
-    "APPROVAL_STORE_READ_FAILED": (
-        "the operating system credential store cannot be read; unlock or repair it, then start the session again"
-    ),
+    "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again",
+    "APPROVAL_STORE_READ_FAILED": "the operating system credential store cannot be read; start the session again when it can be",
     "HMAC_KEY_INVALID": _KEY_STEP,
     "HMAC_KEY_MISSING": _KEY_STEP,
 }
 _CLIENT_MCP_IPC_REFUSALS = {
-    "client_mcp.ipc_stop_incomplete": (
-        "the MCP review channel is still closing; start the session again, and restart the Optimus agent if this repeats"
-    ),
+    "client_mcp.ipc_stop_incomplete": "the MCP review channel is still closing; start the session again",
 }
 
 
