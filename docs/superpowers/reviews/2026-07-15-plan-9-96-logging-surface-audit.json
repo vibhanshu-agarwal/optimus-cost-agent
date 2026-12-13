@@ -8341,7 +8341,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection: logs one fixed phrase with an allowlisted client-MCP setup code or the exception's class name, never its text, a server name, a record or a credential.",
       "sanitizer": "allowlisted code or class name only",
-      "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_an_unknown_setup_failure_stays_generic_and_logs_only_its_class",
+      "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_a_cause_outside_the_table_is_never_named",
       "evidence_tier": "unit"
     }
   ]

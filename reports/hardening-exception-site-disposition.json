@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:615afc71e4f87d6ee5b2696dc6a3078582450f9653845574f85145c5e246cdd4",
+  "source_sha256": "sha256:506a7eb0e649ce400efb4670abe389568b820b5295418373d8692f7777d8e488",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -1685,7 +1685,7 @@
       "path": "src/optimus/acp/errors.py",
       "symbol": "optimus.acp.errors.sanitize_protocol_error_message",
       "kind": "except",
-      "line": 144,
+      "line": 156,
       "column": 5,
       "fingerprint": "sha256:622c2c0939ef59628222f6a46d1df560d321300d5a640c0d6c3157af4b64e6a4",
       "occurrence": 1,
@@ -1711,7 +1711,7 @@
       "path": "src/optimus/acp/errors.py",
       "symbol": "optimus.acp.errors.sanitize_protocol_error_data",
       "kind": "except",
-      "line": 153,
+      "line": 165,
       "column": 5,
       "fingerprint": "sha256:71b4da7c411cb0a13390bfbaf025f5f8ca3fa4ac534f191a324776bee5839e33",
       "occurrence": 1,
@@ -4693,7 +4693,7 @@
       "owning_issue": 334,
       "behavior_owner": "ACP session setup and retention",
       "rationale": "A failed client-MCP setup refuses session/new and the provisional session is retired by the method's finally. #728: client_mcp_setup_refusal names an allowlisted typed cause with one fixed next step; any other failure keeps the generic error. The allowlisted code or the exception's class name is logged, never its text.",
-      "evidence": "errors.py client_mcp_setup_refusal; tests/unit/acp/test_session_new_mcp_refusals.py",
+      "evidence": "errors.py client_mcp_setup_refusal matches the exact exception type and code; tests/unit/acp/test_session_new_mcp_refusals.py::test_a_cause_outside_the_table_is_never_named",
       "disposition": "translate",
       "executed_test_nodes": [
         "tests/unit/acp/test_session_retirement.py::test_every_session_new_failure_retires_both_distinct_states[configuration]",
