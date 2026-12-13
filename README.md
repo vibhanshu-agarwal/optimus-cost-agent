@@ -1111,9 +1111,13 @@ integrations use the ndjson Agent Client Protocol flow above.
 | A known, exposed dispatcher method needs a local dependency that is unavailable | `INTERNAL_ERROR` (`-32603`) | `dependency unavailable` with `data.reason` set to `DEPENDENCY_UNAVAILABLE` |
 | A valid prompt, mode change or config change refers to an unavailable session | `RESOURCE_NOT_FOUND` (`-32002`) | `unknown session` with no error data. Absent and inaccessible retained sessions receive the same response. |
 | A second prompt arrives while the session is executing a turn or serving a usage report | `TURN_BUSY` (`-32913`) | `a turn is already in progress` with no error data. The first request continues to own its result. |
+| `session/new` rejects an `mcpServers` entry with a typed `ClientMcpConfigError` | `INVALID_PARAMS` (`-32602`) | `invalid request`. For a rule on the fixed list, `data.reason` is its ID, for example `client_mcp.invalid_url`; otherwise there is no error data ([ADR-062](docs/decisions/ADR-062-client-mcp-definition-rule-id-in-the-answer.md)) |
+| A prompt must renew suspended MCP servers and the renewal is refused | `MCP_REOPEN_REFUSED` (`-32912`) | `data.reason` is `mcp_reopen_refused`. A setup failure on the fixed list also sets `data.cause`, and its message says what to do. |
 
-Unknown and policy-disabled methods use `METHOD_NOT_FOUND`. Malformed session
-request shapes use `INVALID_REQUEST`. The prompt handler checks session
+Unknown and policy-disabled methods use `METHOD_NOT_FOUND`. When a
+request handler rejects the envelope, it uses `INVALID_REQUEST`. The argument checks in
+[ADR-057](docs/decisions/ADR-057-acp-invalid-parameters.md) use `INVALID_PARAMS`, with no error data
+except as the table shows. The prompt handler checks session
 availability before checking whether the prompt contains usable text. NDJSON returns
 `METHOD_NOT_FOUND` for unsupported requests such as `session/load`, regardless of whether
 the supplied session is privately retained. A `session/cancel` notification still cancels
