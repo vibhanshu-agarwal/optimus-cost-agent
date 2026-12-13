@@ -251,7 +251,11 @@ def read_config_file_checked(
         win32_security_adapter=win32_security_adapter,
         read=True,
     )
-    return (contents or b"").decode("utf-8")
+    try:
+        return (contents or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        pass  # #726: refused below, outside the handler, because this exception holds the whole file in `.object`
+    raise LaunchGateError(code="CONFIG_FILE_NOT_UTF8", detail=f"configuration file {file_path.name} is not valid UTF-8")
 
 
 def _checked_config_bytes(
@@ -301,8 +305,11 @@ def _checked_config_bytes(
             _validate_windows_permissions(resolved, fd, adapter=win32_security_adapter)
         if not read:
             return None
-        with open(fd, "rb", closefd=False) as handle:
-            return handle.read()
+        try:
+            with open(fd, "rb", closefd=False) as handle:
+                return handle.read()
+        except OSError as exc:
+            raise LaunchGateError(code="CONFIG_FILE_READ_FAILED", detail=f"cannot read configuration file {file_path.name}") from exc
     finally:
         os.close(fd)
 

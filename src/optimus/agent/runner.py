@@ -64,8 +64,10 @@ from optimus.agent.state_store import (
 from optimus.agent.tools import AgentToolbox, GuardDenied, format_test_command
 from optimus.agent.workspace_context import (
     WorkspaceContextResult,
+    WorkspaceReferenceDiagnostic,
     WorkspaceReferenceStatus,
     assemble_workspace_context_for_prompt,
+    blocking_from_diagnostics,
 )
 from optimus.gateway.attempts import (
     ROUTE_STOPPED_NO_RETRY,
@@ -83,6 +85,7 @@ from optimus.gateway.attempts import (
 from optimus.gateway.client import CaptureIntent, GatewayClient, capturing
 from optimus.gateway.errors import GatewayFailureFacts
 from optimus.gateway.models import GatewayUsage
+from optimus.guardrails.file_policy import reachable_path
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.guardrails.runtime_tree import has_runtime_component, resolve_target, target_reserved
 from optimus.redis.async_bridge import RedisLoopOwnerClosed
@@ -363,6 +366,12 @@ def _guard_refused(gate: _DirectiveGate, code: str, exc: BaseException, *, suppr
     )
 
 
+def _required_references(context: WorkspaceContextResult) -> tuple[WorkspaceReferenceDiagnostic, ...]:
+    """The references whose one file the turn must have, too large to attach or not."""
+    wanted = (WorkspaceReferenceStatus.RESOLVED, WorkspaceReferenceStatus.TOO_LARGE)
+    return tuple(item for item in context.diagnostics if item.status in wanted)
+
+
 def _log_planning_write_refusal(run_id: str, reason: str) -> None:
     from optimus.acp.debug_trace import DiagnosticLevel, acp_debug_log
 
@@ -641,6 +650,12 @@ class AgentRunner:
                 request.execution_mode is ExecutionMode.AGENT
                 and workspace_context.blocking_stop_reason == _OVERSIZED_REQUIRED_CONTEXT_TRIGGER
             ):
+                required_sizes = self._initial_workspace_file_sizes(
+                    request.workspace_root, tuple(item.candidates[0] for item in _required_references(workspace_context))
+                )
+                vanished = self._vanished_file_stop(request, workspace_context, required_sizes)
+                if vanished is not None:
+                    return vanished
                 return self._run_multi_turn_planning(
                     request=request,
                     scope=scope,
@@ -649,14 +664,7 @@ class AgentRunner:
                     initial_workspace_context="",
                     initial_workspace_file_sizes={},
                     # Nothing is shown, so the model sizes its ranged reads of the task's files from these.
-                    required_file_sizes=self._initial_workspace_file_sizes(
-                        request.workspace_root,
-                        tuple(
-                            diagnostic.candidates[0]
-                            for diagnostic in workspace_context.diagnostics
-                            if diagnostic.status in (WorkspaceReferenceStatus.RESOLVED, WorkspaceReferenceStatus.TOO_LARGE)
-                        ),
-                    ),
+                    required_file_sizes=required_sizes,
                     progress_observer=planning_progress_observer,
                     client_mcp_service=client_mcp_service,
                     mcp_permission_broker=mcp_permission_broker,
@@ -675,6 +683,10 @@ class AgentRunner:
                 stop_reason=workspace_context.blocking_stop_reason,
             )
         if request.execution_mode is ExecutionMode.AGENT:
+            initial_sizes = self._initial_workspace_file_sizes(request.workspace_root, workspace_context.prioritized_paths)
+            vanished = self._vanished_file_stop(request, workspace_context, initial_sizes)
+            if vanished is not None:
+                return vanished
             return self._run_multi_turn_planning(
                 request=request,
                 scope=scope,
@@ -682,10 +694,7 @@ class AgentRunner:
                 toolbox=toolbox,
                 initial_workspace_context=workspace_context.text,
                 initial_workspace_fallback=workspace_context.fallback_text,
-                initial_workspace_file_sizes=self._initial_workspace_file_sizes(
-                    request.workspace_root,
-                    workspace_context.prioritized_paths,
-                ),
+                initial_workspace_file_sizes=initial_sizes,
                 initial_workspace_sha256s=dict(workspace_context.file_sha256s),
                 progress_observer=planning_progress_observer,
                 client_mcp_service=client_mcp_service,
@@ -2161,9 +2170,34 @@ class AgentRunner:
                 candidate.relative_to(root)
             except ValueError:
                 continue
-            if candidate.is_file():
-                sizes[relative_path] = candidate.stat().st_size
+            reachable = Path(
+                reachable_path(candidate)
+            )  # as the file policy read it, so a long Windows path is not taken for a removed file
+            if reachable.is_file():
+                with contextlib.suppress(FileNotFoundError):  # removed since the check: left out, as if it had gone before it (#726)
+                    sizes[relative_path] = reachable.stat().st_size
         return sizes
+
+    def _vanished_file_stop(
+        self, request: AgentRunRequest, workspace_context: WorkspaceContextResult, sizes: Mapping[str, int]
+    ) -> AgentRunResult | None:
+        """#726: a file the task names that went after the context was prepared stops the turn before any model call, as one that
+        goes while the context is prepared does."""
+        gone = next((item for item in _required_references(workspace_context) if item.candidates[0] not in sizes), None)
+        if gone is None:
+            return None
+        stop_reason, message = blocking_from_diagnostics(
+            (WorkspaceReferenceDiagnostic(gone.reference, WorkspaceReferenceStatus.NOT_READABLE, reason="excluded.not_found"),)
+        )
+        return self._build_result(
+            request=request,
+            status=AgentRunStatus.FAILED,
+            final_state="FAILED",
+            output_text=message or "",
+            tool_calls=(),
+            total_cost_usd=Decimal("0"),
+            stop_reason=stop_reason,
+        )
 
     @staticmethod
     def _is_safe_relative_path(path_text: str) -> bool:

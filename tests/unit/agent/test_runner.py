@@ -15,6 +15,7 @@ from optimus.agent.state_store import InMemoryAgentStateStore
 from optimus.agent.workspace_context import WorkspaceContextResult
 from optimus.gateway.errors import GatewayHttpError
 from optimus.gateway.models import GatewayResponse, GatewayUsage
+from optimus.guardrails.file_policy import reachable_path
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.runtime.modes import ExecutionMode
 from optimus.telemetry.events import TelemetryEventKind
@@ -808,6 +809,63 @@ def test_combined_overflow_stops_without_gateway_in_non_agent_modes(tmp_path, mo
     assert result.stop_reason == "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
     assert "together" in result.output_text
     assert gateway.calls == []
+
+
+@pytest.mark.parametrize("size", [100, 17 * 1024], ids=["packed", "oversized"])
+@pytest.mark.parametrize("when", ["before-the-check", "between-check-and-stat"])
+def test_a_named_file_removed_while_planning_sizes_it_stops_the_turn(tmp_path, monkeypatch, size, when):
+    """#726: the turn's context is prepared, then the file the task names goes before its size is taken."""
+    target = tmp_path / "gone.py"
+    target.write_text("x" * size, encoding="utf-8")
+    (tmp_path / "kept.py").write_text("kept = 1\n", encoding="utf-8")
+    real_is_file = Path.is_file
+    prepared = []
+
+    def is_file(self, **kwargs):
+        found = real_is_file(self, **kwargs)
+        if prepared and self.name == "gone.py" and found:
+            self.unlink()
+        return found
+
+    def observer(_request, context):
+        prepared.append(context)
+        if when == "before-the-check":
+            target.unlink()
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    gateway = FakeGatewayClient("unused")
+    runner = AgentRunner(
+        gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore(), workspace_context_observer=observer
+    )
+
+    result = runner.run(
+        AgentRunRequest(run_id="run-1", task="Edit kept.py and gone.py", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path)
+    )
+
+    assert len(prepared) == 1 and not target.exists()
+    assert result.status is AgentRunStatus.FAILED
+    assert result.stop_reason == "WORKSPACE_REFERENCE_NOT_READABLE"
+    assert result.output_text == "Workspace reference 'gone.py' cannot be read safely: not a file."
+    assert result.total_cost_usd == Decimal("0")
+    assert gateway.calls == []
+
+
+@pytest.mark.parametrize("size", [100, 17 * 1024], ids=["packed", "oversized"])
+def test_a_named_file_past_the_windows_path_limit_is_there_when_planning_sizes_it(tmp_path, size):
+    """#726: the file policy reads such a path in its extended spelling, so sizing it must not take it for a removed file."""
+    relative = "/".join(["folder" * 8] * 5) + "/far.py"
+    target = tmp_path / relative
+    assert len(str(target)) > 260
+    os.makedirs(reachable_path(target.parent))
+    Path(reachable_path(target)).write_text("x" * size, encoding="utf-8")
+    gateway = FakeGatewayClient("WRITE new.py\ndone\n")
+    runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore())
+
+    result = runner.run(AgentRunRequest(run_id="run-1", task="Edit far.py", execution_mode=ExecutionMode.AGENT, workspace_root=tmp_path))
+
+    assert result.status is AgentRunStatus.AWAITING_APPROVAL, result.output_text
+    shown = f"{relative}: {size} bytes" if size == 100 else f"{relative}: size {size} bytes"
+    assert shown in gateway.calls[0]["input_text"]
 
 
 def test_oversized_required_file_triggers_multi_turn_planning(tmp_path):
