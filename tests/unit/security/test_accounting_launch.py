@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from optimus.acp.local_infra import LocalInfrastructureError
 from optimus_gateway import __main__ as gateway_main
 from optimus_gateway import usage_capture
 from optimus_security import accounting_config as ac
@@ -272,18 +273,19 @@ def test_the_parent_signs_the_root_and_the_approved_configuration_only_when_they
 
     args = _spawned_args(tmp_path, monkeypatch, config_root=config_root, usage_accounting=True, approved_accounting_config=approved)
     manifest = json.loads(args[args.index("--manifest") + 1])
-    stale = _spawned_args(
-        tmp_path,
-        monkeypatch,
-        config_root=config_root,
-        usage_accounting=True,
-        approved_accounting_config="accounting-config:sha256:" + "0" * 64,
-    )
+    with pytest.raises(LocalInfrastructureError) as refused:  # #726: a launch never drops its accounting quietly
+        _spawned_args(
+            tmp_path,
+            monkeypatch,
+            config_root=config_root,
+            usage_accounting=True,
+            approved_accounting_config="accounting-config:sha256:" + "0" * 64,
+        )
     absent = _spawned_args(tmp_path, monkeypatch, config_root=config_root)
 
     assert args[args.index("--accounting-root") + 1] == str(root)
     assert manifest["accounting"] == ac.accounting_literal(root, approved) and manifest["schema_version"] == 104
-    assert "--accounting-root" not in stale and "accounting" not in json.loads(stale[stale.index("--manifest") + 1])
+    assert refused.value.code == "ACCOUNTING_CONFIG_CHANGED"
     assert "--accounting-root" not in absent, "a launch that does not ask for accounting keeps its manifest"
 
 

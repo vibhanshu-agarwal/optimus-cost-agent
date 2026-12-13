@@ -227,9 +227,11 @@ coverage epoch is appended to an fsynced outbox under `<per-user config root>/ac
 through the existing Gateway URL and key to `POST /v1/observability/usage-capture`. Only the Gateway holds the
 ledger's Postgres credential, in its own OS-keyring namespace, named by the nonsecret, launch-approved
 `accounting/gateway-accounting.json`. Without that configuration, or while Postgres is down, model work continues
-and capture accumulates locally. Each delivery pass reports the pending backlog, warning once at 256 MiB or 24 hours
-pending; nothing unacknowledged is deleted. The Gateway also keeps a bounded per-user copy of its diagnostic lines
-under `accounting/gateway-diagnostics/`: 64 MiB or UTC-day segments, kept 30 days within 256 MiB. The workspace's
+and capture accumulates locally. If that configuration, with any `savings-references.yaml` beside it, changes or
+cannot be read while an agent with a local Gateway is setting it up, the agent does not start and the Agent Panel
+says why. Each delivery pass reports the pending backlog, warning once at 256 MiB or 24 hours pending; nothing
+unacknowledged is deleted. The Gateway also keeps a bounded per-user copy of its diagnostic lines under
+`accounting/gateway-diagnostics/`: 64 MiB or UTC-day segments, kept 30 days within 256 MiB. The workspace's
 `.optimus/local-gateway.log` is unchanged.
 
 The cost-savings report (Plan 12.9, [ADR-034](docs/decisions/ADR-034-cost-savings-report-read-and-presentation.md))

@@ -99,10 +99,17 @@ if TYPE_CHECKING:
     from optimus.acp.stage_c import StageCLaunch
     from optimus.acp.test_composition import TestComposition
     from optimus.usage.durable_capture import DurableCapture
+    from optimus_security.gateway_identity import GatewayIdentity
 
 
-MEMORY_NOT_APPROVED_NOTICE = (
-    "Context index: set up, but this launch has not approved it. Run optimus-trust approve to use it. This session uses today's context."
+# The launch gate read and approved both files moments earlier, so a file that is not the approved one changed since (#726).
+MEMORY_CHANGED_NOTICE = (
+    "Context index: its configuration changed or could not be read while this agent was starting. Check memory-index.json and start "
+    "again; if you changed it on purpose, run optimus-trust approve first. This session uses today's context."
+)
+MEMORY_STORE_CHANGED_NOTICE = (
+    "Memory: its configuration changed or could not be read while this agent was starting. Check memory-store.json and start again; "
+    "if you changed it on purpose, run optimus-trust approve first. This session runs without memory."
 )
 MEMORY_SETUP_REQUIRED_NOTICE = "Context index: setup required. Run optimus-trust memory-setup to use it. This session uses today's context."
 
@@ -121,6 +128,7 @@ class _BuildServerKwargs(TypedDict):
     memory_index: NotRequired[tuple[Path, Path]]
     memory_store: NotRequired[Path]
     memory_notice: NotRequired[str]
+    memory_store_notice: NotRequired[str]
     borrowed_gateway_check: NotRequired[Callable[[], bool]]
     dependency_binding: NotRequired[LaunchBinding | str]
 
@@ -935,13 +943,14 @@ def main(argv: list[str] | None = None) -> int:
     memory_index_ready: list[Path] = []
     memory_store_ready: list[Path] = []
     memory_notices: list[str] = []  # the panel's copy of why not: a person in the editor never sees this launch's log
+    memory_store_notices: list[str] = []  # the same for the memory store
 
     def _ensure_memory_index(*, start: bool) -> None:
         """Plan 12.10: the approved context index's dedicated Redis. Anything short of ready says why and keeps today's context."""
 
         def not_approved(line: str) -> None:
             _print_log(line)
-            memory_notices.append(MEMORY_NOT_APPROVED_NOTICE)
+            memory_notices.append(MEMORY_CHANGED_NOTICE)
 
         memory_dir = gateway_memory_index(
             candidate.operator_paths.config_root, candidate.security_literals.get(MEMORY_INDEX_LITERAL_NAME), log=not_approved
@@ -958,16 +967,22 @@ def main(argv: list[str] | None = None) -> int:
         memory_index_ready.append(memory_dir)
 
     def _ensure_memory_store(*, start: bool) -> None:
-        """Plan 12.11 (ADR-042): the approved memory store's own dedicated Redis. Anything short of ready is logged and the
-        launch runs without memory; nothing else changes."""
+        """Plan 12.11 (ADR-042): the approved memory store's own dedicated Redis. Anything short of ready says why and the
+        launch runs without memory; nothing else changes. A machine that never set one up is told nothing."""
+
+        def not_approved(line: str) -> None:
+            _print_log(line)
+            memory_store_notices.append(MEMORY_STORE_CHANGED_NOTICE)
+
         store_dir = gateway_memory_store(
-            candidate.operator_paths.config_root, candidate.security_literals.get(MEMORY_STORE_LITERAL_NAME), log=_print_log
+            candidate.operator_paths.config_root, candidate.security_literals.get(MEMORY_STORE_LITERAL_NAME), log=not_approved
         )[0]
         if store_dir is None:
             return
         status = ensure_memory_store_redis(store_dir, start=start, log=_print_log)
         if status.state != "ready":
             _print_log(f"optimus-agent: the memory store is {status.state}: {status.detail}. This launch runs without memory.")
+            memory_store_notices.append(f"Memory: {status.state} ({status.detail}). This session runs without memory.")
             return
         memory_store_ready.append(store_dir)
 
@@ -980,23 +995,28 @@ def main(argv: list[str] | None = None) -> int:
 
     # #465 (ADR-036): what this launch would serve, known before any request, so every request from here on names it and
     # a Gateway serving anything else refuses it before dispatch.
-    expected_identity = expected_gateway_identity(
-        gateway_url=agent_environ.get("OPTIMUS_GATEWAY_URL", ""),
-        provider_credentials=candidate.provider_credentials,
-        shared_secret=candidate.shared_secret,
-        manifest_hmac_key=store.hmac_key,
-        system_env=snapshot.values,
-        tool_environ=candidate.gateway_tool_environ,
-        config_root=candidate.operator_paths.config_root,
-        model_registry=candidate.security_literals.get(APPROVAL_LITERAL_NAME),
-        test_profile=args.plan12_test_profile,
-        stage_c_envelope=None if stage_c_launch is None else stage_c_launch.envelope.literal,
-        auto_composition=auto_composition is not None,
-        usage_accounting=True,  # Plan 12.8
-        approved_accounting_config=candidate.security_literals.get(ACCOUNTING_LITERAL_NAME),
-        approved_memory_index=candidate.security_literals.get(MEMORY_INDEX_LITERAL_NAME),
-        approved_memory_store=candidate.security_literals.get(MEMORY_STORE_LITERAL_NAME),
-    )
+    expected_identity: GatewayIdentity | None = None
+    identity_refusal: LocalInfrastructureError | None = None  # held until there is a process that can show it
+    try:
+        expected_identity = expected_gateway_identity(
+            gateway_url=agent_environ.get("OPTIMUS_GATEWAY_URL", ""),
+            provider_credentials=candidate.provider_credentials,
+            shared_secret=candidate.shared_secret,
+            manifest_hmac_key=store.hmac_key,
+            system_env=snapshot.values,
+            tool_environ=candidate.gateway_tool_environ,
+            config_root=candidate.operator_paths.config_root,
+            model_registry=candidate.security_literals.get(APPROVAL_LITERAL_NAME),
+            test_profile=args.plan12_test_profile,
+            stage_c_envelope=None if stage_c_launch is None else stage_c_launch.envelope.literal,
+            auto_composition=auto_composition is not None,
+            usage_accounting=True,  # Plan 12.8
+            approved_accounting_config=candidate.security_literals.get(ACCOUNTING_LITERAL_NAME),
+            approved_memory_index=candidate.security_literals.get(MEMORY_INDEX_LITERAL_NAME),
+            approved_memory_store=candidate.security_literals.get(MEMORY_STORE_LITERAL_NAME),
+        )
+    except LocalInfrastructureError as exc:
+        identity_refusal = exc
     if expected_identity is not None:
         agent_environ[GATEWAY_IDENTITY_ENVIRON] = expected_identity.digest
 
@@ -1098,6 +1118,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.check_config:
             gateway_process = None
             try:
+                if identity_refusal is not None:
+                    raise identity_refusal
                 otlp_endpoint = None
                 if not args.no_auto_start:
                     otlp_endpoint = _start_local_dependencies()
@@ -1140,6 +1162,9 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 if gateway_process is not None:
                     _stop_startup_gateway(gateway_process, lifecycle, startup_failure)
+
+        if identity_refusal is not None:
+            return _serve_gateway_refusal(identity_refusal)
 
         gateway_process = None
         startup_failure = None
@@ -1233,6 +1258,8 @@ def main(argv: list[str] | None = None) -> int:
                     build_server_kwargs["memory_index"] = (memory_index_ready[-1], candidate.operator_paths.config_root)
                 elif memory_notices:
                     build_server_kwargs["memory_notice"] = memory_notices[-1]
+                if memory_store_notices:
+                    build_server_kwargs["memory_store_notice"] = memory_store_notices[-1]
                 if borrowed_gateway_check is not None:
                     build_server_kwargs["borrowed_gateway_check"] = borrowed_gateway_check
                 # Plan 12.17 Task 2 (F6/F7): the dependency surface is bound in-process to the Gateway this launch

@@ -612,19 +612,38 @@ def gateway_accounting(
     config_root: Path, approved: str | None, *, log: Callable[[str], None] = _noop_log
 ) -> tuple[Path | None, str | None]:
     """Plan 12.8 (ADR-032): the Gateway's accounting root under the authorized config root and the literal its manifest
-    binds, when the configuration found there is the approved one; otherwise the Gateway runs without accounting."""
+    binds, when the configuration found there is the approved one; otherwise the Gateway runs without accounting. A file
+    that cannot be read is refused (#726): nobody chose to run without it."""
     accounting_dir = accounting_root(config_root)
     try:
         current = config_literal(accounting_dir)
     except AccountingConfigError as exc:
-        if exc.code == "read_failed":  # #726: going on without accounting would lose the Gateway's usage stream for the session
-            raise
+        if exc.code == "read_failed":
+            raise LocalInfrastructureError(
+                code="ACCOUNTING_CONFIG_UNREADABLE",
+                user_message=f"The approved usage accounting configuration could not be read ({exc}), and without it the Gateway would "
+                "not record its usage. Make the file readable, then start again.",
+            ) from exc
         log(f"optimus-agent: the accounting configuration cannot be used ({exc}).")
         current = f"unusable:{exc.code}"
     if current != approved:
         log("optimus-agent: the accounting configuration is not the approved one; the Gateway starts without accounting.")
         return None, None
     return accounting_dir, accounting_literal(accounting_dir, current)
+
+
+def _launch_accounting(config_root: Path, approved: str | None) -> tuple[Path, str | None]:
+    """`gateway_accounting` for an agent launch, whose gate read and approved the same files moments ago. A difference is a
+    change during this launch, so it is refused: going on would lose the Gateway's usage stream for the session (#726)."""
+    accounting_dir, accounting = gateway_accounting(config_root, approved)
+    if accounting_dir is None:
+        raise LocalInfrastructureError(
+            code="ACCOUNTING_CONFIG_CHANGED",
+            user_message="The usage accounting configuration (gateway-accounting.json, or savings-references.yaml beside it) changed "
+            "while this agent was starting, and without the approved one the Gateway would not record its usage. Start again. If you "
+            "changed it on purpose, run optimus-trust approve first.",
+        )
+    return accounting_dir, accounting
 
 
 def gateway_memory_index(
@@ -902,7 +921,7 @@ def expected_gateway_identity(
         return None
     accounting = None
     if usage_accounting and config_root is not None:
-        accounting = gateway_accounting(config_root, approved_accounting_config)[1]
+        accounting = _launch_accounting(config_root, approved_accounting_config)[1]
     memory_index = None if config_root is None else gateway_memory_index(config_root, approved_memory_index)[1]
     memory_store = None if config_root is None else gateway_memory_store(config_root, approved_memory_store)[1]
     if test_profile is not None:
@@ -1126,9 +1145,23 @@ def ensure_local_gateway(
     # Gateway composes the same literal itself; the manifest must bind it.
     accounting_dir = accounting = None
     if usage_accounting and config_root is not None:
-        accounting_dir, accounting = gateway_accounting(config_root, approved_accounting_config, log=log)
+        accounting_dir, accounting = _launch_accounting(config_root, approved_accounting_config)
     memory_dir, memory_index = (None, None) if config_root is None else gateway_memory_index(config_root, approved_memory_index, log=log)
     store_dir, memory_store = (None, None) if config_root is None else gateway_memory_store(config_root, approved_memory_store, log=log)
+    if expected_identity is not None:
+        for name, literal, file in (
+            ("memory_index", memory_index, "memory-index.json"),
+            ("memory_store", memory_store, "memory-store.json"),
+        ):
+            # This launch already told its Gateway's identity to every client, so the Gateway could only be refused afterwards,
+            # as a mismatch that blames some other running Gateway (#726).
+            if not gateway_identity.carries(expected_identity, name, literal, hmac_key=manifest_hmac_key):
+                raise LocalInfrastructureError(
+                    code="MEMORY_CONFIG_CHANGED",
+                    user_message=f"The {gateway_identity.FIELD_LABELS[name]} configuration ({file}) changed or could not be read while "
+                    "this agent was starting. Check the file and start again. If you changed it on purpose, run optimus-trust approve "
+                    "first.",
+                )
     manifest = build_gateway_child_manifest(
         workspace_digest=workspace_digest,
         security_snapshot_digest=security_snapshot_digest,
@@ -1219,6 +1252,9 @@ def ensure_local_gateway(
                 if _tcp_reachable(host, port):
                     confirm_listener()
                     register_check(confirm_listener)
+                elif usage_accounting and config_root is not None:
+                    # The child reads the accounting file too, and exits when it is not the signed one: say so here (#726).
+                    _launch_accounting(config_root, approved_accounting_config)
                 return None
             if _tcp_reachable(host, port):
                 confirm_listener()

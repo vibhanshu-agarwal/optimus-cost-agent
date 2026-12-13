@@ -567,6 +567,33 @@ def test_a_launch_that_could_not_use_its_index_says_why_once_a_session(tmp_path:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("indexed", [False, True])
+def test_a_launch_that_could_not_use_its_memory_store_says_why_once_a_session(tmp_path: Path, indexed: bool) -> None:
+    """#726 site 7: whether or not the index is in use, and without hiding the index's own line."""
+
+    async def scenario() -> None:
+        outbound = RecordingOutboundChannel()
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(MemoryRunner()),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_factory=(lambda workspace: None) if indexed else None,
+            memory_notice=None if indexed else "Context index: off.",
+            memory_store_notice="Memory: off.",
+        )
+        for count in (1, 2):
+            session_id = await new_session(adapter, tmp_path, mode="chat")
+            for request in ("a", "b"):
+                assert (await _chat(adapter, session_id, f"p{count}{request}"))["result"]["stopReason"] == "end_turn"
+            texts = _texts(outbound)
+            assert len([text for text in texts if text == "Memory: off.\n\n"]) == count
+            assert len([text for text in texts if text.startswith("Context index")]) == count
+
+    asyncio.run(scenario())
+
+
 def test_a_workspace_that_could_not_be_registered_says_so(tmp_path: Path) -> None:
     async def scenario() -> None:
         adapter, outbound = _adapter(tmp_path, lambda workspace: None)

@@ -516,7 +516,7 @@ class AcpSpecSession:
     # Plan 12.11 Task 4: extraction's changes not yet shown, as host cards at the next turn (never an off record's)
     memory_pending: collections.deque[Any] = field(default_factory=lambda: collections.deque(maxlen=64), repr=False, compare=False)
     memory_backlog: Any = field(default=None, repr=False, compare=False)  # the project's durable notice backlog (NoticeBacklog)
-    memory_state_shown: str | None = None
+    memory_state_shown: dict[str, str] = field(default_factory=dict, repr=False, compare=False)  # "index" or "store" -> its last line
     memory_probe: asyncio.Future[Any] | None = field(default=None, repr=False, compare=False)
     alert_tracker: AlertTracker = field(default_factory=AlertTracker, repr=False, compare=False)
     # Plan 12.4 Task 4, Auto launches only: each committed turn's routing, keyed by its turn sequence and published only
@@ -938,6 +938,7 @@ class AcpDuplexAdapter:
         memory_factory: Callable[[Path], Any] | None = None,
         memory_extractor_factory: Callable[..., Any] | None = None,
         memory_notice: str | None = None,
+        memory_store_notice: str | None = None,
         failure_telemetry: JsonlTelemetryWriter | None = None,
         interactive_recovery: bool = True,
         auto_router: AutoRouter | None = None,
@@ -1023,6 +1024,7 @@ class AcpDuplexAdapter:
         self._memory_store_configured = memory_extractor_factory is not None
         self._memory_extractor_factory = memory_extractor_factory if context_attachment is not None else None
         self._memory_notice = memory_notice
+        self._memory_store_notice = memory_store_notice
         self._client_reads_files = False
         self._closed = False
         self._session_retention_policy = session_retention_policy
@@ -2303,7 +2305,8 @@ class AcpDuplexAdapter:
         )
         if memory_command is not None:
             if self._memory_extractor_factory is None:
-                memory_command = "Memory is unavailable in this session." if self._memory_store_configured else memory_commands.NOT_SET_UP
+                unconfigured = self._memory_store_notice or memory_commands.NOT_SET_UP
+                memory_command = "Memory is unavailable in this session." if self._memory_store_configured else unconfigured
             return await self._handle_memory_command(request, session_id, memory_command, ownership_slot, cancelled=cancelled)
 
         idle = self._idle_mcp.get(session_id)
@@ -2528,6 +2531,8 @@ class AcpDuplexAdapter:
                 await self._prepare_memory(session, turn, attached_turn)
             elif session.memory is None and (self._memory_notice is not None or self._memory_factory is not None):
                 await self._emit_index_line(session, turn, self._memory_notice or INDEX_NOT_REGISTERED_NOTICE)
+            if self._memory_store_notice is not None:
+                await self._emit_index_line(session, turn, self._memory_store_notice, about="store")
             if session.memory_pending or session.memory_backlog is not None:
                 await self._emit_memory_notices(session, turn)
             if session.continuity is not None:
@@ -3280,11 +3285,11 @@ class AcpDuplexAdapter:
             prepared.read_buffer = self._buffer_reader(turn.session_id, asyncio.get_running_loop(), turn.turn_control.halt_requested)
         await self._emit_index_line(session, turn, status)
 
-    async def _emit_index_line(self, session: AcpSpecSession, turn: AcpPromptTurn, status: str) -> None:
+    async def _emit_index_line(self, session: AcpSpecSession, turn: AcpPromptTurn, status: str, *, about: str = "index") -> None:
         state = re.sub(r"\d+", "", status)  # newer counts are the same state; "nothing published" and "N of M" are not
-        if state == session.memory_state_shown or turn.turn_control.transport_abandoned():
+        if state == session.memory_state_shown.get(about) or turn.turn_control.transport_abandoned():
             return
-        session.memory_state_shown = state
+        session.memory_state_shown[about] = state
         try:
             await self._outbound.notify(
                 "session/update", build_agent_message_chunk_notification(session_id=turn.session_id, text=status), require_flushed=True
