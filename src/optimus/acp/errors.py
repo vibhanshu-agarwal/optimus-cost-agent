@@ -88,7 +88,7 @@ _CLIENT_MCP_TRUST_REFUSALS = {
     ),
     "POLICY_MISMATCH": f"the policy version in the stored approval of the MCP server you just allowed does not match the current version; {_RECORD_STEP}",
     "LOCK_CONTENTION": "the approvals store lock was busy; {again}",
-    "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; {again}",
+    "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; {again} when it can",
     "APPROVAL_STORE_READ_FAILED": (
         "the approvals signing key could not be read from the operating system credential store; {again} when it can be read"
     ),
@@ -96,7 +96,7 @@ _CLIENT_MCP_TRUST_REFUSALS = {
     "HMAC_KEY_MISSING": _KEY_STEP,
 }
 _CLIENT_MCP_IPC_REFUSALS = {
-    "client_mcp.ipc_stop_incomplete": "the MCP review channel is still closing; {again}",
+    "client_mcp.ipc_stop_incomplete": "the MCP review channel is still closing; {again} when it has closed",
 }
 
 

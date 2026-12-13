@@ -14,6 +14,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from multiprocessing.connection import Client
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -84,10 +85,7 @@ class _Agent:
         """An open session whose idle MCP servers were suspended: its next prompt must renew them."""
         session_id = (await self.new_session())["result"]["sessionId"]
         state = self.sessions.get(session_id).client_mcp_state
-        state.register_close_hook(lambda: None, peer=True)
-        for hook in state.prepare_suspend():
-            hook()
-        assert state.complete_suspend(())
+        _suspend(state)
         return session_id, state
 
     async def prompt(self, session_id: str) -> dict[str, Any]:
@@ -110,6 +108,13 @@ class _Agent:
             )
         )
         return trust.service_name, trust.entry_key(lease.workspace_digest, "tools", lease.identity_fingerprint)
+
+
+def _suspend(state: ClientMcpSessionState) -> None:
+    state.register_close_hook(lambda: None, peer=True)
+    for hook in state.prepare_suspend():
+        hook()
+    assert state.complete_suspend(())
 
 
 @pytest.fixture
@@ -183,14 +188,14 @@ _CAUSES = [
     ),
     ("POLICY_MISMATCH", f"the policy version in {_STORED} does not match the current version; {_REJECT}"),
     ("LOCK_CONTENTION", "the approvals store lock was busy; start the session again"),
-    ("LOCK_FAILED", "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again"),
+    ("LOCK_FAILED", "the lock file in the Optimus approvals folder cannot be opened or locked; start the session again when it can"),
     (
         "APPROVAL_STORE_READ_FAILED",
         "the approvals signing key could not be read from the operating system credential store; start the session again when it can be read",
     ),
     ("HMAC_KEY_INVALID", _ROTATE),
     ("HMAC_KEY_MISSING", _ROTATE),
-    ("client_mcp.ipc_stop_incomplete", "the MCP review channel is still closing; start the session again"),
+    ("client_mcp.ipc_stop_incomplete", "the MCP review channel is still closing; start the session again when it has closed"),
 ]
 
 _CLEARS_IN_THE_OPEN_SESSION = {"LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED", "client_mcp.ipc_stop_incomplete"}
@@ -322,11 +327,27 @@ async def test_a_rejected_renewal_answers_as_before(agent: _Agent, caplog: pytes
     assert caplog.records == []
 
 
-async def test_a_prompt_sent_again_renews_once_the_lock_is_free(agent: _Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("cause", ["LOCK_CONTENTION", "LOCK_FAILED", "APPROVAL_STORE_READ_FAILED"])
+async def test_a_prompt_sent_again_renews_once_the_cause_has_cleared(agent: _Agent, monkeypatch: pytest.MonkeyPatch, cause: str) -> None:
     address = await agent.approve_server()
     session_id, state = await agent.suspended_session()
-    with _break("LOCK_CONTENTION", agent, address, monkeypatch):
-        assert (await agent.prompt(session_id))["error"]["data"]["cause"] == "LOCK_CONTENTION"
+    with monkeypatch.context() as patched, _break(cause, agent, address, patched):
+        assert (await agent.prompt(session_id))["error"]["data"]["cause"] == cause
+    assert "result" in await agent.prompt(session_id)
+    assert not state.suspended and len(agent.runner.requests) == 1
+
+
+async def test_a_prompt_sent_again_renews_once_the_review_channel_has_closed(agent: _Agent) -> None:
+    """A connected reviewer really holds the old listener open."""
+    session_id = (await agent.new_session())["result"]["sessionId"]
+    state = agent.sessions.get(session_id).client_mcp_state
+    endpoint = agent.runtime.candidate_endpoint
+    address, owner = endpoint.endpoint_address[1], endpoint._thread
+    with Client(address) as peer:
+        assert peer.poll(5) and peer.recv_bytes()  # the listener is now waiting for this peer's answer
+        _suspend(state)
+        assert (await agent.prompt(session_id))["error"]["data"]["cause"] == "client_mcp.ipc_stop_incomplete"
+    await asyncio.to_thread(owner.join, 5)
     assert "result" in await agent.prompt(session_id)
     assert not state.suspended and len(agent.runner.requests) == 1
 

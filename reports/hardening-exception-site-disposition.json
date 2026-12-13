@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:407ec3592e135e37531b0de55de9d76e7eae09f2ecf03b3cfd25186cab9afeba",
+  "source_sha256": "sha256:e6967b7e73b87ec5f9b5d9bf73446a12f527f9b6639911ce89046c0287595151",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -4727,14 +4727,14 @@
       "source_review_status": "source_review",
       "owning_issue": 881,
       "behavior_owner": "ACP MCP renewal",
-      "rationale": "Failed renewal becomes the typed reopen refusal. An allowlisted setup cause is named with its fixed text; any other failure stays generic. The cause, or only the class name, is logged. Accepted cancellation restores suspension; the finally releases the reservation and cancellation bookkeeping.",
-      "evidence": "spec.py _handle_session_prompt; tests/unit/acp/test_session_new_mcp_refusals.py::test_a_refused_renewal_names_the_cause_and_the_next_step; tests/unit/acp/test_session_new_mcp_refusals.py::test_an_unknown_renewal_failure_stays_generic_and_logs_only_its_class",
+      "rationale": "Failed renewal becomes the typed reopen refusal. An allowlisted setup cause is named with its fixed text; any other failure stays generic. A failure that escapes before an accepted session/cancel is logged as its cause, or only its class name; after an accepted cancel the answer is cancelled and this handler logs nothing. Accepted cancellation restores suspension; the finally releases the reservation and cancellation bookkeeping.",
+      "evidence": "spec.py _handle_session_prompt; tests/unit/acp/test_session_new_mcp_refusals.py::test_a_refused_renewal_names_the_cause_and_the_next_step; tests/unit/acp/test_session_new_mcp_refusals.py::test_an_unknown_renewal_failure_stays_generic_and_logs_only_its_class; tests/unit/acp/test_session_new_mcp_refusals.py::test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_refusal",
       "disposition": "translate",
       "executed_test_nodes": [
         "tests/unit/acp/test_idle_mcp_suspension.py::test_refused_or_cancelled_renewal_allocates_nothing_and_cleans_future[cancel]",
         "tests/unit/acp/test_idle_mcp_suspension.py::test_refused_or_cancelled_renewal_allocates_nothing_and_cleans_future[reject]"
       ],
-      "test_scope": "The recorded nodes are the refused and cancelled renewal controls. The evidence tests force the generic failure arm."
+      "test_scope": "The executed nodes are the earlier #334 evidence for refused and cancelled renewals. The evidence tests force the generic failure arm."
     },
     {
       "key": "sha256:9099d16e1ce069b9a417bdbe508ca68a34a5e4cce62b62d6b9a99a38ebc1eacb",
