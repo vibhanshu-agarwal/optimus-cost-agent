@@ -192,6 +192,26 @@ uv run --no-sync pytest --no-cov tests/unit/tools/test_run_context.py
 
 The focused example does not satisfy a required coverage gate. Keep the repository's normal
 configuration and marker selection; do not clear `addopts` merely to run a focused subset.
+
+**Keep the full failure text.** Never filter a run's only copy of its output. Pytest prints each
+failure's traceback once, so `tail`, `Select-Object -Last` or a search on the live output can drop
+the one traceback that explains a failure (#741). Write everything to a kept file, and shorten only
+what you read back:
+
+```bash
+set -o pipefail
+uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 <paths> 2>&1 | tee "$LOG" | tail -n 30
+```
+
+```powershell
+uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 <paths> 2>&1 | Tee-Object -FilePath $LOG | Select-Object -Last 30
+```
+
+`verbosity_assertions=2` is needed with `-q`, which otherwise shortens compared values. Leave
+`--tb` at its default. Use a new `$LOG` outside the worktree for each run, and name it wherever the
+result is reported. The same applies to `tools.testing.run_profile`: its test sessions write failure
+text only to the console. Briefs for local test runs carry this command.
+
 Record these identities before and after each reviewed run, alongside its exact command,
 platform/environment, exit status, output and run-context records:
 
