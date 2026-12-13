@@ -70,18 +70,6 @@ def bootstrap_workspace_runtime_root(paths: OperatorPaths) -> Path:
     return require_workspace_runtime_root(runtime_root)
 
 
-def _resolved_config_root(config_root: Path) -> Path:
-    """Windows raises while resolving a share or drive it cannot open (#726). Only the configuration root is resolved here, so
-    a workspace that cannot be opened is never reported as a bad configuration directory."""
-    try:
-        return config_root.resolve()
-    except OSError as exc:
-        raise OperatorPathConfigurationError(
-            "The Optimus configuration directory cannot be opened. Check that its drive or network share is available, "
-            "or set OPTIMUS_CONFIG_ROOT to another absolute directory outside the workspace."
-        ) from exc
-
-
 def _is_at_or_below(candidate: Path, workspace: Path, *, windows: bool) -> bool:
     resolved_candidate = candidate.resolve()
     resolved_workspace = workspace.resolve()
@@ -159,7 +147,7 @@ def validate_config_root_override(
             "OPTIMUS_CONFIG_ROOT must be an absolute path. Set OPTIMUS_CONFIG_ROOT to an absolute directory outside the workspace."
         )
 
-    resolved_candidate = _resolved_config_root(candidate)
+    resolved_candidate = candidate.resolve()
     resolved_workspace = workspace_root.resolve()
     windows = _is_windows(platform_name)
 
@@ -293,11 +281,11 @@ def resolve_operator_paths_from_trusted(
     """
     resolved_workspace = Path(workspace_root).resolve()
 
-    config_root = _resolved_config_root(validated_config_root) if validated_config_root is not None else trusted_roots.default_config_root
+    config_root = validated_config_root.resolve() if validated_config_root is not None else trusted_roots.default_config_root
 
     # Containment check: config_root must not be inside the workspace.
     windows = _is_windows(platform_name)
-    if _is_at_or_below(_resolved_config_root(config_root), resolved_workspace, windows=windows):
+    if _is_at_or_below(config_root, resolved_workspace, windows=windows):
         raise OperatorPathConfigurationError(
             f"Validated config root {config_root} is inside workspace {resolved_workspace}. "
             "This should have been caught during launch authorization."

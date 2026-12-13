@@ -22,7 +22,7 @@ from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 
 import yaml
 from pydantic import (
@@ -37,6 +37,9 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+
+if TYPE_CHECKING:
+    from pydantic_core import ErrorDetails
 
 __all__ = [
     "CACHE_WRITE_INPUT_MULTIPLIER",
@@ -577,21 +580,32 @@ def _canonical_hash(policy: Policy) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-_SCHEMA_NAMES = frozenset(
-    [name for model in BaseModel.__subclasses__() if model.__module__ == __name__ for name in model.model_fields]
-    + [*Role, *get_args(ReserveClass), "[key]"]
-)
-"""What a refusal may name: the schema's own fields, role and reserve keys, and pydantic's marker for a refused key."""
+def _schema_keys(key: Any) -> frozenset[str]:
+    return frozenset(map(str, key if isinstance(key, type) and issubclass(key, StrEnum) else get_args(key)))
 
 
-def _field(location: tuple[int | str, ...], data: Any) -> str:
-    """Where in ``data`` a schema error is. A key the schema does not define is the file's own text, so it is given as its
+_MAP_KEYS = {
+    name: _schema_keys(get_args(field.annotation)[0])
+    for model in BaseModel.__subclasses__()
+    if model.__module__ == __name__
+    for name, field in model.model_fields.items()
+    if get_origin(field.annotation) is dict
+}
+"""Each field that is a mapping, with the keys the schema defines for it: the roles for ``roles``, none for ``models``."""
+
+
+def _field(error: ErrorDetails, data: Any) -> str:
+    """Where in ``data`` a schema error is. A key the schema does not define there is the file's own text, so it is given as its
     entry's position, counted from 1 (#726)."""
-    shown = []
-    for part in location:
-        known = isinstance(part, int) or part in _SCHEMA_NAMES
+    location, shown = error["loc"], []
+    for index, part in enumerate(location):
+        unknown_key = index > 0 and part not in _MAP_KEYS.get(str(location[index - 1]), {part})
+        unknown_field = error["type"] == "extra_forbidden" and index == len(location) - 1
         inside = isinstance(data, Mapping) and part in data
-        shown.append(str(part) if known else f"entry {list(data).index(part) + 1}" if inside else "entry")
+        if isinstance(part, int) or not (unknown_key or unknown_field):
+            shown.append(str(part))
+        else:
+            shown.append(f"entry {list(data).index(part) + 1}" if inside else "entry")
         if inside or (isinstance(data, list) and isinstance(part, int)):
             data = data[part]
     return ".".join(shown) or "registry"
@@ -639,7 +653,7 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
         return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))
     except ValidationError as exc:
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
-        detail = "; ".join(f"{_field(error['loc'], combined)}: {error['msg']}" for error in errors)
+        detail = "; ".join(f"{_field(error, combined)}: {error['msg']}" for error in errors)
     except UnicodeEncodeError:  # text with a lone surrogate cannot be hashed
         detail = "a text value cannot be encoded as UTF-8"
     raise RegistryError("SCHEMA_INVALID", detail)  # outside the handlers: the caught error holds the file's values (#726)

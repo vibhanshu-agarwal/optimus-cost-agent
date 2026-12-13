@@ -69,6 +69,7 @@ def test_the_shipped_registries_keep_their_reviewed_hashes() -> None:
     ("code", "old", "new", "said"),
     [
         ("SCHEMA_INVALID", "  medium: [us/beta, cn/alpha]\n", "  synthvalue: [us/beta]\n", "roles.entry 1.[key]: "),
+        ("SCHEMA_INVALID", "  medium: [us/beta, cn/alpha]\n", "  synthvalue: 1\n", "roles.entry 1: Input should be a valid tuple"),
         (
             "SCHEMA_INVALID",
             'input_usd_per_million: "0.10"',
@@ -78,6 +79,14 @@ def test_the_shipped_registries_keep_their_reviewed_hashes() -> None:
         ("SCHEMA_INVALID", "default_reasoning: high", 'default_reasoning: "synthvalue \\ud800"', "cannot be encoded as UTF-8"),
         ("SCHEMA_INVALID", "fixture: true\n", "fixture: true\nsynthvalue: 1\n", "entry 4: Extra inputs are not permitted"),
         ("SCHEMA_INVALID", "    tier: cheap\n", "    tier: cheap\n    synthvalue: 1\n", "models.entry 1.entry 3: Extra inputs"),
+        ("SCHEMA_INVALID", "fixture: true\n", "fixture: true\nfixed_tokens: 1\n", "entry 4: Extra inputs are not permitted"),
+        (
+            "SCHEMA_INVALID",
+            "  fixture-bytes:\n    method: utf8-bytes-ratio\n",
+            "  quantization:\n    method: 1\n",
+            "estimators.entry 1.method: ",
+        ),
+        ("SCHEMA_INVALID", "  medium: [us/beta, cn/alpha]\n", "  fixed_tokens: [us/beta]\n", "roles.entry 1.[key]: "),
         ("SCHEMA_INVALID", "  us/beta:\n", "  synth value:\n", "the id of model entry 2 must be non-empty with no whitespace"),
         ("SCHEMA_INVALID", "  us/beta:\n", "  CN/Alpha:\n", "the ids of model entries 1 and 2 differ only by case"),
         ("YAML_REJECTED", "fixture: true\n", "fixture: !synthvalue 1\n", "a tag is not allowed (line 3)"),
@@ -88,10 +97,14 @@ def test_the_shipped_registries_keep_their_reviewed_hashes() -> None:
     ],
     ids=[
         "map-key",
+        "map-key-and-value",
         "price",
         "surrogate",
         "unknown-field",
         "unknown-model-field",
+        "field-named-elsewhere",
+        "estimator-named-like-a-field",
+        "map-key-named-like-a-field",
         "model-id",
         "model-ids-by-case",
         "yaml-tag",
@@ -108,6 +121,6 @@ def test_a_refusal_carries_no_text_from_the_file(tmp_path: Path, code: str, old:
         load_registry(_write(tmp_path, "defaults.yaml", _edited(old, new)), None)
     detail = rejected.value.detail
     assert rejected.value.code == code and said in detail
-    written = ("synth", "ud800", "alpha", "beta", "fixture-bytes", "777")
+    written = ("synth", "ud800", "alpha", "beta", "fixture-bytes", "777", "quantization", "fixed_tokens")
     assert not [text for text in written if text in ascii(detail).lower()]
     assert rejected.value.__cause__ is None and rejected.value.__context__ is None
