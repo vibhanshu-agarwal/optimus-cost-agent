@@ -1,0 +1,30 @@
+[
+  {
+    "file": "page-updates.json",
+    "document": "lld",
+    "page": "19",
+    "old": "MCP directives are invalid in a final plan.\n",
+    "new": "MCP directives are invalid in a final plan.\n\nAt `7e49871` (#711, #721), a path that holds a space is named in double quotes: `READ \"<path>\"`, `WRITE \"<path>\"`, `EDIT \"<path>\"`, the ranged `READ: \"<path>\"#bytes=<start>:<end>`, and, where index tools are on, the `OUTLINE \"<path>\"` and `LIST \"<path>\"` lines. The quoted text must hold a space: `READ \"a.py\"` keeps the quote characters in the path, which the path rule refuses. The only whitespace it may hold is the plain space U+0020, and no path part begins or ends with one; there is no escape rule. A file whose name breaks these limits, or holds a double quote, cannot be named by READ, WRITE or EDIT. The path rule applies to the path inside the quotes, and every unquoted READ, WRITE and EDIT keeps its meaning. A quoted READ or WRITE ends a WRITE body as an unquoted one does (`agent/directives.py:16–54`, `:85–90`; `agent/planning_loop.py:104`).\n\nIn a TEST directive, a double-quoted argument with a space is passed to pytest as one argument without its quotes when it is the separate value of a path option such as `--rootdir` or `-c`, or stands where Optimus reads a test file or node ID: after `pytest`, after an argument that does not start with `-`, after the bare flags `-q`, `-v`, `-x`, `-s` and `-l` (also grouped), after an option written with `=`, or after a bare `--`. The file or option path must meet the rules above. Such a directive is refused unless the quoted token is separated by whitespace from its neighbours, its path holds no `..`, and before a bare `--` it does not start with `-`; any other quoted file or path-option argument, such as `\"tests/test_a.py\"` with no space, is refused too. After any other option the quotes stay (`agent/directives.py:547–604`).\n\nAn unquoted path with a space is no directive. `PLAN_PATH_UNQUOTED` is the correction notice that says to quote it. Which reply gets it depends on how the reply is read. An intermediate turn (one with an `OBSERVE:` line, or a ranged `READ:` line that parses) gets it for an unquoted spaced ranged `READ:`. A final plan with no WRITE and no EDIT is refused with it when a top-level line is an unquoted spaced WRITE or EDIT, so the change is not silently dropped. A reply that is no other kind of turn, fails to parse as a final plan and holds no refused path gets it, in place of the generic grammar notice, for an unquoted spaced READ, WRITE, EDIT, or (with index tools) OUTLINE or LIST line. An unquoted spaced READ in an otherwise accepted plan is ignored (`agent/planning_loop.py:680–702`, `:900–901`). Stored plans and their `record_version` are in §4B.3.\n"
+  },
+  {
+    "file": "page-updates.json",
+    "document": "lld",
+    "page": "19",
+    "old": "The harness rewrites only the header to `EDIT <relative-path> base_sha256=<64 lowercase hex>`. Re-parsing proves that nothing else changed",
+    "new": "The harness rewrites only the header, appending ` base_sha256=<64 lowercase hex>` and keeping the path's spelling, so a quoted header stays quoted: `EDIT \"<path>\" base_sha256=<64 lowercase hex>`. Re-parsing proves that nothing else changed"
+  },
+  {
+    "file": "page-updates.json",
+    "document": "lld",
+    "page": "19",
+    "old": "under `AGENT_PLANNER_PROMPT_VERSION:2026-10-24-p407-edit-p410-write-line-endings` and `MULTI_TURN_PLANNER_PROMPT_VERSION:2026-11-26-p512-answer` (`agent/prompts.py:10–15`, `:40–50`).",
+    "new": "and, at `7e49871`, the quoted path form, under `AGENT_PLANNER_PROMPT_VERSION:2026-12-05-p721-quoted-test-paths` and `MULTI_TURN_PLANNER_PROMPT_VERSION:2026-12-05-p721-quoted-test-paths` (`agent/prompts.py:10`, `:14`)."
+  },
+  {
+    "file": "page-updates.json",
+    "document": "lld",
+    "page": "19",
+    "old": "Fresh execution and stored-plan replay use the same sequence; replay never binds an EDIT (`agent/runner.py:1470–1536`):",
+    "new": "Fresh execution and stored-plan replay use the same sequence; replay never binds an EDIT (`agent/runner.py:1470–1536`). At `7e49871`, new plan records carry `record_version` 4. Quoted paths arrived with version 3: a stored record below 3 is applied only if its plan parses and the grammar without quoted paths gives the same directives; otherwise nothing runs and the person is asked to plan again (`agent/runner.py:1491–1500`, `:2658–2668`; `agent/state_store.py:113`, `:117`). The sequence is:"
+  }
+]
