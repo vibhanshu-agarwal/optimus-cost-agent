@@ -472,6 +472,7 @@ async def test_the_meter_follows_chat_answers_and_cancelled_chat_turns(tmp_path:
     release.set()
     assert (await _prompt(adapter, session_id, "What does calc.py do?", "c1"))["result"] == COMPLETED_RESULT
     assert [u["sessionUpdate"] for u in _session_updates(outbound)] == ["agent_message_chunk", "usage_update"]
+    prior_meter = _meters(outbound)[-1]
 
     release.clear()
     runner.entered.clear()
@@ -485,7 +486,10 @@ async def test_the_meter_follows_chat_answers_and_cancelled_chat_turns(tmp_path:
     assert cancelled["result"] == {"stopReason": "cancelled", "_meta": {"runStopReason": None, "outcome": "cancelled"}}
     conversation = adapter._sessions.get(session_id).conversation  # noqa: SLF001
     assert set(conversation.records) == {1}, "cancellation without terminal flush cannot commit"
-    assert _session_updates(outbound) == [], "no changed history meter is published"
+    updates = _session_updates(outbound)
+    assert len(updates) == 1 and updates[0]["sessionUpdate"] == "usage_update"
+    assert (updates[0]["used"], updates[0]["size"]) == (prior_meter["used"], prior_meter["size"])
+    assert updates[0]["cost"] == {"amount": 0.004, "currency": "USD"}, "both settled chat turns contribute to total cost"
 
 
 async def test_a_failed_meter_never_fails_the_turn(tmp_path: Path) -> None:

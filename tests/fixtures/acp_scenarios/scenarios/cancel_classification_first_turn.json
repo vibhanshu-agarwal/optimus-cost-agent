@@ -1,0 +1,21 @@
+{
+  "name": "cancel_classification_first_turn",
+  "about": "A fresh-session Auto turn is cancelled while the classification request is held. The zero-paid stub reply settles before terminal reporting; no planning or answer dispatch provides a context pair, so the complete spend appears as a text receipt.",
+  "stub": {
+    "C1-a": {"systemone": [{"delay": 1, "tier": "easy"}]}
+  },
+  "steps": [
+    {
+      "id": "cancel-classification-first-turn",
+      "prompt": "[s:C1-a] Write one.py.",
+      "cancel": "in_model_call",
+      "expect": {
+        "calls": ["systemone C1-a"],
+        "stop": ["cancelled", null],
+        "text": "Session cost so far: $0.00001 USD (complete).",
+        "usage": "none",
+        "max_seconds": 5
+      }
+    }
+  ]
+}

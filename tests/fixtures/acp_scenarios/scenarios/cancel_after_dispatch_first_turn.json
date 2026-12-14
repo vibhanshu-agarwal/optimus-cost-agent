@@ -1,0 +1,23 @@
+{
+  "name": "cancel_after_dispatch_first_turn",
+  "about": "A fresh-session Auto turn is cancelled while its first planning/answer dispatch is held. The zero-paid stub reply settles, and the structured usage_update reports its actual dispatch context pair and cumulative spend.",
+  "stub": {
+    "D1-a": {
+      "systemone": [{"tier": "easy"}],
+      "chat": [{"delay": 1, "content": "WRITE one.py\none\n"}]
+    }
+  },
+  "steps": [
+    {
+      "id": "cancel-after-dispatch-first-turn",
+      "prompt": "[s:D1-a] Write one.py.",
+      "cancel": "in_model_call",
+      "expect": {
+        "calls": ["systemone D1-a", "chat D1-a"],
+        "stop": ["cancelled", "cancelled"],
+        "usage": "reported",
+        "max_seconds": 5
+      }
+    }
+  ]
+}

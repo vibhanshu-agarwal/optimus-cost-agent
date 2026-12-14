@@ -61,6 +61,8 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
 SCENARIO_DIR = FIXTURE / "scenarios"
 SCENARIOS = (
     "approved_failures",
+    "cancel_after_dispatch_first_turn",
+    "cancel_classification_first_turn",
     "core_turns",
     "loop_control",
     "memory_m5a",
