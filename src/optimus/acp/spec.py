@@ -504,6 +504,8 @@ class AcpSpecSession:
     # Plan 12.2 Task 11: every model attempt of this session, settled exactly once, and the cost
     # alert crossings already reported.
     cost_settlement: TurnSettlement = field(default_factory=TurnSettlement, repr=False, compare=False)
+    # ACP requires used/size; this RAM-only pair lets a terminal cost update reuse a truthful prior reading.
+    last_usage_context: tuple[int, int] | None = None
     # Plan 12.10: this session's context index, when the launch has one, and the last state a person was told.
     memory: Any = field(default=None, repr=False, compare=False)
     # Plan 12.11 Task 3: the session's automatic memory extraction, after each answer, and its recent outcomes for notices.
@@ -3852,6 +3854,8 @@ class AcpDuplexAdapter:
         self.record_turn_commit(turn.session_id, turn.turn_seq, committed=committed)
         if not committed:
             await self._emit_exit_cost_alerts(turn)
+            if outcome in {ConversationOutcome.REJECTED, ConversationOutcome.CANCELLED} and not turn.turn_control.transport_abandoned():
+                await self._emit_terminal_usage(turn=turn, conversation=conversation)
             return
         with contextlib.suppress(Exception):  # a checkpoint never fails the turn
             self._checkpoint_turn(turn, sanitized_user_prompt, result, run_outcome)
@@ -3880,7 +3884,10 @@ class AcpDuplexAdapter:
             await self._emit_capacity_notice(
                 session_id=turn.session_id, conversation=conversation, text=self._warning_text(), is_warning=True
             )
-        await self._emit_usage_update(session_id=turn.session_id, conversation=conversation, turn=turn)
+        if outcome in {ConversationOutcome.REJECTED, ConversationOutcome.CANCELLED}:
+            await self._emit_terminal_usage(turn=turn, conversation=conversation)
+        else:
+            await self._emit_usage_update(session_id=turn.session_id, conversation=conversation, turn=turn)
         await self._emit_request_capacity_warning(turn)
         await self._emit_cost_alerts(turn)
 
@@ -4113,33 +4120,95 @@ class AcpDuplexAdapter:
             if handle is not None and self._notice_control is not None:
                 self._notice_control.abort_warning_sequence(handle)
 
-    async def _emit_usage_update(self, *, session_id: str, conversation: ConversationState, turn: AcpPromptTurn | None = None) -> None:
-        """Send the ACP `usage_update` meter after a committed turn, with the session's cost only
-        when it is complete.
+    async def _emit_usage_update(
+        self,
+        *,
+        session_id: str,
+        conversation: ConversationState,
+        turn: AcpPromptTurn | None = None,
+        reuse_last_context: bool = False,
+    ) -> None:
+        """Send a live ACP usage_update with the session cost when that total is complete.
 
-        Engine-absent without a route policy (inactive enforcement): estimated context used/size
-        (storage bytes // 4). Attached (Plan 12.2 Task 10; design spec 8.4), and engine-absent under a
-        trusted route policy (release supplement V1): the largest complete planning/answer input actually
-        sent during the turn against that request's usable capacity; summarizer calls are excluded, and
-        a turn that sent nothing, or whose request the Gateway refused, gets no reading.
+        Without a route policy, used/size estimate context from stored conversation bytes. Attached
+        sessions and trusted route-bound turns use the largest complete planning/answer input actually
+        dispatched; summarizer calls are excluded. A committed turn with no such dispatch keeps the
+        existing no-reading behavior.
 
-        Live-only and best-effort: it is never stored or replayed, and a failed send never fails
-        the turn. A refusal commits nothing, so it sends no new reading.
+        A live rejected/cancelled no-commit turn may reuse its actual dispatch reading or the last
+        context pair this session successfully reported. A first bound turn with no dispatch and no
+        prior pair has no truthful ACP usage_update shape because used and size are required.
+
+        Sending is best-effort and live-only. The last context pair is RAM-only; usage is never persisted
+        or replayed, and a failed send never fails the turn.
         """
+        session = self._sessions.get(session_id)
         gauge = conversation.usage_gauge()
         used, size = gauge.used, gauge.size
-        if turn is not None and (turn.attached is not None or turn.route_binder is not None):
-            reading: DispatchReading | RequestReading | None
-            if turn.attached is not None:
-                reading = turn.attached.largest_dispatch()
-            elif turn.route_binder is not None:
-                reading = turn.route_binder.largest_dispatch()
+        if turn is not None and (turn.attached is not None or turn.route_binder is not None or (reuse_last_context and self._bound_routes)):
+            reading: DispatchReading | RequestReading | None = (
+                turn.attached.largest_dispatch()
+                if turn.attached is not None
+                else turn.route_binder.largest_dispatch()
+                if turn.route_binder is not None
+                else None
+            )
             if reading is None:
-                return
-            used, size = reading.tokens, reading.capacity
+                if not reuse_last_context or session is None or session.last_usage_context is None:
+                    return
+                used, size = session.last_usage_context
+            else:
+                used, size = reading.tokens, reading.capacity
         payload = build_usage_update(session_id=session_id, used=used, size=size, cost=gauge.cost)
         with contextlib.suppress(Exception):
             await self._outbound.notify("session/update", payload)
+            if session is not None:
+                session.last_usage_context = (used, size)
+
+    async def _emit_terminal_usage(self, *, turn: AcpPromptTurn, conversation: ConversationState) -> None:
+        """Report a terminal turn without inventing the ACP-required context pair.
+
+        A bound route with no planning/answer dispatch can reuse a context pair that was already
+        reported in this live session. On its first such turn, a short text receipt reports only
+        newly incurred, fully settled positive spend and its complete session total.
+        """
+        if turn.turn_control.transport_abandoned():
+            return
+        session = self._sessions.get(turn.session_id)
+        reading = (
+            turn.attached.largest_dispatch()
+            if turn.attached is not None
+            else turn.route_binder.largest_dispatch()
+            if turn.route_binder is not None
+            else None
+        )
+        if reading is not None:
+            await self._emit_usage_update(session_id=turn.session_id, conversation=conversation, turn=turn)
+            return
+        if session is not None and session.last_usage_context is not None:
+            await self._emit_usage_update(
+                session_id=turn.session_id,
+                conversation=conversation,
+                turn=turn,
+                reuse_last_context=True,
+            )
+            return
+        if not self._bound_routes and turn.attached is None and turn.route_binder is None:
+            await self._emit_usage_update(session_id=turn.session_id, conversation=conversation, turn=turn)
+            return
+        if session is None:
+            return
+        current = session.cost_settlement.settle_turn(turn.run_id)
+        cumulative = session.cost_settlement.settle_all()
+        if not current.complete or not cumulative.complete or current.known_subtotal_usd <= 0:
+            return
+        amount = format(cumulative.known_subtotal_usd, "f")
+        text = f"Session cost so far: ${amount} USD (complete)."
+        with contextlib.suppress(Exception):
+            await self._outbound.notify(
+                "session/update",
+                build_agent_message_chunk_notification(session_id=turn.session_id, text=text),
+            )
 
     async def _emit_request_capacity_warning(self, turn: AcpPromptTurn) -> None:
         """Release supplement V1: once a session's engine-absent request reaches 80% of its usable input

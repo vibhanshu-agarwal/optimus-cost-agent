@@ -17,7 +17,7 @@
                 "text": "Auto: complex", "usage": "reported"}},
     {"id": "cancel-in-call", "prompt": "[s:P3-a] Write four.py.", "cancel": "in_model_call",
      "expect": {"calls": ["systemone P3-a", "chat P3-a"], "stop": ["cancelled", "cancelled"], "max_seconds": 5,
-                "usage": "reported", "gaps": {"max_seconds": "#441", "usage": "#750"}}},
+                "usage": "reported", "gaps": {"max_seconds": "#441"}}},
     {"id": "provider-error", "prompt": "[s:P4-a] Write err.py.",
      "expect": {"calls": ["systemone P4-a", "chat P4-a"], "stop": ["end_turn", "failed"],
                 "text": "failed without reporting the call's cost", "usage": "unknown"}}
