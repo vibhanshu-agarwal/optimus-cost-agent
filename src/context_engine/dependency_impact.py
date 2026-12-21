@@ -480,7 +480,7 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
     """The same for a wildcard import. Which of the package's types a file uses is not known, so the changes are counted."""
     said = []
     gone = 0
-    unsure = False
+    definite = False
     owners = [change for change in changes if change.old is not None and package in change.old.classes]
     if not owners and any(map(_old_unread, changes)):
         return None
@@ -495,19 +495,19 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
             return None
         gone += removed
         partly = _old_unread(owner)
-        unsure = unsure or (added > 0 and partly)
-        if removed or differs or (added and not partly):
+        definite = definite or bool(removed or differs or (added and not partly))
+        if removed or differs or added:
             where = f"{owner.key} {owner.after or '(gone from the estimate)'}"
             said.append(
                 f"{removed} type(s) no longer in {where}, {added} {'perhaps ' if partly else ''}new, {differs} with a differing class file"
             )
-    if said and len(owners) > 1:
-        said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
     moved = [change for change in changes if change not in owners and change.new is not None and package in change.new.classes]
     if fresh := [change for change in moved if not _old_unread(change)]:
         said.append(f"the package is now also in {_providers(fresh)}")
-    elif (moved or unsure) and not said:
+    elif (moved or said) and not definite:
         return None
+    if said and len(owners) > 1:
+        said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
     return "; ".join(said) + (_may_be_elsewhere(changes) if gone else ""), gone > 0 or bool(fresh)
 
 

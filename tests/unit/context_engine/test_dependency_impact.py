@@ -656,3 +656,18 @@ def test_a_third_provider_does_not_hide_that_two_already_share_the_type() -> Non
     three = change("org.x:three", facts({}), facts({"lib.Foo": "9"}))
     (use,) = di.assess((one, two, three), (java("A.java", "lib.Foo"),), ()).types
     assert (use.what, use.removed) == ("ambiguous, provided by org.x:one and org.x:two; now also in org.x:three 2", True)
+
+
+# the minors of Codex's fifth review of Task 5
+
+
+def test_a_wildcard_row_keeps_the_ambiguity_and_every_perhaps() -> None:
+    wild = (java("A.java", "lib.*"),)
+    one, two = (change(f"org.x:{name}", facts({f"lib.{name}": "1"}), facts({f"lib.{name}": "1"})) for name in ("one", "two"))
+    three = change("org.x:three", facts({}), facts({"lib.Foo": "9"}))
+    (use,) = di.assess((one, two, three), wild, ()).types
+    assert use.what == "ambiguous, provided by org.x:one and org.x:two; the package is now also in org.x:three 2"
+    part = change("org.x:part", facts({"lib.Base": "1"}, nested=1), facts({"lib.Base": "1", "lib.Foo": "1"}))
+    drops = change("org.x:drops", facts({"lib.Gone": "1", "lib.Kept": "1"}), facts({"lib.Kept": "1"}))
+    (use,) = di.assess((part, drops), wild, ()).types
+    assert "0 type(s) no longer in org.x:part 2, 1 perhaps new, 0 with" in use.what and "1 type(s) no longer in org.x:drops 2" in use.what

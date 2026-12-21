@@ -3202,3 +3202,15 @@ def test_a_parents_own_version_is_no_upgrade_and_not_declined(tmp_path: Path) ->
     for world_ in impact_world(extra={"org.x:parent:1": pom("org.x:parent:1", packaging="pom")}):
         result = world_.session(workspace(tmp_path, files)).diff("org.x", "parent", "1", phase="explicit")
         assert result.rows[0] == "change: parent org.x:parent:1 in com.acme:app:1 [basis: declared]", result
+
+
+def test_a_local_parents_own_version_is_no_upgrade_either(tmp_path: Path) -> None:
+    files = {
+        "pom.xml": pom("com.acme:base:1", packaging="pom", modules="<module>m</module>"),
+        "m/pom.xml": pom("com.acme:app:1", parent="com.acme:base:1", deps=dep("org.x:lib:2")),
+    }
+    for world_ in impact_world():
+        session = world_.session(workspace(tmp_path, files))
+        same, other = (session.diff("com.acme", "base", version, "m", phase="explicit") for version in ("1", "2"))
+        assert same.rows[0] == "change: parent com.acme:base:1 in com.acme:app:1 [basis: declared]", same
+        assert other.reason == "change_names_a_workspace_parent"
