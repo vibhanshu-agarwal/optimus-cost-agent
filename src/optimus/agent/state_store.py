@@ -87,6 +87,7 @@ class PlanPersistenceOutcome(StrEnum):
 class PlanPersistenceResult:
     outcome: PlanPersistenceOutcome
     completed_substeps: tuple[str, ...] = ()
+    error_type: str | None = None
 
     @property
     def authorizing(self) -> bool:
@@ -100,11 +101,22 @@ class _ExpiryNotApplied(RuntimeError):
 class PlanRecordUnreadable(KeyError):
     """A stored plan that no longer decodes (#726). A ``KeyError``: every reader treats it as a plan that is not there."""
 
+    error_type: str = "unrecognized"
+
+
+def store_error_class(exc: BaseException) -> str:
+    """Project a bounded exception class without inspecting exception properties."""
+    from optimus_security.failure_facts import bounded_failure
+
+    return (bounded_failure({"class": type(exc).__name__}) or {}).get("class", "unrecognized")
+
 
 def _unreadable(run_id: str, exc: Exception) -> PlanRecordUnreadable:
     """The decoder's own text can quote the stored value, so only its type is kept."""
     _log_store_failure(run_id, "decode", exc)
-    return PlanRecordUnreadable("stored plan could not be decoded")
+    error = PlanRecordUnreadable("stored plan could not be decoded")
+    error.error_type = store_error_class(exc)
+    return error
 
 
 def _log_store_failure(run_id: str, operation: str, exc: Exception, **facts: str) -> None:
@@ -411,7 +423,11 @@ class RedisAgentStateStore:
                     done, started = tuple(completed), attempt["started"]
                 result = _attempt_result(done, uncertain=started)
                 _log_store_failure(record.run_id, "save", exc, outcome=result.outcome.value)
-                return result
+                return PlanPersistenceResult(
+                    result.outcome,
+                    result.completed_substeps,
+                    store_error_class(exc),
+                )
             return PlanPersistenceResult(outcome=PlanPersistenceOutcome.PERSISTED, completed_substeps=tuple(completed))
         key = _plan_key(run_id=record.run_id, plan_hash=record.plan_hash)
         mapping = _record_to_mapping(record)
@@ -432,7 +448,11 @@ class RedisAgentStateStore:
         except Exception as exc:
             result = _attempt_result(tuple(completed), uncertain=sent)
             _log_store_failure(record.run_id, "save", exc, outcome=result.outcome.value)
-            return result
+            return PlanPersistenceResult(
+                result.outcome,
+                result.completed_substeps,
+                store_error_class(exc),
+            )
         return PlanPersistenceResult(
             outcome=PlanPersistenceOutcome.PERSISTED,
             completed_substeps=tuple(completed),

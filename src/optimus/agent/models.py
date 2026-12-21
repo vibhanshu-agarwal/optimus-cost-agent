@@ -215,6 +215,8 @@ class AgentRunResult(BaseModel):
     # Plan 12.16 (Codex CP1): the approval an approved run applied; in RAM only, excluded from every dump.
     approval_id: str | None = Field(default=None, exclude=True)
     stop_reason: str | None = None
+    plan_store_operation: str | None = Field(default=None, exclude=True)
+    plan_store_error_type: str | None = Field(default=None, exclude=True)
     edit_failure_code: str | None = None  # the closed EDIT_* code of an EDIT_NOT_APPLICABLE run (#407)
     candidate_plan_text: str | None = None
     # Plan 12.17 Task 4: the plan's final context digest, record era and receipt id, for the host's permission binding; RAM only
