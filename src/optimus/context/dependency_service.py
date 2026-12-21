@@ -81,6 +81,7 @@ from context_engine.dependency_impact import (
     gaps,
     impact_rows,
     imported_groups,
+    imports_config,
     project_files,
     read_config,
     read_java,
@@ -218,7 +219,7 @@ def project_reader(policy: FilePolicy, read: Callable[[str], bytes], check: Call
     def current(key: str) -> str:
         count, _, selected = key.removeprefix(PROJECT_FILES).partition("/")
         files = project_files(*policy.names(check), selected, check)
-        return files.digest({path: _digest(read, path) for path in files.names[: int(count)]})
+        return files.digest({path: _digest(read, path) for path in files.names[: int(count)]}, check)
 
     return current
 
@@ -406,7 +407,9 @@ class DependencyService:
 
         project = project_reader(self._policy, read, check)
         try:
-            reason = verify_receipt(receipt, read=read, policy_digest=self.policy_digest, now=self._now(), project=project)
+            reason = verify_receipt(receipt, read=read, policy_digest=self.policy_digest, now=self._now, project=project)
+            if reason is None:
+                check()  # the last read may have crossed it
         except _OutOfTime:
             reason = "dependency.check_timed_out"
         from optimus.acp.debug_trace import acp_debug_log  # for the agent-run suite's A2 evidence (Plan 12.17 Task 6)
@@ -1101,14 +1104,16 @@ class DependencySession:
         limits += list(added)[:_LISTED]
         changed = self._changed(estimate.closure, after, bool(added))
         if not changed:
-            return replace(empty, rows=(*rows, based("impact: this change alters no artifact", "published")))
+            said = "no changed artifact was identified" if limits else "this change alters no artifact"
+            return replace(empty, rows=(*rows, based(f"impact: {said}", "published")))
         assert estimate.selection.module is not None
         folder = posixpath.dirname(estimate.selection.module.path)
         project = self._project_uses(folder, phase, limits)
         if project is None:
             return replace(empty, rows=rows)
         sources, configs, inputs, read = project
-        imported = imported_groups(sources, {group for group, _ in changed})
+        with self.run.charged(phase) as check:
+            imported = imported_groups(sources, {group for group, _ in changed}, check)
         classified = {edge.target.key for edge in (*estimate.closure.edges, *after.edges) if edge.classifier}
         if isinstance(estimate.inventory, Inventory):  # the graph keeps one edge where the module declares the plain JAR too
             classified |= {(entry.group, entry.artifact) for entry in estimate.inventory.declarations if entry.classifier}
@@ -1187,17 +1192,20 @@ class DependencySession:
                     unread[f"configuration {found}"] += 1
                 else:
                     configs.append(found)
+            digest = files.digest(seen, check)
         limits += [f"{count} project file(s) not read ({reason})" for reason, count in sorted(unread.items())]
         if odd := sum(file.unread for file in sources):
             limits.append(f"{odd} import(s) in a form that is not read")
         if long := sum(file.unread for file in configs):
             limits.append(f"{long} configuration key(s) too long to be a property's")
+        if elsewhere := sum(map(imports_config, configs)):
+            limits.append(f"{elsewhere} configuration file(s) import others, which are not looked at")
         if files.other:
             limits.append(f"{files.other} Kotlin, Groovy or Scala file(s) not looked at")
         if files.unlisted:
             limits.append(f"{files.unlisted} folder(s) could not be listed")
         read = sum(not found.startswith("reason:") for found in seen.values())
-        return sources, configs, {f"{PROJECT_FILES}{len(seen)}/{selected}": files.digest(seen)}, read
+        return sources, configs, {f"{PROJECT_FILES}{len(seen)}/{selected}": digest}, read
 
     def _compared(
         self,

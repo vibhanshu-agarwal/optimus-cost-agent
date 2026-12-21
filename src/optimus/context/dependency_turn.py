@@ -530,11 +530,16 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
 
 
 def verify_receipt(
-    receipt: str, *, read: Callable[[str], bytes], policy_digest: str, now: datetime, project: Callable[[str], str] | None = None
+    receipt: str,
+    *,
+    read: Callable[[str], bytes],
+    policy_digest: str,
+    now: Callable[[], datetime],
+    project: Callable[[str], str] | None = None,
 ) -> str | None:
     """The offline approval check: None when every bound fact still holds, otherwise the stable reason fresh planning is needed.
     It never calls the Gateway: bound workspace files are read again through the file policy, and each source must be within its
-    validity limit. ``project`` gives the current digest of a `PROJECT_FILES` input; without it, one never holds."""
+    validity limit at the end, since the reads take time. ``project`` gives the current digest of a `PROJECT_FILES` input; without it, one never holds."""
     try:
         data = json.loads(receipt)
         if data.get("schema") != RECEIPT_SCHEMA or not isinstance(data.get("blocks"), dict) or not isinstance(data.get("dispatches"), list):
@@ -559,10 +564,11 @@ def verify_receipt(
                     current = f"reason:{error.reason}"
                 if current != expected:
                     return "dependency.input_changed"
-            for source in entry["sources"]:
-                until = source.get("valid_until")
-                if until is not None and ((limit := _utc(until)) is None or now >= limit):
-                    return "dependency.evidence_expired"
+        moment = now()
+        for source in (source for digest in sorted(bound) for source in blocks[digest]["sources"]):
+            until = source.get("valid_until")
+            if until is not None and ((limit := _utc(until)) is None or moment >= limit):
+                return "dependency.evidence_expired"
     except ValueError, KeyError, TypeError, AttributeError:
         return "dependency.receipt_invalid"
     return None

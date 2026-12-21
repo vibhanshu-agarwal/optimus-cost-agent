@@ -11,13 +11,15 @@ from context_engine import dependency_impact as di
 from context_engine.archive_facts import ArchiveFacts
 
 
-def facts(classes: dict[str, str] | None = None, properties: dict[str, tuple[str, str | None] | None] | None = None) -> ArchiveFacts:
+def facts(
+    classes: dict[str, str] | None = None, properties: dict[str, tuple[str, str | None] | None] | None = None, nested: int = 0
+) -> ArchiveFacts:
     """``{"org.x.A": "1"}``: a type and what its class file is (equal text: an equal file)."""
     packages: dict[str, dict[str, str]] = {}
     for name, digest in (classes or {}).items():
         package, _, leaf = name.rpartition(".")
         packages.setdefault(package, {})[leaf] = digest
-    return ArchiveFacts(packages, properties or {}, "read" if properties is not None else "absent", 0, 0, 0)
+    return ArchiveFacts(packages, properties or {}, "read" if properties is not None else "absent", nested, 0, 0)
 
 
 def change(
@@ -26,8 +28,8 @@ def change(
     return di.ArtifactChange(key, before, after, old, new)
 
 
-def java(path: str, *imports: str, package: str = "com.acme") -> di.SourceFile:
-    return di.read_java(path, "", f"package {package};\n" + "".join(f"import {name};\n" for name in imports) + "class X {}\n")
+def java(path: str, *imports: str, package: str = "com.acme", module: str = "") -> di.SourceFile:
+    return di.read_java(path, module, f"package {package};\n" + "".join(f"import {name};\n" for name in imports) + "class X {}\n")
 
 
 def rows(*changes: di.ArtifactChange, sources: tuple[di.SourceFile, ...] = (), configs: tuple[di.ConfigFile, ...] = ()) -> str:
@@ -127,7 +129,9 @@ def test_a_nested_static_or_wildcard_import_counts_for_its_outer_type_or_package
     for name in ("org.x.Outer.Inner", "org.x.Outer.*", "static org.x.Outer.make", "static org.x.Outer.Inner.make"):
         assert "org.x.Outer: no longer in org.x:lib 2 (in 1); imported by A.java" in rows(lib, sources=(java("A.java", name),)), name
     wild = (java("A.java", "org.x.*"),)
-    assert "org.x.*: 1 type(s) no longer in org.x:lib 2, 0 with a differing class file; imported by A.java" in rows(lib, sources=wild)
+    assert "org.x.*: 1 type(s) no longer in org.x:lib 2, 0 new, 0 with a differing class file; imported by A.java" in rows(
+        lib, sources=wild
+    )
     same = change("org.x:lib", facts({"org.x.A": "1"}), facts({"org.x.A": "1"}))
     assert "org.x.*" not in rows(same, sources=wild)
 
@@ -157,7 +161,7 @@ def test_a_jar_that_could_not_be_read_never_makes_its_types_removed_or_unchanged
     assert (impact.types, impact.unchanged, impact.undecided) == ((), 0, 2)
     text = "\n".join(di.impact_rows(impact))
     assert "2 used type(s) or propert(ies) belong to an artifact that was not read or read in part" in text
-    assert "affected by the 0 compared artifact(s)" in text and "1 changed artifact(s) not compared" in text
+    assert "for the 0 compared artifact(s)" in text and "1 changed artifact(s) not compared" in text
 
 
 # tests
@@ -344,7 +348,7 @@ def test_the_answer_is_the_same_for_any_order_of_its_inputs_and_each_row_has_a_b
 
 def test_nothing_affected_is_said_with_what_was_looked_at() -> None:
     text = rows(LIB, sources=(java("A.java", "java.util.List"),), configs=(config("a=1"),))
-    assert "no import or configured property of 2 file(s) is affected by the 1 compared artifact(s)" in text
+    assert "no affected use was found in 2 file(s) for the 1 compared artifact(s)" in text
 
 
 def test_the_selected_modules_files_come_first_and_another_modules_are_said_apart() -> None:
@@ -535,7 +539,7 @@ def test_a_type_or_package_a_second_artifact_now_has_too_is_said() -> None:
     text = rows(core, two, sources=(java("A.java", "lib.Foo", "lib.*", "lib.Bar"),))
     assert "impact lib.Foo: now also in org.x:two 2; imported by A.java" in text
     assert "impact lib.*: the package is now also in org.x:two 2; imported by A.java" in text
-    assert "lib.Bar" not in text and "no import or configured property" not in text
+    assert "lib.Bar" not in text and "no affected use" not in text
 
 
 def test_a_type_that_only_the_new_release_has_may_come_from_a_jar_that_is_not_compared() -> None:
@@ -563,3 +567,68 @@ def test_a_new_pom_that_takes_over_a_projects_file_changes_what_is_bound() -> No
     seen = dict.fromkeys(files.names, "1")
     assert files.names == moved.names and (files.module("b/B.java"), moved.module("b/B.java")) == ("", "b")
     assert moved.digest(seen) != files.digest(seen) == unmoved.digest(seen)
+
+
+# what Codex's third review of Task 5 found
+
+
+def test_a_provider_whose_old_release_was_not_read_is_not_called_new() -> None:
+    core = change("org.x:core", facts({"lib.Foo": "1"}), facts({"lib.Foo": "1"}))
+    unread, part = change("org.x:auto", None, facts({"lib.Foo": "9"})), change("org.x:auto", facts({}, nested=1), facts({"lib.Foo": "9"}))
+    sources = (java("A.java", "lib.Foo", "lib.*"),)
+    for auto in (unread, part):
+        impact = di.assess((core, auto), sources, ())
+        assert (impact.types, impact.undecided) == ((), 2)
+
+
+def test_a_partial_comparison_never_says_that_nothing_is_affected() -> None:
+    moved = change("org.x:lib", facts({"lib.Foo": "1"}), facts({}, nested=1))
+    text = rows(moved, sources=(java("A.java", "lib.Foo"),))
+    assert "no affected use was found in 1 file(s) for the 1 compared artifact(s)" in text and "is affected" not in text
+    assert "1 used type(s) or propert(ies) belong to an artifact that was not read or read in part" in text
+
+
+def test_a_wildcard_import_counts_the_types_its_package_gains() -> None:
+    lib = change("org.x:lib", facts({"lib.Bar": "1"}), facts({"lib.Bar": "1", "lib.Foo": "1"}))
+    (use,) = di.assess((lib,), (java("A.java", "lib.*", "another.*"),), ()).types
+    assert (use.name, use.what, use.removed) == ("lib.*", "0 type(s) no longer in org.x:lib 2, 1 new, 0 with a differing class file", False)
+
+
+def test_the_checks_run_while_imports_are_compared() -> None:
+    calls: list[int] = []
+    sources = tuple(java(f"A{n}.java", "org.x.Gone") for n in range(5))
+    di.imported_groups(sources, {"org.x"}, lambda: calls.append(1))
+    assert len(calls) == 5
+    di.project_files(["A.java", "B.java"], 0, "").digest({}, lambda: calls.append(1))
+    assert len(calls) == 7
+
+
+def test_property_keys_follow_javas_continuations_and_escapes() -> None:
+    text = "feature.\\\n   enabled=1\ra\\u002eb=1\r\nc\\ d=1\n# no \\\ne.f 1\ng.h:v \\\n  # not.a.key=1\nlast\\"
+    assert config(text).keys == ("feature.enabled", "a.b", "c d", "e.f", "g.h", "last")
+
+
+@pytest.mark.parametrize(("key", "found"), [("spring.config.import=file:db.properties", True), ("spring.config.name=x", False)])
+def test_a_configuration_file_that_imports_others_is_known(key: str, found: bool) -> None:
+    assert di.imports_config(config(key)) is found
+
+
+def test_a_test_beside_a_class_of_another_module_is_not_listed() -> None:
+    sources = (
+        java("a/src/main/java/com/acme/M.java", "org.x.Gone", module="a"),
+        java("a/src/test/java/com/acme/T.java", module="a"),
+        java("b/src/test/java/com/acme/U.java", module="b"),
+        java("c/src/test/java/com/other/V.java", "com.acme.M", package="com.other", module="c"),
+    )
+    assert {test.path for test in di.assess((LIB,), sources, (), "a").tests} == {
+        "a/src/test/java/com/acme/T.java",
+        "c/src/test/java/com/other/V.java",
+    }
+
+
+@pytest.mark.parametrize(
+    "text", ["package app; // x\rimport a.B;\r", "package app; // x\\u000dimport a.B;", "package app; // x\r\nimport a.B;"]
+)
+def test_a_java_line_comment_ends_at_every_line_ending(text: str) -> None:
+    found = di.read_java("A.java", "", text)
+    assert (found.package, found.imports, found.unread) == ("app", (("a.B", False),), 0)

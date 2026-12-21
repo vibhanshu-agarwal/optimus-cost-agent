@@ -3002,7 +3002,7 @@ def test_what_the_estimate_itself_could_not_follow_is_a_limit_of_the_impact(with
     """Major 1: `alters no artifact` was said over a graph with a stop, with no word of it."""
     files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.hidden:h:1"))}
     result = _advice_on(with_jars.session(workspace(tmp_path, files)), "org.x:lib:3")
-    assert any("alters no artifact" in row for row in result.rows)
+    assert result.rows[-1].startswith("impact: no changed artifact was identified")
     assert "impact the current estimate has 1 stop(s) and 0 conflict(s): what is below them is not compared" in result.frontier
 
 
@@ -3163,3 +3163,24 @@ def test_a_version_the_nearer_model_overrides_is_left_alone(managed: bool, tmp_p
     for world_ in impact_world(extra={"org.x:lib:1": pom("org.x:lib:1")}):
         result = world_.session(workspace(tmp_path, files)).diff("org.x", "lib", "3", "m", phase="explicit")
         assert result.rows[:2] == (f"change: {said} [basis: declared]", "changed org.x:lib: 2 -> 3 [basis: estimate]"), result
+
+
+# what Codex's third review of Task 5 found
+
+
+def test_a_parent_upgrade_that_changes_the_projects_own_version_is_declined(tmp_path: Path) -> None:
+    """`${project.version}` would move with it, so an estimate that keeps the old one is another project's."""
+    extra = {f"org.x:parent:{v}": pom(f"org.x:parent:{v}", packaging="pom") for v in ("1", "2")}
+    files = {"pom.xml": pom("com.acme:app:", parent="org.x:parent:1", deps=dep("org.x:lib:${project.version}"))}
+    own = {"pom.xml": pom("com.acme:app:1", parent="org.x:parent:1", deps=dep("org.x:lib:2"))}
+    for world_ in impact_world(extra=extra | {"org.x:lib:1": pom("org.x:lib:1")}):
+        result = world_.session(workspace(tmp_path / "a", files)).diff("org.x", "parent", "2", phase="explicit")
+        assert (result.status, result.reason) == ("failed", "change_alters_the_project_version")
+        kept = world_.session(workspace(tmp_path / "b", own)).diff("org.x", "parent", "2", phase="explicit")
+        assert kept.rows[0] == "change: parent org.x:parent:2 in com.acme:app:1 [basis: declared]"
+
+
+def test_configuration_that_imports_other_files_is_a_limit(with_jars: World, tmp_path: Path) -> None:
+    files = {**PROJECT, "src/main/resources/application-db.yml": b"spring:\n  config:\n    import: file:database.properties\n"}
+    result = _advice_on(with_jars.session(workspace(tmp_path, files)), "org.x:lib:3")
+    assert "impact 1 configuration file(s) import others, which are not looked at" in result.frontier

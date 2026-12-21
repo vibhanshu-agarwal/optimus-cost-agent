@@ -41,6 +41,7 @@ POLICY_VERSION = "file-policy-v1"
 DEFAULT_MAX_INDEX_FILE_BYTES = 1024 * 1024
 IGNORE_FILE_NAMES = (".gitignore", ".optimusignore")
 SKIP_DIR_NAMES = frozenset({".git", "__pycache__", ".venv", "node_modules", ".idea"})
+_MAX_DEPTH = 200  # folders below the root; a deeper one is said as one that cannot be listed
 _MAX_IGNORE_FILE_BYTES = 1024 * 1024
 # NTFS and APFS treat names case-insensitively, and Git's core.ignorecase there depends on the repository. A file is
 # ignored if either the exact or the case-folded rules ignore it, so neither reading can make more files eligible.
@@ -200,6 +201,9 @@ class FilePolicy:
         """(parts, True) for each file and (parts, False) for each folder that cannot be listed. A junction is followed, so what
         it reaches is judged by its real target, and one leading back to its own ancestor ends here: no path limit stops it now."""
         check()
+        if len(parts) > _MAX_DEPTH:  # each level is a frame of this generator
+            yield parts, False
+            return
         try:
             facts = os.stat(folder)
             identity = (facts.st_dev, facts.st_ino)

@@ -208,8 +208,9 @@ def candidate_change(
         if model.parent is not None and (model.parent.group, model.parent.artifact) == key:
             if any(name.key == key for name, _ in chain):
                 return "change_names_a_workspace_parent"
-            # a module that inherits its group or version keeps its own identity when the parent changes
-            changed = replace(model, group=identity.group, version=identity.version, parent=replace(model.parent, version=version))
+            if model.version is None:
+                return "change_alters_the_project_version"  # and with it whatever names ${project.version}: another project's estimate
+            changed = replace(model, parent=replace(model.parent, version=version))
             return {identity: changed}, f"parent {target} in {identity}"
     if known and any(parent.key == key for parent in known.parents):
         return "change_declared_by_a_published_parent"

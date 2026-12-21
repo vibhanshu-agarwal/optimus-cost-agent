@@ -805,3 +805,17 @@ def test_a_listing_never_takes_a_whole_folder_before_its_check(tmp_path, monkeyp
     with pytest.raises(TimeoutError):
         FilePolicy(tmp_path).names(check)
     assert len(taken) <= 6
+
+
+def test_a_very_deep_tree_is_cut_and_said(tmp_path):
+    """Each level is a frame: a chain of some 1,000 short folders ended in a RecursionError."""
+    made = [file_policy._extended(str(tmp_path))]
+    _write(tmp_path, "a.py", SENTINEL)
+    try:
+        for _ in range(1100):  # os.makedirs and shutil.rmtree recurse too
+            made.append(os.path.join(made[-1], "d"))
+            os.mkdir(made[-1])
+        assert FilePolicy(tmp_path).names() == (("a.py",), 1)
+    finally:
+        for folder in reversed(made[1:]):
+            os.rmdir(folder)

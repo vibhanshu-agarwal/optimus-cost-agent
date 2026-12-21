@@ -27,7 +27,8 @@ from context_engine.dependency_evidence import based
 
 IMPACT_LABEL = (
     "impact: which artifacts change is a static estimate; a use is an import or a configured key in the project's files, "
-    "not runtime reachability; a listed test was not run"
+    "not runtime reachability; a listed test was not run; of the configuration only application and bootstrap files are looked at; a "
+    "class a JAR has for some Java versions only counts as present"
 )
 MAX_NAMED = 4  # files or types named in one row; the rest are counted
 MAX_ROWS = 8  # rows of each kind, so all kinds fit one answer; the rest are counted
@@ -47,7 +48,10 @@ _UNICODE = re.compile(r"(?<!\\)((?:\\\\)*+)\\u+([0-9a-fA-F]{4})")
 _DOTS = re.compile(r"\s*\.\s*")
 _TEST = re.compile(r"(?:^|/)src/(?:test[^/]*|[^/]*Test)/")
 _CONFIG = re.compile(r"(?:.*/)?(?:application|bootstrap)(?:-[^/]*)?\.(?:properties|ya?ml)")
-_KEY = re.compile(r"((?:[^\\=:\s]|\\.)*)")
+_LINE = re.compile(r"\r\n?|\n")
+_KEY = re.compile(r"((?:[^\\=: \t\f]|\\.)*)", re.DOTALL)
+_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(.))", re.DOTALL)
+_ESCAPED = {"t": "\t", "n": "\n", "r": "\r", "f": "\f"}
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,7 @@ def _header(text: str) -> tuple[str, bool]:
     parentheses is an annotation's."""
     if "\\u" in text:  # Java reads these before anything else, so one may even close a literal
         text = _UNICODE.sub(lambda found: found[1] + chr(int(found[2], 16)), text)
+    text = _LINE.sub("\n", text)
     out: list[str] = []
     closed = True
     at = position = depth = 0
@@ -198,18 +203,26 @@ def read_config(path: str, module: str, text: str) -> ConfigFile | str:
 
 
 def _property_keys(text: str) -> list[str]:
+    """The keys of a Java properties file, by its own line and escape rules."""
     keys: list[str] = []
-    continued = False
-    for raw in text.splitlines():
-        line = raw.lstrip()
-        if not continued:
-            if not line or line[0] in "#!":
-                continue
-            found = _KEY.match(line)
-            if found is not None and found[1]:
-                keys.append(re.sub(r"\\(.)", r"\1", found[1]))
+    held: list[str] = []  # the logical line so far
+    for raw in (*_LINE.split(text), ""):
+        line = raw.lstrip(" \t\f")
+        if not held and (not line or line[0] in "#!"):
+            continue
         continued = (len(line) - len(line.rstrip("\\"))) % 2 == 1
+        held.append(line[:-1] if continued else line)
+        if not continued:
+            found = _KEY.match("".join(held))
+            held = []
+            if found is not None and found[1]:
+                keys.append(_ESCAPE.sub(lambda e: chr(int(e[1], 16)) if e[1] else _ESCAPED.get(e[2], e[2]), found[1]))
     return keys
+
+
+def imports_config(file: ConfigFile) -> bool:
+    """Whether the file names other configuration files, which are not looked at."""
+    return any(_relaxed(key)[:3] == ("spring", "config", "import") for key in file.keys)
 
 
 def _yaml_keys(text: str) -> list[str] | str:
@@ -260,9 +273,13 @@ class ProjectFiles:
             folder = folder.rpartition("/")[0]
         return folder
 
-    def digest(self, seen: Mapping[str, str]) -> str:
-        """What an answer about these files rests on: which there are, and what each one looked at held (a digest or a reason)."""
-        owned = [(name, self.module(name)) for name in self.names]  # a new pom.xml moves files to another module
+    def digest(self, seen: Mapping[str, str], check: Callable[[], None] = lambda: None) -> str:
+        """What an answer about these files rests on: which there are, and what each one looked at held (a digest or a reason).
+        ``check`` may raise to stop."""
+        owned = []
+        for name in self.names:
+            check()
+            owned.append((name, self.module(name)))  # a new pom.xml moves files to another module
         return hashlib.sha256(json.dumps([owned, self.other, self.unlisted, sorted(seen.items())]).encode("utf-8")).hexdigest()
 
 
@@ -316,12 +333,15 @@ def gaps(change: ArtifactChange) -> tuple[str, ...]:
     return tuple(lines)
 
 
-def imported_groups(sources: Iterable[SourceFile], groups: Iterable[str]) -> frozenset[str]:
+def imported_groups(sources: Iterable[SourceFile], groups: Iterable[str], check: Callable[[], None] = lambda: None) -> frozenset[str]:
     """Those of ``groups`` that are a dotted prefix of an import."""
     wanted = frozenset(groups)
     found: set[str] = set()
-    for parts in {name: name.split(".") for file in sources for name, _ in file.imports}.values():
-        found.update(group for end in _prefixes(parts) if (group := ".".join(parts[:end])) in wanted)
+    for file in sources:
+        check()
+        for name, _ in file.imports:
+            parts = name.split(".")
+            found.update(group for end in _prefixes(parts) if (group := ".".join(parts[:end])) in wanted)
     return frozenset(found)
 
 
@@ -373,6 +393,7 @@ def assess(
     affected: dict[str, TypeUse] = {}  # file path -> the first affected type it imports, a removed one before a differing one
     unchanged = undecided = 0
     for (package, name), files in sorted(used.items(), key=lambda item: (item[0][0], item[0][1] or "")):
+        check()
         owners = before.get(package, {}).get(name, []) if name is not None else []
         verdict = _type_change(package, name, owners, changes) if name is not None else _package_change(package, changes)
         if verdict is None:
@@ -408,7 +429,7 @@ def _type_change(package: str, name: str, owners: Sequence[ArtifactChange], chan
     """(what changes, whether an artifact no longer has the type), an empty text when nothing changes, or None when a JAR it needs
     was not read, or was read in part and so may still hold it. A type another artifact now has too is said like a removed one: which
     of the two is loaded is not known."""
-    if not owners and _old_unread(changes):
+    if not owners and any(map(_old_unread, changes)):
         return None
     said: list[str] = []
     gone = 0
@@ -427,22 +448,25 @@ def _type_change(package: str, name: str, owners: Sequence[ArtifactChange], chan
     moved = [c for c in changes if c not in owners and c.new is not None and name in c.new.classes.get(package, {})]
     if gone and gone == len(owners):
         said[-1] += f", now in {_providers(moved)}" if moved else _may_be_elsewhere(changes)
-    elif moved:
-        said.append(f"now also in {_providers(moved)}")
+    elif fresh := [change for change in moved if not _old_unread(change)]:
+        said.append(f"now also in {_providers(fresh)}")
+        return "; ".join(said), True
     elif gone:
         said[-1] += _may_be_elsewhere(changes)
+    elif moved and not said:
+        return None  # it may have been there before too
     if said and len(owners) > 1:
         said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
-    return "; ".join(said), gone > 0 or bool(moved)
+    return "; ".join(said), gone > 0
 
 
 def _providers(changes: Sequence[ArtifactChange]) -> str:
     return " and ".join(f"{change.key} {change.after}" for change in changes)
 
 
-def _old_unread(changes: Sequence[ArtifactChange]) -> bool:
-    """Whether a release in use was not read, or in part: a type that looks new may have been there."""
-    return any(change.before is not None and (change.old is None or _part_read(change.old)) for change in changes)
+def _old_unread(change: ArtifactChange) -> bool:
+    """Whether the release in use was not read, or in part: a type that looks new may have been there."""
+    return change.before is not None and (change.old is None or _part_read(change.old))
 
 
 def _may_be_elsewhere(changes: Sequence[ArtifactChange]) -> str:
@@ -455,7 +479,7 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
     said = []
     gone = 0
     owners = [change for change in changes if change.old is not None and package in change.old.classes]
-    if not owners and _old_unread(changes):
+    if not owners and any(map(_old_unread, changes)):
         return None
     for owner in owners:
         if not owner.decided or owner.old is None:
@@ -463,18 +487,21 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
         old, new = owner.old.classes[package], owner.new.classes.get(package, {}) if owner.new else {}
         removed = sum(name not in new for name in old)
         differs = sum(name in new and new[name] != digest for name, digest in old.items())
+        added = sum(name not in old for name in new)  # one may share its name with what another wildcard import finds today
         if removed and owner.new and _part_read(owner.new):
             return None
         gone += removed
-        if removed or differs:
-            said.append(
-                f"{removed} type(s) no longer in {owner.key} {owner.after or '(gone from the estimate)'}, {differs} with a differing class file"
-            )
+        if removed or differs or added:
+            where = f"{owner.key} {owner.after or '(gone from the estimate)'}"
+            said.append(f"{removed} type(s) no longer in {where}, {added} new, {differs} with a differing class file")
     if said and len(owners) > 1:
         said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
-    if moved := [change for change in changes if change not in owners and change.new is not None and package in change.new.classes]:
-        said.append(f"the package is now also in {_providers(moved)}")
-    return "; ".join(said) + (_may_be_elsewhere(changes) if gone else ""), gone > 0 or bool(moved)
+    moved = [change for change in changes if change not in owners and change.new is not None and package in change.new.classes]
+    if fresh := [change for change in moved if not _old_unread(change)]:
+        said.append(f"the package is now also in {_providers(fresh)}")
+    elif moved and not said:
+        return None
+    return "; ".join(said) + (_may_be_elsewhere(changes) if gone else ""), gone > 0 or bool(fresh)
 
 
 def _property_changes(
@@ -525,12 +552,15 @@ def _property_changes(
 
 
 def _affected_tests(sources: Sequence[SourceFile], affected: Mapping[str, TypeUse], check: Callable[[], None]) -> tuple[AffectedTest, ...]:
-    """Tests that import an affected type, or that import or share a package with a main class that does: one step, no further.
-    Those a removed type reaches come first."""
-    main = {file.type_name: affected[file.path].removed for file in sources if not file.test and file.path in affected}
+    """Tests that import an affected type, or that import a main class that does or share its package in the same module: one step,
+    no further. Those a removed type reaches come first."""
+    using = [file for file in sources if not file.test and file.path in affected]
+    main = {file.type_name: affected[file.path].removed for file in using}
     packages: dict[str, str] = {}
-    for name in sorted(main, key=lambda name: (not main[name], name)):
-        packages.setdefault(name.rpartition(".")[0], name)
+    beside: dict[tuple[str, str], str] = {}  # another module's class of the same package name may be none of this test's business
+    for file in sorted(using, key=lambda file: (not main[file.type_name], file.type_name)):
+        packages.setdefault(file.package, file.type_name)
+        beside.setdefault((file.module, file.package), file.type_name)
 
     def why(file: SourceFile) -> tuple[bool, str] | None:
         """(whether a removed type is behind it, the reason), the most direct reason first."""
@@ -543,8 +573,8 @@ def _affected_tests(sources: Sequence[SourceFile], affected: Mapping[str, TypeUs
                 return main[hit], f"imports {hit}"
             if wildcard and name in packages:
                 return main[packages[name]], f"imports {name}.*, which holds {packages[name]}"
-        if file.package in packages:
-            return main[packages[file.package]], f"same package as {packages[file.package]}"
+        if (near := beside.get((file.module, file.package))) is not None:
+            return main[near], f"same package as {near}"
         return None
 
     found = [(reason, file.path) for file in sources if file.test and (reason := why(file)) is not None]
@@ -578,9 +608,7 @@ def impact_rows(impact: Impact) -> tuple[str, ...]:
     if len(impact.modules) > MAX_ROWS:
         totals.append(f": {len(impact.modules) - MAX_ROWS} more module(s)")
     if not impact.modules:
-        totals.append(
-            f": no import or configured property of {impact.files} file(s) is affected by the {impact.compared} compared artifact(s)"
-        )
+        totals.append(f": no affected use was found in {impact.files} file(s) for the {impact.compared} compared artifact(s)")
     if impact.unread:
         totals.append(f": {impact.unread} changed artifact(s) not compared, so uses of them are not listed")
     if impact.undecided:
@@ -614,6 +642,7 @@ __all__ = [
     "gaps",
     "impact_rows",
     "imported_groups",
+    "imports_config",
     "is_config",
     "project_files",
     "read_config",

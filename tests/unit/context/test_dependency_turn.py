@@ -241,7 +241,7 @@ def test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_pl
     limits = {s["valid_until"] for b in json.loads(receipt)["blocks"].values() for s in b["sources"]}
     assert limits == {(NOW + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")}  # OSV's ceiling from when it was observed
     read = workspace_reader(FilePolicy(root))
-    check = lambda now, policy=svc.policy_digest: verify_receipt(receipt, read=read, policy_digest=policy, now=now)  # noqa: E731
+    check = lambda now, policy=svc.policy_digest: verify_receipt(receipt, read=read, policy_digest=policy, now=lambda: now)  # noqa: E731
     assert check(NOW + timedelta(hours=5)) is None
     assert check(NOW + timedelta(hours=6)) == "dependency.evidence_expired"
     assert check(NOW, "0" * 64) == "dependency.policy_changed"
@@ -297,7 +297,7 @@ def test_an_all_clear_advisory_answer_is_cited_with_its_time_so_it_expires() -> 
     turn.dispatched(planning_round=1, attempt=1, blocks=[turn._block("x", result, session, "explicit", None)])  # noqa: SLF001
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None
-    check = lambda now: verify_receipt(receipt, read=lambda path: b"", policy_digest="p", now=now)  # noqa: E731
+    check = lambda now: verify_receipt(receipt, read=lambda path: b"", policy_digest="p", now=lambda: now)  # noqa: E731
     assert check(NOW + timedelta(hours=5)) is None and check(NOW + timedelta(hours=6)) == "dependency.evidence_expired"
     assert "Dependency evidence: OSV observed 2027-01-15T08:00:00.000Z." in turn.notices()
 
@@ -373,7 +373,7 @@ def test_a_damaged_receipt_needs_fresh_planning(damage: Any, online: World, tmp_
     turn.dispatched(planning_round=1, attempt=1, blocks=[why])
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None
-    assert verify_receipt(damage(receipt), read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=NOW) == (
+    assert verify_receipt(damage(receipt), read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=lambda: NOW) == (
         "dependency.receipt_invalid"
     )
 
@@ -407,7 +407,7 @@ def test_identical_results_from_different_inputs_are_two_receipt_entries(online:
     assert len(blocks) == 2 and {entry["scope"] for entry in blocks.values()} == {"runtime"}
     assert all(entry["profiles"] == [] for entry in blocks.values())
     read = workspace_reader(FilePolicy(root))
-    assert verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=NOW) == "dependency.input_changed"  # the twin's
+    assert verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=lambda: NOW) == "dependency.input_changed"  # the twin's
 
 
 class _Unrecordable:
@@ -677,7 +677,7 @@ def test_an_impact_answer_binds_every_project_file_it_looked_at(with_jars: World
     def check(**project: Any) -> str | None:
         read = workspace_reader(FilePolicy(root))
         given = project or {"project": project_reader(FilePolicy(root), read)}
-        return verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=now, **given)
+        return verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=lambda: now, **given)
 
     assert check() is None
     assert check(project=None) == "dependency.input_changed"  # a caller that cannot check it never passes it
@@ -720,6 +720,46 @@ def test_the_service_checks_the_project_files_of_a_receipt(with_jars: World, tmp
         patch.setattr("optimus.context.dependency_service.VERIFY_SECONDS", 0.0)
         assert svc.verify(receipt) == "dependency.check_timed_out"
     assert svc.verify(receipt) is None
+
+
+def test_what_expires_or_runs_out_during_the_check_does_not_pass(with_jars: World, tmp_path: Path) -> None:
+    """The time was taken before the reads, and nothing looked at the clock after the last one (Codex)."""
+    root = workspace(tmp_path, PROJECT)
+    clock = [NOW]
+    svc = service(with_jars, root)
+    svc._now = lambda: clock[0]  # noqa: SLF001
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    block = turn.run("advice org.x:lib 3")[1]
+    assert block is not None
+    until = (NOW + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    turn.dispatched(planning_round=1, attempt=1, blocks=[replace(block, sources=({"source": "x", "valid_until": until},))])
+    receipt = turn.binding()[1]
+    assert receipt is not None and svc.verify(receipt) is None
+    real, last = svc._policy.read, sorted(name for name in PROJECT if name.endswith(".java"))[-1]  # noqa: SLF001
+
+    def slow(path: str, **kwargs: Any) -> Any:
+        clock[0] = NOW + timedelta(minutes=2)  # the reads outlast the source
+        return real(path, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(svc._policy, "read", slow)  # noqa: SLF001
+        assert svc.verify(receipt) == "dependency.evidence_expired"
+    clock[0] = NOW
+    ticks = iter([0.0])
+
+    def monotonic() -> float:
+        return next(ticks, late[0])
+
+    late = [0.0]
+
+    def last_is_slow(path: str, **kwargs: Any) -> Any:
+        late[0] = 1000.0 if path == last else late[0]
+        return real(path, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(svc._policy, "read", last_is_slow)  # noqa: SLF001
+        patch.setattr("optimus.context.dependency_service.time.monotonic", monotonic)
+        assert svc.verify(receipt) == "dependency.check_timed_out"
 
 
 def test_a_file_read_in_two_generations_matches_no_read(with_jars: World, tmp_path: Path) -> None:
