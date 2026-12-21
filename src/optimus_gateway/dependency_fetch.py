@@ -35,7 +35,7 @@ MAX_SIDECAR_BYTES = 4096
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_ATTEMPTS = 3
 ATTEMPT_SECONDS = 3.0
-# shortcut: provisional until one cold fetch of the largest released JAR pins it (Plan 12.18 Task 5, Central JAR release)
+# Plan 12.18 Task 5: a cold fetch of hibernate-core 6.6.13.Final (12 MB) took 0.47 s; this also lets the 32 MiB cap through at 27 Mbit/s
 ARCHIVE_ATTEMPT_SECONDS = 10.0
 _READ_CHUNK = 64 * 1024
 _SHA1 = re.compile(r"[0-9a-f]{40}")

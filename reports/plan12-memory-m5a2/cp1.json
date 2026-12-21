@@ -43,7 +43,7 @@
     "platform": "Windows 11 Pro 10.0.26300, Git Bash; alternate OS: WSL2 Ubuntu-24.04 (installed, stopped)",
     "gradle_configurations": ["compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath"],
     "uv_groups_extras": "pinned per fixture in Task 3",
-    "jar_attempt_timeout": "unpinned: needs a measured cold fetch of the largest released JAR (Central JAR capture release)",
+    "jar_attempt_timeout": {"pinned_seconds": 10.0, "constant": "optimus_gateway.dependency_fetch.ARCHIVE_ATTEMPT_SECONDS", "measured": "2026-12-21, Windows host, one cold fetch through the Gateway route code: org.hibernate.orm:hibernate-core:6.6.13.Final, 12057609 B in 0.465 s, its .sha1 in 0.698 s", "jar_sha256": "sha256:bd5f765533660485f7533d17c26d598ea5042c90dbf52e6502919bec334061ab", "limit": "one fetch, from one network; the measurement alone ran with a 60 s limit, state and cache in memory"},
     "recipe_digests": "unpinned: recipes are built in Task 7",
     "inputs_kept_distinct": ["development: in-repo unit fixtures", "mirror: Task 6 pilot set", "held-out: Tasks 9-10 fresh set"]
   },
@@ -57,7 +57,7 @@
     {"row": "HLD/LLD/Test Strategy conformance", "finding": "HLD v2.27, LLD v2.51 and Test Strategy v1.12 searched for Gradle, uv.lock, dependency intelligence, TEST and shell allowlist statements; none constrains this plan", "limit": "keyword search, not a full read", "disposition": "no conflict found"},
     {"row": "Plan 11.28 live registry", "finding": "#239 status:blocked; activation in workflows, branch folding and cleanup held", "disposition": "holds preserved"},
     {"row": "Alternate-OS slot", "finding": "WSL2 Ubuntu-24.04 installed", "disposition": "available; Linux claims carry the WSL label, no Windows-parity inference"},
-    {"row": "Central JARs and .sha1 sidecars", "finding": "HEAD on spring-core 6.1.4: JAR 200 (1880409 B), sidecar 200 (40 B)", "disposition": "reachable; JAR capture and the cold-fetch timing need the Central JAR release"},
+    {"row": "Central JARs and .sha1 sidecars", "finding": "HEAD on spring-core 6.1.4: JAR 200 (1880409 B), sidecar 200 (40 B)", "disposition": "reachable; the operator released one cold fetch (Task 5, done 2026-12-21, see matrix.jar_attempt_timeout); captures for Task 8 still need a release"},
     {"row": "Case 3 release-note source", "finding": "Spring Boot 4.0 Migration Guide (github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) states that several starter POMs were renamed, including spring-boot-starter-web to spring-boot-starter-webmvc", "limit": "the rendered page is 1087888 B, over the 1 MiB route cap; raw wiki source paths returned 404", "disposition": "source named; Task 8 pins a path under the cap or asks for a different note"},
     {"row": "deps.dev public cohort", "finding": "cohort: org.springframework:spring-core, com.fasterxml.jackson.core:jackson-databind, PyPI packaging, PyPI requests (agent-selected)", "disposition": "capture needs a released collection (Task 8)"},
     {"row": "Independent gold author", "finding": "default: a fresh read-only Codex session", "disposition": "held: Codex CLI quota exhausted until 2026-12-13 20:28 local"},
@@ -68,7 +68,7 @@
   ],
   "needs_operator": [
     "release: download maven-dependency-plugin 3.11.0 into the local Maven repository (Task 7)",
-    "release: Central JAR capture and one cold fetch of the largest released JAR to pin the attempt timeout (Tasks 5 and 8)",
+    "release: Central JAR capture (Task 8); the one cold fetch of Task 5 was released and done on 2026-12-21",
     "name the executor for case 8's independent native runs (Task 10)"
   ]
 }
