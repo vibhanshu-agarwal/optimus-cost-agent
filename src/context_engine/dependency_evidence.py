@@ -642,6 +642,11 @@ Basis = Literal["declared", "estimate", "lock", "published", "native", "native-o
 _BASIS = re.compile(r" \[basis: (" + "|".join(get_args(Basis)) + r")\]\Z")
 
 
+# a receipt input that is no path: `//project-files/<how many were looked at>/<selected module folder>`, bound to the digest of the
+# project's own files an answer rests on, so one that says "nothing" is checked again too (Codex on Plan 12.18 Task 5)
+PROJECT_FILES = "//project-files/"
+
+
 @dataclass(frozen=True)
 class OperationResult:
     operation: Operation

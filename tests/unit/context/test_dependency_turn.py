@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from context_engine.dependency_evidence import load_support
-from optimus.context.dependency_service import DependencyService, workspace_reader
+from optimus.context.dependency_service import DependencyService, project_reader, workspace_reader
 from optimus.context.dependency_turn import (
     SECTION_FOOTER,
     SECTION_HEADER,
@@ -660,28 +660,55 @@ def test_a_diff_of_two_uv_locks_binds_both_projections(online: World, tmp_path: 
         assert refused.startswith("Refused: ") and none is None, argument
 
 
-def test_an_impact_answer_binds_the_files_it_names_and_no_other(with_jars: World, tmp_path: Path) -> None:
-    """Plan 12.18 Task 5: an edit to a file the answer names needs fresh planning; one it only read does not."""
+def test_an_impact_answer_binds_every_project_file_it_looked_at(with_jars: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 5: "nothing else uses it" rests on the files the answer does not name too (Codex)."""
     root = workspace(tmp_path, PROJECT)
     svc = service(with_jars, root)
     turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
     text, block = turn.run("advice org.x:lib 3")
     assert block is not None and "impact org.x.lib.Gone: no longer in org.x:lib 3 (in 2)" in text
-    assert "src/main/java/com/acme/Uses.java" in block.inputs and "src/main/java/com/acme/Free.java" not in block.inputs
+    assert "//project-files/4/" in block.inputs
     assert "jar:org.x:lib:2" in block.models and "org.x:lib:2" in block.models
     turn.dispatched(planning_round=1, attempt=1, blocks=[block])
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None
     now = datetime(2027, 1, 1, tzinfo=UTC)  # within the packaged support snapshot's own limit
 
-    def check() -> str | None:
-        return verify_receipt(receipt, read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=now)
+    def check(**project: Any) -> str | None:
+        read = workspace_reader(FilePolicy(root))
+        given = project or {"project": project_reader(FilePolicy(root), read)}
+        return verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=now, **given)
 
     assert check() is None
-    (root / "src/main/java/com/acme/Free.java").write_bytes(b"class Free {}")
+    assert check(project=None) == "dependency.input_changed"  # a caller that cannot check it never passes it
+    (root / "README.md").write_bytes(b"no source")
     assert check() is None
-    (root / "src/main/java/com/acme/Uses.java").write_bytes(b"class Uses {}")
+    free, new = root / "src/main/java/com/acme/Free.java", root / "src/main/java/com/acme/New.java"
+    free.write_bytes(b"import org.x.lib.Gone; class Free {}")
     assert check() == "dependency.input_changed"
+    free.write_bytes(PROJECT["src/main/java/com/acme/Free.java"])
+    assert check() is None
+    new.write_bytes(b"import org.x.lib.Gone; class New {}")
+    assert check() == "dependency.input_changed"
+    new.unlink()
+    (root / "src/main/java/com/acme/Uses.java").unlink()
+    assert check() == "dependency.input_changed"
+
+
+def test_the_service_checks_the_project_files_of_a_receipt(with_jars: World, tmp_path: Path) -> None:
+    """A cut reading binds the listing and what was looked at, and `verify` lists and reads the same files again."""
+    root = workspace(tmp_path, PROJECT)
+    svc = service(with_jars, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("optimus.context.dependency_service.IMPACT_FILES", 2)
+        block = turn.run("advice org.x:lib 3")[1]
+    assert block is not None and "//project-files/2/" in block.inputs
+    turn.dispatched(planning_round=1, attempt=1, blocks=[replace(block, sources=())])  # the support snapshot's own limit is not the point
+    receipt = turn.binding()[1]
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "src/main/java/com/acme/New.java").write_bytes(b"class New {}")
+    assert svc.verify(receipt) == "dependency.input_changed"
 
 
 def test_a_file_read_in_two_generations_matches_no_read(with_jars: World, tmp_path: Path) -> None:

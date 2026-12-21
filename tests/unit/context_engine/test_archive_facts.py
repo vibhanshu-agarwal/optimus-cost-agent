@@ -220,3 +220,10 @@ def test_a_changed_projection_changes_its_schema() -> None:
     pinned = {"optimus.dependency.archive_facts/1": "hex:22e896c11677aeba"}
     digest = hashlib.sha256(af.dump_facts(af.project_archive(jar(entries)))).hexdigest()[:16]
     assert f"hex:{digest}" == pinned[af.FACTS_SCHEMA]
+
+
+def test_a_type_stored_twice_is_not_read() -> None:
+    """The recorded entries are the same in either order, but not the bytes a loader finds (Codex on Task 5)."""
+    one, two = [("lib/Gone.class", b"first"), ("lib/Gone.class", b"other")], ("lib/Kept.class", b"k")
+    first, second = af.project_archive(jar([*one, two])), af.project_archive(jar([*reversed(one), two]))
+    assert first == second and set(first.classes["lib"]) == {"Kept"} and first.unread_classes == 2

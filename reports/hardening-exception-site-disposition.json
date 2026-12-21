@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:dc5818f4e7cf1cfdbbea9070a1b08f22ea55ed159c55b9d089972943c72ceee7",
+  "source_sha256": "sha256:fbb0140e6643432e083b4cf0b871082477249da8c93e92cdd48162bb15e30901",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6392,7 +6392,7 @@
       "path": "src/optimus/context/dependency_turn.py",
       "symbol": "optimus.context.dependency_turn.DependencyTurn.prepare",
       "kind": "except",
-      "line": 271,
+      "line": 272,
       "column": 9,
       "fingerprint": "sha256:930680c805dce73629a6769c15942fd31c600305c143aa0df2f1237fa5feb8b9",
       "occurrence": 1,
@@ -6418,7 +6418,7 @@
       "path": "src/optimus/context/dependency_turn.py",
       "symbol": "optimus.context.dependency_turn.DependencyTurn.dispatched",
       "kind": "except",
-      "line": 377,
+      "line": 378,
       "column": 9,
       "fingerprint": "sha256:c4a8e20552a9243181d5983871edf7f341c98a7274e91f78a9efc2e24750ed5b",
       "occurrence": 1,
@@ -6444,7 +6444,7 @@
       "path": "src/optimus/context/dependency_turn.py",
       "symbol": "optimus.context.dependency_turn.DependencyTurn.binding",
       "kind": "except",
-      "line": 415,
+      "line": 416,
       "column": 9,
       "fingerprint": "sha256:6dbe4cdb94deb7993611796fd62022a271a5b5ce15a7235f5d94ce19f51a177d",
       "occurrence": 1,

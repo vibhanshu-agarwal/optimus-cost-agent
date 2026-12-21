@@ -23,7 +23,8 @@ from pydantic import SecretStr
 
 from context_engine.dependency import FrontierStop
 from context_engine.dependency_evidence import FALLBACK_LABEL, STATIC_LABEL, OperationResult, load_support, render
-from context_engine.maven_model import parse_coordinate
+from context_engine.dependency_impact import project_files
+from context_engine.maven_model import coordinate, parse_coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
 from context_engine.uv_dependency import UV_LABEL
 from optimus.config.gateway import OptimusGatewaySettings
@@ -2802,11 +2803,12 @@ def test_advice_on_a_change_lists_the_project_files_settings_and_tests_it_affect
     assert "impact test src/test/java/com/acme/UsesTest.java: same package as com.acme.Uses [basis: declared]" in text
     assert "org.x.lib.Same" not in text and "s3cret" not in text and "oldName" not in text
     assert "not runtime reachability" in text and "a listed test was not run" in text
-    assert result.coverage == {"impact files read": 4, "impact files bound": 3, "impact JARs": 2}
-    # the receipt: only the files named, by the bytes read, and each JAR by its own digest
-    named = [name for name in PROJECT if name not in ("pom.xml", "src/main/java/com/acme/Free.java")]
-    assert result.extra_inputs == {name: hashlib.sha256(PROJECT[name]).hexdigest() for name in named}
-    assert result.extra_models == {f"jar:{gav}": hashlib.sha256(data).hexdigest() for gav, data in JARS.items()}
+    assert result.coverage == {"impact files read": 4, "impact JARs": 2}
+    # the receipt: every project file looked at, as one set, each JAR by its own digest and each POM of the candidate
+    read = {name: hashlib.sha256(data).hexdigest() for name, data in PROJECT.items() if name != "pom.xml"}
+    assert result.extra_inputs == {"//project-files/4/": project_files(PROJECT, 0, "").digest(read)}
+    jars = {f"jar:{gav}": hashlib.sha256(data).hexdigest() for gav, data in JARS.items()}
+    assert jars.items() <= result.extra_models.items() and "org.x:lib:3" in result.extra_models
     sent = len(with_jars.sent())
     again = _advice_on(session, "org.x:lib:3")
     assert again == result and len(with_jars.sent()) == sent  # the facts are kept for the run
@@ -2922,7 +2924,7 @@ def test_an_unread_jar_and_an_artifact_never_published_are_said_and_nothing_is_c
         assert "impact not compared: org.x:lib (dependency.unknown:sidecar_unusable)" in result.frontier, result.frontier
         assert not any("no longer" in row for row in result.rows)
         assert any("1 changed artifact(s) not compared" in row for row in result.rows)
-        assert set(result.extra_models) == {"jar:org.x:lib:2"}
+        assert {name for name in result.extra_models if name.startswith("jar:")} == {"jar:org.x:lib:2"}
 
 
 def test_an_artifact_missing_below_a_new_stop_is_not_called_removed(tmp_path: Path) -> None:
@@ -2944,7 +2946,10 @@ def test_the_reads_stop_at_their_file_limit_and_at_their_time_and_say_so(
     assert "impact project files looked at: 1 of 4" in _advice_on(with_jars.session(root), "org.x:lib:3").frontier
     monkeypatch.setattr(dependency_service, "IMPACT_FILES", 4000)
     monkeypatch.setattr(dependency_service, "IMPACT_READ_SECONDS", 0.0)
-    assert "impact project files looked at: 0 of 4" in _advice_on(with_jars.session(root), "org.x:lib:3").frontier
+    unlisted = _advice_on(with_jars.session(root), "org.x:lib:3")
+    assert "impact the project's files could not be listed in 0 s: none was looked at" in unlisted.frontier
+    assert unlisted.rows[-1].startswith("impact of: ") and not unlisted.extra_inputs  # nothing is claimed about the project
+    monkeypatch.setattr(dependency_service, "IMPACT_READ_SECONDS", 6.0)
     monkeypatch.setattr(dependency_service, "IMPACT_SECONDS", 0.0)
     late = with_jars.session(root)
     sent = sum(call.endswith(".jar") for call in with_jars.sent())
@@ -3102,3 +3107,38 @@ def test_a_changed_artifact_used_with_a_classifier_is_a_limit(with_jars: World, 
     result = _advice_on(with_jars.session(workspace(tmp_path, {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=deps)})), "org.x:lib:3")
     said = "impact 1 changed artifact(s) used with a classifier: only the main JAR is compared"
     assert said in result.frontier, result.frontier
+
+
+# what Codex's first review of Task 5 found
+
+
+def test_a_changed_boms_own_pom_is_bound(tmp_path: Path) -> None:
+    app = pom("com.acme:app:1", managed=_import("org.x:inner:1"), deps=dep("org.x:lib"))
+    for world_ in impact_world(extra=NEWER):
+        session = world_.session(workspace(tmp_path, {**PROJECT, "pom.xml": app}))
+        for result in (_advice_on(session, "org.x:inner:2"), session.diff("org.x", "inner", "2", phase="explicit")):
+            assert result.extra_models["org.x:inner:2"] == hashlib.sha256(NEWER["org.x:inner:2"]).hexdigest(), result
+
+
+def test_each_type_of_one_artifact_is_moved_where_it_is_declared(tmp_path: Path) -> None:
+    """A module versions the test-jar and its parent the JAR: only the test-jar was moved."""
+    files = {
+        "pom.xml": pom("com.acme:base:1", packaging="pom", modules="<module>m</module>", deps=dep("org.x:lib:2")),
+        "m/pom.xml": pom("com.acme:app:1", parent="com.acme:base:1", deps=_typed("org.x:lib:2", "test-jar", "tests", scope="test")),
+    }
+    for world_ in impact_world():
+        result = world_.session(workspace(tmp_path, files)).diff("org.x", "lib", "3", "m", phase="explicit")
+        assert result.rows[:2] == (
+            "change: declare org.x:lib:3 in com.acme:app:1 and com.acme:base:1 [basis: declared]",
+            "changed org.x:lib: 2 -> 3 [basis: estimate]",
+        ), result
+
+
+def test_a_version_an_active_profile_sets_is_no_candidate(with_jars: World, tmp_path: Path) -> None:
+    profile = f"<profiles><profile><id>p</id><dependencies>{dep('org.x:lib:2')}</dependencies></profile></profiles></project>"
+    app = pom("com.acme:app:1", deps=dep("org.x:lib:2")).replace(b"</project>", profile.encode())
+    session = with_jars.session(workspace(tmp_path, {**PROJECT, "pom.xml": app}))
+    target = coordinate("org.x", "lib", "3")
+    plain, active = (session.estimate(phase="explicit", profiles=frozenset(ids)) for ids in ((), ("p",)))
+    assert not isinstance(session._candidate(plain, target, "explicit"), str)  # noqa: SLF001
+    assert session._candidate(active, target, "explicit") == "change_not_effective"  # noqa: SLF001

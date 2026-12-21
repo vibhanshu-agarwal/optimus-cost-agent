@@ -1,6 +1,14 @@
 {
   "surfaces": [
     {
+      "key": "context_engine.dependency_impact:ProjectFiles.digest:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: serializes workspace-relative paths and content digests only to digest them for the approval receipt; the text is never stored, returned or logged.",
+      "sanitizer": "not applicable: digest input; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_dependency_impact.py::test_the_projects_files_are_ordered_by_the_listing_alone_and_bound_as_one_set",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "context_engine.index_worker:IndexWorker._release:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection: builds or sends only the wire record, whose schema excludes source bodies; embedding text stays in RAM and reaches only the local embedder.",
@@ -8158,6 +8166,14 @@
       "rationale": "Inspection: serializes the turn's dependency receipt (schema, policy digest, dispatch rounds, and per block its operation, phase, selector, module, scope, profiles, input and model digests and source citations; never a rendered body) into the plan record that binds the approval; nothing is logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context/test_dependency_turn.py::test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.archive_conflicts:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: a fixed quarantine mark under a public release's coordinate, with a 24-hour expiry; no body or diagnostic is stored or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_other_bytes_are_drift_even_when_they_are_no_archive",
       "evidence_tier": "unit"
     },
     {

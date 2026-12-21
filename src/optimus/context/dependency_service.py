@@ -39,6 +39,7 @@ from context_engine.dependency_evidence import (
     BOOT_GROUP,
     CLOUD_BOM,
     CLOUD_GROUP,
+    PROJECT_FILES,
     STATIC_LABEL,
     AdvisoryCoverage,
     AdvisoryOutcome,
@@ -79,8 +80,7 @@ from context_engine.dependency_impact import (
     gaps,
     impact_rows,
     imported_groups,
-    is_config,
-    named_files,
+    project_files,
     read_config,
     read_java,
 )
@@ -208,6 +208,21 @@ def _absent(path: str | os.PathLike[str]) -> bool:
     except OSError:
         return False  # denied or otherwise unknown: something may be there
     return False
+
+
+def project_reader(policy: FilePolicy, read: Callable[[str], bytes]) -> Callable[[str], str]:
+    """What a `PROJECT_FILES` receipt input stands for now: the project's files listed and read again in the same order."""
+
+    def current(key: str) -> str:
+        count, _, selected = key.removeprefix(PROJECT_FILES).partition("/")
+        files = project_files(*policy.names(), selected)
+        return files.digest({path: _digest(read, path) for path in files.names[: int(count)]})
+
+    return current
+
+
+class _ListingUnfinished(Exception):
+    """The project's files could not be listed within the impact report's reading time."""
 
 
 @dataclass(frozen=True)
@@ -376,7 +391,10 @@ class DependencyService:
 
     def verify(self, receipt: str) -> str | None:
         """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2)."""
-        reason = verify_receipt(receipt, read=workspace_reader(self._policy), policy_digest=self.policy_digest, now=self._now())
+        read = workspace_reader(self._policy)
+        reason = verify_receipt(
+            receipt, read=read, policy_digest=self.policy_digest, now=self._now(), project=project_reader(self._policy, read)
+        )
         from optimus.acp.debug_trace import acp_debug_log  # for the agent-run suite's A2 evidence (Plan 12.17 Task 6)
 
         acp_debug_log(
@@ -409,10 +427,8 @@ class DependencySession:
         # every workspace file the name inventory read: content sha256 or "reason:<code>", bound into every block (Task 4, A2)
         self.name_reads: Mapping[str, str] = {}
         self.root_name = ""
-        self.files: Callable[[], tuple[tuple[str, ...], int]] = lambda: (
-            (),
-            0,
-        )  # the policy's files, and how many folders it could not list
+        # the policy's files, and how many folders it could not list; the argument is called often and may raise to stop
+        self.files: Callable[[Callable[[], None]], tuple[tuple[str, ...], int]] = lambda check: ((), 0)
         self._archives: dict[Coordinate, tuple[ArchiveFacts, str, bool] | str] = {}
         self.folders: Callable[[str], tuple[str, ...] | None] = lambda folder: None  # what a uv member pattern matches against
         # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
@@ -903,11 +919,12 @@ class DependencySession:
         candidate = self._candidate(estimate, coordinate(group, artifact, version), phase)
         if isinstance(candidate, str):
             return failed("diff", candidate)
-        return diff_result(estimate.closure, *candidate)
+        after, change, models = candidate
+        return replace(diff_result(estimate.closure, after, change), extra_models=models)
 
-    def _candidate(self, estimate: Estimate, target: Coordinate, phase: Phase) -> tuple[ClosureResult, str] | str:
-        """The estimate with ``target``'s version changed where the workspace declares it, and what was changed; or the reason
-        there is none. The estimate's parsed descriptors are used: nothing is parsed again here."""
+    def _candidate(self, estimate: Estimate, target: Coordinate, phase: Phase) -> tuple[ClosureResult, str, dict[str, str]] | str:
+        """The estimate with ``target``'s version changed where the workspace declares it, what was changed, and the digest of every
+        published POM that candidate rests on; or the reason there is none. The estimate's parsed descriptors are used: nothing is parsed again here."""
         chain = [(identity, estimate.local[identity]) for identity in (estimate.root, *estimate.selection.parents)]
         found = candidate_change(chain, estimate.inventory, target)
         if isinstance(found, str):
@@ -916,10 +933,19 @@ class DependencySession:
         try:
             with self.run.charged(phase):  # the candidate walk spends the allowance; none left, none started (Codex CP2 5th 1)
                 local = {**estimate.local, **changed}
-                _, after = self._walk(estimate.root, local, estimate.selection.reactor, phase, estimate.profiles)
+                session, after = self._walk(estimate.root, local, estimate.selection.reactor, phase, estimate.profiles)
         except DependencyStop as stop:
             return stop.reason
-        return after, change
+        # an active profile may still set another version: then this is no candidate for the change that was asked about
+        inventory = session.inventory(estimate.root, active_profiles=estimate.profiles)
+        declared = [d for d in inventory.declarations if d.stop is None] if isinstance(inventory, Inventory) else []
+        chosen = {node.version for node in after.nodes if node.key == target.key}
+        if (chosen and target.version not in chosen) or any(
+            d.version not in (None, target.version) for d in declared if (d.group, d.artifact) == target.key
+        ):
+            return "change_not_effective"
+        reads = self._reads.verified
+        return after, change, {str(identity): reads[identity][1] for identity in after.models_read if identity in reads}
 
     def _diff_locks(self, selector: str | None, against: str, phase: Phase) -> OperationResult:
         """Two locks of one project, or one lock for two targets or selections. Nothing is resolved, so nothing else compares."""
@@ -1049,7 +1075,8 @@ class DependencySession:
         if isinstance(candidate, str):
             limits.append(f"not available ({candidate})")
             return empty
-        after, change = candidate
+        after, change, models = candidate
+        empty = replace(empty, extra_models=models)
         rows = (based(f"impact of: {change}", "declared"),)
         stops, conflicts = len(estimate.closure.frontier), len(estimate.closure.conflicts)
         if stops or conflicts:
@@ -1063,7 +1090,10 @@ class DependencySession:
             return replace(empty, rows=(*rows, based("impact: this change alters no artifact", "published")))
         assert estimate.selection.module is not None
         folder = posixpath.dirname(estimate.selection.module.path)
-        sources, configs, digests = self._project_uses(folder, phase, limits)
+        project = self._project_uses(folder, phase, limits)
+        if project is None:
+            return replace(empty, rows=rows)
+        sources, configs, inputs, read = project
         imported = imported_groups(sources, {group for group, _ in changed})
         classified = {edge.target.key for edge in (*estimate.closure.edges, *after.edges) if edge.classifier}
         if isinstance(estimate.inventory, Inventory):  # the graph keeps one edge where the module declares the plain JAR too
@@ -1076,13 +1106,12 @@ class DependencySession:
         changes, archives = self._compared(ordered, phase, stop_at, limits)
         with self.run.charged(phase) as check:
             impact = assess(changes, sources, configs, folder, check)
-        named = named_files(impact)
         return replace(
             empty,
             rows=(*rows, *impact_rows(impact)),
-            coverage={"impact files read": len(digests), "impact files bound": len(named), "impact JARs": len(archives)},
-            extra_inputs={path: digests[path] for path in sorted(named)},
-            extra_models=archives,
+            coverage={"impact files read": read, "impact JARs": len(archives)},
+            extra_inputs=inputs,
+            extra_models={**models, **archives},
         )
 
     def _changed(
@@ -1103,42 +1132,44 @@ class DependencySession:
                 found[key] = one(was, None), one(now, _HIDDEN if uncertain else None)
         return found
 
-    def _project_uses(self, selected: str, phase: Phase, limits: list[str]) -> tuple[list[SourceFile], list[ConfigFile], dict[str, str]]:
-        """The project's Java imports and Spring configuration keys, read through the file policy within a file and a time limit.
-        Configuration files come first (there are few), then the selected module's sources."""
+    def _project_uses(
+        self, selected: str, phase: Phase, limits: list[str]
+    ) -> tuple[list[SourceFile], list[ConfigFile], dict[str, str], int] | None:
+        """The project's Java imports and Spring configuration keys, read through the file policy within a file and a time limit; the
+        receipt input that stands for them; and how many were read. None when the files could not be listed in time."""
         sources: list[SourceFile] = []
         configs: list[ConfigFile] = []
-        digests: dict[str, str] = {}
+        seen: dict[str, str] = {}
         unread: Counter[str] = Counter()
-        poms = {path for path, seen in self.name_reads.items() if path.endswith(".xml") and not seen.startswith("reason:")}
-        folders = {posixpath.dirname(path) for path in poms}
-
-        def module(path: str) -> str:
-            folder = posixpath.dirname(path)
-            while folder and folder not in folders:
-                folder = posixpath.dirname(folder)
-            return folder
-
         with self.run.charged(phase) as check:
             stop_at = self.run.clock() + IMPACT_READ_SECONDS
-            names, unlisted = self.files()
-            wanted = [path for path in names if is_config(path) or path.endswith(".java")]
-            wanted.sort(key=lambda path: (not is_config(path), module(path) != selected, path))
-            for number, path in enumerate(wanted):
+
+            def listing() -> None:
+                check()
+                if self.run.clock() >= stop_at:
+                    raise _ListingUnfinished
+
+            try:
+                files = project_files(*self.files(listing), selected)
+            except _ListingUnfinished:
+                limits.append(f"the project's files could not be listed in {IMPACT_READ_SECONDS:g} s: none was looked at")
+                return None
+            for number, path in enumerate(files.names):
                 check()
                 if number >= IMPACT_FILES or self.run.clock() >= stop_at:
-                    limits.append(f"project files looked at: {number} of {len(wanted)}")
+                    limits.append(f"project files looked at: {number} of {len(files.names)}")
                     break
                 try:
                     data = self._read_file(path)
                 except WorkspaceUnavailable as error:
                     unread[error.reason] += 1
+                    seen[path] = f"reason:{error.reason}"
                     continue
-                digests[path] = hashlib.sha256(data).hexdigest()
+                seen[path] = hashlib.sha256(data).hexdigest()
                 text = data.decode("utf-8", "replace")
                 if path.endswith(".java"):
-                    sources.append(read_java(path, module(path), text))
-                elif isinstance(found := read_config(path, module(path), text), str):
+                    sources.append(read_java(path, files.module(path), text))
+                elif isinstance(found := read_config(path, files.module(path), text), str):
                     unread[f"configuration {found}"] += 1
                 else:
                     configs.append(found)
@@ -1147,11 +1178,12 @@ class DependencySession:
             limits.append(f"{odd} import(s) in a form that is not read")
         if long := sum(file.unread for file in configs):
             limits.append(f"{long} configuration key(s) too long to be a property's")
-        if other := sum(path.endswith((".kt", ".groovy", ".scala")) for path in names):
-            limits.append(f"{other} Kotlin, Groovy or Scala file(s) not looked at")
-        if unlisted:
-            limits.append(f"{unlisted} folder(s) could not be listed")
-        return sources, configs, digests
+        if files.other:
+            limits.append(f"{files.other} Kotlin, Groovy or Scala file(s) not looked at")
+        if files.unlisted:
+            limits.append(f"{files.unlisted} folder(s) could not be listed")
+        read = sum(not found.startswith("reason:") for found in seen.values())
+        return sources, configs, {f"{PROJECT_FILES}{len(seen)}/{selected}": files.digest(seen)}, read
 
     def _compared(
         self,

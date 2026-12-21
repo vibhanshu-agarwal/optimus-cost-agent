@@ -195,6 +195,12 @@ def candidate_change(
         except _Stop:
             return False
 
+    def kind(entry: Dependency) -> tuple[str, str]:
+        try:
+            return interpolate(entry.type, properties), interpolate(entry.classifier or "", properties)
+        except _Stop:
+            return entry.type, entry.classifier or ""
+
     def bom(entry: Dependency) -> bool:
         return entry.scope == "import" and entry.type == "pom" and names_target(entry)
 
@@ -220,38 +226,39 @@ def candidate_change(
     direct = [d for d in known.declarations if (d.group, d.artifact) == key] if known else []
     versioned = {(d.type, d.classifier) for d in direct if d.declared_version is not None}
     changed_models: dict[Coordinate, PomModel] = {}
-    declared_in: Coordinate | None = None
-    if versioned:
-        for identity, model in chain:
-            if any(names_target(entry) and entry.version is not None for entry in model.dependencies):
-                entries = tuple(
-                    replace(entry, version=version) if names_target(entry) and entry.version is not None else entry
-                    for entry in model.dependencies
-                )
-                declared_in, changed_models[identity] = identity, replace(model, dependencies=entries)
-                break
-        else:
-            return "change_declared_by_a_published_parent"
+    declared_in: list[Coordinate] = []
+    left = set(versioned)
+    for identity, model in chain if versioned else ():  # the module and a parent may each version another type of it
+        own = [entry for entry in model.dependencies if names_target(entry) and entry.version is not None and kind(entry) in versioned]
+        if own:
+            entries = tuple(replace(entry, version=version) if entry in own else entry for entry in model.dependencies)
+            changed_models[identity] = replace(model, dependencies=entries)
+            declared_in.append(identity)
+            left -= {kind(entry) for entry in own}
+    if left:
+        return "change_declared_by_a_published_parent"
     # what management still has to move: each declaration without a version, and the JAR unless the module versions that itself
     unmanaged = ({(d.type, d.classifier) for d in direct} | {("jar", "")}) - versioned
     managed_in: list[Coordinate] = []
     if unmanaged:
         for identity, model in chain:  # an entry the project already has keeps its exclusions and scope
-            if mine := {(entry.type, entry.classifier or "") for entry in model.dependency_management if names_target(entry)}:
+            if mine := {kind(entry) for entry in model.dependency_management if names_target(entry)}:
                 management = tuple(replace(e, version=version) if names_target(e) else e for e in model.dependency_management)
                 changed_models[identity] = replace(changed_models.get(identity, model), dependency_management=management)
                 managed_in.append(identity)
                 unmanaged -= mine
     if unmanaged:  # last entry wins in a model
-        added = tuple(Dependency(*key, version, kind, classifier or None, None, None, (), False) for kind, classifier in sorted(unmanaged))
-        own = changed_models.get(root, own_model)
-        changed_models[root] = replace(own, dependency_management=(*own.dependency_management, *added))
+        added = tuple(
+            Dependency(*key, version, type_, classifier or None, None, None, (), False) for type_, classifier in sorted(unmanaged)
+        )
+        module = changed_models.get(root, own_model)
+        changed_models[root] = replace(module, dependency_management=(*module.dependency_management, *added))
         managed_in = [root, *(identity for identity in managed_in if identity != root)]
     places = " and ".join(map(str, managed_in))
-    if declared_in is None:
+    if not declared_in:
         return changed_models, f"manage {target.group}:{target.artifact} at {version} in {places}"
-    also = f" and manage it {'there' if managed_in == [declared_in] else f'in {places}'}" if managed_in else ""
-    return changed_models, f"declare {target} in {declared_in}{also}"
+    also = f" and manage it {'there' if managed_in == declared_in else f'in {places}'}" if managed_in else ""
+    return changed_models, f"declare {target} in {' and '.join(map(str, declared_in))}{also}"
 
 
 def _last_wins(entries: list[Dependency]) -> dict[Key, Dependency]:

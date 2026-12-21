@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import tracemalloc
 
 import pytest
 
@@ -67,8 +68,11 @@ def test_imports_are_read_before_the_first_type_and_never_from_comments() -> Non
         " . " * 300_000,
         "import a" + " " * 1_000_000 + "b;",
         "import a.b;" * 90_000,
+        '"' * 1_000_001,
+        '\\"' * 500_000,
+        " package a" * 100_000,
     ],
-    ids=["open-comments", "imports", "comments", "long-name", "dots", "spaces", "many"],
+    ids=["open-comments", "imports", "comments", "long-name", "dots", "spaces", "many", "quotes", "escapes", "packages"],
 )
 def test_a_hostile_source_file_is_read_in_linear_time(text: str) -> None:
     started = time.perf_counter()
@@ -98,7 +102,7 @@ def test_a_removed_a_differing_and_an_unaffected_import_are_told_apart() -> None
     assert "org.x.Gone: no longer in org.x:lib 2 (in 1); imported by src/main/java/com/acme/A.java" in text
     assert "impact: 1 imported type(s) or package(s) in 1 file(s) differ, perhaps not in their API: org.x.Diff [basis" in text
     assert "org.x.Same:" not in text and "java.util.List" not in text
-    assert "1 imported type(s) have the same class file in the compared artifacts" in text
+    assert "1 imported type(s) keep the size and checksum of their class file in the compared artifacts" in text
 
 
 def test_a_nested_static_or_wildcard_import_counts_for_its_outer_type_or_package() -> None:
@@ -267,7 +271,6 @@ def test_a_row_names_a_few_files_and_counts_the_rest() -> None:
     impact = di.assess((LIB,), tuple(java(f"src/main/java/com/acme/C{n}.java", "org.x.Gone") for n in range(9)), ())
     (row,) = [row for row in di.impact_rows(impact) if "org.x.Gone" in row]
     assert row.count(".java") == di.MAX_NAMED and f"and {9 - di.MAX_NAMED} more" in row
-    assert di.named_files(impact) == {f"src/main/java/com/acme/C{n}.java" for n in range(di.MAX_NAMED)}
 
 
 def test_tests_a_removed_type_reaches_are_listed_before_those_a_differing_one_does() -> None:
@@ -285,12 +288,11 @@ def test_tests_a_removed_type_reaches_are_listed_before_those_a_differing_one_do
     ]
 
 
-def test_rows_past_the_limit_are_counted_and_their_files_are_not_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rows_past_the_limit_are_counted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(di, "MAX_ROWS", 1)
     sources = (java("A.java", "org.x.Gone"), java("src/test/java/B.java", "org.x.Diff"), java("src/test/java/C.java", "org.x.Diff"))
     impact = di.assess((LIB,), sources, ())
     assert "impact: 1 more use(s) not listed" in "\n".join(di.impact_rows(impact))
-    assert di.named_files(impact) == {"A.java", "src/test/java/B.java"}
 
 
 def test_a_large_change_keeps_every_kind_of_row_and_its_limits_within_one_answer() -> None:
@@ -408,3 +410,70 @@ def test_the_comparison_stops_when_its_check_does() -> None:
 
     with pytest.raises(TimeoutError):
         di.assess((LIB,), (java("A.java", "org.x.Gone"),), (), check=stop)
+
+
+# what Codex's first review of Task 5 found
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "@Uses({Gone.class}) ",
+        '@Uses(value = "){ // /*", kind = \'"\') ',
+        '@A @B(x = {1, 2}, y = @C({"{"}))\n',
+        '@Doc(""" a "quoted" { import org.x.Text; """) ',
+    ],
+)
+def test_a_package_annotation_does_not_end_the_header(before: str) -> None:
+    found = di.read_java(
+        "package-info.java", "", f"{before}package app; import org.x.Gone;\n@I({{X.class}}) class T {{ import org.x.Late; }}"
+    )
+    assert (found.package, found.imports, found.unread) == ("app", (("org.x.Gone", False),), 0)
+
+
+def test_a_yaml_alias_is_charged_before_its_children_are_queued() -> None:
+    """A wide sequence that holds itself last queued all its children again on every visit."""
+    text = "a: &x [" + "1," * 5000 + "*x]"
+    tracemalloc.start()
+    try:
+        assert di.read_config("application.yml", "", text) == "too_large"
+        assert tracemalloc.get_traced_memory()[1] < 60 * 1024 * 1024
+    finally:
+        tracemalloc.stop()
+
+
+def test_two_spellings_of_one_property_are_one_property() -> None:
+    old, new = facts(properties={"spring.fooBar": None}), facts(properties={"spring.foo-bar": None})
+    configs = (config("spring.foo-bar=1\nspring.fooBar=1"),)
+    assert di.assess((change("org.x:auto", old, new),), (), configs).properties == ()
+    deprecated = facts(properties={"spring.foo-bar": ("error", "spring.new")})
+    (use,) = di.assess((change("org.x:auto", old, deprecated),), (), configs).properties
+    assert (use.name, use.what) == ("spring.foo-bar", "deprecated (error), replaced by spring.new")
+    mixed = facts(properties={"spring.foo-bar": None, "spring.fooBar": ("error", "spring.new")})
+    (use,) = di.assess((change("org.x:auto", old, mixed),), (), configs).properties
+    assert use.what == "deprecated differently by the compared artifacts"
+    (use,) = di.assess((change("org.x:auto", mixed, facts(properties={})),), (), configs).properties
+    assert use.what == "no longer listed by the compared artifacts"
+
+
+def test_a_wildcard_import_of_a_package_two_artifacts_share_is_ambiguous() -> None:
+    one = change("org.x:one", facts({"org.x.A": "1"}), facts({}))
+    two = change("org.x:two", facts({"org.x.B": "1"}), facts({"org.x.B": "1"}))
+    text = rows(one, two, sources=(java("A.java", "org.x.*"),))
+    assert "org.x.*: ambiguous, provided by org.x:one and org.x:two; 1 type(s) no longer in org.x:one 2" in text
+
+
+def test_the_projects_files_are_ordered_by_the_listing_alone_and_bound_as_one_set() -> None:
+    names = ["pom.xml", "web/pom.xml", "A.java", "web/src/B.java", "web/x/C.java", "web/application.yml", "K.kt", "readme.md"]
+    files = di.project_files(names, 2, "web")
+    assert files.names == ("web/application.yml", "web/src/B.java", "web/x/C.java", "A.java")
+    assert (files.module("web/x/C.java"), files.module("A.java"), files.other, files.unlisted) == ("web", "", 1, 2)
+    seen = dict.fromkeys(files.names, "1")
+    assert di.project_files(reversed(names), 2, "web").digest(seen) == files.digest(seen)
+    changed = [
+        di.project_files([*names, "D.java"], 2, "web"),
+        di.project_files([*names, "D.kt"], 2, "web"),
+        di.project_files(names, 3, "web"),
+    ]
+    digests = {files.digest(seen), files.digest({**seen, "A.java": "2"}), files.digest({}), *(other.digest(seen) for other in changed)}
+    assert len(digests) == 6

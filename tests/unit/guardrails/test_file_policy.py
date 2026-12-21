@@ -768,3 +768,18 @@ def test_the_name_admitter_judges_a_name_alone_whether_or_not_a_file_has_it(tmp_
     assert not admits("private/config.py") and not admits("private/missing.py")
     assert not admits(".env") and not admits("../outside.py") and not admits("/abs.py")
     assert not FilePolicy(tmp_path).admitter()("missing.py")  # the file gate still needs the file
+
+
+def test_a_listing_stops_when_its_check_does(tmp_path):
+    for number in range(20):
+        _write(tmp_path, f"d{number}/a.py", SENTINEL)
+    calls = []
+
+    def check():
+        calls.append(1)
+        if len(calls) > 5:
+            raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        FilePolicy(tmp_path).names(check)
+    assert len(calls) == 6

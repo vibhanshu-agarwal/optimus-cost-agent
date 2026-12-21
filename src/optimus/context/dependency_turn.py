@@ -27,6 +27,7 @@ from typing import Any, Final
 
 from context_engine.dependency_evidence import (
     OPERATIONS,
+    PROJECT_FILES,
     UNDATED_ROW_DAYS,
     Citation,
     OperationResult,
@@ -528,10 +529,12 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
     return operation, kwargs, selector
 
 
-def verify_receipt(receipt: str, *, read: Callable[[str], bytes], policy_digest: str, now: datetime) -> str | None:
+def verify_receipt(
+    receipt: str, *, read: Callable[[str], bytes], policy_digest: str, now: datetime, project: Callable[[str], str] | None = None
+) -> str | None:
     """The offline approval check: None when every bound fact still holds, otherwise the stable reason fresh planning is needed.
     It never calls the Gateway: bound workspace files are read again through the file policy, and each source must be within its
-    validity limit."""
+    validity limit. ``project`` gives the current digest of a `PROJECT_FILES` input; without it, one never holds."""
     try:
         data = json.loads(receipt)
         if data.get("schema") != RECEIPT_SCHEMA or not isinstance(data.get("blocks"), dict) or not isinstance(data.get("dispatches"), list):
@@ -548,7 +551,10 @@ def verify_receipt(receipt: str, *, read: Callable[[str], bytes], policy_digest:
                 return "dependency.receipt_invalid"  # an entry edited after it was bound
             for path, expected in entry["inputs"].items():
                 try:
-                    current = hashlib.sha256(read(path)).hexdigest()
+                    if path.startswith(PROJECT_FILES):
+                        current = project(path) if project is not None else "reason:not_checked"
+                    else:
+                        current = hashlib.sha256(read(path)).hexdigest()
                 except WorkspaceUnavailable as error:
                     current = f"reason:{error.reason}"
                 if current != expected:

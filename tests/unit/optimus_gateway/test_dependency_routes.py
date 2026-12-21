@@ -1212,6 +1212,23 @@ def test_a_changed_jar_is_reported_as_drift_and_its_coordinate_is_left_alone_for
     assert "drift" not in _archive(rig)[1]
 
 
+def test_other_bytes_are_drift_even_when_they_are_no_archive(rig: Rig) -> None:
+    """The projection error was returned first, so nothing was quarantined and the release was fetched again (Codex on Task 5)."""
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    original = _archive(rig)[1]
+    (content,) = _keys(rig, ":jar:")
+    kept = _entries(rig).pop(content)
+    _serve_jar(rig, b"no archive at all")
+    reply = _archive(rig)[1]
+    assert (reply["status"], reply["reason"]) == ("unknown", "artifact_digest_drift")
+    assert len(_keys(rig, "quarantine:jar:")) == 1
+    calls = len(rig.transport.calls)
+    assert _archive(rig)[1]["reason"] == "artifact_digest_drift" and len(rig.transport.calls) == calls
+    _entries(rig)[content] = kept
+    assert (_archive(rig)[1]["sha256"], _archive(rig)[1]["drift"]) == (original["sha256"], True)
+
+
 def test_a_race_that_stored_another_jar_first_serves_that_original_and_says_so(rig: Rig) -> None:
     _serve_jar(rig, SMALL_JAR)
     rig.open()

@@ -156,16 +156,21 @@ class FilePolicy:
 
         return admits
 
-    def names(self) -> tuple[tuple[str, ...], int]:
+    def names(self, check: Callable[[], None] = lambda: None) -> tuple[tuple[str, ...], int]:
         """Every file an `admitter` admits, and how many folders could not be listed. A full `walk` reads every file, which takes most of a
         minute on a large repository; this is for what must look at the tree during a person's turn. A path with no link on the way cannot
-        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate."""
+        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate. ``check`` runs for every entry and
+        may raise to stop."""
         links: set[tuple[str, ...]] = set()
-        entries = list(self._listing(_extended(str(self._root)), (), frozenset(), links))
+        entries = []
+        for found in self._listing(_extended(str(self._root)), (), frozenset(), links, check):
+            check()
+            entries.append(found)
         folders: dict[tuple[tuple[str, ...], bool], str | None] = {}
         admits = self.admitter()
         kept: list[str] = []
         for parts in sorted(parts for parts, listed in entries if listed):
+            check()
             if links and any(parts[:end] in links for end in range(1, len(parts) + 1)):
                 admitted = admits("/".join(parts))
             else:
@@ -185,10 +190,16 @@ class FilePolicy:
             yield self.decide(relative, purpose=purpose) if found[path] else self._decision(relative, "excluded.unreadable", ())
 
     def _listing(
-        self, folder: str, parts: tuple[str, ...], ancestors: frozenset[tuple[int, int]], links: set[tuple[str, ...]] | None = None
+        self,
+        folder: str,
+        parts: tuple[str, ...],
+        ancestors: frozenset[tuple[int, int]],
+        links: set[tuple[str, ...]] | None = None,
+        check: Callable[[], None] = lambda: None,
     ) -> Iterator[tuple[tuple[str, ...], bool]]:
         """(parts, True) for each file and (parts, False) for each folder that cannot be listed. A junction is followed, so what
         it reaches is judged by its real target, and one leading back to its own ancestor ends here: no path limit stops it now."""
+        check()
         try:
             facts = os.stat(folder)
             identity = (facts.st_dev, facts.st_ino)
@@ -203,7 +214,7 @@ class FilePolicy:
             if links is not None and (entry.is_symlink() or entry.is_junction()):
                 links.add(child)
             if entry.is_dir(follow_symlinks=False):
-                yield from self._listing(entry.path, child, ancestors | {identity}, links)
+                yield from self._listing(entry.path, child, ancestors | {identity}, links, check)
                 continue
             try:
                 is_file = entry.is_file()

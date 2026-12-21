@@ -6,16 +6,19 @@ whose class file differs; a configured property the artifacts no longer list, or
 not runtime reachability, and a listed test was not run. A class file may differ without its API changing.
 
 An artifact whose JAR was not read on both sides decides nothing: what it holds is counted as undecided, never as removed or
-unchanged. A JAR read in part (nested JARs, classes outside a package folder, unusable Spring metadata) loses nothing either. A type more than one compared artifact provides is ambiguous. Fully qualified names, reflection and uses with
+unchanged. A JAR read in part (nested JARs, classes outside a package folder or stored twice, unusable Spring metadata) loses
+nothing either. Class files are compared by the size and checksum their JAR records. A type more than one compared artifact provides is ambiguous. Fully qualified names, reflection and uses with
 no import are not seen. Configuration values never leave the reader, and a matched key is shown by its published name only.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import yaml
 
@@ -35,7 +38,10 @@ _MAX_NAME = 512  # characters of one import, package or key; what is longer is c
 _AMBIGUOUS = "ambiguous, provided by "
 _MAX_PARTS = 64  # dotted parts looked at in one name
 _IMPORT = re.compile(r"import\s+(?:static\s+)?([\w$.]+)")
-_PACKAGE = re.compile(r"package\s+([\w$.]+)")
+_PACKAGE = re.compile(r"(?:^|[ )])package ([\w$.]+)$")
+_TOKEN = re.compile(r"//|/\*|\"{3}|[\"'(){]")
+_CLOSE = {"//": "\n", "/*": "*/", '"""': '"""'}
+_LITERAL = {quote: re.compile(rf"(?:[^{quote}\\\n]|\\.)*{quote}") for quote in "\"'"}
 _DOTS = re.compile(r"\s*\.\s*")
 _TEST = re.compile(r"(?:^|/)src/(?:test[^/]*|[^/]*Test)/")
 _CONFIG = re.compile(r"(?:.*/)?(?:application|bootstrap)(?:-[^/]*)?\.(?:properties|ya?ml)")
@@ -114,26 +120,34 @@ class Impact:
     types: tuple[TypeUse, ...]
     properties: tuple[PropertyUse, ...]
     tests: tuple[AffectedTest, ...]
-    unchanged: int  # imported types the compared artifacts provide unchanged
+    unchanged: int  # imported types whose class files keep their size and checksum
     undecided: int  # imported types and configured properties of an artifact with an unread JAR
 
 
 # --- reading the workspace's own text --------------------------------------------------------------------------------
 
 
-def _without_comments(text: str) -> str:
+def _header(text: str) -> str:
+    """A Java file up to its first type body, without comments and literals. A brace inside parentheses is an annotation's."""
     out: list[str] = []
-    at = 0
-    for found in re.finditer(r"//|/\*", text):
-        if found.start() < at:
+    at = position = depth = 0
+    while (found := _TOKEN.search(text, position)) is not None:
+        token, position = found[0], found.end()
+        if token in "()":
+            depth = max(0, depth + (1 if token == "(" else -1))
             continue
-        out.append(text[at : found.start()])
-        line = found[0] == "//"
-        end = text.find("\n" if line else "*/", found.end())
-        if end < 0:
-            return "".join(out)
-        out.append(" ")
-        at = end + (1 if line else 2)
+        if token == "{":
+            if depth:
+                continue
+            return "".join((*out, text[at : found.start()]))
+        out += text[at : found.start()], " "
+        if token in _CLOSE:
+            end = text.find(_CLOSE[token], position)
+            at = position = len(text) if end < 0 else end + len(_CLOSE[token])
+        else:  # one that does not close on its line is no Java: the rest of the line goes with it
+            literal = _LITERAL[token].match(text, position)
+            line = text.find("\n", position)
+            at = position = literal.end() if literal is not None else line if line >= 0 else len(text)
     return "".join((*out, text[at:]))
 
 
@@ -142,20 +156,19 @@ def read_java(path: str, module: str, text: str) -> SourceFile:
     package = ""
     imports: dict[tuple[str, bool], None] = {}
     unread = 0
-    for statement in _without_comments(text.lstrip("\ufeff")).split("{", 1)[0].split(";"):
+    for statement in _header(text.lstrip("\ufeff")).split(";"):
         statement = _DOTS.sub(".", " ".join(statement.split()))  # one space at most, or a long run costs its square
-        wildcard = statement.endswith(".*")
-        if len(statement) > _MAX_NAME:
-            unread += statement.startswith(("import", "package"))
-        elif (found := _PACKAGE.fullmatch(statement)) is not None:
+        if (found := _PACKAGE.search(statement)) is not None and len(found[1]) <= _MAX_NAME:  # annotations may come first
             package = found[1]
-        elif (found := _IMPORT.fullmatch(statement.removesuffix(".*"))) is not None:
-            if len(imports) < MAX_IMPORTS:
-                imports[found[1], wildcard] = None
-            else:
-                unread += (found[1], wildcard) not in imports
-        elif statement.startswith("import"):
+        elif found is not None:
             unread += 1
+        elif statement.startswith("import"):
+            named = _IMPORT.fullmatch(statement.removesuffix(".*")) if len(statement) <= _MAX_NAME else None
+            entry = (named[1], statement.endswith(".*")) if named is not None else None
+            if entry is not None and (entry in imports or len(imports) < MAX_IMPORTS):
+                imports[entry] = None
+            else:
+                unread += 1
     return SourceFile(path, module, package, tuple(imports), unread)
 
 
@@ -199,7 +212,8 @@ def _yaml_keys(text: str) -> list[str] | str:
             pending: list[tuple[yaml.Node, str]] = [(document, "")] if document is not None else []
             while pending:
                 node, prefix = pending.pop()
-                budget -= 1
+                if not isinstance(node, yaml.ScalarNode):
+                    budget -= len(node.value)  # paid before they are queued: an alias may name them again and again
                 if budget < 0 or len(prefix) > 1000:
                     return "too_large"
                 if isinstance(node, yaml.SequenceNode) and node.value:
@@ -215,6 +229,37 @@ def _yaml_keys(text: str) -> list[str] | str:
     except yaml.YAMLError, RecursionError, ValueError:
         return "unreadable"
     return keys
+
+
+@dataclass(frozen=True)
+class ProjectFiles:
+    """The project's Java and Spring configuration files in the order they are read: a pure function of the file listing, so an
+    approval check can read the same ones again."""
+
+    names: tuple[str, ...]
+    folders: frozenset[str]  # those with a pom.xml
+    other: int  # files in other JVM languages, which are not looked at
+    unlisted: int  # folders that could not be listed
+
+    def module(self, path: str) -> str:
+        """The nearest folder above ``path`` that has a pom.xml, "" for the root."""
+        folder = path.rpartition("/")[0]
+        while folder and folder not in self.folders:
+            folder = folder.rpartition("/")[0]
+        return folder
+
+    def digest(self, seen: Mapping[str, str]) -> str:
+        """What an answer about these files rests on: which there are, and what each one looked at held (a digest or a reason)."""
+        return hashlib.sha256(json.dumps([self.names, self.other, self.unlisted, sorted(seen.items())]).encode("utf-8")).hexdigest()
+
+
+def project_files(names: Iterable[str], unlisted: int, selected: str) -> ProjectFiles:
+    """Configuration files first (there are few), then the selected module's sources."""
+    names = tuple(names)
+    folders = frozenset(name.rpartition("/")[0] for name in names if name.rpartition("/")[2] == "pom.xml")
+    wanted = [name for name in names if is_config(name) or name.endswith(".java")]
+    files = ProjectFiles(tuple(wanted), folders, sum(name.endswith((".kt", ".groovy", ".scala")) for name in names), unlisted)
+    return replace(files, names=tuple(sorted(wanted, key=lambda name: (not is_config(name), files.module(name) != selected, name))))
 
 
 # --- the comparison --------------------------------------------------------------------------------------------------
@@ -245,7 +290,7 @@ def gaps(change: ArtifactChange) -> tuple[str, ...]:
         if facts is None:
             continue
         said = [f"{facts.nested_archives} nested JAR(s) not read"] if facts.nested_archives else []
-        said += [f"{facts.unread_classes} class file(s) outside a package folder"] if facts.unread_classes else []
+        said += [f"{facts.unread_classes} class file(s) outside a package folder or stored twice"] if facts.unread_classes else []
         said += [f"Spring metadata {facts.metadata}"] if not _lists_properties(facts) else []
         said += [f"{facts.unread_properties} unusual property name(s)"] if facts.unread_properties else []
         if said:
@@ -371,10 +416,9 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
     """The same for a wildcard import. Which of the package's types a file uses is not known, so the changes are counted."""
     said = []
     gone = 0
-    for owner in changes:
-        if owner.old is None or package not in owner.old.classes:
-            continue
-        if not owner.decided:
+    owners = [change for change in changes if change.old is not None and package in change.old.classes]
+    for owner in owners:
+        if not owner.decided or owner.old is None:
             return None
         old, new = owner.old.classes[package], owner.new.classes.get(package, {}) if owner.new else {}
         removed = sum(name not in new for name in old)
@@ -386,46 +430,55 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
             said.append(
                 f"{removed} type(s) no longer in {owner.key} {owner.after or '(gone from the estimate)'}, {differs} with a differing class file"
             )
+    if said and len(owners) > 1:
+        said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
     return "; ".join(said) + (_may_be_elsewhere(changes) if gone else ""), gone > 0
 
 
 def _property_changes(
     changes: Sequence[ArtifactChange], configs: Sequence[ConfigFile], check: Callable[[], None]
 ) -> tuple[tuple[PropertyUse, ...], int]:
-    old: dict[str, tuple[str, str | None] | None] = {}
-    new: dict[str, tuple[str, str | None] | None] = {}
-    for change in changes:
-        old |= change.old.properties if change.old else {}
-        new |= change.new.properties if change.new else {}
+
+    def listed(sides: Iterable[ArchiveFacts | None]) -> dict[tuple[str, ...], dict[str, set[tuple[str, str | None] | None]]]:
+        """Each property in Spring's relaxed form (two spellings of one name are one property) -> its published names' entries."""
+        found: dict[tuple[str, ...], dict[str, set[tuple[str, str | None] | None]]] = {}
+        for facts in sides:
+            for name, entry in facts.properties.items() if facts else ():
+                found.setdefault(_relaxed(name), {}).setdefault(name, set()).add(entry)
+        return found
+
+    old, new = listed(change.old for change in changes), listed(change.new for change in changes)
     # releases whose properties are not known: one may still list a property, or be where it went
     blind = [change for change in changes if change.after is not None and (change.new is None or not _lists_properties(change.new))]
-    owned_by_unread = {name for change in blind if change.old for name in change.old.properties}
-    known = {_relaxed(name): name for name in sorted({*old, *new})}
-    used: dict[tuple[str, bool], dict[str, None]] = {}  # (published name, whether the key is below it) -> files
+    owned_by_unread = set(listed(change.old for change in blind))
+    used: dict[tuple[tuple[str, ...], bool], dict[str, None]] = {}  # (property, whether the key is below it) -> files
     for file in configs:
         check()
         for key in file.keys:
             parts = _relaxed(key)
             # the longest published name at or above the key: that property may be a map
-            end = next((end for end in _prefixes(parts) if parts[:end] in known), None)
+            end = next((end for end in _prefixes(parts) if parts[:end] in new or parts[:end] in old), None)
             if end is not None:
-                used.setdefault((known[parts[:end]], end < len(parts)), {})[file.path] = None
+                used.setdefault((parts[:end], end < len(parts)), {})[file.path] = None
     uses: list[PropertyUse] = []
-    undecided: set[str] = set()
-    for (name, below), paths in sorted(used.items()):
-        if name in new:
-            entry = new[name]
-            if entry is None:
+    undecided: set[tuple[str, ...]] = set()
+    for (target, below), paths in sorted(used.items()):
+        now, was = new.get(target, {}), old.get(target, {})
+        entries = set().union(*(now or was).values())
+        entry = next(iter(entries)) if len(entries) == 1 else None
+        if now:
+            if entries == {None}:
                 continue
-            what = f"{'already ' if old.get(name) == entry else ''}deprecated ({entry[0]})"
-        elif name in owned_by_unread:
-            undecided.add(name)
+            what = f"deprecated ({entry[0]})" if entry else "deprecated differently by the compared artifacts"
+            what = "already " + what if entries == set().union(*was.values()) else what
+        elif target in owned_by_unread:
+            undecided.add(target)
             continue
         else:
-            entry = old[name]
             what = "no longer listed by the compared artifacts"
             what += f" ({len(blind)} changed artifact(s) not read may list it)" if blind else ""
-        uses.append(PropertyUse(name, below, what + (f", replaced by {entry[1]}" if entry and entry[1] else ""), tuple(paths)))
+        what += f", replaced by {entry[1]}" if entry and entry[1] else ""
+        uses.append(PropertyUse(min(now or was), below, what, tuple(paths)))
     return tuple(sorted(uses, key=lambda use: use.what.startswith("already "))), len(undecided)  # what this change alters comes first
 
 
@@ -491,7 +544,7 @@ def impact_rows(impact: Impact) -> tuple[str, ...]:
     if impact.undecided:
         totals.append(f": {impact.undecided} used type(s) or propert(ies) belong to an artifact that was not read or read in part")
     if impact.unchanged:
-        totals.append(f": {impact.unchanged} imported type(s) have the same class file in the compared artifacts")
+        totals.append(f": {impact.unchanged} imported type(s) keep the size and checksum of their class file in the compared artifacts")
     published = [f" {use.name}: {use.what}; imported by {_few(use.files)}" for use in gone]
     published += [f" {use.name}: {use.what}; {'a key below it ' if use.below else ''}set in {_few(use.files)}" for use in properties]
     if differ:
@@ -509,13 +562,6 @@ def impact_rows(impact: Impact) -> tuple[str, ...]:
     )
 
 
-def named_files(impact: Impact) -> frozenset[str]:
-    """The workspace files the rows name: what the answer rests on, so what an approval binds."""
-    gone, properties, tests = _shown(impact)
-    lists = [use.files for use in gone] + [use.files for use in properties]
-    return frozenset(path for files in lists for path in files[:MAX_NAMED]) | {test.path for test in tests}
-
-
 __all__ = [
     "IMPACT_LABEL",
     "ArtifactChange",
@@ -527,7 +573,7 @@ __all__ = [
     "impact_rows",
     "imported_groups",
     "is_config",
-    "named_files",
+    "project_files",
     "read_config",
     "read_java",
 ]

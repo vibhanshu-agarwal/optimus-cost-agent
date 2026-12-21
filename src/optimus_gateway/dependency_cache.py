@@ -124,6 +124,15 @@ class DependencyCache:
             self._client.set(self._archive_quarantine(group, artifact, version), "1", px=QUARANTINE_MS)
         return "quarantined"
 
+    def archive_conflicts(self, group: str, artifact: str, version: str, jar_sha256: str) -> bool:
+        """Whether the identity already names another JAR than these verified bytes; it is quarantined then."""
+        with _fail_closed():
+            recorded = self._archive_pointer(group, artifact, version)
+            if recorded is None or recorded[0] == jar_sha256:
+                return False
+            self._client.set(self._archive_quarantine(group, artifact, version), "1", px=QUARANTINE_MS)
+        return True
+
     def archive_quarantined(self, group: str, artifact: str, version: str) -> bool:
         with _fail_closed():
             return self._client.get(self._archive_quarantine(group, artifact, version)) is not None

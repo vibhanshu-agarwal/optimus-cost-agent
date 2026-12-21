@@ -329,12 +329,14 @@ def _archive(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
         return {"status": "unknown", "reason": f"http_{jar.status}"}
     if hashlib.sha1(jar.body, usedforsecurity=False).hexdigest() != stated:
         return {"status": "unknown", "reason": "sidecar_mismatch"}
+    digest = hashlib.sha256(jar.body).hexdigest()
+    # other bytes than the recorded ones are drift whether or not they can be read
+    drifted = run.routes.cache.archive_conflicts(group, artifact, version, digest)
     try:
-        facts = dump_facts(project_archive(jar.body))
+        facts = b"" if drifted else dump_facts(project_archive(jar.body))
     except ArchiveRejected as rejected:
         return {"status": "unknown", "reason": rejected.reason}
-    digest = hashlib.sha256(jar.body).hexdigest()
-    if run.routes.cache.fill_archive(group, artifact, version, digest, facts) == "quarantined":
+    if drifted or run.routes.cache.fill_archive(group, artifact, version, digest, facts) == "quarantined":
         return _recorded_archive(run, group, artifact, version) or {"status": "unknown", "reason": "artifact_digest_drift"}
     return _archive_reply(group, artifact, version, digest, facts, source="central")
 

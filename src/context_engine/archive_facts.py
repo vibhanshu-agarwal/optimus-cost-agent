@@ -54,7 +54,7 @@ class ArchiveFacts:
     properties: Mapping[str, tuple[str, str | None] | None]  # name -> (deprecation level, replacement) or None
     metadata: MetadataState
     nested_archives: int  # JARs inside this one: their classes are not read
-    unread_classes: int  # class entries outside a plain package folder (`BOOT-INF/classes/...`)
+    unread_classes: int  # class entries outside a plain package folder (`BOOT-INF/classes/...`), or of a type stored twice
     unread_properties: int  # metadata entries whose name is not a plain property name
 
 
@@ -111,6 +111,9 @@ def project_archive(data: bytes) -> ArchiveFacts:
         raise ArchiveRejected("archive_malformed") from error
     classes: dict[str, dict[str, str]] = {}
     for (package, name), parts in sorted(entries.items()):
+        if len({entry for entry, _, _ in parts}) < len(parts):  # one name stored twice: which one a loader takes is not known
+            unread += len(parts)
+            continue
         text = json.dumps(sorted(parts), separators=(",", ":"))
         classes.setdefault(package, {})[name] = hashlib.sha256(text.encode("ascii")).hexdigest()[:16]
     return ArchiveFacts(classes, properties, state, nested, unread, skipped)
