@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 HOOK_FOLDER = "child_census"
+DIRECTORY_VARIABLE = "PYTEST_OPTIMUS_CHILD_CENSUS_DIR"
+LEGACY_DIRECTORY_VARIABLE = "OPTIMUS_TEST_CHILD_CENSUS_DIR"
 # Verdicts for one launch, worst first. A site is `launched_and_clean` only when every launch is clean.
 LAUNCH_VERDICTS = (
     "real_adapter_requested",
@@ -40,7 +42,9 @@ def site_for(file: str, function: str, line: int, sites: Iterable[dict[str, obje
 def hook_env_present(env: dict[str, str] | None, own_env: dict[str, str]) -> bool:
     """Whether a launch's environment carries the census hook: inherited, or rebuilt with it kept."""
     effective = own_env if env is None else env
-    return bool(effective.get("OPTIMUS_TEST_CHILD_CENSUS_DIR")) and HOOK_FOLDER in effective.get("PYTHONPATH", "")
+    return bool(effective.get(DIRECTORY_VARIABLE) or effective.get(LEGACY_DIRECTORY_VARIABLE)) and HOOK_FOLDER in effective.get(
+        "PYTHONPATH", ""
+    )
 
 
 def _ancestry(child: dict[str, object]) -> list[tuple[object, object]]:

@@ -1,9 +1,9 @@
-"""Tripwire for a child process that a test launches: did it reach the real known-folder adapter?
+"""Tripwire for a child process that a test launches: did it reach a real operator-root adapter?
 
 Test support only. A test adds `PRELUDE` as the first line of the child's own program and passes
 `environment(...)` to the launch it already makes. In the child, `install()` runs before any product
-import. It replaces the product's real Windows known-folder adapter, as soon as that module is
-imported, with a function that records the call and raises: the real folders are never resolved.
+import. It replaces the real Windows known-folder and POSIX home adapters as soon as the product's
+trusted-path module is imported. The replacement records the call and raises before resolution.
 
 A child that runs a script file or a module gets the same tripwire through
 `hooked_environment(...)`, which loads it at interpreter start-up instead.
@@ -64,7 +64,7 @@ def assert_no_real_adapter_access(record: Path) -> dict[str, object]:
     """Fail unless the tripwire provably loaded first and the child never asked for the real folders."""
     seen = observed(record)
     assert seen["loaded"] == 1 and seen["loaded_after_product_import"] == 0, f"tripwire did not load first: {seen}"
-    assert seen["real_adapter_calls"] == 0, f"the child asked for the real known folders: {seen}"
+    assert seen["real_adapter_calls"] == 0, f"the child asked for a real operator-root adapter: {seen}"
     assert seen["keyring_fail_selected"] == 1, f"the child's environment did not select keyring's fail backend: {seen}"
     return seen
 
@@ -81,6 +81,7 @@ def _refuse() -> object:
 
 def _arm(module: object) -> None:
     module._real_windows_known_folders = _refuse  # type: ignore[attr-defined]  # noqa: SLF001
+    module._real_posix_home = _refuse  # type: ignore[attr-defined]  # noqa: SLF001
     _note("trusted_paths_imported")
 
 

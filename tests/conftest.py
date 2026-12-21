@@ -232,16 +232,40 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _default_trusted_root_isolation(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """In an active run, a test that passes no folders gets its own synthetic ones, never real roots. In an xdist
-    worker the worker's own guard decides (Plan 11.30 Task 5)."""
+def _default_trusted_root_isolation(request: pytest.FixtureRequest) -> None:
+    """Give active Windows and Linux tests separate default operator roots, including in xdist workers."""
     context = request.config.stash.get(_RUN_CONTEXT, None)
     worker = request.config.stash.get(_XDIST_WORKER, None)
     guard_mode = context.guard_mode if context is not None else worker.guard_mode if worker is not None else None
-    if guard_mode != "pytest_process_guard":
+    if guard_mode == "pytest_process_guard":
+        monkeypatch = request.getfixturevalue("monkeypatch")
+        session_root = request.getfixturevalue("tmp_path_factory").getbasetemp() / "known-folders"
+        run_context_guard.redirect_for_test(monkeypatch, session_root, request.node.nodeid)
+    elif sys.platform == "linux" and guard_mode == "unsupported_platform":
+        # Active Linux runs report unsupported_platform; passive runs do not install a guard.
+        request.getfixturevalue("isolated_posix_operator_home")
+
+
+@pytest.fixture
+def isolated_posix_operator_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Redirect POSIX defaults even for tests that explicitly opt in during passive runs."""
+    if os.name != "posix":
+        yield
         return
-    session_root = request.getfixturevalue("tmp_path_factory").getbasetemp() / "known-folders"
-    run_context_guard.redirect_for_test(monkeypatch, session_root, request.node.nodeid)
+    from optimus.acp import trusted_paths
+
+    # Use a sibling of test workspaces, which often use tmp_path itself. Create it on first use.
+    # A collection can contain the same node twice, and each invocation needs its own home.
+    home_dir = tmp_path_factory.getbasetemp() / "operator-homes" / uuid.uuid4().hex
+
+    def resolve_test_home() -> SimpleNamespace:
+        home_dir.mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(home_dir=home_dir)
+
+    # Keep the isolation active even when the test undoes its own monkeypatches.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trusted_paths, "_real_posix_home", resolve_test_home)
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)

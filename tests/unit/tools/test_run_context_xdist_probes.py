@@ -24,7 +24,7 @@ _COLLECTION_KEYRING = type(keyring.get_keyring()).__module__
 
 
 @pytest.mark.parametrize("index", range(4))
-def test_xdist_probe(index: int, pytestconfig: pytest.Config) -> None:
+def test_xdist_probe(index: int, pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> None:
     """A core-parallel target for the nested xdist runs. Outside them it does nothing.
 
     `P1130_XDIST_PROBE_OUT` is a folder where each probe writes its own file of what it saw (never one shared file:
@@ -34,6 +34,9 @@ def test_xdist_probe(index: int, pytestconfig: pytest.Config) -> None:
     out = os.environ.get("P1130_XDIST_PROBE_OUT")
     if not out:
         return
+    from optimus.acp import trusted_paths
+
+    posix_home = trusted_paths._real_posix_home().home_dir  # noqa: SLF001 - exercise the worker's active fixture
     worker = os.environ.get("PYTEST_XDIST_WORKER", "")
     action = os.environ.get("P1130_XDIST_PROBE", "")
     state = xdist_context.current_worker()
@@ -46,6 +49,7 @@ def test_xdist_probe(index: int, pytestconfig: pytest.Config) -> None:
         "secret_visible": xdist_context.WORKER_INPUT in getattr(pytestconfig, "workerinput", {}),
         "keyring": type(keyring.get_keyring()).__module__,
         "collection_keyring": _COLLECTION_KEYRING,
+        "posix_home_is_synthetic": posix_home is not None and posix_home.is_relative_to(tmp_path_factory.getbasetemp()),
     }
     if action == "grandchild" and worker == "gw0":
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])  # noqa: S603 - fixed program
