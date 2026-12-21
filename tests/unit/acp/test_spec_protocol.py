@@ -647,7 +647,8 @@ async def test_permission_response_replays_approved_plan_before_prompt_response(
     assert completed_plans
 
 
-async def test_permission_cancel_option_does_not_execute_plan(tmp_path):
+@pytest.mark.parametrize("option_id", ["cancel", "not-an-offered-option"], ids=["rejected", "unknown-option"])
+async def test_unapproved_plan_reports_spend_without_execution(tmp_path, option_id):
     runner = FakeRunner()
     outbound = _recording_outbound()
     adapter = AcpDuplexAdapter(
@@ -675,7 +676,7 @@ async def test_permission_cancel_option_does_not_execute_plan(tmp_path):
     outbound.respond(
         permission_request["id"],
         {
-            "outcome": {"outcome": "selected", "optionId": "cancel"},
+            "outcome": {"outcome": "selected", "optionId": option_id},
         },
     )
     response = await prompt_task
@@ -683,6 +684,292 @@ async def test_permission_cancel_option_does_not_execute_plan(tmp_path):
     assert response["result"]["stopReason"] == "cancelled"
     assert len(runner.requests) == 1
     assert runner.requests[0].approval.approved is False
+
+
+@pytest.mark.parametrize("outcome", ["rejected", "cancelled"])
+@pytest.mark.parametrize("transport_abandoned", [False, True], ids=["live", "abandoned"])
+async def test_uncommitted_live_turn_reports_session_cost_once(tmp_path, outcome, transport_abandoned):
+    from optimus.acp.conversation import ConversationOutcome
+    from optimus.acp.lifecycle import TurnControl
+    from optimus.acp.spec import AcpPromptTurn
+
+    outbound = _recording_outbound()
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(FakeRunner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+    )
+    session_id = (
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    )["result"]["sessionId"]
+    outbound.notifications.clear()
+    session = adapter._sessions.get(session_id)
+    turn_control = TurnControl(session_id=session_id, turn_seq=1)
+    if transport_abandoned:
+        turn_control.request_transport_teardown()
+    turn = AcpPromptTurn(session_id=session_id, turn_seq=1, turn_control=turn_control)
+    result = AgentRunResult(
+        run_id=turn.run_id,
+        session_id=session_id,
+        execution_mode=ExecutionMode.AGENT,
+        status=AgentRunStatus.AWAITING_APPROVAL,
+        final_state="AWAITING_APPROVAL",
+        output_text="WRITE example.py\ncontent",
+        tool_calls=(),
+        total_cost_usd=Decimal("0.002"),
+        mutation_count=0,
+        provider_keys_resolvable=(),
+        plan_hash="hash-1",
+    )
+    adapter._apply_turn_cost(session, turn, planning_cost=result.total_cost_usd, planning_complete=True)
+
+    await adapter._commit_turn(
+        conversation=session.conversation,
+        turn=turn,
+        sanitized_user_prompt="Add a docstring",
+        result=result,
+        outcome=ConversationOutcome(outcome),
+    )
+
+    updates = [
+        notification["params"]["update"]
+        for notification in outbound.notifications
+        if notification["params"]["update"].get("sessionUpdate") == "usage_update"
+    ]
+    assert session.conversation.records == {}
+    if transport_abandoned:
+        assert updates == []
+    else:
+        assert len(updates) == 1
+        assert updates[0]["used"] == 0
+        assert updates[0]["size"] > 0
+        assert updates[0]["cost"] == {"amount": 0.002, "currency": "USD"}
+
+
+@pytest.mark.parametrize("prior_reading", [False, True], ids=["first-bound-turn", "after-metered-turn"])
+async def test_bound_no_dispatch_cancel_reuses_only_an_existing_context_pair(tmp_path, prior_reading):
+    from optimus.acp.conversation import ConversationOutcome
+    from optimus.acp.lifecycle import TurnControl
+    from optimus.acp.spec import AcpPromptTurn
+    from optimus.context.assembly import DispatchReading
+
+    class Route:
+        def __init__(self, reading):
+            self.reading = reading
+
+        def largest_dispatch(self):
+            return self.reading
+
+    outbound = _recording_outbound()
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(FakeRunner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+    )
+    session_id = (
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    )["result"]["sessionId"]
+    session = adapter._sessions.get(session_id)
+    turn_seq = 1
+    if prior_reading:
+        prior = AcpPromptTurn(session_id=session_id, turn_seq=1, turn_control=TurnControl(session_id=session_id, turn_seq=1))
+        prior.route_binder = Route(DispatchReading(tokens=23, capacity=100))
+        adapter._apply_turn_cost(session, prior, planning_cost=Decimal("0.002"), planning_complete=True)
+        await adapter._emit_usage_update(session_id=session_id, conversation=session.conversation, turn=prior)
+        assert [
+            n["params"]["update"]["used"] for n in outbound.notifications if n["params"]["update"].get("sessionUpdate") == "usage_update"
+        ] == [23]
+        outbound.notifications.clear()
+        turn_seq = 2
+
+    turn = AcpPromptTurn(session_id=session_id, turn_seq=turn_seq, turn_control=TurnControl(session_id=session_id, turn_seq=turn_seq))
+    turn.route_binder = Route(None)
+    result = AgentRunResult(
+        run_id=turn.run_id,
+        session_id=session_id,
+        execution_mode=ExecutionMode.AGENT,
+        status=AgentRunStatus.AWAITING_APPROVAL,
+        final_state="AWAITING_APPROVAL",
+        output_text="plan",
+        tool_calls=(),
+        total_cost_usd=Decimal("0.001"),
+        mutation_count=0,
+        provider_keys_resolvable=(),
+        plan_hash=f"hash-{turn_seq}",
+    )
+    adapter._apply_turn_cost(session, turn, planning_cost=result.total_cost_usd, planning_complete=True)
+    await adapter._commit_turn(
+        conversation=session.conversation,
+        turn=turn,
+        sanitized_user_prompt="Continue",
+        result=result,
+        outcome=ConversationOutcome.CANCELLED,
+    )
+
+    updates = [n["params"]["update"] for n in outbound.notifications if n["params"]["update"].get("sessionUpdate") == "usage_update"]
+    assert session.conversation.records == {}
+    if prior_reading:
+        assert len(updates) == 1
+        assert (updates[0]["used"], updates[0]["size"]) == (23, 100)
+        assert updates[0]["cost"] == {"amount": 0.003, "currency": "USD"}
+    else:
+        assert updates == []
+
+
+@pytest.mark.parametrize(
+    ("current_cost", "has_current_receipt", "prior_cost", "prior_unknown", "abandoned", "expected_text"),
+    [
+        (Decimal("0.001"), True, None, False, False, True),
+        (Decimal("0"), True, None, False, False, False),
+        (None, True, None, False, False, False),
+        (None, False, None, False, False, False),
+        (None, False, Decimal("0.002"), False, False, False),
+        (Decimal("0.001"), True, None, True, False, False),
+        (Decimal("0.001"), True, None, False, True, False),
+    ],
+    ids=[
+        "positive-current",
+        "zero-current",
+        "unknown-current",
+        "no-current-receipt",
+        "prior-spend-only",
+        "incomplete-session-total",
+        "abandoned",
+    ],
+)
+async def test_bound_first_turn_cancel_receipt_requires_complete_new_cost(
+    tmp_path, current_cost, has_current_receipt, prior_cost, prior_unknown, abandoned, expected_text
+):
+    from datetime import UTC, datetime
+
+    from optimus.acp.conversation import ConversationOutcome
+    from optimus.acp.lifecycle import TurnControl
+    from optimus.acp.spec import AcpPromptTurn
+    from optimus.usage.turn_settlement import StageReceipt
+
+    outbound = _recording_outbound()
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(FakeRunner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+    )
+    adapter._route_policy = object()  # trusted route-bound context has no fabricated fallback reading
+    session_id = (
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    )["result"]["sessionId"]
+    session = adapter._sessions.get(session_id)
+    if prior_cost is not None or prior_unknown:
+        prior = AcpPromptTurn(session_id=session_id, turn_seq=1, turn_control=TurnControl(session_id=session_id, turn_seq=1))
+        session.cost_settlement.record_attempt(
+            StageReceipt(
+                session_id=session_id,
+                turn_id=prior.run_id,
+                stage="classification",
+                attempt_id="prior-attempt",
+                gateway_request_id="prior-gateway",
+                outcome="completed",
+                reported_cost_usd=None if prior_unknown else prior_cost,
+                recorded_at=datetime.now(UTC),
+            )
+        )
+    turn_seq = 2 if prior_cost is not None or prior_unknown else 1
+    turn_control = TurnControl(session_id=session_id, turn_seq=turn_seq)
+    if abandoned:
+        turn_control.request_transport_teardown()
+    turn = AcpPromptTurn(session_id=session_id, turn_seq=turn_seq, turn_control=turn_control)
+    if has_current_receipt:
+        session.cost_settlement.record_attempt(
+            StageReceipt(
+                session_id=session_id,
+                turn_id=turn.run_id,
+                stage="classification",
+                attempt_id="current-attempt",
+                gateway_request_id="current-gateway",
+                outcome="completed",
+                reported_cost_usd=current_cost,
+                recorded_at=datetime.now(UTC),
+            )
+        )
+    adapter._apply_settled_cost(session, turn)
+    await adapter._commit_turn(
+        conversation=session.conversation,
+        turn=turn,
+        sanitized_user_prompt="Write something",
+        result=AgentRunResult(
+            run_id=turn.run_id,
+            session_id=session_id,
+            execution_mode=ExecutionMode.AGENT,
+            status=AgentRunStatus.TERMINATED,
+            final_state="CANCELLED",
+            output_text="cancelled",
+            tool_calls=(),
+            total_cost_usd=Decimal("0"),
+            mutation_count=0,
+            provider_keys_resolvable=(),
+            plan_hash=None,
+        ),
+        outcome=ConversationOutcome.CANCELLED,
+    )
+
+    updates = [n["params"]["update"] for n in outbound.notifications if n["params"]["update"].get("sessionUpdate") == "usage_update"]
+    messages = [
+        n["params"]["update"]["content"]["text"]
+        for n in outbound.notifications
+        if n["params"]["update"].get("sessionUpdate") == "agent_message_chunk"
+    ]
+    assert updates == []
+    receipts = [message for message in messages if "Session cost so far:" in message]
+    assert len(receipts) == (1 if expected_text else 0)
+    if expected_text:
+        assert receipts == ["Session cost so far: $0.001 USD (complete)." + AGENT_MESSAGE_BLOCK_SEPARATOR]
+
+
+async def test_terminal_context_reading_does_not_fall_back_to_text_when_usage_send_fails(tmp_path):
+    from datetime import UTC, datetime
+
+    from optimus.acp.lifecycle import TurnControl
+    from optimus.acp.spec import AcpPromptTurn
+    from optimus.context.assembly import DispatchReading
+    from optimus.usage.turn_settlement import StageReceipt
+
+    outbound = _recording_outbound()
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(FakeRunner()),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+    )
+    adapter._route_policy = object()
+    session_id = (
+        await _rpc(adapter, {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}})
+    )["result"]["sessionId"]
+    session = adapter._sessions.get(session_id)
+    turn = AcpPromptTurn(session_id=session_id, turn_seq=1, turn_control=TurnControl(session_id=session_id, turn_seq=1))
+    turn.route_binder = type("Route", (), {"largest_dispatch": lambda _self: DispatchReading(tokens=20, capacity=100)})()
+    session.cost_settlement.record_attempt(
+        StageReceipt(
+            session_id=session_id,
+            turn_id=turn.run_id,
+            stage="classification",
+            attempt_id="attempt",
+            gateway_request_id="gateway",
+            outcome="completed",
+            reported_cost_usd=Decimal("0.001"),
+            recorded_at=datetime.now(UTC),
+        )
+    )
+
+    async def fail_notify(*_args, **_kwargs):
+        raise OSError("simulated client write failure")
+
+    outbound.notify.side_effect = fail_notify
+    await adapter._emit_terminal_usage(turn=turn, conversation=session.conversation)
+
+    assert session.last_usage_context is None
+    assert outbound.notifications == []
 
 
 async def test_session_cancel_resolves_prompt_and_pending_permission(tmp_path):
@@ -1613,7 +1900,7 @@ async def test_session_new_endpoint_the_url_parser_rejects_is_an_invalid_param(t
             "params": {"cwd": str(tmp_path), "mcpServers": [{"type": "http", "name": "tools", "url": url}]},
         },
     )
-    assert response["error"] == {"code": -32602, "message": "invalid request"}
+    assert response["error"] == {"code": -32602, "message": "invalid request", "data": {"reason": "client_mcp.invalid_url"}}  # ADR-062
     assert sessions._sessions == {}
     assert outbound.requests == []
 
@@ -2229,6 +2516,8 @@ async def test_session_new_failure_releases_closed_state_id(tmp_path, monkeypatc
         assert response["error"]["code"] == (-32602 if failure == "configuration" else -32600)
         expected_message = "client MCP runtime not configured" if failure == "runtime-missing" else "invalid request"
         assert response["error"]["message"] == expected_message
+        expected_data = {"reason": "client_mcp.duplicate_server_name"} if failure == "configuration" else None  # ADR-062
+        assert response["error"].get("data") == expected_data
         assert outbound.requests == []
         assert operations == []
         assert sessions._sessions == {}

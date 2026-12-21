@@ -896,3 +896,41 @@ def test_persist_is_partial_when_an_expiry_was_not_applied(key, completed):
     synchronous = RedisAgentStateStore(client=SyncExpired().checked).persist_plan(plan_record())
     for result in (owner_backed, synchronous):
         assert (result.outcome.value, result.completed_substeps) == ("persistence_partial", completed)
+
+
+def test_a_damaged_record_reads_as_missing_and_never_quotes_the_stored_value():
+    """#726 site 3: both client paths, and both reads; only the failure's type is kept."""
+    from optimus.redis.async_bridge import RedisLoopOwner
+
+    client, synchronous = FakeAsyncRedis(), FakeRedis()
+    runtime = RedisRuntime(pool=_Pool().checked, client=client.checked, owner=RedisLoopOwner(name="p726-damaged"))
+    try:
+        for fake, store in ((client, runtime.sync_state_store()), (synchronous, RedisAgentStateStore(client=synchronous.checked))):
+            store.save_plan(plan_record())
+            assert store.load_plan(run_id="run-1", plan_hash="hash-1") == plan_record()
+            stored = fake.hgetalls["agent:plan:run-1:hash-1"]
+            for field, value in (
+                ("created_at_ms", "PRIVATEMARK"),
+                ("workspace_root", "PRIVATEMARK" + chr(0)),
+                ("task", b"PRIVATEMARK\xff"),
+            ):
+                fake.hgetalls["agent:plan:run-1:hash-1"] = {**stored, field: value}
+                with pytest.raises(KeyError) as caught:
+                    store.load_plan(run_id="run-1", plan_hash="hash-1")
+                assert "PRIVATEMARK" not in str(caught.value) and caught.value.__suppress_context__
+                assert store.latest_plan_for_run(run_id="run-1") is None
+    finally:
+        runtime.close(timeout=5.0)
+
+
+def test_a_client_defect_is_not_reported_as_a_missing_plan():
+    """#717: an unexpected error stays one. Only the stored value's own decoding reads as a missing plan."""
+
+    class Broken(dict):
+        def items(self):
+            raise TypeError("client defect")
+
+    client = FakeRedis()
+    client.hgetalls["agent:plan:run-1:hash-1"] = Broken(task="x")
+    with pytest.raises(TypeError, match="client defect"):
+        RedisAgentStateStore(client=client.checked).load_plan(run_id="run-1", plan_hash="hash-1")

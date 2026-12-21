@@ -22,10 +22,11 @@ from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -36,6 +37,9 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+
+if TYPE_CHECKING:
+    from pydantic_core import ErrorDetails
 
 __all__ = [
     "CACHE_WRITE_INPUT_MULTIPLIER",
@@ -89,7 +93,9 @@ SUMMARY_FIXTURE_DIGEST = (
 
 
 class RegistryError(Exception):
-    """The registry could not be loaded. ``code`` is ``YAML_REJECTED``, ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``."""
+    """The registry could not be loaded. ``code`` is ``YAML_REJECTED``, ``OVERRIDE_READ_FAILED``, ``OVERRIDE_NOT_UTF8``,
+    ``OVERRIDE_BUDGET_REFUSED`` or ``SCHEMA_INVALID``. ``detail`` never quotes the file: it names schema fields, and gives an
+    entry's position or a line number for anything else (#726)."""
 
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
@@ -152,6 +158,10 @@ _ALLOWED_TAGS = frozenset(
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
+def _line(node: yaml.Node) -> str:
+    return f"line {node.start_mark.line + 1}"
+
+
 class _StrictLoader(yaml.SafeLoader):
     """SafeLoader that also refuses anchors, aliases, merge keys, duplicates and non-plain tags."""
 
@@ -165,7 +175,7 @@ class _StrictLoader(yaml.SafeLoader):
 
     def construct_object(self, node: Any, deep: bool = False) -> Any:
         if node.tag not in _ALLOWED_TAGS and node.tag != _MERGE_TAG:
-            raise RegistryError("YAML_REJECTED", f"tag {node.tag!r} is not allowed")
+            raise RegistryError("YAML_REJECTED", f"a tag is not allowed ({_line(node)})")
         return super().construct_object(node, deep=deep)
 
     def construct_mapping(self, node: Any, deep: bool = False) -> dict[Hashable, Any]:
@@ -177,11 +187,11 @@ class _StrictLoader(yaml.SafeLoader):
                 raise RegistryError("YAML_REJECTED", "'<<' merge keys are not allowed")
             key = self.construct_object(key_node, deep=deep)
             if not isinstance(key, str):
-                raise RegistryError("YAML_REJECTED", f"mapping key {key!r} is not a string")
+                raise RegistryError("YAML_REJECTED", f"a mapping key is not a string ({_line(key_node)})")
             if key == "<<":
                 raise RegistryError("YAML_REJECTED", "'<<' merge keys are not allowed")
             if key in mapping:
-                raise RegistryError("YAML_REJECTED", f"duplicate key {key!r}")
+                raise RegistryError("YAML_REJECTED", f"a key appears twice ({_line(key_node)})")
             mapping[key] = self.construct_object(value_node, deep=deep)
         return mapping
 
@@ -189,6 +199,21 @@ class _StrictLoader(yaml.SafeLoader):
 def _load_yaml(path: Path) -> tuple[dict[str, Any], bytes]:
     raw = path.read_bytes()
     return _parse_yaml(raw, path.name), raw
+
+
+def _load_operator_yaml(path: Path) -> tuple[dict[str, Any], bytes]:
+    """`_load_yaml` for the one file the operator writes by hand (#726): one that cannot be read, or is not UTF-8, is refused
+    by name, never with its contents. Both details are safe to show (`binding.refusal_text`)."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise RegistryError("OVERRIDE_READ_FAILED", f"cannot read {path.name}") from exc
+    try:
+        raw.decode("utf-8")
+        return _parse_yaml(raw, path.name), raw
+    except UnicodeDecodeError:
+        raw = b""  # refused below, outside the handler: this exception holds the whole file, and this frame did
+    raise RegistryError("OVERRIDE_NOT_UTF8", f"{path.name} is not valid UTF-8")
 
 
 def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
@@ -201,13 +226,17 @@ def _parse_yaml(raw: bytes, name: str) -> dict[str, Any]:
             loader.dispose()
     except RegistryError:
         raise
-    except (yaml.YAMLError, UnicodeDecodeError) as exc:
-        raise RegistryError("YAML_REJECTED", f"{name}: {exc}") from exc
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        raise RegistryError("YAML_REJECTED", f"{name}: the document must be a mapping")
-    return data
+    # All but the first are PyYAML's raw conversion errors (#726); ArithmeticError is a float too large to represent.
+    except (yaml.YAMLError, ValueError, LookupError, ArithmeticError, RecursionError) as exc:
+        mark = getattr(exc, "problem_mark", None)
+        detail = type(exc).__name__ + (f" (line {mark.line + 1})" if mark is not None else "")
+    else:
+        if data is None:
+            data = {}
+        if isinstance(data, dict):
+            return data
+        detail = "the document must be a mapping"
+    raise RegistryError("YAML_REJECTED", f"{name}: {detail}")  # outside the handler: the caught error quotes the file (#726)
 
 
 def _combine(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
@@ -238,11 +267,22 @@ def canonical_decimal(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
+def _writable[Number: (Decimal, int)](value: Number) -> Number:
+    """A number the hash could not write down (``1e1000000``, or a count past Python's digit limit) is refused here, by field,
+    where it once escaped raw from the hashing (#726). Anything that can be hashed passes."""
+    try:
+        canonical_decimal(value) if isinstance(value, Decimal) else str(value)
+    except ArithmeticError, ValueError:
+        raise ValueError("this number is too large") from None
+    return value
+
+
 _CanonicalJson = PlainSerializer(canonical_decimal, return_type=str, when_used="json")
-NonNegativeDecimal = Annotated[Decimal, Field(ge=0, allow_inf_nan=False), _CanonicalJson]
-PositiveDecimal = Annotated[Decimal, Field(gt=0, allow_inf_nan=False), _CanonicalJson]
-StrictCount = Annotated[int, Field(ge=0, strict=True)]
-PositiveCount = Annotated[int, Field(gt=0, strict=True)]
+_Writable = AfterValidator(_writable)
+NonNegativeDecimal = Annotated[Decimal, Field(ge=0, allow_inf_nan=False), _Writable, _CanonicalJson]
+PositiveDecimal = Annotated[Decimal, Field(gt=0, allow_inf_nan=False), _Writable, _CanonicalJson]
+StrictCount = Annotated[int, Field(ge=0, strict=True), _Writable]
+PositiveCount = Annotated[int, Field(gt=0, strict=True), _Writable]
 StrictFlag = Annotated[bool, Field(strict=True)]
 
 
@@ -493,14 +533,14 @@ class Policy(BaseModel):
 
     @model_validator(mode="after")
     def unambiguous_and_frozen(self) -> Policy:
-        seen: dict[str, str] = {}
-        for model_id in self.models:
+        seen: dict[str, int] = {}
+        for position, model_id in enumerate(self.models, 1):
             if not model_id or any(character.isspace() for character in model_id):
-                raise ValueError(f"model id {model_id!r} must be non-empty with no whitespace")
+                raise ValueError(f"the id of model entry {position} must be non-empty with no whitespace")
             folded = model_id.casefold()
             if folded in seen:
-                raise ValueError(f"model ids {seen[folded]!r} and {model_id!r} differ only by case")
-            seen[folded] = model_id
+                raise ValueError(f"the ids of model entries {seen[folded]} and {position} differ only by case")
+            seen[folded] = position
         for name in ("output_reserve_tokens", "estimators", "role_price_blends", "models", "roles"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         return self
@@ -540,14 +580,47 @@ def _canonical_hash(policy: Policy) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _schema_keys(key: Any) -> frozenset[str]:
+    return frozenset(map(str, key if isinstance(key, type) and issubclass(key, StrEnum) else get_args(key)))
+
+
+_MAP_KEYS = {
+    name: _schema_keys(get_args(field.annotation)[0])
+    for model in BaseModel.__subclasses__()
+    if model.__module__ == __name__
+    for name, field in model.model_fields.items()
+    if get_origin(field.annotation) is dict
+}
+"""Each field that is a mapping, with the keys the schema defines for it: the roles for ``roles``, none for ``models``."""
+
+
+def _field(error: ErrorDetails, data: Any) -> str:
+    """Where in ``data`` a schema error is. A key the schema does not define there is the file's own text, so it is given as its
+    entry's position, counted from 1 (#726)."""
+    location, shown = error["loc"], []
+    for index, part in enumerate(location):
+        unknown_key = index > 0 and part not in _MAP_KEYS.get(str(location[index - 1]), {part})
+        unknown_field = error["type"] == "extra_forbidden" and index == len(location) - 1
+        inside = isinstance(data, Mapping) and part in data
+        if isinstance(part, int) or not (unknown_key or unknown_field):
+            shown.append(str(part))
+        else:
+            shown.append(f"entry {list(data).index(part) + 1}" if inside else "entry")
+        if inside or (isinstance(data, list) and isinstance(part, int)):
+            data = data[part]
+    return ".".join(shown) or "registry"
+
+
 def _refuse_operator_budget(layer: Mapping[str, Any], name: str) -> None:
     """Plan 12.15: a context budget acts only once it qualifies in the packaged defaults (#243), so an operator
     override may not set one for any model, not even as null or a packaged value."""
     models = layer.get("models")
     if isinstance(models, Mapping):
-        for model_id, entry in models.items():
+        for position, entry in enumerate(models.values(), 1):
             if isinstance(entry, Mapping) and "context_budget" in entry:
-                raise RegistryError("OVERRIDE_BUDGET_REFUSED", f"{name}: an operator override may not set models.{model_id}.context_budget")
+                raise RegistryError(
+                    "OVERRIDE_BUDGET_REFUSED", f"{name}: an operator override may not set context_budget (model entry {position})"
+                )
 
 
 def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None = None) -> RegistrySnapshot:
@@ -560,22 +633,27 @@ def load_registry(defaults: Path, *overrides: Path | None, operator: Path | None
     :param overrides: Optional trusted override paths (packaged overlays, fixtures). Skip None entries.
     :param operator: The operator's override, composed last, or None.
     :returns: The validated snapshot, effective policy identity and input provenance.
-    :raises OSError: If an input file cannot be read.
-    :raises RegistryError: If an input is invalid YAML, the operator's override sets a context budget, or the combined
-        policy fails schema validation.
+    :raises OSError: If the defaults or a trusted override cannot be read.
+    :raises RegistryError: If an input is invalid YAML, the operator's override cannot be read or sets a context budget,
+        or the combined policy fails schema validation.
     """
     base, base_raw = _load_yaml(defaults)
     combined = base
     input_hashes = [(defaults.name, hashlib.sha256(base_raw).hexdigest())]
     layers = [(path, False) for path in overrides if path is not None] + ([(operator, True)] if operator is not None else [])
     for path, is_operator in layers:
-        extra, extra_raw = _load_yaml(path)
+        extra, extra_raw = _load_operator_yaml(path) if is_operator else _load_yaml(path)
         if is_operator:
             _refuse_operator_budget(extra, path.name)  # checked on the same bytes the input hash records
         combined = _combine(combined, extra)
         input_hashes.append((path.name, hashlib.sha256(extra_raw).hexdigest()))
     try:
         policy = Policy.model_validate(combined)
+        effective_hash = _canonical_hash(policy)
+        return RegistrySnapshot(policy=policy, effective_hash=effective_hash, input_hashes=tuple(input_hashes))
     except ValidationError as exc:
-        raise RegistryError("SCHEMA_INVALID", str(exc)) from exc
-    return RegistrySnapshot(policy=policy, effective_hash=_canonical_hash(policy), input_hashes=tuple(input_hashes))
+        errors = exc.errors(include_url=False, include_context=False, include_input=False)
+        detail = "; ".join(f"{_field(error, combined)}: {error['msg']}" for error in errors)
+    except UnicodeEncodeError:  # text with a lone surrogate cannot be hashed
+        detail = "a text value cannot be encoded as UTF-8"
+    raise RegistryError("SCHEMA_INVALID", detail)  # outside the handlers: the caught error holds the file's values (#726)

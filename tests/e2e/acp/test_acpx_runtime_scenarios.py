@@ -648,6 +648,36 @@ def test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn(runs, 
     assert undelivered == [], "every reply except one held across a cancel was delivered"
 
 
+@pytest.mark.parametrize(
+    ("name", "step_id", "held_kind"),
+    [
+        ("cancel_classification_first_turn", "cancel-classification-first-turn", "systemone"),
+        ("cancel_after_dispatch_first_turn", "cancel-after-dispatch-first-turn", "chat"),
+    ],
+    ids=["before-planning-dispatch", "after-planning-dispatch"],
+)
+def test_first_turn_cancel_waits_for_the_scripted_zero_paid_reply(runs, name: str, step_id: str, held_kind: str) -> None:
+    """Cancellation settles its already charged classification/dispatch call before reporting terminal usage."""
+    run = runs(name)
+    step = next(step for step in run["scenario"]["steps"] if step["id"] == step_id)
+    calls = _turn_calls(run, step)
+    expected_calls = model_calls_of(step)
+    assert _call_names(calls) == expected_calls
+    assert all(row["outcome"] == "served" for row in calls)
+    held = [row for row in calls if row.get("held")]
+    assert len(held) == 1 and held[0]["kind"] == held_kind
+    for row in calls:
+        settled = run["settled"].get(_key(row))
+        assert settled is not None and settled.get("event") == "sent" and settled.get("status") == 200, (
+            f"the scripted zero-paid {row['kind']} reply did not settle: {settled}"
+        )
+    if name == "cancel_classification_first_turn":
+        assert expected_calls == ["systemone C1-a"], "classification cancellation must occur before any planning/answer dispatch"
+        assert run["steps"][step_id]["text"].count("Session cost so far: $0.00001 USD (complete).") == 1
+    else:
+        assert expected_calls == ["systemone D1-a", "chat D1-a"], "the first planning/answer dispatch is the cancelled call"
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_the_fixture_gateway_refused_only_what_the_scenario_expects_and_nothing_left_the_machine(runs, name: str) -> None:
     """Plan 12.17 Task 6 (K1, C2): vendor sends are observed by the fixture Gateway's socket guard, not assumed."""
@@ -675,9 +705,20 @@ def test_every_turn_ran_on_one_acp_session(runs, name: str) -> None:
 def test_optimus_kept_its_state_in_the_slot_redis_database(runs, name: str) -> None:
     """Optimus wrote the session's run metadata and cost series into the slot's database, and none of its keys or usage
     claims into any other, so no run adds to database 0; the run then deleted exactly what it found there."""
-    redis = runs(name)["redis"]
-    assert redis["gateway_requests"] > 0, redis
-    assert redis["required"]["metadata"] > 0 and redis["required"]["cost"] > 0, redis
+    run = runs(name)
+    redis = run["redis"]
+    if name == "cancel_classification_first_turn":
+        # This deliberately ends before any Gateway planning/answer dispatch. The scripted classifier reply is still
+        # settled and its receipt is checked on the stub/wire, but it has no Gateway request id for Redis telemetry.
+        step = run["scenario"]["steps"][0]
+        calls = _turn_calls(run, step)
+        assert _call_names(calls) == ["systemone C1-a"]
+        assert len(calls) == 1 and run["settled"].get(_key(calls[0]), {}).get("event") == "sent"
+        assert run["steps"][step["id"]]["text"].count("Session cost so far: $0.00001 USD (complete).") == 1
+        assert redis["gateway_requests"] == 0 and redis["run_keys"] == 0 and redis["required"] == {"metadata": 0, "cost": 0}, redis
+    else:
+        assert redis["gateway_requests"] > 0, redis
+        assert redis["required"]["metadata"] > 0 and redis["required"]["cost"] > 0, redis
     assert redis["any_keys"] == redis["run_keys"], f"a key of the run outside the known families: {redis}"
     assert redis["elsewhere"] == {} and redis["claims_elsewhere"] == {}, redis
     assert redis["deleted"] == redis["run_keys"] + redis["slot_claims"], redis

@@ -4865,14 +4865,6 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus_model_policy.registry:load_registry:exception_export",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection: load_registry wraps a schema validation failure of the curated, non-secret registry YAML in a typed RegistryError; production callers (launch gate, Gateway startup) export only its stable code, never the detail.",
-      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/acp/test_launch_gate_model_registry.py::test_an_untrustworthy_registry_blocks_launch",
-      "evidence_tier": "unit"
-    },
-    {
       "key": "tools.check_dependency_audit:main:stderr_export",
       "policy": "safe-by-construction",
       "rationale": "Only fixed diagnostics, pin counts and normalized public package, version and advisory IDs reach stderr. Raw tool output and exception metadata stay private.",
@@ -8366,6 +8358,38 @@
       "rationale": "Inspection: rebuilds the probe's three OSV request bodies from the probe contract's two public coordinates to compare their digests with the recorded ones, and serializes the same values in the product's form as in-memory replay keys; nothing is persisted, logged or sent off the loopback replay.",
       "sanitizer": "request bodies from released contract coordinates only",
       "test_node": "tests/unit/tools/test_plan12_memory_m5a.py::test_evaluate_osv_requests_are_rebuilt_and_proven_through_the_pinned_probe_chain",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:AcpDuplexAdapter._handle_session_new:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: logs one of two fixed templates with an allowlisted client-MCP setup code, an allowlisted definition rule ID or the exception's class name, never its text, a server name, a record or a credential. The test node proves the class name for an unknown setup cause. In the same file, test_session_new_names_the_cause_and_the_next_step proves the named causes, and test_an_unusable_definition_names_only_its_rule and test_a_rule_id_holding_definition_text_is_never_shown prove both definition outcomes.",
+      "sanitizer": "allowlisted code, rule ID or class name only",
+      "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_a_cause_outside_the_table_is_never_named",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.spec:AcpDuplexAdapter._handle_session_prompt:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: an exception that escapes a client-MCP renewal before an accepted cancel logs one fixed template with an allowlisted setup code or the exception's class name, never its text, a server name, a record or a credential. The test node proves the class name. In the same file, test_a_refused_renewal_names_the_cause_and_the_next_step proves the named causes, and test_a_rejected_renewal_answers_as_before and test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_refusal prove that a rejection and a cancel log nothing here.",
+      "sanitizer": "allowlisted code or class name only",
+      "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_an_unknown_renewal_failure_stays_generic_and_logs_only_its_class",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.launch_gate:resolve_launch_candidate:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: puts the accounting, memory index and memory store configuration errors' own text in the typed launch refusal (#726); that text is a fixed code, plus the file's name when the file cannot be read, never a path, a content or a value.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_config_reader_refusals.py::test_a_launch_refuses_a_configuration_it_cannot_read",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_model_policy.binding:refusal_text:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: returns a registry refusal's text only for the two codes whose detail is the override's file name, and the code alone for every other refusal, because those details can quote the file (#726). The two file-name cases are proven by test_a_launch_refuses_a_configuration_it_cannot_read and test_a_registry_override_that_is_not_utf8_is_refused_by_name.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/acp/test_config_reader_refusals.py::test_a_registry_override_value_yaml_cannot_convert_is_refused_without_the_value",
       "evidence_tier": "unit"
     }
   ]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -186,7 +187,10 @@ class ClientMcpDurableStore:
     def _read(
         self, workspace_digest: str, server_name: str, identity_fingerprint: str, *, hmac_key: bytes
     ) -> ClientMcpDurableRecord | None:
-        raw = self._keyring.get_password(self.service_name, self.entry_key(workspace_digest, server_name, identity_fingerprint))
+        try:
+            raw = self._keyring.get_password(self.service_name, self.entry_key(workspace_digest, server_name, identity_fingerprint))
+        except Exception:  # noqa: BLE001 - every backend failure becomes a typed refusal without the backend's text
+            raise ClientMcpTrustError("CREDENTIAL_STORE_READ_FAILED") from None
         if raw is None:
             return None
         try:
@@ -204,11 +208,13 @@ class ClientMcpDurableStore:
                 effect_ceiling=data["effect_ceiling"],
                 record_hmac=str(data["record_hmac"]),
             )
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise ClientMcpTrustError("RECORD_CORRUPT") from exc
+            if not re.fullmatch(r"[0-9a-f]{64}", data["record_hmac"]):  # compare_digest raises on non-ASCII text
+                raise ValueError
+            expected = compute_record_hmac(record, hmac_key=hmac_key)  # here: a field can parse and still fail to encode
+        except KeyError, OverflowError, RecursionError, TypeError, ValueError:
+            raise ClientMcpTrustError("RECORD_CORRUPT") from None  # the cause can hold the stored value
         if record.policy_compatibility != MCP_POLICY_COMPATIBILITY:
             raise ClientMcpTrustError("POLICY_MISMATCH")
-        expected = compute_record_hmac(record, hmac_key=hmac_key)
         if not hmac.compare_digest(expected, record.record_hmac):
             raise ClientMcpTrustError("INTEGRITY_FAILURE")
         return record

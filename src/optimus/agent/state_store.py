@@ -97,6 +97,29 @@ class _ExpiryNotApplied(RuntimeError):
     """EXPIRE answered false: the key it was meant to bound no longer exists."""
 
 
+class PlanRecordUnreadable(KeyError):
+    """A stored plan that no longer decodes (#726). A ``KeyError``: every reader treats it as a plan that is not there."""
+
+
+def _unreadable(run_id: str, exc: Exception) -> PlanRecordUnreadable:
+    """The decoder's own text can quote the stored value, so only its type is kept."""
+    _log_store_failure(run_id, "decode", exc)
+    return PlanRecordUnreadable("stored plan could not be decoded")
+
+
+def _log_store_failure(run_id: str, operation: str, exc: Exception, **facts: str) -> None:
+    from optimus.acp.debug_trace import DiagnosticLevel, acp_debug_log
+
+    acp_debug_log(
+        location="state_store.py:store_failure",
+        message="stored plan operation failed",
+        data={"operation": operation, "error_type": type(exc).__name__, **facts},
+        hypothesis_id="P726-PLAN-STORE",
+        run_id=run_id,
+        level=DiagnosticLevel.WARNING,
+    )
+
+
 def _attempt_result(completed: tuple[str, ...], *, uncertain: bool) -> PlanPersistenceResult:
     """Failed only when nothing was sent; otherwise partial with the substeps known to have landed.
 
@@ -126,7 +149,7 @@ class AgentPlanRecord(BaseModel):
     session_id: str | None = None
     task: str = Field(min_length=1)
     execution_mode: ExecutionMode
-    workspace_root: str = Field(min_length=1)
+    workspace_root: str = Field(min_length=1, pattern=r"^[^\x00]*$")  # no path holds a NUL; on POSIX, resolving one raises
     plan_hash: str = Field(min_length=1)
     plan_text: str = Field(min_length=1)
     gateway_request_id: str = Field(min_length=1)
@@ -382,11 +405,13 @@ class RedisAgentStateStore:
 
             try:
                 self.submit(steps)
-            except Exception:
+            except Exception as exc:
                 with lock:
                     attempt["abandoned"] = True
                     done, started = tuple(completed), attempt["started"]
-                return _attempt_result(done, uncertain=started)
+                result = _attempt_result(done, uncertain=started)
+                _log_store_failure(record.run_id, "save", exc, outcome=result.outcome.value)
+                return result
             return PlanPersistenceResult(outcome=PlanPersistenceOutcome.PERSISTED, completed_substeps=tuple(completed))
         key = _plan_key(run_id=record.run_id, plan_hash=record.plan_hash)
         mapping = _record_to_mapping(record)
@@ -404,8 +429,10 @@ class RedisAgentStateStore:
             completed.append("pointer")
             if not client.expire(latest_key, self._ttl_seconds):
                 raise _ExpiryNotApplied(latest_key)
-        except Exception:
-            return _attempt_result(tuple(completed), uncertain=sent)
+        except Exception as exc:
+            result = _attempt_result(tuple(completed), uncertain=sent)
+            _log_store_failure(record.run_id, "save", exc, outcome=result.outcome.value)
+            return result
         return PlanPersistenceResult(
             outcome=PlanPersistenceOutcome.PERSISTED,
             completed_substeps=tuple(completed),
@@ -416,10 +443,11 @@ class RedisAgentStateStore:
         if async_store is not None:
             return self.submit(lambda: async_store.load_plan(run_id=run_id, plan_hash=plan_hash))
         key = _plan_key(run_id=run_id, plan_hash=plan_hash)
-        raw = self._required_sync_client.hgetall(key)
-        if not raw:
-            raise KeyError("stored plan not found")
-        return _record_from_mapping(_decode_mapping(raw))
+        try:
+            stored = _decode_mapping(self._required_sync_client.hgetall(key))
+        except UnicodeDecodeError as exc:  # a decoding client fails inside the read
+            raise _unreadable(run_id, exc) from None
+        return _stored_record(stored, run_id=run_id)
 
     def latest_plan_for_run(self, *, run_id: str) -> AgentPlanRecord | None:
         async_store = self._async_store
@@ -486,10 +514,11 @@ class AsyncRedisAgentStateStore:
 
     async def load_plan(self, *, run_id: str, plan_hash: str) -> AgentPlanRecord:
         key = _plan_key(run_id=run_id, plan_hash=plan_hash)
-        raw = await self._client.hgetall(key)
-        if not raw:
-            raise KeyError("stored plan not found")
-        return _record_from_mapping(_decode_mapping(raw))
+        try:
+            stored = _decode_mapping(await self._client.hgetall(key))
+        except UnicodeDecodeError as exc:  # a decoding client fails inside the read
+            raise _unreadable(run_id, exc) from None
+        return _stored_record(stored, run_id=run_id)
 
     async def latest_plan_for_run(self, *, run_id: str) -> AgentPlanRecord | None:
         raw = await self._client.hgetall(_latest_plan_key(run_id=run_id))
@@ -571,6 +600,15 @@ def _decode_mapping(raw: Mapping[bytes | str, bytes | str]) -> dict[str, str]:
         value_text = value.decode("utf-8") if isinstance(value, bytes) else str(value)
         decoded[key_text] = value_text
     return decoded
+
+
+def _stored_record(stored: dict[str, str], *, run_id: str) -> AgentPlanRecord:
+    if not stored:
+        raise KeyError("stored plan not found")
+    try:
+        return _record_from_mapping(stored)
+    except (KeyError, ValueError, TypeError, ArithmeticError, RecursionError) as exc:
+        raise _unreadable(run_id, exc) from None
 
 
 def _record_from_mapping(mapping: dict[str, str]) -> AgentPlanRecord:

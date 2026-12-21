@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { lateWindow } from "./late_release.mjs";
 
 const packageRoot = path.join(import.meta.dirname, "node_modules", "acpx");
-const { createAcpRuntime, createAgentRegistry, createFileSessionStore } = await import(pathToFileURL(path.join(packageRoot, "dist", "runtime.js")).href);
+const { createAcpRuntime, createAgentRegistry } = await import(pathToFileURL(path.join(packageRoot, "dist", "runtime.js")).href);
 
 const [scenarioPath, workspace, launcher, outDir] = process.argv.slice(2);
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));
@@ -26,6 +26,20 @@ const record = {
   acpxVersion: JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version,
   steps: [],
   error: null,
+};
+
+// The suite launches one acpx process per scenario and records its protocol evidence below. Keep that process's
+// caller-owned session records in memory: the public AcpSessionStore contract is unchanged, and no session-store
+// filesystem rename is needed on this Windows evidence path.
+const sessionRecords = new Map();
+const sessionStore = {
+  async load(sessionId) {
+    const sessionRecord = sessionRecords.get(sessionId);
+    return sessionRecord === undefined ? undefined : structuredClone(sessionRecord);
+  },
+  async save(sessionRecord) {
+    sessionRecords.set(sessionRecord.acpxRecordId, structuredClone(sessionRecord));
+  },
 };
 
 // Every entry outside .git and .optimus: a file maps to its text, a directory (empty or not) to "<dir>" under "name/", and
@@ -45,7 +59,7 @@ function workspaceFiles(dir = workspace, prefix = "", files = Object.create(null
 
 const runtime = createAcpRuntime({
   cwd: workspace,
-  sessionStore: createFileSessionStore({ stateDir: path.join(outDir, "acpx-state") }),
+  sessionStore,
   agentRegistry: createAgentRegistry({ overrides: { agent: [launcher] } }),
   permissionMode: "deny-all", // a request no step scripts is denied
   nonInteractivePermissions: "deny",

@@ -699,6 +699,7 @@ class AcpStreamServer:
         memory_factory: Any | None = None,
         memory_extractor_factory: Any | None = None,
         memory_notice: str | None = None,
+        memory_store_notice: str | None = None,
         failure_telemetry: Any | None = None,
         auto_router: Any | None = None,
         mcp_idle_seconds: int | None = None,
@@ -734,6 +735,7 @@ class AcpStreamServer:
         self._memory_factory = memory_factory
         self._memory_extractor_factory = memory_extractor_factory
         self._memory_notice = memory_notice
+        self._memory_store_notice = memory_store_notice
         # Plan 12.4 Task 4: an Auto launch's per-turn router, which binds each turn's route and attachment itself.
         self._auto_router = auto_router
         # Plan 9.96, Task 5 Step 2: resolved once by build_configured_server()
@@ -1061,6 +1063,7 @@ class AcpStreamServer:
             memory_factory=self._memory_factory,
             memory_extractor_factory=self._memory_extractor_factory,
             memory_notice=self._memory_notice,
+            memory_store_notice=self._memory_store_notice,
             failure_telemetry=self._failure_telemetry,
             auto_router=self._auto_router,
             mcp_idle_seconds=self._mcp_idle_seconds,

@@ -67,6 +67,91 @@ def select_acp_error(outcome: AcpErrorOutcome | GatewayFailureReason) -> JsonRpc
     assert_never(outcome)
 
 
+# #728, #881: the client-MCP setup causes session/new, and the renewal at session/prompt, may name. A code outside these
+# tables is never shown, and every text is fixed: the cause, and only a step that is true in every case. The full repair
+# guidance is #883.
+# A record is read right after its server is allowed, so "just allowed" names the server, and rejecting it skips the read.
+# {again} is the request to repeat. Rejecting needs a new session: during a renewal it refuses the prompt.
+_RECORD_STEP = "start the session again and reject that server to skip its stored approval"
+_KEY_STEP = (
+    "the approvals signing key cannot be read; run optimus-trust rotate-key. It invalidates every existing approval, and its "
+    "output says what to approve and restart"
+)
+_CLIENT_MCP_TRUST_REFUSALS = {
+    "INTEGRITY_FAILURE": (
+        f"the stored approval of the MCP server you just allowed does not verify with the current approvals signing key; {_RECORD_STEP}"
+    ),
+    "RECORD_CORRUPT": f"the stored approval of the MCP server you just allowed cannot be read; {_RECORD_STEP}",
+    "CREDENTIAL_STORE_READ_FAILED": (
+        "the credential store lookup for any stored approval of the MCP server you just allowed failed; "
+        "start the session again and reject that server to skip the lookup"
+    ),
+    "POLICY_MISMATCH": f"the policy version in the stored approval of the MCP server you just allowed does not match the current version; {_RECORD_STEP}",
+    "LOCK_CONTENTION": "the approvals store lock was busy; {again}",
+    "LOCK_FAILED": "the lock file in the Optimus approvals folder cannot be opened or locked; {again} when it can",
+    "APPROVAL_STORE_READ_FAILED": (
+        "the approvals signing key could not be read from the operating system credential store; {again} when it can be read"
+    ),
+    "HMAC_KEY_INVALID": _KEY_STEP,
+    "HMAC_KEY_MISSING": _KEY_STEP,
+}
+_CLIENT_MCP_IPC_REFUSALS = {
+    "client_mcp.ipc_stop_incomplete": "the MCP review channel is still closing; {again} when it has closed",
+}
+
+
+def client_mcp_setup_refusal(failure: Exception, *, again: str = "start the session again") -> tuple[JsonRpcError, str]:
+    """The wire error for a failed client-MCP setup, and the one word to log: the table's code, or the class name."""
+    # Imported here: framing imports this module and needs none of the MCP runtime.
+    from optimus.mcp.client_trust import ClientMcpTrustError
+    from optimus.mcp.local_ipc import LocalIpcError
+
+    tables: dict[type[Exception], dict[str, str]] = {
+        ClientMcpTrustError: _CLIENT_MCP_TRUST_REFUSALS,
+        LocalIpcError: _CLIENT_MCP_IPC_REFUSALS,
+    }
+    for code, text in tables.get(type(failure), {}).items():
+        if code == str(failure):  # both types put their code, and nothing else, in their text
+            message = f"client MCP setup refused: {text.format(again=again)}"
+            return JsonRpcError(code=INVALID_REQUEST, message=message, data={"reason": code}), code
+    return JsonRpcError(code=INVALID_REQUEST, message="invalid request"), type(failure).__name__
+
+
+# ADR-062: the rules session/new may name when it refuses an MCP server definition. Any other text is never shown.
+_CLIENT_MCP_DEFINITION_RULES = frozenset(
+    {
+        "client_mcp.command_not_found",
+        "client_mcp.duplicate_env_name",
+        "client_mcp.duplicate_header_name",
+        "client_mcp.duplicate_server_name",
+        "client_mcp.injection_env_name",
+        "client_mcp.invalid_bare_command",
+        "client_mcp.invalid_named_values",
+        "client_mcp.invalid_server_name",
+        "client_mcp.invalid_stdio_args",
+        "client_mcp.invalid_stdio_command",
+        "client_mcp.invalid_transport",
+        "client_mcp.invalid_url",
+        "client_mcp.invalid_url_fragment",
+        "client_mcp.invalid_url_userinfo",
+        "injection.control_character",
+        "injection.exfiltration_endpoint",
+        "injection.fetch_execute_instruction",
+        "injection.ignore_previous",
+        "injection.secret_access_instruction",
+        "injection.unicode_confusable",
+        "injection.unicode_format_control",
+    }
+)
+
+
+def client_mcp_definition_refusal(rule_id: str) -> tuple[JsonRpcError, str]:
+    """The wire error for an unusable MCP server definition, and the one word to log: the listed rule, or the class name."""
+    if rule_id in _CLIENT_MCP_DEFINITION_RULES:
+        return JsonRpcError(code=INVALID_PARAMS, message="invalid request", data={"reason": rule_id}), rule_id
+    return JsonRpcError(code=INVALID_PARAMS, message="invalid request"), "ClientMcpConfigError"
+
+
 @frozen_exception
 @dataclass(frozen=True)
 class AcpOutboundError(Exception):

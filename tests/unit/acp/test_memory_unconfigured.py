@@ -38,6 +38,26 @@ def test_unconfigured_memory_command_is_local(tmp_path: Path, text: str) -> None
     asyncio.run(scenario())
 
 
+def test_a_memory_command_gives_the_launchs_own_reason_when_it_has_one(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        runner = Runner()
+        outbound = RecordingOutboundChannel()
+        adapter = AcpDuplexAdapter(
+            runner=checked_agent_runner(runner),
+            workspace_root=tmp_path,
+            sessions=InMemoryAcpSpecSessionStore(),
+            outbound=outbound,
+            context_attachment=make_attachment(),
+            memory_store_notice="Memory: unavailable (the container is stopped).",
+        )
+        session_id = await new_session(adapter, tmp_path, mode="chat")
+        response = await rpc(adapter, prompt_request(session_id, "/memory", "p-1"))
+        assert response["result"]["stopReason"] == "end_turn" and runner.requests == []
+        assert [text.strip() for text in _texts(outbound)] == ["Memory: unavailable (the container is stopped)."]
+
+    asyncio.run(scenario())
+
+
 def test_memory_factory_without_context_does_not_claim_store_is_unconfigured(tmp_path: Path) -> None:
     async def scenario() -> None:
         runner = Runner()

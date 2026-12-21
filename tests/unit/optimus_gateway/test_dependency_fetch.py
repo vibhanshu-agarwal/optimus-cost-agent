@@ -151,6 +151,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "100")
             self.end_headers()
             self.wfile.write(b"cut")
+        elif self.mode in {"stall_sized", "stall_unsized"}:
+            self.send_response(200)
+            if self.mode == "stall_sized":
+                self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"cut")
+            self.rfile.read(1)  # send nothing more until the client's side is shut down
         elif self.mode == "drip_head":
             for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"y" * 40:  # each receive returns quickly; the head never ends
                 self.wfile.write(bytes([byte]))
@@ -221,7 +228,39 @@ def test_a_cut_body_is_never_a_reply(server) -> None:
     server.mode = "short"
     with pytest.raises(df.FetchStop) as stopped:
         df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 5)
-    assert stopped.value.reason in {"reply_incomplete", "transport_IncompleteRead"}
+    assert stopped.value.reason == "reply_incomplete"  # an early end before the deadline is not a deadline
+
+
+@pytest.mark.parametrize("mode", ["stall_sized", "stall_unsized"])
+def test_a_body_the_watchdog_cuts_is_a_deadline_never_a_reply(server, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """#879: the cut reads as an empty chunk, which looks like the end of the body with or without a Content-Length.
+
+    The test makes the cut itself when the body stalls, so no timer decides the order. It shuts down only the send side:
+    after a full shutdown Windows may report an error instead of the empty chunk."""
+    server.mode = mode
+    now = [100.0]
+    deadline = now[0] + 30  # also bounds every receive if the cut does not work
+    socks: list[socket.socket] = []
+    chunks: list[bytes] = []
+    plain, read1 = df._connect, df.http.client.HTTPResponse.read1
+
+    def connect(host: str, timeout: float) -> socket.socket:
+        socks.append(plain(host, timeout))
+        return socks[-1]
+
+    def cut_when_stalled(response: df.http.client.HTTPResponse, n: int = -1) -> bytes:
+        if b"".join(chunks) == b"cut":
+            now[0] = deadline
+            socks[0].shutdown(socket.SHUT_WR)
+        chunks.append(read1(response, n))
+        return chunks[-1]
+
+    monkeypatch.setattr(df, "_connect", connect)
+    monkeypatch.setattr(df.http.client.HTTPResponse, "read1", cut_when_stalled)
+    with pytest.raises(df.FetchStop) as stopped:
+        df.HttpsTransport(clock=lambda: now[0]).exchange(_get(), deadline=deadline)
+    assert (stopped.value.reason, stopped.value.transient) == ("deadline", True)
+    assert b"".join(chunks) == b"cut" and chunks[-1] == b""  # the stop came from the empty read, after part of the body
 
 
 def test_a_drip_stops_at_the_deadline(server) -> None:

@@ -88,6 +88,7 @@ from optimus_model_policy.binding import (
     BindingError,
     auto_approval_literal,
     operator_override,
+    refusal_text,
     trusted_approval_literal,
     use_operator_override,
 )
@@ -392,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
     except WorkspaceRuntimeRootError as exc:
         print(f"optimus-trust: {exc.code}", file=sys.stderr)
         return 2
+    except OperatorPathConfigurationError as exc:
+        print(f"optimus-trust: {exc.user_message}", file=sys.stderr)
+        return exc.exit_code
 
     print(f"optimus-trust: unknown command '{args.command}'", file=sys.stderr)
     return 2
@@ -1250,7 +1254,7 @@ def _cmd_run_gateway(
         print(f"optimus-trust run-gateway: {exc.user_message}", file=sys.stderr)
         return 2
     except (BindingError, RegistryError, LaunchGateError) as exc:
-        print(f"optimus-trust run-gateway: model registry is not trustworthy ({exc.code}).", file=sys.stderr)
+        print(f"optimus-trust run-gateway: model registry is not trustworthy ({refusal_text(exc)}).", file=sys.stderr)
         return 2
 
     workspace_identity = resolve_workspace_identity(workspace_root)
@@ -1284,11 +1288,15 @@ def _cmd_run_gateway(
         hmac_key=hmac_key_source.hmac_key,
     )
     # #465 (ADR-036): the accounting a launch under this approval would serve, so an agent can still reuse this Gateway.
-    accounting_dir, accounting = gateway_accounting(
-        operator_paths.config_root,
-        None if approval is None else approval.security_literals.get(ACCOUNTING_LITERAL_NAME),
-        log=lambda msg: print(msg, file=sys.stderr),
-    )
+    try:
+        accounting_dir, accounting = gateway_accounting(
+            operator_paths.config_root,
+            None if approval is None else approval.security_literals.get(ACCOUNTING_LITERAL_NAME),
+            log=lambda msg: print(msg, file=sys.stderr),
+        )
+    except LocalInfrastructureError as exc:
+        print(f"optimus-trust run-gateway: {exc.code}: {exc.user_message}", file=sys.stderr)
+        return 2
 
     memory_dir, memory_index = gateway_memory_index(
         operator_paths.config_root,

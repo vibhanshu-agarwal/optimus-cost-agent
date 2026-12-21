@@ -192,6 +192,30 @@ uv run --no-sync pytest --no-cov tests/unit/tools/test_run_context.py
 
 The focused example does not satisfy a required coverage gate. Keep the repository's normal
 configuration and marker selection; do not clear `addopts` merely to run a focused subset.
+
+**Keep the full failure text.** Never filter a run's only copy of its output. Pytest prints each
+failure's traceback once, so `tail`, `Select-Object -Last` or a search on the live output can drop
+the one traceback that explains a failure (#741). Write everything to a kept file, save the exit
+status, then read back only the end. Set `LOG` to a new file outside the worktree for each run.
+
+```bash
+status=0
+uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 tests/unit/tools/test_run_context.py > "$LOG" 2>&1 || status=$?
+tail -n 30 "$LOG"; echo "pytest exit: $status"
+```
+
+```powershell
+$env:PYTEST_LOG = $LOG
+cmd /d /v:off /c 'uv run --no-sync python -m pytest -q --no-cov -o verbosity_assertions=2 tests/unit/tools/test_run_context.py > "%PYTEST_LOG%" 2>&1'
+$status = $LASTEXITCODE; Get-Content -LiteralPath $LOG -Tail 30; "pytest exit: $status"
+```
+
+`cmd` is there because Windows PowerShell can stop at a program's first error-stream line when
+it redirects that stream itself. `verbosity_assertions=2` is needed with `-q`, which otherwise
+shortens compared values. Leave `--tb` at its default. Name the log file wherever the result is
+reported. The same applies to `tools.testing.run_profile`: its test sessions write failure text only
+to the console. Briefs for local test runs carry this command.
+
 Record these identities before and after each reviewed run, alongside its exact command,
 platform/environment, exit status, output and run-context records:
 

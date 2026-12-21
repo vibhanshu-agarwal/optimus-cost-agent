@@ -18,6 +18,7 @@ from optimus_model_policy.binding import (
     approval_literal,
     auto_snapshot,
     operator_override,
+    refusal_text,
     trusted_snapshot,
     use_operator_override,
 )
@@ -41,9 +42,9 @@ from optimus_security.launch_manifest import (
     read_manifest_hmac_key,
     verify_gateway_child_manifest,
 )
-from optimus_security.memory_index_config import memory_index_literal
+from optimus_security.memory_index_config import MemoryIndexConfigError, memory_index_literal
 from optimus_security.memory_index_config import read as read_memory_index_config
-from optimus_security.memory_store_config import memory_store_literal
+from optimus_security.memory_store_config import MemoryStoreConfigError, memory_store_literal
 from optimus_security.memory_store_config import read as read_memory_store_config
 
 # Plan 9.96, Task 5 Step 4: these names must NEVER be read from the standalone
@@ -187,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             registry = auto_snapshot() if args.auto_composition else trusted_snapshot()
     except (BindingError, RegistryError) as exc:
-        print(f"optimus-local-gateway: model registry is not trustworthy ({exc.code}); refusing to start.", file=sys.stderr)
+        print(f"optimus-local-gateway: model registry is not trustworthy ({refusal_text(exc)}); refusing to start.", file=sys.stderr)
         return 2
 
     # Plan 12.2 Task 13 (Stage C): compose the shared test envelope from the actual ledger argument and
@@ -211,21 +212,29 @@ def main(argv: list[str] | None = None) -> int:
             captured_literal, accounting_config, accounting_refusal, references_bytes = read_accounting_config(accounting_dir)
             accounting_bound = accounting_literal(accounting_dir, captured_literal)
         except AccountingConfigError as exc:
-            print(f"optimus-local-gateway: accounting configuration is not usable ({exc.code}); refusing to start.", file=sys.stderr)
+            print(f"optimus-local-gateway: accounting configuration is not usable ({exc}); refusing to start.", file=sys.stderr)
             return 2
 
     # Plan 12.10: the same for the context index. A configuration that does not parse serves no index; models still work.
     memory_dir = None if args.memory_index_root is None else Path(args.memory_index_root)
     memory_bound = memory_config = None
     if memory_dir is not None:
-        captured_memory_literal, memory_config, _memory_refusal = read_memory_index_config(memory_dir)
+        try:
+            captured_memory_literal, memory_config, _memory_refusal = read_memory_index_config(memory_dir)
+        except MemoryIndexConfigError as exc:  # no bytes, so nothing to hold against the manifest
+            print(f"optimus-local-gateway: context index configuration is not usable ({exc}); refusing to start.", file=sys.stderr)
+            return 2
         memory_bound = memory_index_literal(memory_dir, captured_memory_literal)
 
     # Plan 12.11: the same for the memory store. A configuration that does not parse serves no memory; models still work.
     store_dir = None if args.memory_store_root is None else Path(args.memory_store_root)
     store_bound = store_config = None
     if store_dir is not None:
-        captured_store_literal, store_config, _store_refusal = read_memory_store_config(store_dir)
+        try:
+            captured_store_literal, store_config, _store_refusal = read_memory_store_config(store_dir)
+        except MemoryStoreConfigError as exc:
+            print(f"optimus-local-gateway: memory store configuration is not usable ({exc}); refusing to start.", file=sys.stderr)
+            return 2
         store_bound = memory_store_literal(store_dir, captured_store_literal)
 
     try:

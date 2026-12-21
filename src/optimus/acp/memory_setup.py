@@ -135,7 +135,7 @@ def run_setup(
     try:
         literal, _config, refusal = read(root)
     except MemoryIndexConfigError as exc:
-        raise MemorySetupError(f"The existing memory configuration cannot be read ({exc.code}). Move it aside and run this again.") from exc
+        raise MemorySetupError(f"The existing memory configuration cannot be read ({exc}). Move it aside and run this again.") from exc
     if refusal is not None:
         raise MemorySetupError(f"The existing memory configuration is not usable ({refusal}). Move it aside and run this again.")
     if literal is not None:
@@ -217,7 +217,7 @@ def run_store_setup(
         literal, _config, refusal = read_store(root)
     except MemoryStoreConfigError as exc:
         raise MemorySetupError(
-            f"The existing memory store configuration cannot be read ({exc.code}). Move it aside and run this again."
+            f"The existing memory store configuration cannot be read ({exc}). Move it aside and run this again."
         ) from exc
     if refusal is not None:
         raise MemorySetupError(f"The existing memory store configuration is not usable ({refusal}). Move it aside and run this again.")

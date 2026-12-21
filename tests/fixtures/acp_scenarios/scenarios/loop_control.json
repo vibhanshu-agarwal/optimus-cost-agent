@@ -44,6 +44,6 @@
      "expect": {"calls": ["systemone L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "chat L3-a", "answer"],
                 "chat_models": ["auto", "auto", "auto", "auto", "escalated", "escalated", "escalated"],
                 "options": [["loop-continue:allow_once", "loop-stop:reject_once"]],
-                "stop": ["cancelled", "cancelled"], "max_seconds": 5, "usage": "reported", "gaps": {"usage": "#750"}}}
+                "stop": ["cancelled", "cancelled"], "max_seconds": 5, "usage": "reported"}}
   ]
 }

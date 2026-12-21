@@ -147,6 +147,12 @@ def compose_identity(
     return GatewayIdentity(fields=fields, digest=_digest(fields, hmac_key))
 
 
+def carries(identity: GatewayIdentity, name: str, value: str | None, *, hmac_key: bytes) -> bool:
+    """Whether this identity was composed with this value for the field, as `compose_identity` would name it."""
+    absent = name in OPTIONAL_FIELDS and not value
+    return identity.fields.get(name) == (None if absent else _keyed(_FIELD_DOMAIN, hmac_key, name, value or ""))
+
+
 def profile_composition(profile: str) -> str:
     return f"test:{profile}"
 

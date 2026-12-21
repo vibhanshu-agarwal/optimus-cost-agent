@@ -79,8 +79,8 @@ _LOOPBACK = frozenset({"127.0.0.1", "localhost"})
 
 
 class MemoryIndexConfigError(ValueError):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
 
 
@@ -122,6 +122,8 @@ def _config_bytes(root: Path) -> bytes | None:
         data = path.read_bytes()
     except FileNotFoundError:
         return None
+    except OSError as exc:  # #726: named, never its contents
+        raise MemoryIndexConfigError("read_failed", f"cannot read {path.name}") from exc
     if len(data) > _MAX_BYTES:
         raise MemoryIndexConfigError("too_large")
     return data

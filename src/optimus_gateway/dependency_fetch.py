@@ -239,6 +239,7 @@ class HttpsTransport:
             sock.settimeout(self._left(deadline))
             chunk = response.read1(_READ_CHUNK)  # what has arrived: a drip cannot hold one read past the deadline
             if not chunk:
+                self._left(deadline)  # the watchdog's cut also reads as an empty chunk: then it is `deadline`, not the end
                 break
             size += len(chunk)
             if size > limit:

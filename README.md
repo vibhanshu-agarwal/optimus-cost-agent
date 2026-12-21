@@ -227,9 +227,11 @@ coverage epoch is appended to an fsynced outbox under `<per-user config root>/ac
 through the existing Gateway URL and key to `POST /v1/observability/usage-capture`. Only the Gateway holds the
 ledger's Postgres credential, in its own OS-keyring namespace, named by the nonsecret, launch-approved
 `accounting/gateway-accounting.json`. Without that configuration, or while Postgres is down, model work continues
-and capture accumulates locally. Each delivery pass reports the pending backlog, warning once at 256 MiB or 24 hours
-pending; nothing unacknowledged is deleted. The Gateway also keeps a bounded per-user copy of its diagnostic lines
-under `accounting/gateway-diagnostics/`: 64 MiB or UTC-day segments, kept 30 days within 256 MiB. The workspace's
+and capture accumulates locally. If that configuration, with any `savings-references.yaml` beside it, changes or
+cannot be read while an agent with a local Gateway is setting it up, the agent does not start and the Agent Panel
+says why. Each delivery pass reports the pending backlog, warning once at 256 MiB or 24 hours pending; nothing
+unacknowledged is deleted. The Gateway also keeps a bounded per-user copy of its diagnostic lines under
+`accounting/gateway-diagnostics/`: 64 MiB or UTC-day segments, kept 30 days within 256 MiB. The workspace's
 `.optimus/local-gateway.log` is unchanged.
 
 The cost-savings report (Plan 12.9, [ADR-034](docs/decisions/ADR-034-cost-savings-report-read-and-presentation.md))
@@ -1111,9 +1113,13 @@ integrations use the ndjson Agent Client Protocol flow above.
 | A known, exposed dispatcher method needs a local dependency that is unavailable | `INTERNAL_ERROR` (`-32603`) | `dependency unavailable` with `data.reason` set to `DEPENDENCY_UNAVAILABLE` |
 | A valid prompt, mode change or config change refers to an unavailable session | `RESOURCE_NOT_FOUND` (`-32002`) | `unknown session` with no error data. Absent and inaccessible retained sessions receive the same response. |
 | A second prompt arrives while the session is executing a turn or serving a usage report | `TURN_BUSY` (`-32913`) | `a turn is already in progress` with no error data. The first request continues to own its result. |
+| `session/new` rejects an `mcpServers` entry with a typed `ClientMcpConfigError` | `INVALID_PARAMS` (`-32602`) | `invalid request`. For a rule on the fixed list, `data.reason` is its ID, for example `client_mcp.invalid_url`; otherwise there is no error data ([ADR-062](docs/decisions/ADR-062-client-mcp-definition-rule-id-in-the-answer.md)) |
+| A prompt must renew suspended MCP servers and the renewal is refused | `MCP_REOPEN_REFUSED` (`-32912`) | `data.reason` is `mcp_reopen_refused`. A setup failure on the fixed list also sets `data.cause`, and its message says what to do. |
 
-Unknown and policy-disabled methods use `METHOD_NOT_FOUND`. Malformed session
-request shapes use `INVALID_REQUEST`. The prompt handler checks session
+Unknown and policy-disabled methods use `METHOD_NOT_FOUND`. When a
+request handler rejects the envelope, it uses `INVALID_REQUEST`. The argument checks in
+[ADR-057](docs/decisions/ADR-057-acp-invalid-parameters.md) use `INVALID_PARAMS`, with no error data
+except as the table shows. The prompt handler checks session
 availability before checking whether the prompt contains usable text. NDJSON returns
 `METHOD_NOT_FOUND` for unsupported requests such as `session/load`, regardless of whether
 the supplied session is privately retained. A `session/cancel` notification still cancels
@@ -1182,7 +1188,7 @@ optimus-cost-agent/
 |----------|---------|
 | [docs/README.md](docs/README.md) | Index of every current document; older versions are in each folder's `archive/` |
 | [docs/Optimus-Cost-Agent-Architecture-v2.27.pdf](docs/Optimus-Cost-Agent-Architecture-v2.27.pdf) | High-level design; v2.27 describes the split CI check (§12, #831); v2.26 adds the Agent-mode answer to the Auto recovery escalation (§14.8, #512); cost-savings report and its durable accounting source at `a88fde8`; earlier scoped pins retained; Plans 12.10 to 12.13's memory (M1, M3 including backups and import, M2a `/why` and ranked ambiguity) not yet covered: see ADR-037 to ADR-046 and Plans 12.12 and 12.13 |
-| [docs/Optimus-Cost-Agent-LLD-v2.51.pdf](docs/Optimus-Cost-Agent-LLD-v2.51.pdf) | Low-level design; v2.51 (#841) corrects only the §4A Plan/Chat WEB permission matrix to match the mode guard (Plan/Chat No; Agent Yes with existing controls); v2.50 (#512) adds the Agent-mode answer form and settlement (§4B.1, §13.11.1, §13.11.3); v2.49 (#576) corrects the EDIT failure lifecycle (§4B.5); usage-report route, ACP commands, accounting ownership and reference/snapshot contracts at `a88fde8`; Plans 12.10 to 12.13's memory (M1, M3 including backups and import, M2a `/why` and ranked ambiguity) not yet covered: see ADR-037 to ADR-046 and Plans 12.12 and 12.13 |
+| [docs/Optimus-Cost-Agent-LLD-v2.52.pdf](docs/Optimus-Cost-Agent-LLD-v2.52.pdf) | Low-level design; v2.52 (#722) states the quoted form for directive paths that hold a space (§4B.1, §4B.3); v2.51 (#841) corrects only the §4A Plan/Chat WEB permission matrix to match the mode guard (Plan/Chat No; Agent Yes with existing controls); v2.50 (#512) adds the Agent-mode answer form and settlement (§4B.1, §13.11.1, §13.11.3); v2.49 (#576) corrects the EDIT failure lifecycle (§4B.5); usage-report route, ACP commands, accounting ownership and reference/snapshot contracts at `a88fde8`; Plans 12.10 to 12.13's memory (M1, M3 including backups and import, M2a `/why` and ranked ambiguity) not yet covered: see ADR-037 to ADR-046 and Plans 12.12 and 12.13 |
 | [docs/Optimus-Cost-Agent-Test-Strategy-v1.12.pdf](docs/Optimus-Cost-Agent-Test-Strategy-v1.12.pdf) | Testing approach; v1.12 describes the split CI check and its measured run times (§8A, §16.2, #831); real Postgres report tier and Plan 12.9's qualified evidence, preserving failed Windows and separately successful Linux PR/main gates |
 | [docs/Optimus-Cost-Agent-Agent-Execution-Guardrails-and-Workflow-Strategy-v1.5.pdf](docs/Optimus-Cost-Agent-Agent-Execution-Guardrails-and-Workflow-Strategy-v1.5.pdf) | Execution guardrails |
 | [AGENTS.md](AGENTS.md) | Agent behavior, logging, safety, and testing gates |
