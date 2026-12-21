@@ -655,7 +655,7 @@ def log_provider_attempts(
 
 
 # Fixed admission refusal reasons (optimus.acp.conversation and spec's fallback).
-PROMPT_REFUSAL_REASONS = frozenset({"cap", "cap_closed", "reservation", "delivery_indeterminate", "refused"})
+PROMPT_REFUSAL_REASONS = frozenset({"cap", "cap_closed", "reservation", "delivery_indeterminate", "refused", "masked_workspace_reference"})
 # Fixed refusals of a prompt request before any turn starts (spec `_handle_session_prompt`, correction plan v4 C5).
 PRE_RUN_REFUSAL_REASONS = frozenset(
     {
