@@ -283,8 +283,10 @@ class DependencyRun:
         origin: Origin | None = None,
         grant: str | None = None,
         ready: Callable[[], None] | None = None,
+        until: float | None = None,
     ) -> dict[str, Any]:
-        """One dependency action (not ``open``) under ``phase``'s allowance. Raises `DependencyStop` to refuse or discard.
+        """One dependency action (not ``open``) under ``phase``'s allowance, and by ``until`` on `clock` if that is sooner.
+        Raises `DependencyStop` to refuse or discard.
         ``ready`` is the host's last check, run after any wait for a request slot and just before transport; it raises
         `DependencyStop` to send nothing (Codex CP2 third re-review 1).
 
@@ -322,7 +324,8 @@ class DependencyRun:
             raise DependencyStop("dependency.selector_malformed") from None
         self._admit(action, fields, origin, grant)
         with self._window(phase) as deadline:
-            return self._remember(action, fields, self._send(route, action, fields, deadline, ready=ready))
+            by = deadline if until is None else min(deadline, until)
+            return self._remember(action, fields, self._send(route, action, fields, by, ready=ready))
 
     @contextmanager
     def charged(self, phase: Phase) -> Iterator[Callable[[], None]]:

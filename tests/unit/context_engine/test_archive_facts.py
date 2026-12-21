@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import struct
@@ -203,3 +204,19 @@ def test_facts_past_their_bound_are_refused_not_cut(monkeypatch: pytest.MonkeyPa
 def test_a_release_names_one_fixed_artifact() -> None:
     assert all(is_release(v) for v in ("1.0", "4.1.3", "6.6.13.Final", "33.0-jre", "2.0.0-M1", "1.0-20261221"))
     assert not any(is_release(v) for v in ("1.0-SNAPSHOT", "1-snapshot", "SNAPSHOT", "LATEST", "release", "1.0-20261221.101500-3"))
+
+
+def test_a_changed_projection_changes_its_schema() -> None:
+    """The Gateway serves stored facts for as long as their schema is this one. If this digest changes, bump `FACTS_SCHEMA`."""
+    metadata = b'{"properties":[{"name":"a.b","deprecation":{"level":"error","replacement":"a.c"}},{"name":"bad name"}]}'
+    entries = {
+        "org/x/A.class": b"1",
+        "org/x/A$B.class": b"2",
+        "META-INF/versions/17/org/x/A.class": b"3",
+        "BOOT-INF/classes/org/x/C.class": b"4",
+        "BOOT-INF/lib/in.jar": b"5",
+        "META-INF/spring-configuration-metadata.json": metadata,
+    }
+    pinned = {"optimus.dependency.archive_facts/1": "hex:22e896c11677aeba"}
+    digest = hashlib.sha256(af.dump_facts(af.project_archive(jar(entries)))).hexdigest()[:16]
+    assert f"hex:{digest}" == pinned[af.FACTS_SCHEMA]

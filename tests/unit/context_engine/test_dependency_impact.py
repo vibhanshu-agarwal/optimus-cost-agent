@@ -59,8 +59,16 @@ def test_imports_are_read_before_the_first_type_and_never_from_comments() -> Non
 
 @pytest.mark.parametrize(
     "text",
-    ["/*" * 500_000, "import " * 150_000, "/* */" * 200_000, "import a." + "b." * 300_000 + "C;", " . " * 300_000],
-    ids=["open-comments", "imports", "comments", "long-name", "dots"],
+    [
+        "/*" * 500_000,
+        "import " * 150_000,
+        "/* */" * 200_000,
+        "import a." + "b." * 300_000 + "C;",
+        " . " * 300_000,
+        "import a" + " " * 1_000_000 + "b;",
+        "import a.b;" * 90_000,
+    ],
+    ids=["open-comments", "imports", "comments", "long-name", "dots", "spaces", "many"],
 )
 def test_a_hostile_source_file_is_read_in_linear_time(text: str) -> None:
     started = time.perf_counter()
@@ -88,9 +96,9 @@ def test_test_membership_follows_the_source_set_folder(path: str, test: bool) ->
 def test_a_removed_a_differing_and_an_unaffected_import_are_told_apart() -> None:
     text = rows(LIB, sources=(java("src/main/java/com/acme/A.java", "org.x.Gone", "org.x.Same", "org.x.Diff", "java.util.List"),))
     assert "org.x.Gone: no longer in org.x:lib 2 (in 1); imported by src/main/java/com/acme/A.java" in text
-    assert "org.x.Diff: class file differs in org.x:lib 1 -> 2; imported by src/main/java/com/acme/A.java" in text
+    assert "impact: 1 imported type(s) or package(s) in 1 file(s) differ, perhaps not in their API: org.x.Diff [basis" in text
     assert "org.x.Same:" not in text and "java.util.List" not in text
-    assert "1 imported type(s) of the compared artifacts are unchanged" in text
+    assert "1 imported type(s) have the same class file in the compared artifacts" in text
 
 
 def test_a_nested_static_or_wildcard_import_counts_for_its_outer_type_or_package() -> None:
@@ -104,25 +112,30 @@ def test_a_nested_static_or_wildcard_import_counts_for_its_outer_type_or_package
 
 
 def test_a_package_two_artifacts_share_is_resolved_by_type_and_a_shared_type_is_ambiguous() -> None:
-    one = change("org.x:one", facts({"org.x.A": "1", "org.x.Both": "1"}), facts({"org.x.Both": "1"}))
-    two = change("org.x:two", facts({"org.x.B": "1", "org.x.Both": "1"}), facts({"org.x.B": "1", "org.x.Both": "2"}))
-    text = rows(one, two, sources=(java("A.java", "org.x.A", "org.x.B", "org.x.Both"),))
-    assert "org.x.A: no longer in org.x:one 2 (in 1); imported" in text and "org.x.B:" not in text
-    assert "org.x.Both: ambiguous, provided by org.x:one and org.x:two; class file differs in org.x:two 1 -> 2; imported by A.java" in text
+    one = change("org.x:one", facts({"org.x.A": "1", "org.x.Both": "1", "org.x.Lost": "1"}), facts({"org.x.Both": "1"}))
+    two = change("org.x:two", facts({"org.x.B": "1", "org.x.Both": "1", "org.x.Lost": "1"}), facts({"org.x.B": "1", "org.x.Both": "2"}))
+    impact = di.assess((one, two), (java("A.java", "org.x.A", "org.x.B", "org.x.Both", "org.x.Lost"),), ())
+    text = "\n".join(di.impact_rows(impact))
+    assert "org.x.A: no longer in org.x:one 2 (in 1); imported" in text and "org.x.B " not in text and "org.x.B:" not in text
+    lost = "no longer in org.x:one 2 (in 1); no longer in org.x:two 2 (in 1)"
+    assert f"org.x.Lost: ambiguous, provided by org.x:one and org.x:two; {lost}; imported by A.java" in text
+    assert "differ, perhaps not in their API: org.x.Both (ambiguous)" in text
+    (both,) = [use for use in impact.types if use.name == "org.x.Both"]
+    assert both.what == "ambiguous, provided by org.x:one and org.x:two; class file differs in org.x:two 1 -> 2"
 
 
 def test_a_type_that_moved_names_where_it_is_now() -> None:
     old = change("org.x:old", facts({"org.x.A": "1"}), None, after=None)
     new = change("org.x:new", None, facts({"org.x.A": "1"}), before=None)
     text = rows(old, new, sources=(java("A.java", "org.x.A"),))
-    assert "org.x.A: no longer in org.x:old (removed; in 1), now in org.x:new 2; imported by A.java" in text
+    assert "org.x.A: no longer in org.x:old (gone from the estimate; in 1), now in org.x:new 2; imported by A.java" in text
 
 
 def test_a_jar_that_could_not_be_read_never_makes_its_types_removed_or_unchanged() -> None:
     impact = di.assess((change("org.x:lib", facts({"org.x.A": "1"}), None),), (java("A.java", "org.x.A", "org.x.*"),), ())
     assert (impact.types, impact.unchanged, impact.undecided) == ((), 0, 2)
     text = "\n".join(di.impact_rows(impact))
-    assert "2 used type(s) or propert(ies) belong to an artifact that was not compared" in text
+    assert "2 used type(s) or propert(ies) belong to an artifact that was not read or read in part" in text
     assert "affected by the 0 compared artifact(s)" in text and "1 changed artifact(s) not compared" in text
 
 
@@ -181,9 +194,13 @@ def test_removed_and_deprecated_properties_are_matched_in_relaxed_form_without_t
 
 
 def test_a_property_deprecated_before_the_change_is_said_to_be_already_so() -> None:
-    held = facts(properties={"a.b": ("warning", "a.c")})
-    text = rows(change("org.x:auto", held, held), configs=(config("a.b=1"),))
-    assert "impact a.b: already deprecated (warning), replaced by a.c; set in" in text
+    old = facts(properties={"a.b": ("warning", "a.c"), "z": None})
+    new = facts(properties={"a.b": ("warning", "a.c"), "z": ("error", None)})
+    impact = di.assess((change("org.x:auto", old, new),), (), (config("a.b=1\nz=1"),))
+    assert [(use.name, use.what) for use in impact.properties] == [
+        ("z", "deprecated (error)"),  # this change's own first
+        ("a.b", "already deprecated (warning), replaced by a.c"),
+    ]
 
 
 def test_a_key_below_a_map_property_shows_only_the_published_name() -> None:
@@ -249,16 +266,52 @@ def test_only_spring_configuration_files_are_read(path: str, found: bool) -> Non
 def test_a_row_names_a_few_files_and_counts_the_rest() -> None:
     impact = di.assess((LIB,), tuple(java(f"src/main/java/com/acme/C{n}.java", "org.x.Gone") for n in range(9)), ())
     (row,) = [row for row in di.impact_rows(impact) if "org.x.Gone" in row]
-    assert row.count(".java") == di.MAX_FILES and f"and {9 - di.MAX_FILES} more" in row
-    assert di.named_files(impact) == {f"src/main/java/com/acme/C{n}.java" for n in range(di.MAX_FILES)}
+    assert row.count(".java") == di.MAX_NAMED and f"and {9 - di.MAX_NAMED} more" in row
+    assert di.named_files(impact) == {f"src/main/java/com/acme/C{n}.java" for n in range(di.MAX_NAMED)}
 
 
-def test_rows_past_the_limit_are_counted_and_not_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tests_a_removed_type_reaches_are_listed_before_those_a_differing_one_does() -> None:
+    sources = (
+        java("src/test/java/A.java", "org.x.Diff"),
+        java("src/test/java/B.java", "org.x.Diff", "org.x.Gone"),
+        java("src/main/java/com/acme/M.java", "org.x.Gone"),
+        java("src/test/java/C.java", "com.acme.M", package="com.other"),
+    )
+    impact = di.assess((LIB,), sources, ())
+    assert [(test.path[-6:], test.why) for test in impact.tests] == [
+        ("B.java", "imports org.x.Gone"),
+        ("C.java", "imports com.acme.M"),
+        ("A.java", "imports org.x.Diff"),
+    ]
+
+
+def test_rows_past_the_limit_are_counted_and_their_files_are_not_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(di, "MAX_ROWS", 1)
     sources = (java("A.java", "org.x.Gone"), java("src/test/java/B.java", "org.x.Diff"), java("src/test/java/C.java", "org.x.Diff"))
     impact = di.assess((LIB,), sources, ())
     assert "impact: 1 more use(s) not listed" in "\n".join(di.impact_rows(impact))
-    assert di.named_files(impact) == {"A.java", "src/test/java/B.java", "src/test/java/C.java"}  # C is named by the type's own row
+    assert di.named_files(impact) == {"A.java", "src/test/java/B.java"}
+
+
+def test_a_large_change_keeps_every_kind_of_row_and_its_limits_within_one_answer() -> None:
+    """Between two releases most class files differ: they are one row, and the totals come first, so an 8 KiB answer keeps all."""
+    old = {f"org.x.pkg{n % 20}.SomeRatherLongTypeName{n}": "1" for n in range(2000)}
+    new = {name: "2" for name in list(old)[500:]}
+    names = [f"spring.some.module.property-number-{n}" for n in range(300)]
+    big = change("org.x:lib", facts(old, dict.fromkeys(names)), facts(new, {}))
+    unread = change("org.x:other", None, None)
+    kinds = [list(old)[at : at + 300] for at in (0, 500)]
+    sources = tuple(
+        java(f"src/{kind}/java/com/acme/web/LongFileName{n}.java", *(k[n] for k in kinds)) for kind in ("main", "test") for n in range(300)
+    )
+    configs = tuple(config("\n".join(f"{name}=1" for name in names), f"src/main/resources/application-p{n}.properties") for n in range(9))
+    rows_ = di.impact_rows(di.assess((big, unread), sources, configs))
+    assert sum(len(row.encode()) + 1 for row in rows_) < 6.5 * 1024  # an answer holds 8 KiB
+    text = "\n".join(rows_)
+    assert rows_[0].startswith("impact module .: 609 file(s)") and "1 changed artifact(s) not compared" in rows_[1]
+    assert "300 imported type(s) or package(s) in 600 file(s) differ" in text
+    assert text.count("no longer in org.x:lib") == text.count("set in ") == text.count("impact test ") == di.MAX_ROWS
+    assert f"impact: {300 + 300 + 300 - 3 * di.MAX_ROWS} more use(s) not listed" in text
 
 
 def test_the_answer_is_the_same_for_any_order_of_its_inputs_and_each_row_has_a_basis() -> None:
@@ -287,3 +340,71 @@ def test_the_selected_modules_files_come_first_and_another_modules_are_said_apar
     assert "impact module web: 2 file(s) use what changes or test it [basis" in text
     assert "impact module api: 1 file(s) use what changes or test it; this module's own dependencies were not estimated" in text
     assert "impact module free" not in text
+
+
+# what Fable's review of 9040cba found
+
+
+def test_a_parent_key_is_not_a_property_the_file_sets() -> None:
+    """Blocker 1: `spring.profiles` was reported for a file that sets only `spring.profiles.active`."""
+    old = facts(properties={"spring.profiles": ("warning", "on-profile"), "spring.profiles.active": None, "logging.file": None})
+    new = facts(properties={"spring.profiles.active": None, "logging.file": ("error", "logging.file.name"), "logging.file.name": None})
+    text = "spring:\n  profiles:\n    active: dev\nlogging: {file: {name: a.log}}\nlist: [{a: 1}, {b: 2}]\nnone:\nempty: {}\nmany: [1, 2]\n"
+    found = config(text, "application.yml")
+    assert set(found.keys) == {"spring.profiles.active", "logging.file.name", "list.a", "list.b", "none", "empty", "many"}
+    assert di.assess((change("org.x:auto", old, new),), (), (found,)).properties == ()
+
+
+def test_a_key_below_a_published_property_is_said_to_be_below_it() -> None:
+    """The metadata read here has no types, so a key under a published name may be a map entry or nothing: never `set`."""
+    text = rows(META, configs=(config("app.map.own=1"),))
+    assert "impact app.map: deprecated (warning); a key below it set in src/main/resources/application.properties" in text
+
+
+@pytest.mark.parametrize("state", ["ambiguous", "too_large", "unreadable"])
+def test_a_release_whose_metadata_was_not_read_decides_no_property(state: str) -> None:
+    whole = facts(properties={"a.b": None})
+    blind = ArchiveFacts({}, {}, state, 0, 0, 0)  # type: ignore[arg-type]
+    configs = (config("a.b=1"),)
+    impact = di.assess((change("org.x:lib", whole, blind),), (), configs)
+    assert (impact.properties, impact.undecided) == ((), 1)
+    assert di.gaps(change("org.x:lib", whole, blind)) == (f"org.x:lib 2: Spring metadata {state}",)
+    assert di.gaps(change("org.x:lib", blind, whole)) == (f"org.x:lib 1: Spring metadata {state}",)
+    assert di.gaps(change("org.x:lib", whole, facts())) == ()  # none in the JAR is an answer
+
+
+def test_a_release_with_classes_that_were_not_read_never_loses_a_type() -> None:
+    whole = facts({"org.x.A": "1", "org.x.B": "1"})
+    for blind in (ArchiveFacts({"org.x": {"B": "2"}}, {}, "absent", 3, 0, 0), ArchiveFacts({"org.x": {"B": "2"}}, {}, "absent", 0, 40, 0)):
+        one = change("org.x:lib", whole, blind)
+        impact = di.assess((one,), (java("A.java", "org.x.A", "org.x.B", "org.x.*"),), ())
+        assert [use.name for use in impact.types] == ["org.x.B"] and impact.undecided == 2
+        assert len(di.gaps(one)) == 1
+
+
+def test_a_type_that_is_gone_says_an_unread_artifact_may_now_hold_it() -> None:
+    gone = change("org.x:old", facts({"org.x.A": "1"}), facts())
+    text = rows(gone, change("org.x:new", None, None, before=None), sources=(java("A.java", "org.x.A"),))
+    assert "org.x.A: no longer in org.x:old 2 (in 1) (1 changed artifact(s) not read may hold it); imported by A.java" in text
+
+
+@pytest.mark.parametrize("key", ["[" * 80_000, "a" * 200_000, "a.b" * 60_000], ids=["brackets", "long", "dots"])
+def test_a_hostile_configuration_key_is_left_out_in_linear_time(key: str) -> None:
+    started = time.perf_counter()
+    found = config(f"{key}=1\nok=1", "application.properties")
+    di.assess((META,), (), (found,))
+    assert time.perf_counter() - started < 2
+    assert (found.keys, found.unread) == (("ok",), 1)
+
+
+def test_imports_past_their_bounds_are_counted() -> None:
+    many = di.read_java("A.java", "", "".join(f"import a.C{n};" for n in range(di.MAX_IMPORTS + 5)) + "import " + "b." * 400 + "C;")
+    assert (len(many.imports), many.unread) == (di.MAX_IMPORTS, 6)
+
+
+def test_the_comparison_stops_when_its_check_does() -> None:
+    def stop() -> None:
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        di.assess((LIB,), (java("A.java", "org.x.Gone"),), (), check=stop)

@@ -183,8 +183,8 @@ def candidate_change(
 ) -> tuple[dict[Coordinate, PomModel], str] | str:
     """The workspace descriptors to replace so the module builds with ``target``'s version, and what that changes; or why a
     workspace change cannot do it. ``chain`` is the module and its local parents, nearest first: the version is changed where it is
-    declared, as a person would edit it. A parent and a BOM are found by the resolved inventory; only an artifact that no descriptor
-    versions is managed in the module (Plan 12.18 Task 5)."""
+    declared, as a person would edit it. A parent and a BOM are found by the resolved inventory; what no descriptor versions is
+    managed in the module (Plan 12.18 Task 5)."""
     key, version = target.key, target.version
     known = inventory if isinstance(inventory, Inventory) else None
     properties = known.properties if known else {}
@@ -211,22 +211,47 @@ def candidate_change(
         if any(bom(entry) for entry in model.dependency_management):
             management = tuple(replace(entry, version=version) if bom(entry) else entry for entry in model.dependency_management)
             return {identity: replace(model, dependency_management=management)}, f"import {target} in {identity}"
-    root, model = chain[0]
+    root, own_model = chain[0]
     if known and any(imported.key == key for imported in known.boms):  # imported by a published parent or BOM: the first import wins
         change = Dependency(*key, version, "pom", None, "import", None, (), False)
-        return {root: replace(model, dependency_management=(change, *model.dependency_management))}, f"import {target} first in {root}"
-    if known and any((d.group, d.artifact) == key and d.declared_version is not None for d in known.declarations):
+        return {
+            root: replace(own_model, dependency_management=(change, *own_model.dependency_management))
+        }, f"import {target} first in {root}"
+    direct = [d for d in known.declarations if (d.group, d.artifact) == key] if known else []
+    versioned = {(d.type, d.classifier) for d in direct if d.declared_version is not None}
+    changed_models: dict[Coordinate, PomModel] = {}
+    declared_in: Coordinate | None = None
+    if versioned:
         for identity, model in chain:
             if any(names_target(entry) and entry.version is not None for entry in model.dependencies):
                 entries = tuple(
                     replace(entry, version=version) if names_target(entry) and entry.version is not None else entry
                     for entry in model.dependencies
                 )
-                return {identity: replace(model, dependencies=entries)}, f"declare {target} in {identity}"
-        return "change_declared_by_a_published_parent"
-    change = Dependency(*key, version, "jar", None, None, None, (), False)
-    managed = replace(model, dependency_management=(*model.dependency_management, change))  # last entry wins in a model
-    return {root: managed}, f"manage {target.group}:{target.artifact} at {version} in {root}"
+                declared_in, changed_models[identity] = identity, replace(model, dependencies=entries)
+                break
+        else:
+            return "change_declared_by_a_published_parent"
+    # what management still has to move: each declaration without a version, and the JAR unless the module versions that itself
+    unmanaged = ({(d.type, d.classifier) for d in direct} | {("jar", "")}) - versioned
+    managed_in: list[Coordinate] = []
+    if unmanaged:
+        for identity, model in chain:  # an entry the project already has keeps its exclusions and scope
+            if mine := {(entry.type, entry.classifier or "") for entry in model.dependency_management if names_target(entry)}:
+                management = tuple(replace(e, version=version) if names_target(e) else e for e in model.dependency_management)
+                changed_models[identity] = replace(changed_models.get(identity, model), dependency_management=management)
+                managed_in.append(identity)
+                unmanaged -= mine
+    if unmanaged:  # last entry wins in a model
+        added = tuple(Dependency(*key, version, kind, classifier or None, None, None, (), False) for kind, classifier in sorted(unmanaged))
+        own = changed_models.get(root, own_model)
+        changed_models[root] = replace(own, dependency_management=(*own.dependency_management, *added))
+        managed_in = [root, *(identity for identity in managed_in if identity != root)]
+    places = " and ".join(map(str, managed_in))
+    if declared_in is None:
+        return changed_models, f"manage {target.group}:{target.artifact} at {version} in {places}"
+    also = f" and manage it {'there' if managed_in == [declared_in] else f'in {places}'}" if managed_in else ""
+    return changed_models, f"declare {target} in {declared_in}{also}"
 
 
 def _last_wins(entries: list[Dependency]) -> dict[Key, Dependency]:

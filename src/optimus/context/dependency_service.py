@@ -76,7 +76,9 @@ from context_engine.dependency_impact import (
     ConfigFile,
     SourceFile,
     assess,
+    gaps,
     impact_rows,
+    imported_groups,
     is_config,
     named_files,
     read_config,
@@ -978,7 +980,8 @@ class DependencySession:
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation=operation)
         if isinstance(estimate, UvEstimate):
-            return _uv_support(operation, estimate)
+            uv_answer = _uv_support(operation, estimate)
+            return uv_answer if target is None else self._with_impact(uv_answer, estimate, target, phase)
         if isinstance(estimate, GradleEstimate):
             base = gradle_baseline(estimate.scan)  # the build file's own Boot plugin or platform, toolchain and Cloud platform
         elif isinstance(estimate.inventory, FrontierStop):
@@ -1013,7 +1016,9 @@ class DependencySession:
 
     # --- impact on the project (Plan 12.18 Task 5, C1) ----------------------------------------------------------------
 
-    def _with_impact(self, out: OperationResult, estimate: Estimate | GradleEstimate, target: Coordinate, phase: Phase) -> OperationResult:
+    def _with_impact(
+        self, out: OperationResult, estimate: Estimate | GradleEstimate | UvEstimate, target: Coordinate, phase: Phase
+    ) -> OperationResult:
         """``out`` with the impact rows after its own, so a cut answer loses impact first, and every limit in its frontier."""
         limits: list[str] = []
         found = OperationResult(out.operation, "ok")
@@ -1032,10 +1037,12 @@ class DependencySession:
             extra_models=found.extra_models,
         )
 
-    def _impact(self, estimate: Estimate | GradleEstimate, target: Coordinate, phase: Phase, limits: list[str]) -> OperationResult:
+    def _impact(
+        self, estimate: Estimate | GradleEstimate | UvEstimate, target: Coordinate, phase: Phase, limits: list[str]
+    ) -> OperationResult:
         empty = OperationResult("advice", "ok")
-        if isinstance(estimate, GradleEstimate):
-            limits.append("not available: a Gradle graph is not estimated")
+        if not isinstance(estimate, Estimate):
+            limits.append("not available: only a Maven module is estimated")
             return empty
         stop_at = self.run.clock() + IMPACT_SECONDS
         candidate = self._candidate(estimate, target, phase)
@@ -1044,21 +1051,31 @@ class DependencySession:
             return empty
         after, change = candidate
         rows = (based(f"impact of: {change}", "declared"),)
-        # a stop the candidate adds may hide what sits below it: an artifact missing there is not known to be removed
-        known = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}
-        added = [stop for stop in after.frontier if (stop.reason, stop.subject) not in known]
-        limits += [f"candidate stop {stop.reason}: {stop.subject}" for stop in added[:_LISTED]]
+        stops, conflicts = len(estimate.closure.frontier), len(estimate.closure.conflicts)
+        if stops or conflicts:
+            limits.append(f"the current estimate has {stops} stop(s) and {conflicts} conflict(s): what is below them is not compared")
+        # a stop the candidate adds, wherever it sits, may hide what is below it: an artifact missing there is not known to be removed
+        known = set(estimate.closure.frontier)
+        added = dict.fromkeys(f"candidate stop {stop.reason}: {stop.subject}" for stop in after.frontier if stop not in known)
+        limits += list(added)[:_LISTED]
         changed = self._changed(estimate.closure, after, bool(added))
         if not changed:
             return replace(empty, rows=(*rows, based("impact: this change alters no artifact", "published")))
         assert estimate.selection.module is not None
         folder = posixpath.dirname(estimate.selection.module.path)
         sources, configs, digests = self._project_uses(folder, phase, limits)
-        imported = {name[:at] for file in sources for name, _ in file.imports for at, char in enumerate(name) if char == "."}
+        imported = imported_groups(sources, {group for group, _ in changed})
+        classified = {edge.target.key for edge in (*estimate.closure.edges, *after.edges) if edge.classifier}
+        if isinstance(estimate.inventory, Inventory):  # the graph keeps one edge where the module declares the plain JAR too
+            classified |= {(entry.group, entry.artifact) for entry in estimate.inventory.declarations if entry.classifier}
+        classified &= changed.keys()
+        if classified:
+            limits.append(f"{len(classified)} changed artifact(s) used with a classifier: only the main JAR is compared")
         # an artifact whose group the project imports from comes first
         ordered = sorted(changed.items(), key=lambda item: (item[0][0] not in imported, item[0]))
         changes, archives = self._compared(ordered, phase, stop_at, limits)
-        impact = assess(changes, sources, configs, folder)
+        with self.run.charged(phase) as check:
+            impact = assess(changes, sources, configs, folder, check)
         named = named_files(impact)
         return replace(
             empty,
@@ -1128,6 +1145,8 @@ class DependencySession:
         limits += [f"{count} project file(s) not read ({reason})" for reason, count in sorted(unread.items())]
         if odd := sum(file.unread for file in sources):
             limits.append(f"{odd} import(s) in a form that is not read")
+        if long := sum(file.unread for file in configs):
+            limits.append(f"{long} configuration key(s) too long to be a property's")
         if other := sum(path.endswith((".kt", ".groovy", ".scala")) for path in names):
             limits.append(f"{other} Kotlin, Groovy or Scala file(s) not looked at")
         if unlisted:
@@ -1167,6 +1186,8 @@ class DependencySession:
         if left_out:
             more = len(left_out) - _LISTED
             limits.append(f"not compared: {', '.join(left_out[:_LISTED])}" + (f" and {more} more" if more > 0 else ""))
+        partly = [line for change in changes for line in gaps(change)]
+        limits += partly[:_LISTED] + ([f"{len(partly) - _LISTED} more JAR(s) read in part"] if len(partly) > _LISTED else [])
         read = {identity: found for identity, found in replies.items() if not isinstance(found, str)}
         limits += [
             f"{identity}: Central now serves another JAR; the one recorded first was compared" for identity in read if read[identity][2]
@@ -1183,10 +1204,12 @@ class DependencySession:
         if self.run.clock() >= stop_at:
             return "out of time"
         try:
-            reply = self.run.call(MAVEN_ROUTE, "archive", fields, phase=phase, ready=lambda: self._check_names(phase))
+            reply = self.run.call(MAVEN_ROUTE, "archive", fields, phase=phase, ready=lambda: self._check_names(phase), until=stop_at)
         except DependencyStop as stop:
             return stop.reason  # not kept: a later operation may have the time for it
-        self._archives[identity] = found = _verified_archive(fields, reply)
+        found = _verified_archive(fields, reply)
+        if reply.get("status") != "unknown":  # a failure that may pass is not kept either
+            self._archives[identity] = found
         return found
 
     def advisories(self, selector: str | None = None, *, phase: Phase) -> OperationResult:

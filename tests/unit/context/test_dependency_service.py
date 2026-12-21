@@ -2971,7 +2971,10 @@ def test_past_the_artifact_limit_the_ones_the_project_imports_from_are_compared_
 def test_a_gradle_or_uv_project_gets_no_impact_and_the_answer_says_so(with_jars: World, tmp_path: Path) -> None:
     session = with_jars.session(workspace(tmp_path / "g", GRADLE_FILES))
     result = _advice_on(session, "org.x:lib:3")
-    assert "impact not available: a Gradle graph is not estimated" in result.frontier and not result.extra_inputs
+    assert "impact not available: only a Maven module is estimated" in result.frontier and not result.extra_inputs
+    session = with_jars.session(workspace(tmp_path / "u", UV_FILES))
+    result = _advice_on(session, "org.x:lib:3", selector=UV_LINUX)
+    assert "impact not available: only a Maven module is estimated" in result.frontier and not result.extra_inputs
 
 
 def test_a_reply_that_is_not_this_releases_facts_is_not_used(with_jars: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2985,3 +2988,117 @@ def test_a_reply_that_is_not_this_releases_facts_is_not_used(with_jars: World, t
     monkeypatch.setattr(session.run, "call", damaged)
     result = _advice_on(session, "org.x:lib:3")
     assert "impact not compared: org.x:lib (dependency.reply_unusable)" in result.frontier
+
+
+# what Fable's review of 9040cba found
+
+
+def test_what_the_estimate_itself_could_not_follow_is_a_limit_of_the_impact(with_jars: World, tmp_path: Path) -> None:
+    """Major 1: `alters no artifact` was said over a graph with a stop, with no word of it."""
+    files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.hidden:h:1"))}
+    result = _advice_on(with_jars.session(workspace(tmp_path, files)), "org.x:lib:3")
+    assert any("alters no artifact" in row for row in result.rows)
+    assert "impact the current estimate has 1 stop(s) and 0 conflict(s): what is below them is not compared" in result.frontier
+
+
+def _typed(gav: str, kind: str, classifier: str = "", exclusions: str = "", scope: str = "") -> str:
+    extra = f"<type>{kind}</type>" + (f"<classifier>{classifier}</classifier>" if classifier else "")
+    extra += f"<scope>{scope}</scope>" if scope else ""
+    if exclusions:
+        group, artifact = exclusions.split(":")
+        extra += f"<exclusions><exclusion><groupId>{group}</groupId><artifactId>{artifact}</artifactId></exclusion></exclusions>"
+    return dep(gav).removesuffix("</dependency>") + extra + "</dependency>"
+
+
+def test_a_jar_beside_a_versioned_test_jar_is_moved_too(tmp_path: Path) -> None:
+    """Major 2a: only the test-jar's own version was changed, and the class path's jar stayed."""
+    deps = dep("org.x:lib") + _typed("org.x:lib:2", "test-jar", "tests", scope="test")
+    app = pom("com.acme:app:1", managed=dep("org.x:lib:2"), deps=deps)
+    for world_ in impact_world():
+        result = world_.session(workspace(tmp_path, {"pom.xml": app})).diff("org.x", "lib", "3", phase="explicit")
+        assert "changed org.x:lib: 2 -> 3 [basis: estimate]" in result.rows, result
+        assert result.rows[0] == "change: declare org.x:lib:3 in com.acme:app:1 and manage it there [basis: declared]"
+
+
+def test_a_managed_entry_keeps_its_exclusions_when_its_version_moves(tmp_path: Path) -> None:
+    """Major 2b: a bare entry replaced the project's own, so what it excludes appeared as added."""
+    models = {f"org.x:kit:{v}": pom(f"org.x:kit:{v}", deps=dep("org.x:b:1")) for v in ("1", "2")}
+    managed = _typed("org.x:kit:1", "jar", exclusions="org.x:b")
+    for where in ("app", "base"):  # in the module, then in its local parent
+        files = {
+            "pom.xml": pom("com.acme:base:1", packaging="pom", modules="<module>m</module>", managed=managed if where == "base" else ""),
+            "m/pom.xml": pom("com.acme:app:1", parent="com.acme:base:1", deps=dep("org.x:kit"), managed=managed if where == "app" else ""),
+        }
+        for world_ in impact_world(extra=models):
+            result = world_.session(workspace(tmp_path / where, files)).diff("org.x", "kit", "2", phase="explicit")
+            assert result.rows == (
+                f"change: manage org.x:kit at 2 in com.acme:{where}:1 [basis: declared]",
+                "changed org.x:kit: 1 -> 2 [basis: estimate]",
+            ), result
+
+
+def test_a_repeated_stop_under_a_changed_artifact_is_a_new_one(tmp_path: Path) -> None:
+    """Major 5: a stop with the same reason and subject elsewhere hid the one the candidate adds."""
+    models = {
+        "org.x:z:1": pom("org.x:z:1", deps=dep("org.x:lib")),
+        "org.x:y:1": pom("org.x:y:1", deps=dep("org.x:lib:2")),
+        "org.x:y:2": pom("org.x:y:2", deps=dep("org.x:lib")),
+    }
+    files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.x:z:1") + dep("org.x:y:1"))}
+    for world_ in impact_world(extra=models):
+        result = _advice_on(world_.session(workspace(tmp_path, files)), "org.x:y:2")
+        assert any("org.x:lib (below a new stop)" in line for line in result.frontier), result.frontier
+        assert not any("no longer" in row for row in result.rows)
+
+
+def test_a_hostile_import_name_costs_the_service_nothing(with_jars: World, tmp_path: Path) -> None:
+    """Major 4: the prefixes of one long dotted name took memory with the square of its length."""
+    files = {**PROJECT, "src/main/java/com/acme/Long.java": b"import a." + b"b." * 200_000 + b"C;"}
+    started = time.perf_counter()
+    result = _advice_on(with_jars.session(workspace(tmp_path, files)), "org.x:lib:3")
+    assert time.perf_counter() - started < 5
+    assert "impact 1 import(s) in a form that is not read" in result.frontier
+
+
+def test_metadata_that_could_not_be_read_is_a_limit(tmp_path: Path) -> None:
+    """Major 3: the archive's own coverage states had no reader."""
+    for world_ in impact_world({**JARS, "org.x:lib:3": jar({"org.x.lib.Same": b"1"}, "{not json")}):
+        result = _advice_on(world_.session(workspace(tmp_path, PROJECT)), "org.x:lib:3")
+        assert "impact org.x:lib 3: Spring metadata unreadable" in result.frontier, result.frontier
+        assert not any("lib.old-name" in row for row in result.rows)
+
+
+def test_a_jar_that_failed_once_is_asked_for_again(with_jars: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = with_jars.session(workspace(tmp_path, PROJECT))
+    real, failed_once = session.run.call, []
+
+    def flaky(route: str, action: str, fields: Any, **extra: Any) -> dict[str, Any]:
+        if action == "archive" and not failed_once:
+            failed_once.append(fields)
+            return {"status": "unknown", "reason": "http_503"}
+        return real(route, action, fields, **extra)
+
+    monkeypatch.setattr(session.run, "call", flaky)
+    assert any("http_503" in line for line in _advice_on(session, "org.x:lib:3").frontier)
+    again = _advice_on(session, "org.x:lib:3").frontier
+    assert not any("org.x:lib" in line for line in again), again
+
+
+def test_a_jar_request_ends_with_the_impact_share(with_jars: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = with_jars.session(workspace(tmp_path, PROJECT))
+    real, deadlines = session.run._send, {}
+
+    def seen(route: str, action: str, fields: Any, deadline: float, **extra: Any) -> dict[str, Any]:
+        deadlines.setdefault(action, []).append(deadline - session.run.clock())
+        return real(route, action, fields, deadline, **extra)
+
+    monkeypatch.setattr(session.run, "_send", seen)
+    _advice_on(session, "org.x:lib:3")
+    assert len(deadlines["archive"]) == 2 and max(deadlines["archive"]) <= dependency_service.IMPACT_SECONDS
+
+
+def test_a_changed_artifact_used_with_a_classifier_is_a_limit(with_jars: World, tmp_path: Path) -> None:
+    deps = dep("org.x:lib:2") + _typed("org.x:lib:2", "jar", "tests")
+    result = _advice_on(with_jars.session(workspace(tmp_path, {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=deps)})), "org.x:lib:3")
+    said = "impact 1 changed artifact(s) used with a classifier: only the main JAR is compared"
+    assert said in result.frontier, result.frontier
