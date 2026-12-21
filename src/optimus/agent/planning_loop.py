@@ -30,6 +30,7 @@ from optimus.agent.directives import (
     directive_path,
     directive_text,
     is_directive_line,
+    names_a_base,
     outside_edit_blocks,
     parse_agent_plan,
     parse_index_tool_reply,
@@ -159,6 +160,7 @@ PLANNING_TURN_PARSE_CODES = frozenset(
         "READ_RANGES_DUPLICATE",
         "READ_RANGES_OVERLAP",
         "PLAN_PATH_UNQUOTED",
+        "PLAN_BASE_UNEXPECTED",
     }
 )
 _MCP_AUTHORIZATION_OUTCOMES = frozenset({"ALLOW", "BLOCK", "HOLD"})
@@ -206,6 +208,7 @@ PLANNING_PARSE_FEEDBACK: dict[str, str] = {
     "READ_RANGES_DUPLICATE": "the READ: ranges must not repeat.",
     "READ_RANGES_OVERLAP": "the READ: ranges must not overlap.",
     "PLAN_PATH_UNQUOTED": 'a path that holds a space must be in double quotes, with nothing after it, as in WRITE "My Notes/a.md".',  # #711
+    "PLAN_BASE_UNEXPECTED": "never write base_sha256= on a WRITE or EDIT line; Optimus adds it.",  # #258
 }
 
 
@@ -712,6 +715,8 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
     if _surface_has_ranged_read(surface_lines):
         return _parse_intermediate_turn(stripped)
 
+    if names_a_base(text):  # e.g. a bound header copied from the conversation history (#258)
+        raise PlanningTurnParseError("PLAN_BASE_UNEXPECTED", "a plan line carries base_sha256")
     if _final_plan_path_refused(text):
         raise PlanningTurnParseError("PLAN_PATH_UNSAFE", "a plan path was refused")
     # #711: the reply failed to parse; this only picks the notice for it.

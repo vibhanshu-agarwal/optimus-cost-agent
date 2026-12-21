@@ -26,8 +26,8 @@ _QUOTED_SPACED = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:READ:?|WRITE|EDIT|OUTLIN
 _UNQUOTED_SPACED = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:(?:READ|WRITE|EDIT|OUTLINE|LIST)[ \t]+[^"\s]\S* +\S|READ:\s+[^"\s]\S* .*#bytes=)')
 
 
-# #258: a model's WRITE that names a base itself, which main read as prose, is refused.
-_FORGED_BASE = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*WRITE[ \t]+(?:"[^"]+"|\S+)[ \t]+base_sha256=')
+# #258: a model's WRITE or EDIT that names a base itself is refused, with its own notice.
+_FORGED_BASE = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:WRITE|EDIT)[ \t]+(?:"[^"]+"|\S+)[ \t]+base_sha256=')
 
 
 def _branch() -> dict[str, dict[str, str]]:

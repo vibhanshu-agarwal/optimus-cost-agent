@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import Decimal
@@ -305,3 +306,50 @@ def test_a_plan_whose_change_cannot_be_read_is_checked_as_text(root: Path) -> No
     turn = mt._session(root, mt._Storage(complete=True)).turn()
     plan = f"`gone`\nEDIT a.py base_sha256={sha(OLD)}\n<<<<<<< OLD\nnot there\n======= NEW\ndef gone(): ...\n>>>>>>> END\n"
     assert turn.ground(plan, plan=True).not_in_index == ("gone",)
+
+
+def test_a_dependency_bound_overwrite_needs_the_file_read_whole_on_the_final_turn(tmp_path: Path) -> None:
+    """Fable code review m2: after a DEPS round nothing earlier counts; a whole READ then lets the plan replace the file."""
+    from tests.unit.agent.test_dependency_approval import TASK
+    from tests.unit.context.test_dependency_service import controls, world
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_bytes(OLD)
+    (tmp_path / "pom.xml").write_bytes(APP)
+    for online in world(controls()):
+        read = f"OBSERVE: the file\nREAD: pkg/a.py#bytes=0:{len(OLD)}\n"
+        unseen = _Planned(online, tmp_path, ["DEPS: why org.x:a", "WRITE pkg/a.py\nVALUE = 2\n"], task=TASK)
+        assert refused(unseen.result, "WRITE_SOURCE_UNSEEN")
+        planned = _Planned(online, tmp_path, ["DEPS: why org.x:a", read, "WRITE pkg/a.py\nVALUE = 2\n"], task=TASK)
+        record = planned.record()
+        assert record.dependency_bound is True and f"WRITE pkg/a.py base_sha256={sha(OLD)}\n" in record.plan_text
+        assert planned.apply().status is AgentRunStatus.COMPLETED
+        assert (tmp_path / "pkg" / "a.py").read_bytes() == b"VALUE = 2\n"
+
+
+@pytest.mark.parametrize(
+    "reply", ["WRITE a.py base_sha256=absent\nx = 1\n", f"- WRITE a.py base_sha256={'a' * 64}\nx = 1\n", "EDIT a.py base_sha256=absent\n"]
+)
+def test_a_header_copied_from_history_gets_its_own_notice(reply: str) -> None:
+    """Fable code review M1: a bound header the model copies gets a notice that says so, never the quoting one."""
+    from optimus.agent.planning_loop import PLANNING_PARSE_FEEDBACK, PlanningTurnParseError, parse_planning_turn
+
+    with pytest.raises(PlanningTurnParseError) as caught:
+        parse_planning_turn(reply)
+    assert caught.value.code == "PLAN_BASE_UNEXPECTED"
+    assert "Optimus adds it" in PLANNING_PARSE_FEEDBACK["PLAN_BASE_UNEXPECTED"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to rename over a file that arrived after the last check")
+def test_a_file_arriving_after_the_last_check_is_kept_and_named(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable code review m5: the refusal says a file appeared, not that the write failed."""
+    run = _Run(root, "WRITE b.py\nx = 1\n")
+    rename = mutation_tools.os.rename
+
+    def arrives(source: Any, target: Any) -> None:
+        Path(target).write_bytes(b"theirs\n")
+        rename(source, target)
+
+    monkeypatch.setattr(mutation_tools.os, "rename", arrives)
+    result = run.apply()
+    assert refused(result, "WRITE_TARGET_APPEARED") and (root / "b.py").read_bytes() == b"theirs\n" and result.mutation_count == 0

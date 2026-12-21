@@ -70,6 +70,7 @@ Directives:
   block for further changes to the same file. Use EDIT to change an existing file; use WRITE
   only for a new file or a complete rewrite. The three marker lines are reserved.
   A WRITE over an existing file is refused unless you were shown that whole file, as it is now.
+  Never write base_sha256= yourself; Optimus adds it.
 - TEST pytest <relative-test-path-or-args>
 - MCP_LIST <server>
 - MCP_CALL <server> <tool> <canonical-json-object>
@@ -146,7 +147,8 @@ Rules:
 - If safe WRITE content depends on earlier evidence available only as an observation, emit REFUSE instead.
 - On the last available turn, emit a final plan, an ANSWER or REFUSE, never another ranged READ request.
 - Do not treat partial ranged evidence as the complete file.
-- A WRITE over an existing file is refused unless this turn shows the whole file. Otherwise use EDIT.
+- A WRITE over an existing file is refused unless this turn shows the whole file. Otherwise READ it in full first, or EDIT a
+  part this turn shows. Never write base_sha256= yourself; Optimus adds it.
 """.replace("{write_rule}", _WRITE_LINE_ENDINGS_RULE)
 
 

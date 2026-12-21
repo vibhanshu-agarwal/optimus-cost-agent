@@ -187,7 +187,7 @@ class AgentToolbox:
         requested: str | None = None,
         newline: str | None = None,
         expected_sha256: str | None = None,
-        expected_state: str | None = None,
+        expected_state: str | None,  # required, so no WRITE path forgets it (#258); an EDIT passes None
     ) -> AgentToolCall:
         """Write one file after the guard allows it, judging ``requested`` beside the resolved target (Plan 12.2 W).
 

@@ -68,7 +68,10 @@ class WriteRefused(Exception):
 
 
 class WriteSourceChanged(MutationForbidden):
-    """The target no longer has the content a write was computed from; nothing was written (#407)."""
+    """The target no longer has the content a write was computed from; nothing was written (#407). ``no_effect`` is false
+    when folders this write made had to stay, because the file that arrived is inside them (#258)."""
+
+    no_effect = True
 
 
 ABSENT = "absent"  # the state of a path that names nothing, beside a file's SHA-256 (#258)
@@ -178,7 +181,7 @@ def write_file_keeping_line_endings(
                     removed += 1
         # gone only as far as it is proven: each folder made was removed, and a mkdir that failed left nothing there
         folders_gone = removed == len(created) and all(_absent(folder) for folder in attempted[len(created) :])
-        if isinstance(failed, WriteFailed):  # nothing remains only if every folder this write made is gone too
+        if isinstance(failed, (WriteFailed, WriteSourceChanged)):  # nothing remains only if every folder this write made is gone too
             failed.no_effect = failed.no_effect and folders_gone
         elif isinstance(failed, OSError):  # a folder could not be made (#689): no effect once the rollback removed them all
             raise WriteFailed("folders", failed, no_effect=folders_gone) from failed

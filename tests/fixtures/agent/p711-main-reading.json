@@ -329,7 +329,16 @@
    "input": "from enum import StrEnum\n\n\nclass ShadowChangeKind(StrEnum):\n    WRITE = \"write\"\n    DELETE = \"delete\"\n\n\n@dataclass(frozen=True)\nclass ShadowChange:\n    relative_path: Path\n    kind: ShadowChangeKind\n\n\n@dataclass(frozen=True)\nclass ShadowPromotionPlan:\n    workspace_root: Path\n    shadow_root: Path\n    changes: tuple[ShadowChange, ...]\n\n    @property\n    def changed_paths(self) -> tuple[Path, ...]:\n        return tuple(change.relative_path for change in self.changes)\n"
   },
   "edit-base": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    }
+   },
    "input": "EDIT a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n<<<<<<< OLD\nx\n======= NEW\ny\n>>>>>>> END\n"
   },
   "generated:000": {
@@ -542,12 +551,12 @@
      "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='a.py', content='READ inside body\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
     },
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": "```\nWRITE a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nREAD inside body\n- READ \"New folder (2)/a.py\"\n"
@@ -684,6 +693,14 @@
     "bind": {
      "main": "!AgentDirectiveParseError:  EDIT block marker outside an EDIT directive",
      "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": "WRITE\t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nANSWER: docs/x.md\nx = 1\n>>>>>>> END\nSYMBOLS \t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
@@ -945,12 +962,12 @@
   "generated:085": {
    "changed": {
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": ">>>>>>> END\u0085MCP_LIST\t\"a b.py\nEDIT \tdocs/x.md\nREAD inside body\nEDIT \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
@@ -1143,6 +1160,14 @@
     "plan:required": {
      "branch": "!AgentDirectiveParseError:  EDIT requires at least one OLD/NEW block",
      "main": "!AgentDirectiveParseError:  malformed EDIT directive"
+    },
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": "new\n* WRITE \ta\tb.py\nREAD \"in body.md\"\nEDIT  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
@@ -1475,12 +1500,12 @@
   "generated:153": {
    "changed": {
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "plan:any": {
      "main": "!AgentDirectiveParseError:  EDIT requires at least one OLD/NEW block",
@@ -2420,6 +2445,14 @@
     "lines": {
      "branch": "[False, False, True, False, False, True]",
      "main": "[False, False, True, False, False, False]"
+    },
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": "EDIT  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nnew\nTEST \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nSEARCH \t\"a  b.py\"\nANSWER:  \"x y\"#bytes=0:4\nREAD \"in body.md\"\n"
@@ -2624,12 +2657,12 @@
   "generated:317": {
    "changed": {
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "plan:any": {
      "main": "!AgentDirectiveParseError:  no valid agent directives",
@@ -2722,12 +2755,12 @@
      "main": "!AgentDirectiveParseError:  malformed EDIT directive"
     },
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": "READ: \ta.py\nEDIT \t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nREAD inside body\nWRITE  \"a  b.py\"\nREAD  a.py  # new\nREAD: \t\" a.py\"\n"
@@ -2883,12 +2916,12 @@
   "generated:341": {
    "changed": {
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "plan:any": {
      "main": "!AgentDirectiveParseError:  no valid agent directives",
@@ -3163,12 +3196,12 @@
   "generated:364": {
    "changed": {
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "plan:forbidden": {
      "main": "!AgentDirectiveParseError:  unsafe TEST directive: \"a b.py\"",
@@ -3755,11 +3788,11 @@
     },
     "turn": {
      "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
-     "branch": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
      "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
-     "branch": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "bind": {
      "main": "!AgentDirectiveParseError:  no EDIT directive to bind",
@@ -4103,12 +4136,12 @@
   "generated:476": {
    "changed": {
     "turn": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "turn:index": {
-     "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
-     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     },
     "plan:any": {
      "main": "!AgentDirectiveParseError:  no valid agent directives",
@@ -4454,6 +4487,14 @@
     "plan:required": {
      "branch": "!AgentDirectiveParseError:  EDIT requires at least one OLD/NEW block",
      "main": "!AgentDirectiveParseError:  malformed EDIT directive"
+    },
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": "OUTLINE  \"a.py\"\nnew\nEDIT\t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nWRITE\ta b.py\u000b"
@@ -5691,7 +5732,16 @@
    "input": "READ target.py\nWRITE target.py\nupdated content\n"
   },
   "literal:3134e543d87563ec": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    }
+   },
    "input": "EDIT a.py base_sha256=zz\n"
   },
   "literal:31d72441e7b225df": {
@@ -5966,7 +6016,16 @@
    "input": "EDIT ../outside.py"
   },
   "literal:57f10eb7a4aab765": {
-   "changed": {},
+   "changed": {
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    }
+   },
    "input": "EDIT big.py base_sha256="
   },
   "literal:5806e0fb334a3dc2": {
@@ -7438,6 +7497,14 @@
     "plan:required": {
      "branch": "AgentPlanDirectives(read_paths=(), write=AgentEditDirective(path='New folder (2)/a.py', blocks=(AgentEditBlock(old_lines=('x',), new_lines=('y',)),), base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())",
      "main": "!AgentDirectiveParseError:  malformed EDIT directive"
+    },
+    "turn": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
+    },
+    "turn:index": {
+     "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar",
+     "branch": "!PlanningTurnParseError: PLAN_BASE_UNEXPECTED a plan line carries base_sha256"
     }
    },
    "input": "EDIT \"New folder (2)/a.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n<<<<<<< OLD\nx\n======= NEW\ny\n>>>>>>> END\n"

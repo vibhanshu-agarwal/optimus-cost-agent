@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import hashlib
+import os
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -304,7 +305,7 @@ def _failure_terminal(exc: BaseException) -> str:
     # Only a typed guard denial proves an effectful producer never ran: MutationForbidden is raised
     # before any write or subprocess (the toolbox re-raises it as PermissionError, keeping it as the
     # cause). Any other failure after the lease may already have had an effect.
-    if isinstance(exc, WriteFailed):
+    if isinstance(exc, (WriteFailed, WriteSourceChanged)):
         # #691: its own account wins over its cause; a stale EDIT whose staging file could not be removed is an effect
         return "failed_no_effect" if exc.no_effect else "failed_effect_unknown"
     if isinstance(exc, (MutationForbidden, WriteRefused)) or isinstance(exc.__cause__, MutationForbidden):
@@ -1909,7 +1910,7 @@ class AgentRunner:
                 effectful=True,
             )
         except WriteSourceChanged:
-            # _run_gated has settled the WRITE as failed_no_effect: the check precedes the write.
+            # _run_gated settled the WRITE: failed_no_effect, unless folders it made had to stay around a file that arrived.
             gate.edit_failure = "WRITE_TARGET_APPEARED" if base == ABSENT else "EDIT_SOURCE_CHANGED"
             _log_edit(gate.run_id, relative_path, gate.edit_failure, base_sha256=base)
             return calls
@@ -1925,6 +1926,10 @@ class AgentRunner:
         except OSError as failed:
             # #689: a folder or the file could not be written. _run_gated settled the WRITE; its TESTs are suppressed and
             # the plan ends WRITE_DIRECTIVE_NOT_EXECUTED. The cause is logged by type and errno, never the path.
+            if base == ABSENT and isinstance(failed, WriteFailed) and failed.step == "replace" and os.path.lexists(target):
+                gate.edit_failure = "WRITE_TARGET_APPEARED"  # Windows: the rename would not go over a file that arrived (#258)
+                _log_edit(gate.run_id, relative_path, gate.edit_failure, base_sha256=base)
+                return calls
             gate.write_failed = True
             _log_write_failure(gate.run_id, failed)
             return calls
@@ -1989,7 +1994,9 @@ class AgentRunner:
             content = apply_edit_blocks(text, edit.blocks)
         except EditNotApplicable as failure:
             return not_applicable(failure.code)
-        write = partial(toolbox.write_file, target, content, requested=edit.path, newline="", expected_sha256=edit.base_sha256)
+        write = partial(
+            toolbox.write_file, target, content, requested=edit.path, newline="", expected_sha256=edit.base_sha256, expected_state=None
+        )
         try:
             started, write_call = _run_gated(gate, DirectiveKind.WRITE, write_id, write, effectful=True)
         except WriteSourceChanged:

@@ -223,3 +223,20 @@ def test_a_file_that_arrives_after_the_last_check_is_not_replaced(tmp_path, monk
 
 def test_a_folder_is_not_an_absent_path(tmp_path):
     assert not in_state(tmp_path, ABSENT) and in_state(tmp_path / "none", ABSENT) and not in_state(tmp_path / "none", "0" * 64)
+
+
+def test_folders_kept_around_a_file_that_arrived_are_an_effect(tmp_path, monkeypatch):
+    """Fable code review m3: the write made d/e, a file arrived in it before the replace, so d/e stays and the write is not no-effect."""
+    publish = mutation_tools._publish  # noqa: SLF001
+
+    def arrives(target, *args, **kwargs):
+        target.write_bytes(b"theirs\n")
+        publish(target, *args, **kwargs)
+
+    monkeypatch.setattr(mutation_tools, "_publish", arrives)
+    with pytest.raises(WriteSourceChanged) as changed:
+        _agent_write(tmp_path, "d/e/a.txt", "mine\n", ABSENT)
+    assert changed.value.no_effect is False and (tmp_path / "d" / "e" / "a.txt").read_bytes() == b"theirs\n"
+    with pytest.raises(WriteSourceChanged) as unchanged:
+        _agent_write(tmp_path, "d/e/a.txt", "mine\n", "0" * 64)  # nothing made: no effect
+    assert unchanged.value.no_effect is True

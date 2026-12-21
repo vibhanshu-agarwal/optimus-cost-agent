@@ -62,9 +62,21 @@ def unquoted_spaced_path_keyword(line: str) -> str | None:
     such a line is no directive and no index tool line."""
     normalized = _normalize_directive_line(line)
     match = _UNQUOTED_SPACED_PATH.match(normalized)
-    if match is None or any(pattern.match(normalized) for pattern in (READ_DIRECTIVE, WRITE_DIRECTIVE, _EDIT_DIRECTIVE, _INDEX_TOOL_LINE)):
+    patterns = (READ_DIRECTIVE, _GRAMMAR.write_header, _EDIT_DIRECTIVE, _INDEX_TOOL_LINE)  # a bound header has its own notice (#258)
+    if match is None or any(pattern.match(normalized) for pattern in patterns):
         return None
     return match.group(1)
+
+
+def names_a_base(plan_text: str) -> bool:
+    """#258: whether a top-level WRITE or EDIT line of the reply carries ``base_sha256=``, which only the harness writes. Like
+    the keyword check below it only picks the notice for a reply that failed to parse."""
+    for line in plan_lines(_unwrap_markdown_code_fence(plan_text)):
+        normalized = _normalize_directive_line(line)
+        match = _GRAMMAR.write_header.match(normalized) or _EDIT_DIRECTIVE.match(normalized)
+        if match is not None and match.group(3) is not None:
+            return True
+    return False
 
 
 def unquoted_spaced_path_keywords(plan_text: str) -> frozenset[str]:

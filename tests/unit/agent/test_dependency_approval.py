@@ -73,7 +73,8 @@ class _Planned:
         return self.runner.run(self.request.model_copy(update=update))
 
     def written(self) -> bool:
-        return (self.root / "pkg" / "b.py").is_file()
+        new = self.root / "pkg" / "b.py"
+        return new.is_file() and new.read_text(encoding="utf-8") == "VALUE = 2\n"
 
 
 @pytest.fixture
@@ -284,7 +285,8 @@ def test_the_golden_harness_carries_the_plan_era_so_a_stripped_record_never_read
         release_gate=False,
     )
     AgentGoldenTaskHarness(runner=_Stripping(), workspace_root=root).run(task)  # type: ignore[arg-type]
-    assert (root / "pkg" / "b.py").is_file() is not strip
+    new = root / "pkg" / "b.py"
+    assert (new.is_file() and new.read_text(encoding="utf-8") == "VALUE = 2\n") is not strip
 
 
 def test_chat_shows_the_host_notices_whatever_the_answer_says(online: World, root: Path) -> None:

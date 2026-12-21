@@ -130,7 +130,7 @@ async def test_a_write_that_was_not_executed_clears_the_plan(tmp_path, monkeypat
     updates = _updates(outbound)
     _assert_pins(result, updates, "WRITE_DIRECTIVE_NOT_EXECUTED")
     assert _plans(updates) == [["pending"] * 3, []]
-    assert [status for _, status in _cards(updates)] == ["completed"] * len(_cards(updates))  # only READs ran
+    assert [status for _, status in _cards(updates)] == ["completed"] * len(_cards(updates))  # only the WRITE's own read ran
 
 
 async def test_a_guard_refused_write_sends_no_plan_or_permission_request(tmp_path):

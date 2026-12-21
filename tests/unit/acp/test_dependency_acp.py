@@ -77,7 +77,8 @@ class _Run:
         return list(self.store._plans.values())  # noqa: SLF001
 
     def written(self) -> bool:
-        return (self.root / "pkg" / "b.py").is_file()
+        new = self.root / "pkg" / "b.py"
+        return new.is_file() and new.read_text(encoding="utf-8") == "VALUE = 2\n"
 
 
 def test_an_unchanged_workspace_applies_the_bound_plan_through_ordinary_acp(online: World, root: Path) -> None:
