@@ -207,15 +207,17 @@ def test_a_mismatch_creates_no_folder(tmp_path):
     assert not (tmp_path / "gone").exists()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="POSIX replaces atomically; the instant after the last check stays open there")
+PUBLISH_NEW = "rename" if sys.platform == "win32" else "link"  # how a path approved as absent is published (#258)
+
+
 def test_a_file_that_arrives_after_the_last_check_is_not_replaced(tmp_path, monkeypatch):
-    rename = os.rename
+    publish = getattr(os, PUBLISH_NEW)
 
     def arrives_first(source, target):
-        target.write_bytes(b"theirs\n")
-        rename(source, target)
+        open(target, "wb").write(b"theirs\n")
+        publish(source, target)
 
-    monkeypatch.setattr(mutation_tools.os, "rename", arrives_first)
+    monkeypatch.setattr(mutation_tools.os, PUBLISH_NEW, arrives_first)
     with pytest.raises(WriteFailed) as failed:
         _agent_write(tmp_path, "a.txt", "mine\n", ABSENT)
     assert failed.value.no_effect and [p.name for p in tmp_path.iterdir()] == ["a.txt"]

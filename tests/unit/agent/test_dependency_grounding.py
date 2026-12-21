@@ -340,17 +340,17 @@ def test_a_header_copied_from_history_gets_its_own_notice(reply: str) -> None:
     assert "Optimus adds it" in PLANNING_PARSE_FEEDBACK["PLAN_BASE_UNEXPECTED"]
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to rename over a file that arrived after the last check")
 def test_a_file_arriving_after_the_last_check_is_kept_and_named(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fable code review m5: the refusal says a file appeared, not that the write failed."""
+    """Fable code review m5: the refusal says a file appeared, not that the write failed (Windows renames, POSIX links)."""
     run = _Run(root, "WRITE b.py\nx = 1\n")
-    rename = mutation_tools.os.rename
+    name = "rename" if sys.platform == "win32" else "link"
+    publish = getattr(mutation_tools.os, name)
 
     def arrives(source: Any, target: Any) -> None:
         Path(target).write_bytes(b"theirs\n")
-        rename(source, target)
+        publish(source, target)
 
-    monkeypatch.setattr(mutation_tools.os, "rename", arrives)
+    monkeypatch.setattr(mutation_tools.os, name, arrives)
     result = run.apply()
     assert refused(result, "WRITE_TARGET_APPEARED") and (root / "b.py").read_bytes() == b"theirs\n" and result.mutation_count == 0
 
