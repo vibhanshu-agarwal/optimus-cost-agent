@@ -120,8 +120,8 @@ def test_the_process_override_composes_over_the_shipped_defaults(tmp_path: Path)
 
 
 def test_the_launch_approval_binds_the_composed_override_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The run guard redirects the OS roots on Windows only; on POSIX the resolved root is the real home, and an override
-    # written there would reach every later launch in the process (PR #428's Linux CI). Pin the roots here on every OS.
+    # Bind the test to its fixture roots in both active and passive runs. An override written to
+    # the operator's real home can affect later launches (PR #428's Linux CI).
     roots = TrustedOperatorRoots(
         default_config_root=tmp_path.parent / (tmp_path.name + "-config"), approval_runtime_root=tmp_path / "runtime"
     )

@@ -93,6 +93,8 @@ def test_a_selection_that_is_not_the_approved_default_runs_passive(
     assert (reported["mode"], reported["reason"]) == ("passive", reason), output
     assert reported["guard"] == "not_installed" and reported["owns_job"] is False, reported
     assert reported["real_adapter_replaced"] is False and reported["protected_roots"] == 0, reported
+    if sys.platform == "linux":
+        assert reported["posix_home_is_authenticated"] is True, reported
     assert f"mode=passive reason={reason}" in output and "guard=not_installed" in output, output
 
 
@@ -111,6 +113,8 @@ def test_the_default_written_out_explicitly_stays_active(tmp_path: Path) -> None
     assert (reported["mode"], reported["reason"]) == ("active", "default_selection"), output
     if sys.platform == "win32":
         assert reported["owns_job"] is True and reported["guard"] in {"pytest_process_guard", "main5_guard_present"}
+    if sys.platform == "linux":
+        assert reported["guard"] == "unsupported_platform" and reported["posix_home_is_authenticated"] is False, reported
 
 
 def test_a_collection_only_run_is_passive_and_executes_nothing(tmp_path: Path) -> None:
@@ -478,7 +482,7 @@ _TRIPWIRE_PROGRAM = """
 import sys
 from optimus.acp import trusted_paths
 try:
-    trusted_paths.resolve_trusted_operator_roots(platform_name="win32")
+    trusted_paths.resolve_trusted_operator_roots(platform_name=PLATFORM_LITERAL)
     print("RESOLVED")
 except BaseException as error:
     print("REFUSED=" + type(error).__name__)
@@ -511,12 +515,20 @@ def _tripwire_child(tmp_path: Path, program: str, *, hooked: bool = False) -> tu
 
 @pytest.mark.skipif(getattr(sys, "_main5_guard_activated", False), reason="the MAIN-5 guard owns the child's adapter there")
 @pytest.mark.parametrize("loaded_by", ["prelude", "start_up_hook"])
-def test_the_child_tripwire_records_and_refuses_a_real_adapter_request(tmp_path: Path, loaded_by: str) -> None:
+@pytest.mark.parametrize(
+    "platform_name",
+    [
+        "win32",
+        pytest.param("linux", marks=pytest.mark.skipif(sys.platform != "linux", reason="Linux real POSIX home adapter")),
+    ],
+)
+def test_the_child_tripwire_records_and_refuses_a_real_adapter_request(tmp_path: Path, loaded_by: str, platform_name: str) -> None:
+    program = _TRIPWIRE_PROGRAM.replace("PLATFORM_LITERAL", repr(platform_name))
     if loaded_by == "prelude":
-        output, record = _tripwire_child(tmp_path, child_tripwire.PRELUDE + _TRIPWIRE_PROGRAM)
+        output, record = _tripwire_child(tmp_path, child_tripwire.PRELUDE + program)
     else:
-        output, record = _tripwire_child(tmp_path, _TRIPWIRE_PROGRAM, hooked=True)
-    assert "REFUSED=" in output and "RESOLVED" not in output, output
+        output, record = _tripwire_child(tmp_path, program, hooked=True)
+    assert "REFUSED=RuntimeError" in output and "RESOLVED" not in output, output
     assert child_tripwire.observed(record) == {
         "loaded": 1,
         "loaded_after_product_import": 0,
@@ -524,7 +536,7 @@ def test_the_child_tripwire_records_and_refuses_a_real_adapter_request(tmp_path:
         "real_adapter_calls": 1,
         "keyring_fail_selected": 1,
     }
-    with pytest.raises(AssertionError, match="asked for the real known folders"):
+    with pytest.raises(AssertionError, match="asked for a real operator-root adapter"):
         child_tripwire.assert_no_real_adapter_access(record)
 
 

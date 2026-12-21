@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import pytest
 
 from tests.support import child_keyring
+from tests.support.child_census.attribution import DIRECTORY_VARIABLE, LEGACY_DIRECTORY_VARIABLE
 from tests.support.child_launch_inventory import default_python_sites, launch_sites
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -775,14 +776,16 @@ def completed_pid(completed: subprocess.CompletedProcess[str]) -> int:
     return int(completed.stdout.split("PID=", 1)[1].split()[0])
 
 
-def _census_child(tmp_path: Path, program: str, *, hooked: bool = True) -> tuple[subprocess.CompletedProcess[str], list[dict[str, object]]]:
+def _census_child(
+    tmp_path: Path, program: str, *, hooked: bool = True, variable: str = DIRECTORY_VARIABLE
+) -> tuple[subprocess.CompletedProcess[str], list[dict[str, object]]]:
     """Launch `python -c` with the census hook on PYTHONPATH, the way a census run exposes every child."""
     rows = tmp_path / "rows"
     rows.mkdir(exist_ok=True)
-    environment = {name: value for name, value in os.environ.items() if name != "OPTIMUS_TEST_CHILD_CENSUS_DIR"}
+    environment = {name: value for name, value in os.environ.items() if name not in (DIRECTORY_VARIABLE, LEGACY_DIRECTORY_VARIABLE)}
     environment["PYTHONPATH"] = os.pathsep.join([str(_HOOK), str(_ROOT / "src"), str(_ROOT)])
     if hooked:
-        environment["OPTIMUS_TEST_CHILD_CENSUS_DIR"] = str(rows)
+        environment[variable] = str(rows)
     completed = subprocess.run(
         [sys.executable, "-c", "import os; print('PID=' + str(os.getpid()))\n" + program],
         cwd=_ROOT,
@@ -799,7 +802,7 @@ def _census_child(tmp_path: Path, program: str, *, hooked: bool = True) -> tuple
 _ASKS_FOR_REAL_FOLDERS = (
     "from optimus.acp import trusted_paths\n"
     "try:\n"
-    "    trusted_paths.resolve_trusted_operator_roots(platform_name='win32')\n"
+    "    trusted_paths.resolve_trusted_operator_roots(platform_name=PLATFORM_LITERAL)\n"
     "    print('RESOLVED')\n"
     "except BaseException as error:\n"
     "    print('REFUSED=' + type(error).__name__)\n"
@@ -807,10 +810,20 @@ _ASKS_FOR_REAL_FOLDERS = (
 
 
 @_ordinary
-def test_the_census_hook_refuses_and_attributes_a_real_adapter_request(tmp_path: Path) -> None:
-    completed, events = _census_child(tmp_path, _ASKS_FOR_REAL_FOLDERS)
-    assert "REFUSED=" in completed.stdout and "RESOLVED" not in completed.stdout, completed.stdout + completed.stderr
+@pytest.mark.parametrize(
+    "platform_name",
+    [
+        "win32",
+        pytest.param("linux", marks=pytest.mark.skipif(sys.platform != "linux", reason="Linux real POSIX home adapter")),
+    ],
+)
+def test_the_census_hook_refuses_and_attributes_a_real_adapter_request(tmp_path: Path, platform_name: str) -> None:
+    program = _ASKS_FOR_REAL_FOLDERS.replace("PLATFORM_LITERAL", repr(platform_name))
+    variable = DIRECTORY_VARIABLE if platform_name == "linux" else LEGACY_DIRECTORY_VARIABLE
+    completed, events = _census_child(tmp_path, program, variable=variable)
+    assert "REFUSED=RuntimeError" in completed.stdout and "RESOLVED" not in completed.stdout, completed.stdout + completed.stderr
     assert [event["event"] for event in events] == ["start", "trusted_paths_imported", "real_adapter_call", "end"]
+    assert events[2]["adapter"] == ("posix_home" if platform_name == "linux" else "windows_known_folders")
     assert events[-1]["real_adapter_calls"] == 1 and events[-1]["is_pytest"] is False
     # The start row carries the child's own identity and its parent; the import row says it was armed.
     assert events[0]["armed"] is True and events[0]["pid"] == completed_pid(completed) and events[1]["armed"] is True

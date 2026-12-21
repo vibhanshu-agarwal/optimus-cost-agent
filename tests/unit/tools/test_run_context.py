@@ -66,6 +66,12 @@ def test_probe_sentinel(request: pytest.FixtureRequest) -> None:
 
     context = _context(request)
     owner = run_context_windows.owner()
+    posix_home_is_authenticated = None
+    if sys.platform == "linux":
+        import pwd
+
+        roots = trusted_paths.resolve_trusted_operator_roots(platform_name=sys.platform)
+        posix_home_is_authenticated = roots.default_config_root == Path(pwd.getpwuid(os.getuid()).pw_dir) / ".config" / "optimus-cost-agent"
     Path(sentinel).write_text(
         json.dumps(
             {
@@ -75,6 +81,7 @@ def test_probe_sentinel(request: pytest.FixtureRequest) -> None:
                 "owns_job": owner is not None and owner.handle is not None,
                 "real_adapter_replaced": trusted_paths._real_windows_known_folders is run_context_guard._refuse_real_adapter,  # noqa: SLF001
                 "protected_roots": len(run_context_guard.protected_roots()),
+                "posix_home_is_authenticated": posix_home_is_authenticated,
             }
         ),
         encoding="utf-8",
@@ -256,6 +263,40 @@ def test_a_test_that_omits_the_fixture_cannot_reach_or_write_the_real_folders(re
     with pytest.raises(PermissionError, match=run_context_guard.WRITE_REFUSAL):
         open(target, "w", encoding="utf-8")  # noqa: SIM115
     assert not target.exists() and not target.parent.exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux-only default POSIX home isolation")
+@pytest.mark.parametrize("profile", ["first", "second"])
+def test_default_selection_gives_each_linux_test_its_own_operator_roots(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+) -> None:
+    if _context(request).mode != run_context.ACTIVE:
+        pytest.skip("the automatic POSIX home is only installed in an active run")
+
+    import pwd
+
+    # Use an alias imported independently of the fixture to exercise its shared adapter.
+    from optimus.acp.operator_paths import resolve_trusted_operator_roots
+
+    roots = resolve_trusted_operator_roots(platform_name=sys.platform)
+    monkeypatch.undo()
+    assert resolve_trusted_operator_roots(platform_name=sys.platform) == roots
+    home = roots.default_config_root.parents[1]
+    assert home.resolve() != Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    assert home.is_relative_to(tmp_path_factory.getbasetemp())
+    assert not home.is_relative_to(tmp_path)
+    assert roots.default_config_root == home / ".config" / "optimus-cost-agent"
+    assert roots.approval_runtime_root == home / ".local" / "state" / "optimus-cost-agent"
+
+    # Both cases use the same file name. A shared home would leak the first case's file.
+    accounting = roots.default_config_root / "accounting-probe"
+    assert not accounting.exists()
+    accounting.parent.mkdir(parents=True)
+    accounting.write_text(profile, encoding="utf-8")
 
 
 @_windows
