@@ -1508,7 +1508,11 @@ class AgentRunner:
             return self._missing_plan_result(request)
         if record.record_version < QUOTED_PATHS_RECORD_VERSION and not _reads_as_main(record.plan_text):
             return self._missing_plan_result(request)  # #711: stored before quoted paths, and they change what it does
-        if record.record_version < DEPENDENCY_RECEIPT_RECORD_VERSION and getattr(stored.write, "base_sha256", None) is not None:
+        if (
+            record.record_version < DEPENDENCY_RECEIPT_RECORD_VERSION
+            and isinstance(stored.write, AgentWriteDirective)
+            and stored.write.base_sha256
+        ):
             return self._missing_plan_result(request)  # #258: before the host bound WRITEs, that line was the model's own text
         context = self._transition(context, AgentState.PLANNING)
         context = self._transition(context, AgentState.PLAN_READY)

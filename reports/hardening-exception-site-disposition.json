@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:60a9526d63ab772e70e94d44212031a7eca125eff499bd9b517e9192881a8bce",
+  "source_sha256": "sha256:4afa1849dd9a43bfd81f9b2a0358dfde979a332a4d4e7d9b7b2f0424859b9913",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6074,7 +6074,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._chat_call",
       "kind": "except",
-      "line": 2498,
+      "line": 2502,
       "column": 9,
       "fingerprint": "sha256:a14b0d33b208187d030059c4c5f2db6a07b7d99d19cbb9dac8f42e5cf98fbf39",
       "occurrence": 1,
@@ -6101,7 +6101,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._chat_call",
       "kind": "except",
-      "line": 2512,
+      "line": 2516,
       "column": 13,
       "fingerprint": "sha256:490be45949bad420cc1b5134a002a0369a9b02c1290da58b46a197c49e55e8e4",
       "occurrence": 1,
@@ -6990,7 +6990,7 @@
       "path": "src/optimus/context/memory_session.py",
       "symbol": "optimus.context.memory_session.MemorySession._loop",
       "kind": "except",
-      "line": 345,
+      "line": 349,
       "column": 9,
       "fingerprint": "sha256:83445e9f2d27be47feb2b7c7046d7dfb0a9940213ff250e3bf73be8d03600bf0",
       "occurrence": 1,
@@ -7017,7 +7017,7 @@
       "path": "src/optimus/context/memory_session.py",
       "symbol": "optimus.context.memory_session.MemorySession._refresh_catalogues",
       "kind": "except",
-      "line": 462,
+      "line": 466,
       "column": 13,
       "fingerprint": "sha256:0ac7921e2360e09fd0482e83ed8a52cddb7e7f8dcb29d2f4c004d23910d8091b",
       "occurrence": 1,

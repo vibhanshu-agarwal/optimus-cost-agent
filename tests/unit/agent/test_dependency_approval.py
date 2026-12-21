@@ -360,3 +360,14 @@ def test_a_check_that_runs_out_of_time_is_not_called_a_change(online: World, roo
     result = planned.apply()
     assert "could not be checked in time (dependency.check_timed_out), so nothing was changed" in result.output_text
     assert result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
+
+
+def test_a_legacy_edit_is_still_checked_by_its_own_base(online: World, root: Path) -> None:
+    """Codex Task 6 review 2, minor: the version gate for a based WRITE leaves a legacy EDIT to the EDIT checks."""
+    read = "OBSERVE: the file\nREAD: pkg/a.py#bytes=0:10\n"
+    edit = "EDIT pkg/a.py\n<<<<<<< OLD\nVALUE = 1\n======= NEW\nVALUE = 2\n>>>>>>> END\n"
+    planned = _Planned(online, root, [read, edit], task="Set VALUE in pkg/a.py")
+    assert " base_sha256=" in planned.record().plan_text
+    planned.store.save_plan(planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None}))
+    assert planned.apply(record_version=None).status is AgentRunStatus.COMPLETED
+    assert (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"

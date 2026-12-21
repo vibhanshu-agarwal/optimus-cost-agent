@@ -1289,9 +1289,19 @@ class DependencySession:
         return here, {name: where for name, where in elsewhere.items() if name not in here}
 
     def _owning_module(self, path: str) -> str | None:
-        """The folder of the nearest ``pom.xml`` above ``path``; None when there is none or a folder on the way cannot be read."""
+        """The folder of the nearest module above ``path``: one with a ``pom.xml``, or a descriptor a selection read under another name.
+        None when there is none or a folder on the way cannot be read."""
+        described = {
+            posixpath.dirname(read)
+            for estimate in self._estimates.values()
+            if isinstance(estimate, Estimate)
+            for read, found in estimate.selection.reads.items()
+            if read.endswith(".xml") and not found.startswith("reason:")
+        }
         folder = posixpath.dirname(path)
         while True:
+            if folder in described:
+                return folder
             try:
                 self._read_file(posixpath.join(folder, "pom.xml"))
                 return folder

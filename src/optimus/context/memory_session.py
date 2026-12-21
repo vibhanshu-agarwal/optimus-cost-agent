@@ -145,6 +145,10 @@ class GroundingReport:
         return "; ".join(parts) or None
 
 
+def _bound_write_header(base: str) -> re.Pattern[str]:
+    return re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)*WRITE[ \t].*? base_sha256=" + re.escape(base) + r"\r?\n")
+
+
 def _digests(report: GroundingReport, change: _PlannedChange | None) -> dict[str, Any]:
     """What is kept of a plan's check: the digest of every name under its reason, and of the file's text before and as proposed."""
 
@@ -1113,8 +1117,12 @@ class MemoryTurn:
         if isinstance(write, AgentEditDirective):
             prose = "".join(outside_edit_blocks(plan_text))
         else:
-            head, _, rest = plan_text.partition(f" base_sha256={write.base_sha256}")
-            prose = head + rest.replace(write.content, "", 1)
+            prose = plan_text  # the parsed header and its body, found by where they are, never by matching text in the prose
+            for header in _bound_write_header(str(write.base_sha256)).finditer(plan_text):
+                if plan_text.startswith(write.content, header.end()):
+                    line = header.group().replace(f" base_sha256={write.base_sha256}", "", 1)
+                    prose = plan_text[: header.start()] + line + plan_text[header.end() + len(write.content) :]
+                    break
         try:
             disk = self._session._read(path)
             before = None if disk is None else disk.decode("utf-8")

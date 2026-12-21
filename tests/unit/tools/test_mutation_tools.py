@@ -313,3 +313,39 @@ def test_a_new_file_needs_the_path_the_plan_named_to_be_absent_too(tmp_path):
             named=tmp_path / "named",
         )
     assert not (tmp_path / "b.py").exists()
+
+
+def test_whatever_arrives_at_a_path_approved_as_absent_is_refused_unopened(tmp_path, monkeypatch):
+    """Codex Task 6 review 2, major 2: a large or unreadable arrival is never read; it is refused as something being there."""
+    (tmp_path / "a.txt").write_bytes(b"x" * 64)
+    monkeypatch.setattr(mutation_tools, "_regular_bytes", lambda path: pytest.fail("an arrival was opened"))
+    with pytest.raises(WriteSourceChanged):
+        _agent_write(tmp_path, "a.txt", "mine\n", ABSENT)
+    assert (tmp_path / "a.txt").read_bytes() == b"x" * 64
+
+
+def test_a_file_larger_than_any_prompt_is_never_the_file_shown_whole(tmp_path, monkeypatch):
+    """Codex Task 6 review 2, major 2: the snapshot is bounded, and a file past the bound is not in the approved state."""
+    data = b"0123456789"
+    (tmp_path / "a.txt").write_bytes(data)
+    monkeypatch.setattr(mutation_tools, "_SNAPSHOT_MAX_BYTES", 4)
+    assert not in_state(tmp_path / "a.txt", hashlib.sha256(data).hexdigest())
+    with pytest.raises(WriteSourceChanged):
+        _agent_write(tmp_path, "a.txt", "y\n", hashlib.sha256(data).hexdigest())
+    assert (tmp_path / "a.txt").read_bytes() == data
+
+
+def test_a_link_reported_as_failed_that_was_made_is_a_published_file(tmp_path, monkeypatch):
+    """Codex Task 6 review 2, major 3: a lost reply can report an error for a link that exists; the write then counts as done."""
+    monkeypatch.setattr(mutation_tools.sys, "platform", "linux")
+    link = os.link
+
+    def made_then_failed(source, target):
+        link(source, target)
+        raise OSError(5, "lost reply")
+
+    monkeypatch.setattr(mutation_tools.os, "link", made_then_failed)
+    staging, target = tmp_path / "s", tmp_path / "t"
+    staging.write_bytes(b"mine")
+    mutation_tools._swap_in(staging, target, existed=False, create_only=True)  # noqa: SLF001
+    assert target.read_bytes() == b"mine" and not staging.exists()

@@ -380,3 +380,23 @@ def test_an_edit_that_no_longer_applies_checks_only_its_prose(root: Path) -> Non
     report = turn.ground(plan, plan=True)
     assert "inner" not in (*report.not_in_index, *report.unresolved)
     assert turn._planned_change("WRITE new.py base_sha256=absent\nx = 1\n").prose == "WRITE new.py\n"  # noqa: SLF001
+
+
+def test_a_module_described_under_another_name_is_its_own_module(java: tuple[World, Path]) -> None:
+    """Codex Task 6 review 2, minor: a module whose descriptor is not pom.xml is still not judged by the root's version."""
+    planned = _planned(java, "DEPS: advice org.x:lib 3", _java_plan("import org.x.lib.New;"))
+    session = planned.turn.dependencies._session  # noqa: SLF001
+    for key, estimate in list(session._estimates.items()):  # noqa: SLF001
+        if hasattr(estimate, "selection"):
+            reads = {**estimate.selection.reads, "web/build.xml": "0" * 64}
+            session._estimates[key] = replace(estimate, selection=replace(estimate.selection, reads=reads))  # noqa: SLF001
+    assert session.api_versions("web/src/main/java/W.java", ["org.x.lib.New"]) == (set(), {})
+    assert session.api_versions(JAVA, ["org.x.lib.New"])[1]
+
+
+def test_a_write_body_quoted_in_the_prose_is_removed_where_it_is_written(root: Path) -> None:
+    """Codex Task 6 review 2, minor: the header and body are found by position, so prose that quotes them stays prose."""
+    turn = mt._session(root, mt._Storage(complete=True)).turn()
+    prose = "It is written with base_sha256=absent.\n`x = 1`\n"
+    change = turn._planned_change(prose + "WRITE new.py base_sha256=absent\nx = 1\n")  # noqa: SLF001
+    assert change is not None and change.prose == prose + "WRITE new.py\n"

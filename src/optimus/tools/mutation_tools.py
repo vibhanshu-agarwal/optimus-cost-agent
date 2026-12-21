@@ -82,16 +82,22 @@ def in_state(path: Path, expected: str) -> bool:
     absent = _absent(path)
     if absent or expected == ABSENT:
         return absent and expected == ABSENT
-    return hashlib.sha256(_regular_bytes(path)).hexdigest() == expected
+    data = _regular_bytes(path)
+    return data is not None and hashlib.sha256(data).hexdigest() == expected
 
 
-def _regular_bytes(path: Path) -> bytes:
-    """The bytes of the regular file at ``path``, through one handle that never waits on a FIFO; anything else raises ``OSError``."""
+_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024  # more than any prompt carries: a larger file was never shown whole (#258)
+
+
+def _regular_bytes(path: Path) -> bytes | None:
+    """The bytes of the regular file at ``path``, through one handle that never waits on a FIFO; anything else raises ``OSError``.
+    None for a file larger than ``_SNAPSHOT_MAX_BYTES``, which is read no further."""
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(descriptor, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise OSError(errno.EINVAL, "the target is not a regular file")
-        return handle.read()
+        data = handle.read(_SNAPSHOT_MAX_BYTES + 1)
+    return None if len(data) > _SNAPSHOT_MAX_BYTES else data
 
 
 def write_file(
@@ -172,14 +178,13 @@ def write_file_keeping_line_endings(
     try:
         if expected_state is None:
             existing = target.read_bytes() if target.is_file() else None
+        elif expected_state == ABSENT:  # nothing is opened: whatever is there now is refused as it is (#258)
+            if not (_absent(target) and (named is None or _absent(named))):  # a dangling link at the named path is something
+                raise WriteSourceChanged(f"something is at {path} now")
+            existing = None
         else:  # one snapshot is both checked and converted from (#258)
             existing = None if _absent(target) else _regular_bytes(target)
-            state = "link"  # a dangling link at the named path is something, not an absence
-            if existing is not None:
-                state = hashlib.sha256(existing).hexdigest()
-            elif named is None or _absent(named):
-                state = ABSENT
-            if state != expected_state:
+            if existing is None or hashlib.sha256(existing).hexdigest() != expected_state:
                 raise WriteSourceChanged(f"source changed before write: {path}")
     except OSError as error:  # nothing has been created yet (Codex r3 #5)
         raise WriteFailed("read", error, no_effect=True) from error
@@ -378,13 +383,30 @@ def _swap_in(staging: Path, target: Path, *, existed: bool, create_only: bool = 
     if sys.platform == "win32":
         os.rename(staging, target)  # never over a file that arrived meanwhile (#258)
     elif create_only:
-        os.link(staging, target)  # fails if anything is at the target by then (#258)
+        try:
+            os.link(staging, target)  # fails if anything is at the target by then (#258)
+        except OSError:
+            if not _landed(staging, target):  # a lost reply (NFS) can report an error for a link that was made
+                raise
         try:
             staging.unlink()
         except OSError as error:  # the new file is in place and the staging file is a second name for it
             raise _PublishUnconfirmed(error.errno, "published, but the staging file stayed") from error
     else:
         os.replace(staging, target)  # a caller with no approved absence, as #691 accepts
+
+
+def _landed(staging: Path, target: Path) -> bool:
+    """Whether the target is the staged file, after a link that reported an error. Unknown raises ``_PublishUnconfirmed``."""
+    try:
+        staged = os.lstat(staging)
+        try:
+            arrived = os.lstat(target)
+        except FileNotFoundError:
+            return False
+    except OSError as error:
+        raise _PublishUnconfirmed(error.errno, "the link may have been made") from error
+    return os.path.samestat(staged, arrived)
 
 
 def _replace(
