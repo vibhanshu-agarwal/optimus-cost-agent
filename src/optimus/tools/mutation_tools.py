@@ -86,7 +86,9 @@ def in_state(path: Path, expected: str) -> bool:
     return data is not None and hashlib.sha256(data).hexdigest() == expected
 
 
-_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024  # more than any prompt carries: a larger file was never shown whole (#258)
+# more than any shipped planning route shows whole (ranged reads 10 KiB, packs at most 32,768 tokens at one token per byte), so a
+# larger file was never shown whole (#258); revisit if a route's estimator ever counts several bytes per token
+_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024
 
 
 def _regular_bytes(path: Path) -> bytes | None:

@@ -146,7 +146,7 @@ class GroundingReport:
 
 
 def _bound_write_header(base: str) -> re.Pattern[str]:
-    return re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)*WRITE[ \t].*? base_sha256=" + re.escape(base) + r"\r?\n")
+    return re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)*WRITE[ \t].*? base_sha256=" + re.escape(base) + r"[ \t]*\r?\n")
 
 
 def _digests(report: GroundingReport, change: _PlannedChange | None) -> dict[str, Any]:

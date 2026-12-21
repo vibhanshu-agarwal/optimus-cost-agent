@@ -388,8 +388,9 @@ def test_a_module_described_under_another_name_is_its_own_module(java: tuple[Wor
     session = planned.turn.dependencies._session  # noqa: SLF001
     for key, estimate in list(session._estimates.items()):  # noqa: SLF001
         if hasattr(estimate, "selection"):
-            reads = {**estimate.selection.reads, "web/build.xml": "0" * 64}
-            session._estimates[key] = replace(estimate, selection=replace(estimate.selection, reads=reads))  # noqa: SLF001
+            reads = {**estimate.selection.reads, "src/old-parent.xml": "0" * 64}  # a parent tried there: no module (Codex review 3)
+            selection = replace(estimate.selection, options=(*estimate.selection.options, "web"), reads=reads)
+            session._estimates[key] = replace(estimate, selection=selection)  # noqa: SLF001
     assert session.api_versions("web/src/main/java/W.java", ["org.x.lib.New"]) == (set(), {})
     assert session.api_versions(JAVA, ["org.x.lib.New"])[1]
 
@@ -400,3 +401,5 @@ def test_a_write_body_quoted_in_the_prose_is_removed_where_it_is_written(root: P
     prose = "It is written with base_sha256=absent.\n`x = 1`\n"
     change = turn._planned_change(prose + "WRITE new.py base_sha256=absent\nx = 1\n")  # noqa: SLF001
     assert change is not None and change.prose == prose + "WRITE new.py\n"
+    padded = turn._planned_change("WRITE new.py base_sha256=absent \t\nx = 1\n")  # noqa: SLF001 - trailing blanks (Codex review 3)
+    assert padded is not None and padded.prose == "WRITE new.py \t\n"
