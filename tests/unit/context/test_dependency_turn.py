@@ -8,6 +8,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from optimus.context.dependency_turn import (
     SECTION_MAX_TOKENS,
     DependencyTurn,
     bind_dependency_digest,
+    parse_operation,
     receipt_id,
     verify_receipt,
     wants_dependencies,
@@ -34,6 +36,7 @@ from optimus_gateway import dependency_routes as dr
 from tests.unit.context.test_dependency_service import (
     APP,
     GRADLE_FILES,
+    PROJECT,
     PYPI_FILES,
     TODAY,
     UV_FILES,
@@ -41,6 +44,7 @@ from tests.unit.context.test_dependency_service import (
     World,
     controls,
     dep,
+    impact_world,
     pom,
     pypi_lookup_world,
     workspace,
@@ -55,6 +59,11 @@ CONTEXT = "c" * 64
 @pytest.fixture
 def online() -> Iterator[World]:
     yield from world(controls())
+
+
+@pytest.fixture
+def with_jars() -> Iterator[World]:
+    yield from impact_world()
 
 
 def service(world: World, root: Path) -> DependencyService:
@@ -649,3 +658,63 @@ def test_a_diff_of_two_uv_locks_binds_both_projections(online: World, tmp_path: 
     ):
         refused, none = turn.run(argument)
         assert refused.startswith("Refused: ") and none is None, argument
+
+
+def test_an_impact_answer_binds_the_files_it_names_and_no_other(with_jars: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 5: an edit to a file the answer names needs fresh planning; one it only read does not."""
+    root = workspace(tmp_path, PROJECT)
+    svc = service(with_jars, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, block = turn.run("advice org.x:lib 3")
+    assert block is not None and "impact org.x.lib.Gone: no longer in org.x:lib 3 (in 2)" in text
+    assert "src/main/java/com/acme/Uses.java" in block.inputs and "src/main/java/com/acme/Free.java" not in block.inputs
+    assert "jar:org.x:lib:2" in block.models and "org.x:lib:2" in block.models
+    turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None
+    now = datetime(2027, 1, 1, tzinfo=UTC)  # within the packaged support snapshot's own limit
+
+    def check() -> str | None:
+        return verify_receipt(receipt, read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=now)
+
+    assert check() is None
+    (root / "src/main/java/com/acme/Free.java").write_bytes(b"class Free {}")
+    assert check() is None
+    (root / "src/main/java/com/acme/Uses.java").write_bytes(b"class Uses {}")
+    assert check() == "dependency.input_changed"
+
+
+def test_a_file_read_in_two_generations_matches_no_read(with_jars: World, tmp_path: Path) -> None:
+    """Mixed generations: one answer that rests on two contents of a file is bound to a value no later read can give."""
+    root = workspace(tmp_path, PROJECT)
+    turn = service(with_jars, root).turn(session_id="s", mode=ExecutionMode.AGENT)
+    assert turn.run("advice org.x:lib 3")[1] is not None
+    session = turn._session  # noqa: SLF001
+    result = session.advice(phase="explicit", group="org.x", artifact="lib", version="3")
+    mixed = replace(result, extra_inputs={**result.extra_inputs, "pom.xml": "0" * 64})
+    assert turn._block("x", mixed, session, "explicit", None).inputs["pom.xml"] == "reason:conflicting_reads"  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    ("line", "wanted"),
+    [
+        ("advice", {"allow_prerelease": False, "allow_unsupported": False, "selector": None}),
+        (
+            "advice org.x:lib 3 module=web prerelease",
+            {
+                "group": "org.x",
+                "artifact": "lib",
+                "version": "3",
+                "allow_prerelease": True,
+                "allow_unsupported": False,
+                "selector": "web",
+            },
+        ),
+        ("advice org.x:lib", "deps advice takes 2 argument(s)"),
+        ("advice org.x:lib ../3", "the version is outside the coordinate grammar"),
+        ("advice org.x 3", "the coordinate is outside the group:artifact grammar"),
+    ],
+)
+def test_advice_takes_an_optional_change(line: str, wanted: Any) -> None:
+    parsed = parse_operation(line)
+    assert (parsed if isinstance(parsed, str) else parsed[1]) == wanted

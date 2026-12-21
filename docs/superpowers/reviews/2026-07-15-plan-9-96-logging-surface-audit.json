@@ -25,6 +25,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "context_engine.archive_facts:dump_facts:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: canonical bytes of bounded class names, digests and published property names for the Gateway cache; upstream prose and defaults are dropped first, and nothing is logged.",
+      "sanitizer": "not applicable: closed projection; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_archive_facts.py::test_spring_metadata_keeps_names_deprecation_and_replacement_and_never_prose",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.archive_facts:project_archive:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: serializes sorted entry CRCs and sizes only to digest them; the text is never stored, returned or logged.",
+      "sanitizer": "not applicable: digest input; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_archive_facts.py::test_the_order_of_entries_and_how_they_are_compressed_change_no_fact",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "evidence_handoff.collector.bundles:_atomic_write_json:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: opens a sibling temporary JSON stage file only to publish digest-bound portable run/bundle documents; no diagnostic body retention.",
@@ -8142,6 +8158,14 @@
       "rationale": "Inspection: serializes the turn's dependency receipt (schema, policy digest, dispatch rounds, and per block its operation, phase, selector, module, scope, profiles, input and model digests and source citations; never a rendered body) into the plan record that binds the approval; nothing is logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context/test_dependency_turn.py::test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.fill_archive:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes only the bounded facts of a SHA-1-verified public Central JAR under the JAR's SHA-256 key and a pointer to both digests in tool-state Redis; no JAR bytes, request, credential or diagnostic text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_jar_over_one_mebibyte_is_reduced_to_facts_and_its_bytes_are_never_kept",
       "evidence_tier": "unit"
     },
     {

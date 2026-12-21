@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 from context_engine.maven_model import (
     Coordinate,
@@ -176,6 +176,57 @@ def interpolate(value: str, properties: Mapping[str, str]) -> str:
             break
         current = replaced
     raise _Stop("unresolved_interpolation", value)
+
+
+def candidate_change(
+    chain: Sequence[tuple[Coordinate, PomModel]], inventory: Inventory | FrontierStop, target: Coordinate
+) -> tuple[dict[Coordinate, PomModel], str] | str:
+    """The workspace descriptors to replace so the module builds with ``target``'s version, and what that changes; or why a
+    workspace change cannot do it. ``chain`` is the module and its local parents, nearest first: the version is changed where it is
+    declared, as a person would edit it. A parent and a BOM are found by the resolved inventory; only an artifact that no descriptor
+    versions is managed in the module (Plan 12.18 Task 5)."""
+    key, version = target.key, target.version
+    known = inventory if isinstance(inventory, Inventory) else None
+    properties = known.properties if known else {}
+
+    def names_target(entry: Dependency) -> bool:
+        try:
+            return (interpolate(entry.group, properties), interpolate(entry.artifact, properties)) == key
+        except _Stop:
+            return False
+
+    def bom(entry: Dependency) -> bool:
+        return entry.scope == "import" and entry.type == "pom" and names_target(entry)
+
+    for identity, model in chain:
+        if model.parent is not None and (model.parent.group, model.parent.artifact) == key:
+            if any(name.key == key for name, _ in chain):
+                return "change_names_a_workspace_parent"
+            # a module that inherits its group or version keeps its own identity when the parent changes
+            changed = replace(model, group=identity.group, version=identity.version, parent=replace(model.parent, version=version))
+            return {identity: changed}, f"parent {target} in {identity}"
+    if known and any(parent.key == key for parent in known.parents):
+        return "change_declared_by_a_published_parent"
+    for identity, model in chain:
+        if any(bom(entry) for entry in model.dependency_management):
+            management = tuple(replace(entry, version=version) if bom(entry) else entry for entry in model.dependency_management)
+            return {identity: replace(model, dependency_management=management)}, f"import {target} in {identity}"
+    root, model = chain[0]
+    if known and any(imported.key == key for imported in known.boms):  # imported by a published parent or BOM: the first import wins
+        change = Dependency(*key, version, "pom", None, "import", None, (), False)
+        return {root: replace(model, dependency_management=(change, *model.dependency_management))}, f"import {target} first in {root}"
+    if known and any((d.group, d.artifact) == key and d.declared_version is not None for d in known.declarations):
+        for identity, model in chain:
+            if any(names_target(entry) and entry.version is not None for entry in model.dependencies):
+                entries = tuple(
+                    replace(entry, version=version) if names_target(entry) and entry.version is not None else entry
+                    for entry in model.dependencies
+                )
+                return {identity: replace(model, dependencies=entries)}, f"declare {target} in {identity}"
+        return "change_declared_by_a_published_parent"
+    change = Dependency(*key, version, "jar", None, None, None, (), False)
+    managed = replace(model, dependency_management=(*model.dependency_management, change))  # last entry wins in a model
+    return {root: managed}, f"manage {target.group}:{target.artifact} at {version} in {root}"
 
 
 def _last_wins(entries: list[Dependency]) -> dict[Key, Dependency]:

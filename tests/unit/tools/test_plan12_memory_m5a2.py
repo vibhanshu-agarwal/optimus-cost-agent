@@ -774,6 +774,8 @@ RENDERERS = {
     ("src/context_engine/uv_dependency.py", "uv_diff_result"): [("diff", "uv")],
     ("src/optimus/context/dependency_service.py", "_uv_support"): [("compatibility", "uv"), ("advice", "uv")],
     ("src/optimus/context/dependency_service.py", "<module>"): [("advisories", "gradle")],  # NATIVE_ONLY_GRAPH
+    ("src/optimus/context/dependency_service.py", "_impact"): [("advice", "maven")],  # Plan 12.18 Task 5: Maven only
+    ("src/context_engine/dependency_impact.py", "impact_rows"): [("advice", "maven")],
 }
 # advisories_result takes its basis from the caller: Maven's estimate (its default) or a lock (Gradle, uv)
 ADVISORY_BASES = {"maven": "estimate", "gradle": "lock", "uv": "lock"}

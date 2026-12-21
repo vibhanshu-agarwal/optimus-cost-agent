@@ -653,6 +653,9 @@ class OperationResult:
     citations: tuple[Citation, ...] = ()
     labels: tuple[str, ...] = (STATIC_LABEL,)
     coverage: Mapping[str, int] = field(default_factory=dict)
+    # what the rows rest on beyond the module's own estimate, for the approval receipt: workspace path and artifact -> sha256
+    extra_inputs: Mapping[str, str] = field(default_factory=dict)
+    extra_models: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def bases(self) -> tuple[Basis | None, ...]:

@@ -249,6 +249,10 @@ class DependencyRun:
     def cancelled(self) -> bool:
         return self._cancelled
 
+    def clock(self) -> float:
+        """The monotonic clock this run's deadlines are measured on."""
+        return self._client.clock()
+
     def _wall(self, deadline: float) -> str:
         wall, mono = self._anchor
         return format_utc(wall + int((deadline - mono) * 1000))

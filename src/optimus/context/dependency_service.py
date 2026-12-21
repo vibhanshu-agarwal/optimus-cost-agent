@@ -21,7 +21,8 @@ import os
 import posixpath
 import re
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -32,7 +33,8 @@ from typing import Any
 
 from packaging.specifiers import SpecifierSet
 
-from context_engine.dependency import ClosureResult, ClosureSession, FrontierStop, Inventory, ModelUnavailable
+from context_engine.archive_facts import ArchiveFacts, ArchiveRejected, load_facts
+from context_engine.dependency import ClosureResult, ClosureSession, FrontierStop, Inventory, ModelUnavailable, candidate_change
 from context_engine.dependency_evidence import (
     BOOT_GROUP,
     CLOUD_BOM,
@@ -50,6 +52,7 @@ from context_engine.dependency_evidence import (
     SupportRow,
     advise_cloud,
     advisories_result,
+    based,
     baseline,
     central_citation,
     conflicts_result,
@@ -67,6 +70,18 @@ from context_engine.dependency_evidence import (
     stability,
     why_result,
 )
+from context_engine.dependency_impact import (
+    IMPACT_LABEL,
+    ArtifactChange,
+    ConfigFile,
+    SourceFile,
+    assess,
+    impact_rows,
+    is_config,
+    named_files,
+    read_config,
+    read_java,
+)
 from context_engine.gradle_dependency import (
     GRADLE_LABEL,
     GradleLock,
@@ -83,7 +98,6 @@ from context_engine.gradle_dependency import (
 from context_engine.maven_model import (
     Coordinate,
     CoordinateRejected,
-    Dependency,
     PomModel,
     PomRejected,
     check_version,
@@ -124,6 +138,12 @@ from optimus.guardrails.permissions import ExecutionMode
 from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_GROUP, PYPI_ROUTE, reserved_for_pypi
 
 MAX_WAVES = 64
+# an impact report's share of the run's 30 s explicit allowance, so a turn's later operations keep some; and its file reads' part
+IMPACT_SECONDS, IMPACT_READ_SECONDS = 15.0, 6.0
+IMPACT_FILES, IMPACT_ARTIFACTS = 4000, 24
+_JARS_AT_ONCE = 4  # each may take 32 MiB in the Gateway while it is read
+_LISTED = 6  # items named in one limit
+_SEVERAL, _HIDDEN = "more than one version", "below a new stop"  # in place of a version; outside the version grammar
 OSV_BATCH = 24
 NOT_LOOKED_UP = "dependency.not_looked_up"
 REACTOR = "reactor_module"
@@ -136,6 +156,7 @@ ECOSYSTEMS = ("gradle", "maven", "uv")  # a selector's optional prefix: `gradle:
 UV_PROJECT = "pyproject.toml"
 UV_LOCK = "uv.lock"  # beside the project, else at the workspace root
 UV_GROUP = "pypi"  # Python names travel in the shared group:artifact grammar as `pypi:<name>`
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _UV_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _UV_PYTHON = re.compile(r"[0-9]{1,2}\.[0-9]{1,3}\.[0-9]{1,3}")
 _UV_PLATFORMS = frozenset({"linux", "win32", "darwin"})
@@ -329,6 +350,7 @@ class DependencyService:
         session = DependencySession(run, workspace_reader(self._policy), self._support, self._today(), self._client)
         session.root_name = self._policy.root.name  # a Gradle root project without a set name is named after its folder
         session.folders = workspace_folders(self._policy)
+        session.files = self._policy.names
         return session
 
     def clock(self) -> float:
@@ -385,6 +407,11 @@ class DependencySession:
         # every workspace file the name inventory read: content sha256 or "reason:<code>", bound into every block (Task 4, A2)
         self.name_reads: Mapping[str, str] = {}
         self.root_name = ""
+        self.files: Callable[[], tuple[tuple[str, ...], int]] = lambda: (
+            (),
+            0,
+        )  # the policy's files, and how many folders it could not list
+        self._archives: dict[Coordinate, tuple[ArchiveFacts, str, bool] | str] = {}
         self.folders: Callable[[str], tuple[str, ...] | None] = lambda folder: None  # what a uv member pattern matches against
         # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
         self._scan_lock = threading.Lock()
@@ -746,14 +773,11 @@ class DependencySession:
         reactor: frozenset[Coordinate],
         phase: Phase,
         profiles: frozenset[str],
-        override: PomModel | None = None,
     ) -> tuple[ClosureSession, ClosureResult]:
         """Walk in waves until no new model can be asked for; each wave's reads go out together."""
         pending: dict[Coordinate, str] = {}
 
         def read(identity: Coordinate) -> PomModel:
-            if identity == root and override is not None:
-                return override
             if identity in reactor:
                 raise ModelUnavailable(REACTOR)
             if identity in local:
@@ -874,16 +898,26 @@ class DependencySession:
             coordinate(group, artifact, version)
         except CoordinateRejected:
             return failed("diff", "change_outside_the_coordinate_grammar")
-        root, local = estimate.root, estimate.local  # parsed by the estimate: nothing is parsed again here
-        model = local[root]
-        change = Dependency(group, artifact, version, "jar", None, None, None, (), False)
-        candidate = replace(model, dependency_management=(*model.dependency_management, change))  # last entry wins in a model
+        candidate = self._candidate(estimate, coordinate(group, artifact, version), phase)
+        if isinstance(candidate, str):
+            return failed("diff", candidate)
+        return diff_result(estimate.closure, *candidate)
+
+    def _candidate(self, estimate: Estimate, target: Coordinate, phase: Phase) -> tuple[ClosureResult, str] | str:
+        """The estimate with ``target``'s version changed where the workspace declares it, and what was changed; or the reason
+        there is none. The estimate's parsed descriptors are used: nothing is parsed again here."""
+        chain = [(identity, estimate.local[identity]) for identity in (estimate.root, *estimate.selection.parents)]
+        found = candidate_change(chain, estimate.inventory, target)
+        if isinstance(found, str):
+            return found
+        changed, change = found
         try:
             with self.run.charged(phase):  # the candidate walk spends the allowance; none left, none started (Codex CP2 5th 1)
-                _, after = self._walk(root, local, estimate.selection.reactor, phase, estimate.profiles, override=candidate)
+                local = {**estimate.local, **changed}
+                _, after = self._walk(estimate.root, local, estimate.selection.reactor, phase, estimate.profiles)
         except DependencyStop as stop:
-            return failed("diff", stop.reason)
-        return diff_result(estimate.closure, after, f"manage {group}:{artifact} at {version} in {root}")
+            return stop.reason
+        return after, change
 
     def _diff_locks(self, selector: str | None, against: str, phase: Phase) -> OperationResult:
         """Two locks of one project, or one lock for two targets or selections. Nothing is resolved, so nothing else compares."""
@@ -913,8 +947,17 @@ class DependencySession:
         starters: tuple[str, ...] = (),
         allow_prerelease: bool = False,
         allow_unsupported: bool = False,
+        group: str = "",
+        artifact: str = "",
+        version: str = "",
     ) -> OperationResult:
-        return self._advice("advice", selector, phase, boot, starters, allow_prerelease, allow_unsupported)
+        """The Spring Cloud advice, with what a change would affect in the project: ``group:artifact`` moved to ``version``, or with
+        none named, the recommended Cloud BOM when the module imports another version of it."""
+        try:
+            target = coordinate(group, artifact, version) if group or artifact or version else None
+        except CoordinateRejected:
+            return failed("advice", "change_outside_the_coordinate_grammar")
+        return self._advice("advice", selector, phase, boot, starters, allow_prerelease, allow_unsupported, target)
 
     def _advice(
         self,
@@ -925,6 +968,7 @@ class DependencySession:
         starters: tuple[str, ...],
         prerelease: bool,
         unsupported: bool,
+        target: Coordinate | None = None,
     ) -> OperationResult:
         if isinstance(self._support, str):
             support: tuple[SupportRow, ...] = ()
@@ -963,7 +1007,187 @@ class DependencySession:
             out = replace(out, labels=tuple(GRADLE_LABEL if label == STATIC_LABEL else label for label in out.labels))
         if isinstance(self._support, str):
             out = replace(out, frontier=(*out.frontier, f"support snapshot unavailable ({self._support})"))
-        return out
+        if operation == "advice" and target is None and result.status == "recommended" and isinstance(estimate, Estimate) and base.cloud:
+            target = result.candidate if result.candidate and result.candidate.version != base.cloud else None
+        return out if target is None else self._with_impact(out, estimate, target, phase)
+
+    # --- impact on the project (Plan 12.18 Task 5, C1) ----------------------------------------------------------------
+
+    def _with_impact(self, out: OperationResult, estimate: Estimate | GradleEstimate, target: Coordinate, phase: Phase) -> OperationResult:
+        """``out`` with the impact rows after its own, so a cut answer loses impact first, and every limit in its frontier."""
+        limits: list[str] = []
+        found = OperationResult(out.operation, "ok")
+        try:
+            found = self._impact(estimate, target, phase, limits)
+        except DependencyStop as stop:
+            limits.append(f"not finished ({stop.reason})")
+        return replace(
+            out,
+            status="partial" if limits else out.status,
+            rows=(*out.rows, *found.rows),
+            frontier=(*out.frontier, *(f"impact {limit}" for limit in limits)),
+            labels=(*out.labels, IMPACT_LABEL),
+            coverage={**out.coverage, **found.coverage},
+            extra_inputs=found.extra_inputs,
+            extra_models=found.extra_models,
+        )
+
+    def _impact(self, estimate: Estimate | GradleEstimate, target: Coordinate, phase: Phase, limits: list[str]) -> OperationResult:
+        empty = OperationResult("advice", "ok")
+        if isinstance(estimate, GradleEstimate):
+            limits.append("not available: a Gradle graph is not estimated")
+            return empty
+        stop_at = self.run.clock() + IMPACT_SECONDS
+        candidate = self._candidate(estimate, target, phase)
+        if isinstance(candidate, str):
+            limits.append(f"not available ({candidate})")
+            return empty
+        after, change = candidate
+        rows = (based(f"impact of: {change}", "declared"),)
+        # a stop the candidate adds may hide what sits below it: an artifact missing there is not known to be removed
+        known = {(stop.reason, stop.subject) for stop in estimate.closure.frontier}
+        added = [stop for stop in after.frontier if (stop.reason, stop.subject) not in known]
+        limits += [f"candidate stop {stop.reason}: {stop.subject}" for stop in added[:_LISTED]]
+        changed = self._changed(estimate.closure, after, bool(added))
+        if not changed:
+            return replace(empty, rows=(*rows, based("impact: this change alters no artifact", "published")))
+        assert estimate.selection.module is not None
+        folder = posixpath.dirname(estimate.selection.module.path)
+        sources, configs, digests = self._project_uses(folder, phase, limits)
+        imported = {name[:at] for file in sources for name, _ in file.imports for at, char in enumerate(name) if char == "."}
+        # an artifact whose group the project imports from comes first
+        ordered = sorted(changed.items(), key=lambda item: (item[0][0] not in imported, item[0]))
+        changes, archives = self._compared(ordered, phase, stop_at, limits)
+        impact = assess(changes, sources, configs, folder)
+        named = named_files(impact)
+        return replace(
+            empty,
+            rows=(*rows, *impact_rows(impact)),
+            coverage={"impact files read": len(digests), "impact files bound": len(named), "impact JARs": len(archives)},
+            extra_inputs={path: digests[path] for path in sorted(named)},
+            extra_models=archives,
+        )
+
+    def _changed(
+        self, before: ClosureResult, after: ClosureResult, uncertain: bool
+    ) -> dict[tuple[str, str], tuple[str | None, str | None]]:
+        """Each artifact whose estimated version changes: its version on each side, None where it is absent, or a marker outside the
+        version grammar where no one version is known. An artifact with no JAR (a `pom`) is left out."""
+        old, new = _versions(before), _versions(after)
+
+        def one(versions: set[str], absent: str | None) -> str | None:
+            return absent if not versions else next(iter(versions)) if len(versions) == 1 else _SEVERAL
+
+        found: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+        for key in sorted({*old, *new}):
+            was, now = old.get(key, set()), new.get(key, set())
+            models = [self._reads.verified.get(coordinate(*key, version)) for version in was | now]
+            if was != now and not all(entry is not None and entry[0].packaging == "pom" for entry in models):
+                found[key] = one(was, None), one(now, _HIDDEN if uncertain else None)
+        return found
+
+    def _project_uses(self, selected: str, phase: Phase, limits: list[str]) -> tuple[list[SourceFile], list[ConfigFile], dict[str, str]]:
+        """The project's Java imports and Spring configuration keys, read through the file policy within a file and a time limit.
+        Configuration files come first (there are few), then the selected module's sources."""
+        sources: list[SourceFile] = []
+        configs: list[ConfigFile] = []
+        digests: dict[str, str] = {}
+        unread: Counter[str] = Counter()
+        poms = {path for path, seen in self.name_reads.items() if path.endswith(".xml") and not seen.startswith("reason:")}
+        folders = {posixpath.dirname(path) for path in poms}
+
+        def module(path: str) -> str:
+            folder = posixpath.dirname(path)
+            while folder and folder not in folders:
+                folder = posixpath.dirname(folder)
+            return folder
+
+        with self.run.charged(phase) as check:
+            stop_at = self.run.clock() + IMPACT_READ_SECONDS
+            names, unlisted = self.files()
+            wanted = [path for path in names if is_config(path) or path.endswith(".java")]
+            wanted.sort(key=lambda path: (not is_config(path), module(path) != selected, path))
+            for number, path in enumerate(wanted):
+                check()
+                if number >= IMPACT_FILES or self.run.clock() >= stop_at:
+                    limits.append(f"project files looked at: {number} of {len(wanted)}")
+                    break
+                try:
+                    data = self._read_file(path)
+                except WorkspaceUnavailable as error:
+                    unread[error.reason] += 1
+                    continue
+                digests[path] = hashlib.sha256(data).hexdigest()
+                text = data.decode("utf-8", "replace")
+                if path.endswith(".java"):
+                    sources.append(read_java(path, module(path), text))
+                elif isinstance(found := read_config(path, module(path), text), str):
+                    unread[f"configuration {found}"] += 1
+                else:
+                    configs.append(found)
+        limits += [f"{count} project file(s) not read ({reason})" for reason, count in sorted(unread.items())]
+        if odd := sum(file.unread for file in sources):
+            limits.append(f"{odd} import(s) in a form that is not read")
+        if other := sum(path.endswith((".kt", ".groovy", ".scala")) for path in names):
+            limits.append(f"{other} Kotlin, Groovy or Scala file(s) not looked at")
+        if unlisted:
+            limits.append(f"{unlisted} folder(s) could not be listed")
+        return sources, configs, digests
+
+    def _compared(
+        self,
+        changed: Sequence[tuple[tuple[str, str], tuple[str | None, str | None]]],
+        phase: Phase,
+        stop_at: float,
+        limits: list[str],
+    ) -> tuple[list[ArtifactChange], dict[str, str]]:
+        """Each changed artifact with both releases' JAR facts, and the SHA-256 of every JAR used."""
+        markers = (None, _SEVERAL, _HIDDEN)
+        wanted = [coordinate(*key, v) for key, sides in changed[:IMPACT_ARTIFACTS] for v in sides if v not in markers and v is not None]
+        with ThreadPoolExecutor(max_workers=_JARS_AT_ONCE) as pool:
+            replies = dict(zip(wanted, pool.map(lambda identity: self._archive(identity, phase, stop_at), wanted), strict=True))
+
+        def side(key: tuple[str, str], version: str | None) -> ArchiveFacts | str | None:
+            if version is None or version in markers:
+                return version
+            found = replies.get(coordinate(*key, version), "past the artifact limit")
+            return found if isinstance(found, str) else found[0]
+
+        changes: list[ArtifactChange] = []
+        left_out: list[str] = []
+        for key, (was, now) in changed:
+            old, new = side(key, was), side(key, now)
+            changes.append(
+                ArtifactChange(
+                    ":".join(key), was, now, old if isinstance(old, ArchiveFacts) else None, new if isinstance(new, ArchiveFacts) else None
+                )
+            )
+            if reason := next((found for found in (old, new) if isinstance(found, str)), None):
+                left_out.append(f"{':'.join(key)} ({reason})")
+        if left_out:
+            more = len(left_out) - _LISTED
+            limits.append(f"not compared: {', '.join(left_out[:_LISTED])}" + (f" and {more} more" if more > 0 else ""))
+        read = {identity: found for identity, found in replies.items() if not isinstance(found, str)}
+        limits += [
+            f"{identity}: Central now serves another JAR; the one recorded first was compared" for identity in read if read[identity][2]
+        ]
+        return changes, {f"jar:{identity}": found[1] for identity, found in read.items()}
+
+    def _archive(self, identity: Coordinate, phase: Phase, stop_at: float) -> tuple[ArchiveFacts, str, bool] | str:
+        """One release's JAR facts, its SHA-256 and whether Central has since served other bytes; or why there are none."""
+        if identity in self._archives:
+            return self._archives[identity]
+        fields = {"group": identity.group, "artifact": identity.artifact, "version": identity.version}
+        if not self.run.archive_admissible(fields):
+            return "no verified public release"
+        if self.run.clock() >= stop_at:
+            return "out of time"
+        try:
+            reply = self.run.call(MAVEN_ROUTE, "archive", fields, phase=phase, ready=lambda: self._check_names(phase))
+        except DependencyStop as stop:
+            return stop.reason  # not kept: a later operation may have the time for it
+        self._archives[identity] = found = _verified_archive(fields, reply)
+        return found
 
     def advisories(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
         """OSV coverage for the estimate's runtime components: admitted identities, sorted, in batches of 24; every other
@@ -1320,6 +1544,30 @@ def _verified_model(identity: Coordinate, reply: Mapping[str, Any]) -> tuple[Pom
     if (group, model.artifact, version) != (identity.group, identity.artifact, identity.version) or reply.get("sha256") != sha256:
         return "dependency.reply_unusable"
     return model, sha256, str(reply.get("source"))
+
+
+def _verified_archive(fields: Mapping[str, str], reply: Mapping[str, Any]) -> tuple[ArchiveFacts, str, bool] | str:
+    """A verified reply's JAR facts, after the host checks that they answer the identity asked for and arrived whole."""
+    if reply.get("status") != "verified":
+        return f"dependency.{reply.get('status')}:{reply.get('reason')}"
+    sha256, body = reply.get("sha256"), reply.get("body_b64")
+    if reply.get("identity") != fields or not isinstance(sha256, str) or not _SHA256.fullmatch(sha256) or not isinstance(body, str):
+        return "dependency.reply_unusable"
+    try:
+        data = base64.b64decode(body, validate=True)
+        facts = load_facts(data)
+    except binascii.Error, ArchiveRejected, ValueError:
+        return "dependency.reply_unusable"
+    if hashlib.sha256(data).hexdigest() != reply.get("facts_sha256"):
+        return "dependency.reply_unusable"
+    return facts, sha256, reply.get("drift") is True
+
+
+def _versions(closure: ClosureResult) -> dict[tuple[str, str], set[str]]:
+    found: dict[tuple[str, str], set[str]] = {}
+    for node in closure.nodes:
+        found.setdefault(node.key, set()).add(node.version)
+    return found
 
 
 def _with_graph(result: OperationResult, estimate: UvEstimate) -> OperationResult:

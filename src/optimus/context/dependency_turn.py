@@ -339,6 +339,9 @@ class DependencyTurn:
                 models = {str(identity): sha for identity, sha in estimate.models.items()}
                 module = str(estimate.root)
                 profiles = tuple(sorted(getattr(estimate, "profiles", ())))
+        # what an answer read beyond its module's estimate (the impact report), under the same conflict rule
+        inputs = {**inputs, **{p: v if inputs.get(p, v) == v else "reason:conflicting_reads" for p, v in result.extra_inputs.items()}}
+        models = {**models, **result.extra_models}
         sources = tuple(_source(citation) for citation in result.citations)
         notice = result.rows[0] if result.operation == "advisories" and result.rows else None
         lines = set(text.splitlines())
@@ -489,6 +492,8 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
         return f"deps {operation} takes one module"
     kwargs: dict[str, Any] = {}
     needs = {"why": 1, "diff": 2, "lookup": 1}.get(operation, 0)
+    if operation == "advice" and positional:  # the change whose impact is asked for
+        needs = 2
     if len(positional) != needs:
         return f"deps {operation} takes {needs} argument(s)"
     if needs:
@@ -501,7 +506,7 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
         except CoordinateRejected:
             return "the coordinate is outside the group:artifact grammar"
         kwargs["group"], kwargs["artifact"] = match.group(1), match.group(2)
-    if operation == "diff":
+    if needs == 2:
         if _VERSION.fullmatch(positional[1]) is None or len(positional[1]) > 48:
             return "the version is outside the coordinate grammar"
         try:  # the whole coordinate too, before any run opens (Codex Task 5 review 6)

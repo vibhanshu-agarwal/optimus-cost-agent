@@ -2740,3 +2740,248 @@ def test_the_typed_result_carries_each_rows_basis(online: World, tmp_path: Path)
     result = online.session(workspace(tmp_path, UV_FILES)).inventory(UV_LINUX, phase="explicit")
     assert result.bases == ("lock", "declared", *("lock",) * (len(result.rows) - 2))
     assert OperationResult("inventory", "ok", ("x [basis: guess]", "y")).bases == (None, None)
+
+
+# --- what a change affects in the project (Plan 12.18 Task 5, C1) -------------------------------------------------------
+
+
+def jar(classes: dict[str, bytes], properties: str | None = None) -> bytes:
+    entries = {f"{name.replace('.', '/')}.class": data for name, data in classes.items()}
+    if properties is not None:
+        entries["META-INF/spring-configuration-metadata.json"] = properties.encode()
+    return routes_test._jar(entries)
+
+
+JARS = {
+    "org.x:lib:2": jar({"org.x.lib.Gone": b"1", "org.x.lib.Same": b"1"}, '{"properties":[{"name":"lib.old-name"}]}'),
+    "org.x:lib:3": jar({"org.x.lib.Same": b"1"}, '{"properties":[{"name":"lib.new-name"}]}'),
+}
+PROJECT = {
+    "pom.xml": APP,
+    "src/main/java/com/acme/Uses.java": b"package com.acme;\nimport org.x.lib.Gone;\nclass Uses {}\n",
+    "src/main/java/com/acme/Free.java": b"package com.acme;\nimport org.x.lib.Same;\nclass Free {}\n",
+    "src/test/java/com/acme/UsesTest.java": b"package com.acme;\nclass UsesTest {}\n",
+    "src/main/resources/application.yml": b"lib:\n  oldName: s3cret-value\n",
+}
+
+
+USED = {f"org.x.lib:used:{v}": pom(f"org.x.lib:used:{v}") for v in ("1", "2")}
+USED_JARS = {"org.x.lib:used:1": JARS["org.x:lib:2"], "org.x.lib:used:2": JARS["org.x:lib:3"]}
+
+
+def impact_world(
+    jars: dict[str, bytes] = JARS, extra: dict[str, bytes] | None = None, policy: DependencyPolicy = POLICY
+) -> Iterator[World]:
+    rows = controls()
+    for gav, data in (extra or {}).items():
+        rows += [("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data))]
+    for gav, data in jars.items():
+        url = central(gav).removesuffix(".pom") + ".jar"
+        found = 200 if data else 404  # an empty body: the release has no JAR
+        rows += [("GET", url, None, found, data), ("GET", url + ".sha1", None, found, sha1(data))]
+    yield from world(rows, policy)
+
+
+@pytest.fixture
+def with_jars() -> Iterator[World]:
+    yield from impact_world()
+
+
+def _advice_on(session: DependencySession, gav: str, **extra: Any) -> OperationResult:
+    group, artifact, version = gav.split(":")
+    return session.advice(phase="explicit", group=group, artifact=artifact, version=version, **extra)
+
+
+def test_advice_on_a_change_lists_the_project_files_settings_and_tests_it_affects(with_jars: World, tmp_path: Path) -> None:
+    session = with_jars.session(workspace(tmp_path, PROJECT))
+    result = _advice_on(session, "org.x:lib:3")
+    text = render(result, 8192)
+    assert "impact of: manage org.x:lib at 3 in com.acme:app:1 [basis: declared]" in text
+    assert "impact org.x.lib.Gone: no longer in org.x:lib 3 (in 2); imported by src/main/java/com/acme/Uses.java [basis: published]" in text
+    assert "impact lib.old-name: no longer listed by the compared artifacts; set in src/main/resources/application.yml" in text
+    assert "impact test src/test/java/com/acme/UsesTest.java: same package as com.acme.Uses [basis: declared]" in text
+    assert "org.x.lib.Same" not in text and "s3cret" not in text and "oldName" not in text
+    assert "not runtime reachability" in text and "a listed test was not run" in text
+    assert result.coverage == {"impact files read": 4, "impact files bound": 3, "impact JARs": 2}
+    # the receipt: only the files named, by the bytes read, and each JAR by its own digest
+    named = [name for name in PROJECT if name not in ("pom.xml", "src/main/java/com/acme/Free.java")]
+    assert result.extra_inputs == {name: hashlib.sha256(PROJECT[name]).hexdigest() for name in named}
+    assert result.extra_models == {f"jar:{gav}": hashlib.sha256(data).hexdigest() for gav, data in JARS.items()}
+    sent = len(with_jars.sent())
+    again = _advice_on(session, "org.x:lib:3")
+    assert again == result and len(with_jars.sent()) == sent  # the facts are kept for the run
+
+
+def test_plain_advice_asks_for_no_jar_unless_it_recommends_another_cloud_bom(tmp_path: Path) -> None:
+    cloud = "org.springframework.cloud:spring-cloud-dependencies"
+    old, new = (
+        pom(f"{cloud}:{v}", packaging="pom", managed=dep(f"org.x.lib:used:{lib}")) for v, lib in (("2025.1.4", "1"), ("2025.1.5", "2"))
+    )
+    app = pom(
+        "com.acme:app:1",
+        parent="org.springframework.boot:spring-boot-starter-parent:4.1.3",
+        managed=_import(f"{cloud}:2025.1.4"),
+        deps=dep("org.x.lib:used"),
+    )
+    for world_ in impact_world(USED_JARS, {f"{cloud}:2025.1.4": old, f"{cloud}:2025.1.5": new, **USED}):
+        plain = world_.session(workspace(tmp_path / "plain", {**PROJECT})).advice(phase="explicit", starters=("cloud-config-client",))
+        assert not any("impact" in row for row in plain.rows) and not any(sent.endswith(".jar") for sent in world_.sent())
+        session = world_.session(workspace(tmp_path / "cloud", {**PROJECT, "pom.xml": app}))
+        result = session.advice(phase="explicit", starters=("cloud-config-client",))
+        assert f"impact of: import {cloud}:2025.1.5 in com.acme:app:1 [basis: declared]" in result.rows, result
+        assert any(row.startswith("impact org.x.lib.Gone: no longer in org.x.lib:used 2 (in 1)") for row in result.rows), result
+
+
+def _import(gav: str) -> str:
+    return dep(gav).removesuffix("</dependency>") + "<type>pom</type><scope>import</scope></dependency>"
+
+
+BOOT = "org.springframework.boot"
+NEWER = {
+    f"{BOOT}:spring-boot-starter-parent:4.2.0": pom(
+        f"{BOOT}:spring-boot-starter-parent:4.2.0", parent=f"{BOOT}:spring-boot-dependencies:4.2.0", packaging="pom"
+    ),
+    "org.x:outer:1": pom("org.x:outer:1", packaging="pom", managed=_import("org.x:inner:1")),
+    "org.x:inner:1": pom("org.x:inner:1", packaging="pom", managed=dep("org.x:lib:2")),
+    "org.x:inner:2": pom("org.x:inner:2", packaging="pom", managed=dep("org.x:lib:3")),
+    f"{BOOT}:spring-boot-dependencies:4.2.0": pom(
+        f"{BOOT}:spring-boot-dependencies:4.2.0", packaging="pom", managed=dep("org.x:a:1") + dep("org.x:lib:3")
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("files", "change", "said"),
+    [
+        (
+            {"pom.xml": APP},
+            f"{BOOT}:spring-boot-starter-parent:4.2.0",
+            f"change: parent {BOOT}:spring-boot-starter-parent:4.2.0 in com.acme:app:1 [basis: declared]",
+        ),
+        (  # the parent is declared by a local parent, and the module inherits its version from it
+            {
+                "pom.xml": pom(
+                    "com.acme:base:1", parent=f"{BOOT}:spring-boot-starter-parent:4.1.3", packaging="pom", modules="<module>m</module>"
+                ),
+                "m/pom.xml": pom("com.acme:m:", parent="com.acme:base:1", deps=dep("org.x:a")),
+            },
+            f"{BOOT}:spring-boot-starter-parent:4.2.0",
+            f"change: parent {BOOT}:spring-boot-starter-parent:4.2.0 in com.acme:base:1 [basis: declared]",
+        ),
+        (
+            {"pom.xml": pom("com.acme:app:1", managed=_import(f"{BOOT}:spring-boot-dependencies:4.1.3"), deps=dep("org.x:a"))},
+            f"{BOOT}:spring-boot-dependencies:4.2.0",
+            f"change: import {BOOT}:spring-boot-dependencies:4.2.0 in com.acme:app:1 [basis: declared]",
+        ),
+        (  # a version held in a property
+            {
+                "pom.xml": pom(
+                    "com.acme:app:1",
+                    props="<boot.version>4.1.3</boot.version>",
+                    managed=_import(f"{BOOT}:spring-boot-dependencies:${{boot.version}}"),
+                    deps=dep("org.x:a"),
+                )
+            },
+            f"{BOOT}:spring-boot-dependencies:4.2.0",
+            f"change: import {BOOT}:spring-boot-dependencies:4.2.0 in com.acme:app:1 [basis: declared]",
+        ),
+        (  # only a published BOM imports it: the module's own import comes first and wins
+            {"pom.xml": pom("com.acme:app:1", managed=_import("org.x:outer:1"), deps=dep("org.x:lib"))},
+            "org.x:inner:2",
+            "change: import org.x:inner:2 first in com.acme:app:1 [basis: declared]",
+        ),
+        (  # a version the project states itself: management would not change it
+            {"pom.xml": pom("com.acme:app:1", deps=dep("org.x:lib:2"))},
+            "org.x:lib:3",
+            "change: declare org.x:lib:3 in com.acme:app:1 [basis: declared]",
+        ),
+    ],
+)
+def test_a_change_is_made_where_the_version_is_declared(files: dict[str, bytes], change: str, said: str, tmp_path: Path) -> None:
+    """Plan 12.18 Task 5: managing a parent, a BOM or a directly versioned dependency as an ordinary artifact changed nothing, and
+    `diff` then said so."""
+    for world_ in impact_world(extra=NEWER):
+        group, artifact, version = change.split(":")
+        result = world_.session(workspace(tmp_path, files)).diff(group, artifact, version, phase="explicit")
+        assert result.rows[0] == said and "changed org.x:lib: 2 -> 3 [basis: estimate]" in result.rows, result
+
+
+def test_a_version_only_a_published_parent_declares_is_not_pretended_to_change(online: World, tmp_path: Path) -> None:
+    session = online.session(workspace(tmp_path))
+    result = session.diff(BOOT, "spring-boot-dependencies", "4.2.0", phase="explicit")
+    assert (result.status, result.reason) == ("failed", "change_declared_by_a_published_parent")
+    advice = _advice_on(session, f"{BOOT}:spring-boot-dependencies:4.2.0")
+    assert advice.status == "partial" and "impact not available (change_declared_by_a_published_parent)" in advice.frontier
+    assert any(row.startswith("advice: ") for row in advice.rows)  # the advice itself still stands
+
+
+def test_an_unread_jar_and_an_artifact_never_published_are_said_and_nothing_is_called_removed(tmp_path: Path) -> None:
+    for world_ in impact_world({**JARS, "org.x:lib:3": b""}):
+        result = _advice_on(world_.session(workspace(tmp_path, PROJECT)), "org.x:lib:3")
+        assert result.status == "partial"
+        assert "impact not compared: org.x:lib (dependency.unknown:sidecar_unusable)" in result.frontier, result.frontier
+        assert not any("no longer" in row for row in result.rows)
+        assert any("1 changed artifact(s) not compared" in row for row in result.rows)
+        assert set(result.extra_models) == {"jar:org.x:lib:2"}
+
+
+def test_an_artifact_missing_below_a_new_stop_is_not_called_removed(tmp_path: Path) -> None:
+    """The candidate's own model names a parent nobody can read, so what hung below it is unknown, not gone."""
+    broken = {"org.x:a:2": pom("org.x:a:2", parent="org.x:absent:9")}
+    files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.x:a:1"))}
+    for world_ in impact_world(extra=broken):
+        result = _advice_on(world_.session(workspace(tmp_path, files)), "org.x:a:2")
+        assert any(line.startswith("impact candidate stop ") for line in result.frontier), result.frontier
+        assert any("org.x:lib (below a new stop)" in line for line in result.frontier), result.frontier
+        assert not any("no longer" in row for row in result.rows)
+
+
+def test_the_reads_stop_at_their_file_limit_and_at_their_time_and_say_so(
+    with_jars: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = workspace(tmp_path, PROJECT)
+    monkeypatch.setattr(dependency_service, "IMPACT_FILES", 1)
+    assert "impact project files looked at: 1 of 4" in _advice_on(with_jars.session(root), "org.x:lib:3").frontier
+    monkeypatch.setattr(dependency_service, "IMPACT_FILES", 4000)
+    monkeypatch.setattr(dependency_service, "IMPACT_READ_SECONDS", 0.0)
+    assert "impact project files looked at: 0 of 4" in _advice_on(with_jars.session(root), "org.x:lib:3").frontier
+    monkeypatch.setattr(dependency_service, "IMPACT_SECONDS", 0.0)
+    late = with_jars.session(root)
+    sent = sum(call.endswith(".jar") for call in with_jars.sent())
+    assert any("org.x:lib (out of time)" in line for line in _advice_on(late, "org.x:lib:3").frontier)
+    assert sum(call.endswith(".jar") for call in with_jars.sent()) == sent
+
+
+def test_past_the_artifact_limit_the_ones_the_project_imports_from_are_compared_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dependency_service, "IMPACT_ARTIFACTS", 2)  # org.x:top and org.x.lib:used
+    policy = replace(POLICY, public_groups=(*POLICY.public_groups, "org.aaa"))
+    models = USED | {f"org.aaa:first:{v}": pom(f"org.aaa:first:{v}") for v in ("1", "2")}
+
+    models |= {f"org.x:top:{v}": pom(f"org.x:top:{v}", deps=dep(f"org.aaa:first:{v}") + dep(f"org.x.lib:used:{v}")) for v in ("1", "2")}
+
+    files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.x:top:1"))}
+    for world_ in impact_world(USED_JARS, models, policy):
+        result = _advice_on(world_.session(workspace(tmp_path, files)), "org.x:top:2")
+        assert any(row.startswith("impact org.x.lib.Gone: no longer in org.x.lib:used 2") for row in result.rows), result
+        assert "org.aaa:first (past the artifact limit)" in " ".join(result.frontier)
+
+
+def test_a_gradle_or_uv_project_gets_no_impact_and_the_answer_says_so(with_jars: World, tmp_path: Path) -> None:
+    session = with_jars.session(workspace(tmp_path / "g", GRADLE_FILES))
+    result = _advice_on(session, "org.x:lib:3")
+    assert "impact not available: a Gradle graph is not estimated" in result.frontier and not result.extra_inputs
+
+
+def test_a_reply_that_is_not_this_releases_facts_is_not_used(with_jars: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = with_jars.session(workspace(tmp_path, PROJECT))
+    real = session.run.call
+
+    def damaged(route: str, action: str, fields: Any, **extra: Any) -> dict[str, Any]:
+        reply = real(route, action, fields, **extra)
+        return {**reply, "facts_sha256": "0" * 64} if action == "archive" and fields["version"] == "3" else reply
+
+    monkeypatch.setattr(session.run, "call", damaged)
+    result = _advice_on(session, "org.x:lib:3")
+    assert "impact not compared: org.x:lib (dependency.reply_unusable)" in result.frontier
