@@ -410,6 +410,39 @@ def test_verified_central_is_exactly_what_the_registered_closure_needs_next(rig:
     run._admit("osv_batch", OSV_JACKSON, None, None)  # a node of this run's closure, declared by bytes the host holds
 
 
+def test_a_jar_is_asked_for_only_when_this_run_holds_its_verified_pom(rig: Rig) -> None:
+    run = _open(_client(rig))
+    run._binding = replace(run._binding, policy=replace(POLICY, allow_direct_coordinate=True))
+    jar = {name: JACKSON[name] for name in ("group", "artifact", "version")}
+    listed = {name: BOOT[name] for name in ("group", "artifact", "version")}
+    grant = run.grant_direct("archive", jar)
+    for fields, more in ((jar, {}), (listed, {}), (jar, {"origin": "listed"}), (jar, {"origin": "direct", "grant": grant})):
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # a listed group or a grant is not enough
+            run.call(MAVEN_ROUTE, "archive", fields, phase="explicit", **more)
+    assert rig.transport.calls == [] and _run(rig, run.run_id)["ops"] == "0"
+    run.register_closure((APP,), {APP: APP_POM})
+    run.call(MAVEN_ROUTE, "model", BOM_FIELDS, phase="explicit", origin="listed")
+    assert not run.archive_admissible(jar)  # named by the verified BOM, but its own POM is not here yet
+    run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="verified_central")
+    routes_test._serve_jar(rig, routes_test.SMALL_JAR)
+    assert run.archive_admissible(jar)
+    assert run.call(MAVEN_ROUTE, "archive", jar, phase="explicit")["status"] == "verified"
+    for fields in ({**jar, "version": "2.19.0"}, {**jar, "classifier": "sources"}, {**jar, "artifact": 3}, {"group": jar["group"]}):
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+            run.call(MAVEN_ROUTE, "archive", fields, phase="explicit")
+    assert rig.transport.calls[-1].endswith("jackson-core-2.20.0.jar")
+
+
+def test_a_local_modules_jar_is_never_asked_for() -> None:
+    descriptor = f"{_HEAD}<groupId>org.x</groupId><artifactId>lib</artifactId><version>1.0.0</version></project>".encode()
+    local = coordinate("org.x", "lib", "1.0.0")
+    provenance = dc._Provenance()
+    provenance.add(local, project_pom(descriptor))
+    assert provenance.published(local) and not provenance.published(coordinate("org.x", "lib", "2.0.0"))
+    provenance.register((local,), {local: project_pom(descriptor)})  # Central has one too, but this build uses the module
+    assert not provenance.published(local)
+
+
 def test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector(rig: Rig) -> None:
     run = _open(_client(rig))
     with pytest.raises(dc.DependencyStop, match="dependency.direct_disabled"):
@@ -769,7 +802,7 @@ def test_every_routed_action_has_one_host_admission_rule_and_one_gateway_handler
     actions = [action for operations in ROUTE_OPERATIONS.values() for action in operations]
     assert len(actions) == len(set(actions))
     identity = set(actions) - {"open", "cancel"}
-    assert identity == dc._IDENTITY_ACTIONS | dc._PYPI_ACTIONS | {"spring"}
+    assert identity == dc._IDENTITY_ACTIONS | dc._PYPI_ACTIONS | {"spring", "archive"}
     assert identity <= set(dr._ACTIONS) and identity <= set(dr._FIELDS)
 
 

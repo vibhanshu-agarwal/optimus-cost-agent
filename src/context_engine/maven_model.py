@@ -25,6 +25,7 @@ POM_NAMESPACE = "http://maven.apache.org/POM/4.0.0"
 # The positive grammar (plan, Disclosure): dot-delimited group of identifier components; artifact and version share a token form.
 _GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_TIMESTAMPED = re.compile(r"-[0-9]{8}\.[0-9]{6}-[0-9]+\Z")
 MAX_GROUP_BYTES, MAX_ARTIFACT_BYTES, MAX_VERSION_BYTES, MAX_COORDINATE_BYTES = 120, 64, 48, 200
 # A raw identity field may still hold `${...}` expressions; it may not hold whitespace, controls, paths or ranges.
 _RAW_IDENTITY = re.compile(r"[A-Za-z0-9._${}-]+")
@@ -80,6 +81,12 @@ def check_version(value: str) -> str:
     if ".." in value:
         raise CoordinateRejected("version outside the coordinate grammar")
     return value
+
+
+def is_release(version: str) -> bool:
+    """Whether a version names one fixed published artifact: not a snapshot (plain or timestamped) and not a moving name."""
+    upper = version.upper()
+    return not upper.endswith("SNAPSHOT") and upper not in ("LATEST", "RELEASE") and not _TIMESTAMPED.search(version)
 
 
 def coordinate(group: str, artifact: str, version: str) -> Coordinate:

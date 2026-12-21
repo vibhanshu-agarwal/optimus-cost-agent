@@ -5,15 +5,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import io
 import json
 import socket
 import threading
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 import pytest
 from redis.exceptions import RedisError
 
+from context_engine import archive_facts
+from context_engine.archive_facts import load_facts
 from optimus_gateway import dependency_routes as dr
 from optimus_gateway.dependency_cache import DependencyCache, InMemoryCacheClient
 from optimus_gateway.dependency_fetch import Destination, FetchStop, Reply
@@ -465,6 +469,7 @@ def test_no_action_names_a_probe_only_host() -> None:
         "cancel",
         "publication",
         "model",
+        "archive",
         "spring",
         "osv_batch",
         "osv_query",
@@ -981,3 +986,245 @@ def test_a_python_name_the_policy_does_not_list_is_refused_by_the_gateway_itself
     for status, reply in (lookup, batch):
         assert (status, reply["rule_id"], reply["sends"]) == (403, "unlisted_name", 0)
     assert rig.transport.calls == []
+
+
+# Plan 12.18 Task 5: the archive (JAR) action
+
+
+def _jar(entries: dict[str, bytes], *, pad: int = 0) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for name, data in {**entries, **({"pad.bin": b"\0" * pad} if pad else {})}.items():
+            archive.writestr(zipfile.ZipInfo(name), data)
+    return out.getvalue()
+
+
+LIB = ("com.fasterxml.jackson.core", "jackson-core", "2.20.0")
+SMALL_JAR = _jar({"com/fasterxml/jackson/core/JsonFactory.class": b"one"})
+
+
+def _archive_url(group: str = LIB[0], artifact: str = LIB[1], version: str = LIB[2]) -> str:
+    return _central(group, artifact, version).removesuffix(".pom") + ".jar"
+
+
+def _serve_jar(rig: Rig, jar: bytes, *, sidecar: bytes | None = None, url: str = "", status: int = 200, sidecar_status: int = 200) -> str:
+    url = url or _archive_url()
+    controls = [
+        *CONTROLS,
+        ("GET", url, None, status, jar),
+        ("GET", url + ".sha1", None, sidecar_status, _sha1(jar) if sidecar is None else sidecar),
+    ]
+    rig.transport.inner = FixtureTransport.controls(controls, label="test controls")
+    return url
+
+
+def _archive(rig: Rig, identity: tuple[str, str, str] = LIB, **extra: object):
+    body = {
+        "action": "archive",
+        "run_id": "a" * 32,
+        "deadline_utc": dr.format_utc(rig.clock[0] + 5_000),
+        "group": identity[0],
+        "artifact": identity[1],
+        "version": identity[2],
+        **extra,
+    }
+    return rig.post(MAVEN_ROUTE, body)
+
+
+def _entries(rig: Rig) -> dict[str, str]:
+    client = rig.routes.cache._client
+    assert isinstance(client, InMemoryCacheClient)
+    return client.values
+
+
+def test_a_jar_over_one_mebibyte_is_reduced_to_facts_and_its_bytes_are_never_kept(rig: Rig) -> None:
+    jar = _jar({"com/fasterxml/jackson/core/JsonFactory.class": b"one"}, pad=1024 * 1024 + 1)
+    url = _serve_jar(rig, jar)
+    rig.open()
+    status, reply = _archive(rig)
+    assert (status, reply["status"], reply["source"], reply["sends"]) == (200, "verified", "central", 2)
+    assert reply["sha256"] == hashlib.sha256(jar).hexdigest()
+    facts = base64.b64decode(reply["body_b64"])
+    assert reply["facts_sha256"] == hashlib.sha256(facts).hexdigest()
+    assert set(load_facts(facts).classes) == {"com.fasterxml.jackson.core"}
+    assert rig.transport.calls == [url + ".sha1", url]  # the sidecar first: an unusable one costs no JAR
+    assert (_run(rig)["ops"], _run(rig)["sends"]) == ("1", "2")
+    assert all(len(value) < 10_000 for value in _entries(rig).values())
+    status, again = _archive(rig)
+    assert (again["status"], again["source"], again["sends"], again["body_b64"]) == ("verified", "cache", 0, reply["body_b64"])
+    assert (_run(rig)["ops"], _run(rig)["sends"]) == ("1", "2") and len(rig.transport.calls) == 2
+
+
+def test_a_restarted_gateway_serves_the_stored_facts_without_a_send(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    first = _archive(rig)[1]
+    calls = len(rig.transport.calls)
+    later = replace(rig.routes, cache=DependencyCache(client=rig.routes.cache._client, wall_ms=lambda: rig.clock[0] + 90 * 86_400_000))
+    server, thread = _serve(later, replace(_config(), dependency_attestation=later.attestation))
+    try:
+        restarted = Rig(server.server_address[1], later, rig.transport, rig.scripts, rig.clock)
+        reply = _archive(restarted)[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert (reply["source"], reply["sha256"], reply["body_b64"]) == ("cache", first["sha256"], first["body_b64"])
+    assert len(rig.transport.calls) == calls
+
+
+@pytest.mark.parametrize("version", ["1.0-SNAPSHOT", "1.0-snapshot", "LATEST", "RELEASE", "1.0-20261221.101500-3", "SNAPSHOT"])
+def test_a_version_that_names_no_fixed_release_is_refused_before_a_charge(rig: Rig, version: str) -> None:
+    rig.open()
+    status, reply = _archive(rig, (LIB[0], LIB[1], version))
+    assert (status, reply["rule_id"]) == (400, "release_required")
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize("version", ["[1.0,2.0)", "1.0,2.0", "(,1.0]", "../1.0", "${v}"])
+def test_a_version_range_or_expression_is_refused_before_a_charge(rig: Rig, version: str) -> None:
+    rig.open()
+    status, reply = _archive(rig, (LIB[0], LIB[1], version))
+    assert (status, reply["rule_id"]) == (400, "coordinate_rejected")
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize(
+    "extra", [{"url": "https://evil.test/a.jar"}, {"filename": "a-sources.jar"}, {"classifier": "sources"}, {"cache_only": True}]
+)
+def test_the_caller_supplies_a_coordinate_and_nothing_else(rig: Rig, extra: dict[str, object]) -> None:
+    rig.open()
+    assert _archive(rig, **extra)[1]["rule_id"] == "action_malformed"
+    assert rig.transport.calls == []
+
+
+def test_a_private_or_python_group_never_reaches_the_archive_host(rig: Rig) -> None:
+    rig.open()
+    assert _archive(rig, ("com.acme.billing", "core", "1.0"))[1]["rule_id"] == "private_group"
+    assert _archive(rig, ("pypi.requests", "core", "1.0"))[1]["rule_id"] == "reserved_group"
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("served", "reason", "calls"),
+    [
+        ({"sidecar_status": 404}, "sidecar_unusable", 1),
+        ({"sidecar": b"not a digest"}, "sidecar_unusable", 1),
+        ({"sidecar": b"0" * 40}, "sidecar_mismatch", 2),
+        ({"status": 404}, "http_404", 2),
+        ({"status": 302}, "http_302", 2),
+        ({"jar": b"<html>gone</html>"}, "archive_malformed", 2),
+        ({"jar": SMALL_JAR[:-1]}, "archive_malformed", 2),
+    ],
+)
+def test_an_unusable_jar_is_unknown_and_leaves_no_entry(rig: Rig, served: dict[str, object], reason: str, calls: int) -> None:
+    _serve_jar(rig, served.pop("jar", SMALL_JAR), **served)  # type: ignore[arg-type]
+    rig.open()
+    before = dict(_entries(rig))
+    status, reply = _archive(rig)
+    assert (status, reply["status"], reply["reason"]) == (200, "unknown", reason)
+    assert len(rig.transport.calls) == calls and _entries(rig) == before
+    assert "body_b64" not in reply
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "reason"), [("MAX_ENTRIES", 0, "archive_too_many_entries"), ("MAX_FACTS_BYTES", 10, "facts_too_large")]
+)
+def test_an_archive_past_a_cap_is_unknown_and_leaves_no_entry(rig: Rig, monkeypatch, name: str, value: int, reason: str) -> None:
+    monkeypatch.setattr(archive_facts, name, value)
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    assert _archive(rig)[1]["reason"] == reason
+    assert _entries(rig) == {}
+
+
+def test_cancellation_between_the_sidecar_and_the_jar_stops_before_the_jar(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    exchange = rig.transport.exchange
+
+    def cancelling(destination: Destination, *, deadline: float) -> Reply:
+        reply = exchange(destination, deadline=deadline)
+        rig.routes.state.cancel(run_id="a" * 32, incarnation=rig.routes.attestation.incarnation, deadline_ms=rig.clock[0] + 5_000)
+        return reply
+
+    rig.transport.exchange = cancelling  # type: ignore[method-assign]
+    status, reply = _archive(rig)
+    assert (status, reply["rule_id"]) == (403, "cancelled")
+    assert len(rig.transport.calls) == 1 and _entries(rig) == {}
+
+
+def test_the_send_cap_stops_before_the_jar(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    _run(rig)["sends"] = str(POLICY.max_sends_per_run - 1)
+    status, reply = _archive(rig)
+    assert (status, reply["rule_id"], len(rig.transport.calls)) == (429, "sends_cap", 1)
+
+
+def _keys(rig: Rig, part: str) -> list[str]:
+    return [key for key in _entries(rig) if part in key]
+
+
+@pytest.mark.parametrize("damage", ["", "not base64!", base64.b64encode(b'{"schema":"x"}').decode()])
+def test_damaged_facts_are_a_miss_and_are_replaced_from_the_same_jar(rig: Rig, damage: str) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    good = _archive(rig)[1]
+    (content,) = _keys(rig, ":jar:")
+    _entries(rig)[content] = damage
+    again = _archive(rig)[1]
+    assert (again["source"], again["body_b64"]) == ("central", good["body_b64"])
+    assert _archive(rig)[1]["source"] == "cache"
+
+
+@pytest.mark.parametrize("damage", ["", "x", "0" * 64, ":".join(["0" * 64] * 2)])
+def test_a_damaged_pointer_never_serves_another_jars_facts(rig: Rig, damage: str) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    good = _archive(rig)[1]
+    (pointer,) = _keys(rig, "jarptr:")
+    _entries(rig)[pointer] = damage
+    reply = _archive(rig)[1]
+    if damage.count(":") == 1:  # a well-formed pointer to another digest: this JAR differs from the recorded original
+        assert (reply["status"], reply["reason"]) == ("unknown", "artifact_digest_drift")
+    else:
+        assert (reply["status"], reply["body_b64"]) == ("verified", good["body_b64"])
+
+
+def test_a_changed_jar_is_reported_as_drift_and_its_coordinate_is_left_alone_for_a_day(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    original = _archive(rig)[1]
+    (content,) = _keys(rig, ":jar:")
+    kept = _entries(rig).pop(content)
+    _serve_jar(rig, _jar({"com/fasterxml/jackson/core/Other.class": b"two"}))
+    drifted = _archive(rig)[1]
+    assert (drifted["status"], drifted["reason"], "body_b64" in drifted) == ("unknown", "artifact_digest_drift", False)
+    (quarantine,) = _keys(rig, "quarantine:jar:")
+    assert rig.routes.cache._client.expiry_ms[quarantine] == 24 * 3_600_000  # type: ignore[attr-defined]
+    calls = len(rig.transport.calls)
+    assert _archive(rig)[1]["reason"] == "artifact_digest_drift" and len(rig.transport.calls) == calls  # nothing is sent meanwhile
+    _entries(rig)[content] = kept
+    served = _archive(rig)[1]
+    assert (served["status"], served["sha256"], served["drift"]) == ("verified", original["sha256"], True)
+    del _entries(rig)[quarantine]
+    assert "drift" not in _archive(rig)[1]
+
+
+def test_a_race_that_stored_another_jar_first_serves_that_original_and_says_so(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    exchange = rig.transport.exchange
+    other = _jar({"com/fasterxml/jackson/core/Other.class": b"two"})
+    first = archive_facts.dump_facts(archive_facts.project_archive(other))
+
+    def racing(destination: Destination, *, deadline: float) -> Reply:
+        if destination.path.endswith(".jar"):
+            assert rig.routes.cache.fill_archive(*LIB, hashlib.sha256(other).hexdigest(), first) == "filled"
+        return exchange(destination, deadline=deadline)
+
+    rig.transport.exchange = racing  # type: ignore[method-assign]
+    reply = _archive(rig)[1]
+    assert (reply["status"], reply["sha256"], reply["drift"]) == ("verified", hashlib.sha256(other).hexdigest(), True)
+    assert base64.b64decode(reply["body_b64"]) == first

@@ -53,9 +53,9 @@ PIL.Image.DecompressionBombError PIL.UnidentifiedImageError
 psycopg.Error psycopg.OperationalError psycopg.errors.LockNotAvailable psycopg.errors.QueryCanceled
 pydantic.ValidationError queue.Empty queue.Full redis.exceptions.ConnectionError
 redis.exceptions.OutOfMemoryError redis.exceptions.RedisError redis.exceptions.ResponseError
-redis.exceptions.TimeoutError redis.exceptions.WatchError subprocess.CalledProcessError
+redis.exceptions.TimeoutError redis.exceptions.WatchError struct.error subprocess.CalledProcessError
 subprocess.TimeoutExpired tomllib.TOMLDecodeError urllib.error.HTTPError urllib.error.URLError
-yaml.YAMLError zoneinfo.ZoneInfoNotFoundError
+yaml.YAMLError zipfile.BadZipFile zlib.error zoneinfo.ZoneInfoNotFoundError
 """.split()
 )
 _BUILTIN_EXCEPTIONS = frozenset(

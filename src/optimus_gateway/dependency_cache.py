@@ -6,6 +6,11 @@ so a pointer never moves: a different verified body for the same identity is rec
 the original stays served. Content is written before its pointer, and a hit is re-hashed against its key before use, so
 a poisoned or damaged value is a miss, never a fact.
 
+A JAR is never stored, only the bounded facts read from bytes that matched its sidecar (Plan 12.18 Task 5):
+``odeps:v1:jarptr:central:<g>:<a>:<v>`` holds ``<jar sha256>:<facts sha256>`` and ``odeps:v1:jar:<jar sha256>`` the facts. The JAR
+digest in a pointer never changes. Facts that no longer hash to it are a miss and may be rebuilt from the same JAR; a JAR with
+another digest quarantines the coordinate for a day, during which nothing is fetched for it.
+
 Refreshable facts (publication lists, Initializr replies, OSV answers) are keyed by kind and the SHA-256 of the exact
 query, keep the time they were actually observed, and expire at their ceiling measured from that time: a hit or a
 replay never restarts freshness. Only complete, successful observations are recorded; a failure is never a negative
@@ -18,6 +23,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -28,6 +34,7 @@ from optimus_gateway.tool_state import _fail_closed
 PREFIX = "odeps:v1:"
 CEILINGS_MS = {"publication": 24 * 3_600_000, "pypi": 24 * 3_600_000, "spring": 24 * 3_600_000, "osv": 6 * 3_600_000}
 QUARANTINE_MS = 24 * 3_600_000
+_ARCHIVE_POINTER = re.compile(r"([0-9a-f]{64}):([0-9a-f]{64})")
 
 
 class _CacheClient(Protocol):
@@ -85,6 +92,49 @@ class DependencyCache:
             return stored is not None and hashlib.sha256(base64.b64decode(stored, validate=True)).hexdigest() == digest
         except binascii.Error, ValueError:
             return False
+
+    def archive(self, group: str, artifact: str, version: str) -> tuple[str, bytes] | None:
+        """``(jar sha256, facts)`` recorded for this identity, or None. Facts that do not hash to the pointer are a miss."""
+        with _fail_closed():
+            recorded = self._archive_pointer(group, artifact, version)
+            stored = None if recorded is None else _text(self._client.get(f"{PREFIX}jar:{recorded[0]}"))
+        if recorded is None or stored is None:
+            return None
+        try:
+            facts = base64.b64decode(stored, validate=True)
+        except binascii.Error, ValueError:
+            return None
+        return (recorded[0], facts) if hashlib.sha256(facts).hexdigest() == recorded[1] else None
+
+    def fill_archive(self, group: str, artifact: str, version: str, jar_sha256: str, facts: bytes) -> str:
+        """Record facts read from checksum-verified JAR bytes. Returns ``filled``, or ``quarantined`` when the identity already
+        names another JAR: the recorded one stays. The same JAR may replace its own facts (damaged, or read by an older reader)."""
+        value = f"{jar_sha256}:{hashlib.sha256(facts).hexdigest()}"
+        pointer = f"{PREFIX}jarptr:central:{group}:{artifact}:{version}"
+        with _fail_closed():
+            recorded = self._archive_pointer(group, artifact, version)
+            if recorded is None or recorded[0] == jar_sha256:
+                self._client.set(f"{PREFIX}jar:{jar_sha256}", base64.b64encode(facts).decode("ascii"))
+                if self._client.set(pointer, value, nx=True):
+                    return "filled"
+                recorded = self._archive_pointer(group, artifact, version)  # one already there: ours, damaged, or a racing writer's
+            if recorded is None or recorded[0] == jar_sha256:
+                self._client.set(pointer, value)
+                return "filled"
+            self._client.set(self._archive_quarantine(group, artifact, version), "1", px=QUARANTINE_MS)
+        return "quarantined"
+
+    def archive_quarantined(self, group: str, artifact: str, version: str) -> bool:
+        with _fail_closed():
+            return self._client.get(self._archive_quarantine(group, artifact, version)) is not None
+
+    @staticmethod
+    def _archive_quarantine(group: str, artifact: str, version: str) -> str:
+        return f"{PREFIX}quarantine:jar:central:{group}:{artifact}:{version}"
+
+    def _archive_pointer(self, group: str, artifact: str, version: str) -> tuple[str, str] | None:
+        found = _ARCHIVE_POINTER.fullmatch(_text(self._client.get(f"{PREFIX}jarptr:central:{group}:{artifact}:{version}")) or "")
+        return None if found is None else (found[1], found[2])
 
     @staticmethod
     def _observation_key(kind: str, query: bytes) -> str:

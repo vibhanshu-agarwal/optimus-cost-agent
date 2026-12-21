@@ -9,7 +9,8 @@ point, after destination authorization and before any socket opens.
 
 Each attempt is reserved first (`reserve`), at the socket-start seam, so cancellation, deadlines and the send cap are
 checked for every POM, sidecar, retry and OSV request. At most three attempts, each at most three seconds inside the
-operation deadline; a denial or an integrity failure is never retried.
+operation deadline; a denial or an integrity failure is never retried. A Central JAR alone may ask for 32 MiB and the longer
+attempt time (Plan 12.18 Task 5).
 """
 
 from __future__ import annotations
@@ -31,8 +32,11 @@ FETCH_HOSTS = CLOSED_HOSTS - {"spring.io", "docs.spring.io"}
 
 MAX_DOCUMENT_BYTES = 1024 * 1024
 MAX_SIDECAR_BYTES = 4096
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_ATTEMPTS = 3
 ATTEMPT_SECONDS = 3.0
+# shortcut: provisional until one cold fetch of the largest released JAR pins it (Plan 12.18 Task 5, Central JAR release)
+ARCHIVE_ATTEMPT_SECONDS = 10.0
 _READ_CHUNK = 64 * 1024
 _SHA1 = re.compile(r"[0-9a-f]{40}")
 _QUERY_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -62,6 +66,10 @@ class Destination:
     @property
     def url(self) -> str:
         return f"https://{self.host}{self.path}"
+
+    @property
+    def attempt_seconds(self) -> float:
+        return ARCHIVE_ATTEMPT_SECONDS if self.limit == MAX_ARCHIVE_BYTES else ATTEMPT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -94,7 +102,8 @@ def destination(
         raise FetchStop("destination_refused")
     if "/../" in path + "/" or "/./" in path + "/":
         raise FetchStop("destination_refused")
-    if limit not in {MAX_DOCUMENT_BYTES, MAX_SIDECAR_BYTES}:
+    archive = method == "GET" and host == "repo1.maven.org" and path.endswith(".jar") and not query
+    if limit not in {MAX_DOCUMENT_BYTES, MAX_SIDECAR_BYTES} and not (limit == MAX_ARCHIVE_BYTES and archive):
         raise FetchStop("destination_refused")
     suffix = "?" + "&".join(f"{name}={value}" for name, value in query) if query else ""
     return Destination(method=method, host=host, path=path + suffix, body=body, accept=accept, limit=limit)
@@ -259,7 +268,7 @@ def fetch(
     reserve: Callable[[], None],
     clock: Callable[[], float] = time.monotonic,
 ) -> Reply:
-    """At most three attempts, each reserved at the socket-start seam and at most three seconds inside ``deadline``.
+    """At most three attempts, each reserved at the socket-start seam and given the destination's attempt time inside ``deadline``.
 
     ``reserve`` raises to deny (cancelled, past a deadline, over the send cap, state unavailable); that propagates and is
     never retried. A transient stop, a 429 or a 5xx is retried while attempts and time remain; the last one is returned
@@ -269,7 +278,7 @@ def fetch(
         if deadline - clock() <= 0:
             break
         reserve()
-        attempt_deadline = min(deadline, clock() + ATTEMPT_SECONDS)
+        attempt_deadline = min(deadline, clock() + destination.attempt_seconds)
         try:
             reply = transport.exchange(destination, deadline=attempt_deadline)
         except FetchStop as stop:

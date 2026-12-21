@@ -1,6 +1,6 @@
 """The dependency metadata routes (Plan 12.17 Task 2; controls E1, R1, K1 and the Gateway's share of D1).
 
-``POST /v1/tools/dependency/maven`` (open, cancel, publication, model, spring) and ``POST /v1/tools/dependency/advisory``
+``POST /v1/tools/dependency/maven`` (open, cancel, publication, model, archive, spring) and ``POST /v1/tools/dependency/advisory``
 (osv_batch, osv_query). The server has already checked the pinned identity and incarnation, the bearer key, strict
 framing and the authenticator over the exact raw body (`server._handle_dependency`); this module sees the parsed body.
 
@@ -15,6 +15,9 @@ endpoints. It does not decide public origin; the authenticated host does. Centra
 ``.sha1`` sidecar matches the exact bytes and Task 1's projection accepts them as the requested identity; anything else
 leaves the fact unknown and is neither served nor cached. OSV answers are reduced to validated identifiers and
 continuation flags; upstream references and details are dropped and never fetched.
+
+``archive`` reads one public release's main JAR (Plan 12.18 Task 5). The caller names a coordinate and nothing else. The sidecar is
+read first and must match the JAR's exact bytes; only the facts `context_engine.archive_facts` projects from them leave or are kept.
 """
 
 from __future__ import annotations
@@ -34,9 +37,20 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 from redis.exceptions import RedisError
 
-from context_engine.maven_model import CoordinateRejected, PomRejected, check_artifact, check_group, check_version, coordinate, project_pom
+from context_engine.archive_facts import ArchiveRejected, dump_facts, load_facts, project_archive
+from context_engine.maven_model import (
+    CoordinateRejected,
+    PomRejected,
+    check_artifact,
+    check_group,
+    check_version,
+    coordinate,
+    is_release,
+    project_pom,
+)
 from optimus_gateway.dependency_cache import CEILINGS_MS, DependencyCache
 from optimus_gateway.dependency_fetch import (
+    MAX_ARCHIVE_BYTES,
     MAX_DOCUMENT_BYTES,
     MAX_SIDECAR_BYTES,
     DependencyTransport,
@@ -71,6 +85,7 @@ _FIELDS: Mapping[str, frozenset[str]] = {
     "cancel": _COMMON,
     "publication": _COMMON | {"group", "artifact"},
     "model": _COMMON | {"group", "artifact", "version", "cache_only"},
+    "archive": _COMMON | {"group", "artifact", "version"},
     "spring": _COMMON | {"boot_version"},
     "osv_batch": _COMMON | {"identities"},
     "osv_query": _COMMON | {"identity"},
@@ -289,6 +304,64 @@ def _verified(group: str, artifact: str, version: str, data: bytes, *, source: s
         "identity": {"group": group, "artifact": artifact, "version": version},
         "sha256": hashlib.sha256(data).hexdigest(),
         "body_b64": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def _archive(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
+    group, artifact, version = _identity({k: body[k] for k in ("group", "artifact", "version")})
+    if not is_release(version):
+        raise _Refused(400, "invalid_request", "release_required")
+    _private(run, group)
+    run.check()
+    cached = _recorded_archive(run, group, artifact, version)
+    if cached is not None:
+        return cached
+    if run.routes.cache.archive_quarantined(group, artifact, version):
+        return {"status": "unknown", "reason": "artifact_digest_drift"}
+    run.charge()
+    path = central_path(group, artifact, version, f"{artifact}-{version}.jar")
+    sidecar = run.fetch(method="GET", host=CENTRAL, path=path + ".sha1", accept="text/plain", limit=MAX_SIDECAR_BYTES)
+    stated = sha1_sidecar(sidecar.body) if sidecar.status == 200 else None
+    if stated is None:
+        return {"status": "unknown", "reason": "sidecar_unusable"}
+    jar = run.fetch(method="GET", host=CENTRAL, path=path, accept="application/java-archive", limit=MAX_ARCHIVE_BYTES)
+    if jar.status != 200:
+        return {"status": "unknown", "reason": f"http_{jar.status}"}
+    if hashlib.sha1(jar.body, usedforsecurity=False).hexdigest() != stated:
+        return {"status": "unknown", "reason": "sidecar_mismatch"}
+    try:
+        facts = dump_facts(project_archive(jar.body))
+    except ArchiveRejected as rejected:
+        return {"status": "unknown", "reason": rejected.reason}
+    digest = hashlib.sha256(jar.body).hexdigest()
+    if run.routes.cache.fill_archive(group, artifact, version, digest, facts) == "quarantined":
+        return _recorded_archive(run, group, artifact, version) or {"status": "unknown", "reason": "artifact_digest_drift"}
+    return _archive_reply(group, artifact, version, digest, facts, source="central")
+
+
+def _recorded_archive(run: _Run, group: str, artifact: str, version: str) -> dict[str, Any] | None:
+    """The recorded original's facts, or None when they are absent, damaged or were written by another reader version."""
+    recorded = run.routes.cache.archive(group, artifact, version)
+    if recorded is None:
+        return None
+    try:
+        load_facts(recorded[1])
+    except ArchiveRejected:
+        return None
+    reply = _archive_reply(group, artifact, version, *recorded, source="cache")
+    if run.routes.cache.archive_quarantined(group, artifact, version):
+        reply["drift"] = True  # Central has since served other bytes for this release
+    return reply
+
+
+def _archive_reply(group: str, artifact: str, version: str, digest: str, facts: bytes, *, source: str) -> dict[str, Any]:
+    return {
+        "status": "verified",
+        "source": source,
+        "identity": {"group": group, "artifact": artifact, "version": version},
+        "sha256": digest,
+        "facts_sha256": hashlib.sha256(facts).hexdigest(),
+        "body_b64": base64.b64encode(facts).decode("ascii"),
     }
 
 
@@ -538,6 +611,7 @@ _ACTIONS: Mapping[str, Callable[[_Run, dict[str, Any]], dict[str, Any]]] = {
     "cancel": _cancel,
     "publication": _publication,
     "model": _model,
+    "archive": _archive,
     "spring": _spring,
     "osv_batch": _osv_batch,
     "osv_query": _osv_query,

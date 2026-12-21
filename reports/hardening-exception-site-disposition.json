@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:2ee15662f9f7f4a69bd36e57de734d950251453f8ccb0337428bd450d9d1374f",
+  "source_sha256": "sha256:b2e0f408e67e00fb13ea8ee40f6d39b0fec2f993aad040a450fb63a93448b85c",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6366,7 +6366,7 @@
       "path": "src/optimus/context/dependency_client.py",
       "symbol": "optimus.context.dependency_client.DependencyRun.cancel",
       "kind": "except",
-      "line": 603,
+      "line": 624,
       "column": 9,
       "fingerprint": "sha256:7a41765699bf9f0e98e0d2358e7a83e8de3e294da453d9bb7f56d429353c0f15",
       "occurrence": 1,
@@ -8789,7 +8789,7 @@
       "path": "src/optimus_gateway/dependency_fetch.py",
       "symbol": "optimus_gateway.dependency_fetch._Watchdog._cut",
       "kind": "except",
-      "line": 173,
+      "line": 182,
       "column": 17,
       "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
       "occurrence": 1,

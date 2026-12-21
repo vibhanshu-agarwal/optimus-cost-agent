@@ -39,6 +39,7 @@ from context_engine.maven_model import (
     check_group,
     check_version,
     coordinate,
+    is_release,
     project_pom,
 )
 from optimus.config.gateway import OptimusGatewaySettings
@@ -294,6 +295,8 @@ class DependencyRun:
         - ``direct``: a one-use ``grant`` from `grant_direct` for exactly this action and selector, issued by the strict
           `/deps` command when the policy allows direct coordinates.
 
+        ``archive`` takes neither: only a release whose POM this run received verified is asked for (`archive_admissible`).
+
         OSV identities must each be listed or resolved in this run's closure (or carry a direct grant); `osv_admissible`
         filters a batch before it is formed. A registered workspace identity is never looked up by ``listed`` or
         ``verified_central`` (a pinned public root is not a workspace module), and no root or workspace module enters an
@@ -458,6 +461,15 @@ class DependencyRun:
         with self._lock:
             return self._provenance.pypi_public_name(name)
 
+    def archive_admissible(self, fields: Mapping[str, Any]) -> bool:
+        """Whether this run may ask Central for a release's JAR (Plan 12.18 Task 5): it received that release's POM verified
+        from the same host, so the request names nothing new there, and the release is no local module's."""
+        if not self._selector_ok("archive", fields) or not is_release(fields["version"]):
+            return False
+        target = coordinate(fields["group"], fields["artifact"], fields["version"])
+        with self._lock:
+            return self._provenance.published(target)
+
     def osv_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
         """The identities of a prospective OSV batch this run may send: well-formed, not private, and listed or resolved."""
         return [item for item in identities if self._osv_known(item)]
@@ -468,6 +480,15 @@ class DependencyRun:
             return
         if action in _PYPI_ACTIONS:
             self._admit_pypi(action, fields, origin, grant)
+            return
+        if action == "archive":  # no origin or grant is taken: the run's own verified POM is the only one
+            if (
+                grant is not None
+                or origin is not None
+                or set(fields) != {"group", "artifact", "version"}
+                or not self.archive_admissible(fields)
+            ):
+                raise DependencyStop("dependency.origin_unknown")
             return
         if action not in _IDENTITY_ACTIONS:
             raise DependencyStop("dependency.action_unclassified")  # an action no rule admits is never sent (Fable B1)
@@ -532,7 +553,7 @@ class DependencyRun:
         try:
             group = check_group(fields.get("group"))  # type: ignore[arg-type]
             check_artifact(fields.get("artifact"))  # type: ignore[arg-type]
-            if action == "model":
+            if action in {"model", "archive"}:
                 coordinate(group, fields["artifact"], fields.get("version"))  # type: ignore[arg-type]
         except CoordinateRejected, TypeError:
             return False
@@ -842,6 +863,10 @@ class _Provenance:
     def verified_version(self, group: str, version: str) -> bool:
         """Whether this run received a verified model in ``group`` at exactly ``version``."""
         return any(identity.group == group and identity.version == version for identity in self._verified)
+
+    def published(self, identity: Coordinate) -> bool:
+        """This run received the identity's own model verified (so its name is public), and it is no local module."""
+        return identity in self._verified and not self.local(identity)
 
     def awaited(self, identity: Coordinate) -> bool:
         self._refresh()

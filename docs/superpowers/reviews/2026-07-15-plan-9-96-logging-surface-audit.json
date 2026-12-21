@@ -17,6 +17,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "context_engine.archive_facts:_properties:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: opens one entry of a ZIP archive held in memory for a bounded read; no file system access, no write and no diagnostic body.",
+      "sanitizer": "not applicable: in-memory read; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_archive_facts.py::test_metadata_is_never_expanded_past_its_bound",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "evidence_handoff.collector.bundles:_atomic_write_json:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: opens a sibling temporary JSON stage file only to publish digest-bound portable run/bundle documents; no diagnostic body retention.",

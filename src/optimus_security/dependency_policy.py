@@ -54,7 +54,7 @@ ADVISORY_ROUTE = "/v1/tools/dependency/advisory"
 PYPI_ROUTE = "/v1/tools/dependency/pypi"
 # Every action name is unique across routes: both sides dispatch and admit by action (Plan 12.18 Task 3, Fable B1).
 ROUTE_OPERATIONS: Mapping[str, frozenset[str]] = {
-    MAVEN_ROUTE: frozenset({"open", "cancel", "publication", "model", "spring"}),
+    MAVEN_ROUTE: frozenset({"open", "cancel", "publication", "model", "archive", "spring"}),
     ADVISORY_ROUTE: frozenset({"osv_batch", "osv_query", "osv_batch_pypi"}),
     PYPI_ROUTE: frozenset({"pypi_publication"}),
 }
