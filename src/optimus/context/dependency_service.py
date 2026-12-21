@@ -1264,10 +1264,10 @@ class DependencySession:
             for estimate in self._estimates.values()
             if isinstance(estimate, Estimate) and estimate.selection.module is not None
         ]
-        holding = [folder for folder, _ in modules if not folder or path.startswith(f"{folder}/")]
+        owner = self._owning_module(path)
         selected: dict[tuple[str, str], set[str]] = {}
         for folder, estimate in modules:
-            if holding and folder == max(holding, key=len):
+            if owner is not None and folder == owner:  # another module's estimate never stands in for this one's
                 for key, versions in _versions(estimate.closure).items():
                     selected.setdefault(key, set()).update(versions)
         read: dict[tuple[str, str], dict[str, ArchiveFacts]] = {}
@@ -1287,6 +1287,18 @@ class DependencySession:
                 elif not part_read(facts) and (others := sorted(v for v, f in by_version.items() if named_type(name, f.classes))):
                     elsewhere[name] = f"{':'.join(key)} {used}, the estimated version, does not have it; {', '.join(others)} does"
         return here, {name: where for name, where in elsewhere.items() if name not in here}
+
+    def _owning_module(self, path: str) -> str | None:
+        """The folder of the nearest ``pom.xml`` above ``path``; None when there is none or a folder on the way cannot be read."""
+        folder = posixpath.dirname(path)
+        while True:
+            try:
+                self._read_file(posixpath.join(folder, "pom.xml"))
+                return folder
+            except WorkspaceUnavailable as error:
+                if error.reason != "missing" or not folder:
+                    return None
+            folder = posixpath.dirname(folder)
 
     def _archive(self, identity: Coordinate, phase: Phase, stop_at: float) -> tuple[ArchiveFacts, str, bool] | str:
         """One release's JAR facts, its SHA-256 and whether Central has since served other bytes; or why there are none."""

@@ -499,8 +499,8 @@ def _multi_turn_evidence(
     recovery_note: str,
 ) -> list[str]:
     sections: list[str] = []
-    initial_context = initial_workspace_context.strip()
-    if initial_context:
+    initial_context = initial_workspace_context.lstrip()  # a file's trailing bytes stay: it may count as shown whole (#258)
+    if initial_context.strip():
         sections.append(f"{WORKSPACE_FILES_HEADER}\n{initial_context}\n{WORKSPACE_FILES_FOOTER}\n")
     if initial_workspace_file_sizes:
         size_lines = [

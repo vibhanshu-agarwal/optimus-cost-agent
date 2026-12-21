@@ -159,12 +159,12 @@ def _digests(report: GroundingReport, change: _PlannedChange | None) -> dict[str
 
 @dataclass(frozen=True)
 class _PlannedChange:
-    """The one file a plan writes: its text now (None: a new file) and as proposed, and what the proposed text newly declares."""
+    """The one file a plan writes: its text now (None: a new file or unreadable) and as proposed, and what the proposed text newly declares."""
 
     path: str
     prose: str  # the plan without the content it writes
     before: str | None
-    after: str
+    after: str | None  # None: the change could not be read against the file
     declared: frozenset[str]
     imports: tuple[str, ...]  # Java types it adds an import of
 
@@ -1105,18 +1105,22 @@ class MemoryTurn:
         declaration counts as new: a name the plan's prose, a comment or a string calls new does not."""
         try:
             write = parse_agent_plan(plan_text).write
-            if write is None:
-                return None
-            path = Path(write.path).as_posix()
+        except AgentDirectiveParseError:
+            return None
+        if write is None:
+            return None
+        path = Path(write.path).as_posix()
+        if isinstance(write, AgentEditDirective):
+            prose = "".join(outside_edit_blocks(plan_text))
+        else:
+            head, _, rest = plan_text.partition(f" base_sha256={write.base_sha256}")
+            prose = head + rest.replace(write.content, "", 1)
+        try:
             disk = self._session._read(path)
             before = None if disk is None else disk.decode("utf-8")
-            if isinstance(write, AgentEditDirective):
-                after, prose = apply_edit_blocks(before or "", write.blocks), "".join(outside_edit_blocks(plan_text))
-            else:
-                head, header, rest = plan_text.partition(f" base_sha256={write.base_sha256}")
-                after, prose = write.content, head + header + rest.replace(write.content, "", 1)
-        except AgentDirectiveParseError, EditNotApplicable, UnicodeDecodeError:
-            return None
+            after = apply_edit_blocks(before or "", write.blocks) if isinstance(write, AgentEditDirective) else write.content
+        except EditNotApplicable, UnicodeDecodeError:  # the prose is still checked; the change's names are not (Codex Task 6 review)
+            before = after = None
 
         def symbols(text: str | None) -> set[str]:
             records = () if text is None else parse_file(path, text.encode("utf-8")).records

@@ -14,7 +14,12 @@ from optimus.guardrails.runtime_tree import resolve_target
 from optimus.runtime.modes import GenerationScope
 from optimus.runtime.mutation import MutationForbidden
 from optimus.runtime.state import RuntimeContext
-from optimus.tools.mutation_tools import WRITE_FOLDER_POLICY_REFUSAL, WriteSourceChanged, permitted_missing_write_folders, shell_exec
+from optimus.tools.mutation_tools import (
+    WRITE_FOLDER_POLICY_REFUSAL,
+    WriteSourceChanged,
+    permitted_missing_write_folders,
+    shell_exec,
+)
 from optimus.tools.mutation_tools import write_file as exact_write_file
 from optimus.tools.mutation_tools import write_file_keeping_line_endings as guarded_write_file  # #410: a WRITE
 
@@ -194,6 +199,8 @@ class AgentToolbox:
         A WRITE body (no ``expected_sha256``) takes the file's line endings, final newline and BOM (#410), and only over the
         approved ``expected_state`` (#258). An EDIT's
         computed content is written exactly, with ``newline`` and ``expected_sha256`` passed through (#407)."""
+        if expected_sha256 is None and expected_state is None:
+            raise ValueError("a WRITE needs its approved state (#258)")
         resolved = resolve_target(Path(path))
         destination = path if resolved is None else resolved
         try:
@@ -207,6 +214,7 @@ class AgentToolbox:
                     target_unresolved=resolved is None,
                     workspace_root=self._workspace_root,  # #689: a WRITE may need new folders; an EDIT's file exists
                     expected_state=expected_state,
+                    named=Path(path),  # a link that appeared at a path approved as absent is never followed (#258)
                 )
             else:
                 exact_write_file(

@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from optimus.agent.tools import AgentToolbox
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolResult, PreToolVerdict
 from optimus.runtime.modes import ExecutionMode
 from optimus.runtime.mutation import MutationForbidden
@@ -240,3 +241,73 @@ def test_folders_kept_around_a_file_that_arrived_are_an_effect(tmp_path, monkeyp
     with pytest.raises(WriteSourceChanged) as unchanged:
         _agent_write(tmp_path, "d/e/a.txt", "mine\n", "0" * 64)  # nothing made: no effect
     assert unchanged.value.no_effect is True
+
+
+def test_an_approved_absence_is_published_without_replacing_a_file_that_arrived(tmp_path, monkeypatch):
+    """Codex Task 6 review 3: the POSIX branch links, which fails if anything is at the target by then."""
+    monkeypatch.setattr(mutation_tools.sys, "platform", "linux")
+    staging, target = tmp_path / "s", tmp_path / "t"
+    staging.write_bytes(b"mine")
+    target.write_bytes(b"theirs")
+    with pytest.raises(FileExistsError):
+        mutation_tools._swap_in(staging, target, existed=False, create_only=True)  # noqa: SLF001
+    assert target.read_bytes() == b"theirs" and staging.read_bytes() == b"mine"
+    target.unlink()
+    mutation_tools._swap_in(staging, target, existed=False, create_only=True)  # noqa: SLF001
+    assert target.read_bytes() == b"mine" and not staging.exists()
+
+
+def test_create_only_never_replaces_whatever_is_there(tmp_path):
+    """Codex Task 6 review 3: whatever an earlier look saw, an approved absence is never published over a file."""
+    target = tmp_path / "t"
+    target.write_bytes(b"theirs")
+    with pytest.raises(mutation_tools.WriteFailed) as failed:
+        mutation_tools._publish(target, target, b"mine", create_only=True)  # noqa: SLF001
+    assert failed.value.no_effect and target.read_bytes() == b"theirs" and [p.name for p in tmp_path.iterdir()] == ["t"]
+
+
+def test_the_bytes_checked_are_the_bytes_converted(tmp_path, monkeypatch):
+    """Codex Task 6 review 5: a file that reads differently once is refused, never converted from that other read."""
+    (tmp_path / "a.txt").write_bytes(b"x\r\n")
+    real, first = mutation_tools._regular_bytes, iter([b"x\n"])  # noqa: SLF001
+    monkeypatch.setattr(mutation_tools, "_regular_bytes", lambda path: next(first, None) or real(path))
+    with pytest.raises(WriteSourceChanged):
+        _agent_write(tmp_path, "a.txt", "y\n", hashlib.sha256(b"x\r\n").hexdigest())
+    assert (tmp_path / "a.txt").read_bytes() == b"x\r\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are POSIX")
+def test_a_fifo_at_the_target_is_refused_without_waiting(tmp_path):
+    """Codex Task 6 review 5: the state check opens without waiting and reads only a regular file."""
+    os.mkfifo(tmp_path / "a.txt")
+    with pytest.raises(mutation_tools.WriteFailed):
+        _agent_write(tmp_path, "a.txt", "y\n", "0" * 64)
+
+
+def test_a_link_that_appeared_at_a_new_path_is_never_followed(tmp_path):
+    """Codex Task 6 review 4: a dangling link at a path approved as absent is refused, and its target is not created."""
+    try:
+        (tmp_path / "a.py").symlink_to(tmp_path / "b.py")
+    except OSError:
+        pytest.skip("this account cannot make symlinks")
+    toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_agent_context(), run_id="run-1")
+    with pytest.raises(WriteSourceChanged):
+        toolbox.write_file(tmp_path / "a.py", "x = 1\n", requested="a.py", expected_state=ABSENT)
+    assert not (tmp_path / "b.py").exists()
+
+
+def test_a_new_file_needs_the_path_the_plan_named_to_be_absent_too(tmp_path):
+    """Codex Task 6 review 4, without a link: the named path is something, so the resolved path being free is not enough."""
+    (tmp_path / "named").write_bytes(b"")
+    guard = PreToolGuard.for_workspace(workspace_root=tmp_path, allowed_network_hosts=())
+    with pytest.raises(WriteSourceChanged):
+        write_file_keeping_line_endings(
+            tmp_path / "b.py",
+            "x\n",
+            context=approved_agent_context(),
+            guard=guard,
+            workspace_root=tmp_path,
+            expected_state=ABSENT,
+            named=tmp_path / "named",
+        )
+    assert not (tmp_path / "b.py").exists()

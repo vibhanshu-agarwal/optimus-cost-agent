@@ -5,6 +5,7 @@ check. O1: the host's notices follow a Chat answer whatever it says."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from decimal import Decimal
@@ -217,11 +218,24 @@ def test_the_bound_inputs_are_checked_again_at_mutation_admission(online: World,
 
 def test_a_legacy_plan_still_applies(online: World, root: Path) -> None:
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
-    legacy = planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None})
+    text = "READ pkg/a.py\n"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    legacy = planned.record().model_copy(
+        update={"plan_text": text, "plan_hash": digest, "record_version": 3, "dependency_bound": None, "dependency_receipt": None}
+    )
     planned.store.save_plan(legacy)
     mapping = _record_to_mapping(legacy)
     assert "dependency_bound" not in mapping and _record_from_mapping(mapping).record_version == 3
-    assert planned.apply(record_version=None).status is AgentRunStatus.COMPLETED and planned.written()
+    assert planned.apply(record_version=None, plan_hash=digest).status is AgentRunStatus.COMPLETED
+
+
+def test_a_legacy_record_never_applies_a_bound_write(online: World, root: Path) -> None:
+    """Codex Task 6 review 2: before record version 5 a base on a WRITE line was the model's own text, so it never counts."""
+    planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
+    assert " base_sha256=absent\n" in planned.record().plan_text
+    planned.store.save_plan(planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None}))
+    result = planned.apply(record_version=None)
+    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and not (root / "pkg" / "b.py").exists()
 
 
 @pytest.mark.parametrize(
@@ -253,7 +267,7 @@ def test_a_stored_record_whose_plan_text_is_not_the_approved_text_never_applies(
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
     planned.store.save_plan(planned.record().model_copy(update={"plan_text": planned.record().plan_text.replace("VALUE = 2", "VALUE = 3")}))
     result = planned.apply()
-    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and not planned.written()
+    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and not (root / "pkg" / "b.py").exists()
 
 
 @pytest.mark.parametrize("strip", [True, False], ids=["stripped", "intact"])

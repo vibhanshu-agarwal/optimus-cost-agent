@@ -1500,7 +1500,7 @@ class AgentRunner:
     ) -> AgentRunResult:
 
         try:
-            parse_agent_plan(record.plan_text)
+            stored = parse_agent_plan(record.plan_text)
         except AgentDirectiveParseError as exc:
             # #590: a plan stored before a parse rule tightened; nothing of it runs, the person plans again.
             if "unsafe TEST directive" in str(exc):
@@ -1508,6 +1508,8 @@ class AgentRunner:
             return self._missing_plan_result(request)
         if record.record_version < QUOTED_PATHS_RECORD_VERSION and not _reads_as_main(record.plan_text):
             return self._missing_plan_result(request)  # #711: stored before quoted paths, and they change what it does
+        if record.record_version < DEPENDENCY_RECEIPT_RECORD_VERSION and getattr(stored.write, "base_sha256", None) is not None:
+            return self._missing_plan_result(request)  # #258: before the host bound WRITEs, that line was the model's own text
         context = self._transition(context, AgentState.PLANNING)
         context = self._transition(context, AgentState.PLAN_READY)
         gate = _DirectiveGate(operation_control, run_id=request.run_id, phase="approved")

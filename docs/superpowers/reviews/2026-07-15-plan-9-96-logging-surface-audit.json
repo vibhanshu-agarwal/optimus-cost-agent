@@ -7713,6 +7713,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.tools.mutation_tools:_regular_bytes:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "optimus.tools.mutation_tools:_regular_bytes:file_open opens an approved WRITE target read-only, without waiting on a FIFO, to hash the regular file's bytes against the approved state (#258); nothing is written and no diagnostic is persisted.",
+      "sanitizer": "MutationGuard and PreToolGuard authorization; no diagnostic sanitization",
+      "test_node": "tests/unit/tools/test_mutation_tools.py::test_the_bytes_checked_are_the_bytes_converted",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.tools.mutation_tools:_write_refusal:file_open",
       "policy": "safe-by-construction",
       "rationale": "optimus.tools.mutation_tools:_write_refusal:file_open opens an existing approved WRITE target for writing without creating or truncating it, and closes it at once, to keep today's refusals (#691); nothing is written and no diagnostic is persisted.",

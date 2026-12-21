@@ -353,3 +353,30 @@ def test_a_file_arriving_after_the_last_check_is_kept_and_named(root: Path, monk
     monkeypatch.setattr(mutation_tools.os, "rename", arrives)
     result = run.apply()
     assert refused(result, "WRITE_TARGET_APPEARED") and (root / "b.py").read_bytes() == b"theirs\n" and result.mutation_count == 0
+
+
+def test_a_file_shown_whole_on_turn_one_reaches_the_model_with_every_trailing_byte(tmp_path: Path) -> None:
+    """Codex Task 6 review 1: the bytes a digest is bound to are the bytes the prompt carried, trailing whitespace included."""
+    data = b"VALUE = 1\r\n\r\n\t"
+    (tmp_path / "a.py").write_bytes(data)
+    run = _Run(tmp_path, NEW)
+    assert f"WRITE a.py base_sha256={sha(data)}\n" in run.planned.output_text and data.decode() in run.gateway.inputs[0]
+
+
+def test_another_modules_estimate_never_decides_an_import(java: tuple[World, Path]) -> None:
+    """Codex Task 6 review 6: a file in a module with no estimate of its own is not judged by the root module's version."""
+    planned = _planned(java, "DEPS: advice org.x:lib 3", _java_plan("import org.x.lib.New;"))
+    session = planned.turn.dependencies._session  # noqa: SLF001
+    assert session.api_versions(JAVA, ["org.x.lib.New"])[1]  # the root module's own file is decided
+    (java[1] / "web").mkdir()
+    (java[1] / "web" / "pom.xml").write_bytes(APP)
+    assert session.api_versions("web/src/main/java/W.java", ["org.x.lib.New"]) == (set(), {})
+
+
+def test_an_edit_that_no_longer_applies_checks_only_its_prose(root: Path) -> None:
+    """Codex Task 6 review, minor: the code a plan writes is never read as its prose, even when the change cannot be applied."""
+    turn = mt._session(root, mt._Storage(complete=True)).turn()
+    plan = f"Fix it.\nEDIT a.py base_sha256={sha(OLD)}\n<<<<<<< OLD\nnot there\n======= NEW\nx = '`inner`'\n>>>>>>> END\n"
+    report = turn.ground(plan, plan=True)
+    assert "inner" not in (*report.not_in_index, *report.unresolved)
+    assert turn._planned_change("WRITE new.py base_sha256=absent\nx = 1\n").prose == "WRITE new.py\n"  # noqa: SLF001
