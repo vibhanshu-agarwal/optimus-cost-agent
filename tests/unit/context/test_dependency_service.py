@@ -3142,3 +3142,24 @@ def test_a_version_an_active_profile_sets_is_no_candidate(with_jars: World, tmp_
     plain, active = (session.estimate(phase="explicit", profiles=frozenset(ids)) for ids in ((), ("p",)))
     assert not isinstance(session._candidate(plain, target, "explicit"), str)  # noqa: SLF001
     assert session._candidate(active, target, "explicit") == "change_not_effective"  # noqa: SLF001
+
+
+# what Codex's second review of Task 5 found
+
+
+@pytest.mark.parametrize("managed", [False, True], ids=["declared", "managed"])
+def test_a_version_the_nearer_model_overrides_is_left_alone(managed: bool, tmp_path: Path) -> None:
+    """Moving the parent's own version too would move the siblings that still inherit it."""
+
+    def versions(version: str) -> dict[str, str]:
+        return {"managed": dep(f"org.x:lib:{version}")} if managed else {"deps": dep(f"org.x:lib:{version}")}
+
+    inner = {"managed": dep("org.x:lib:2"), "deps": dep("org.x:lib")} if managed else versions("2")
+    files = {
+        "pom.xml": pom("com.acme:base:1", packaging="pom", modules="<module>m</module>", **versions("1")),
+        "m/pom.xml": pom("com.acme:app:1", parent="com.acme:base:1", **inner),
+    }
+    said = "manage org.x:lib at 3 in com.acme:app:1" if managed else "declare org.x:lib:3 in com.acme:app:1"
+    for world_ in impact_world(extra={"org.x:lib:1": pom("org.x:lib:1")}):
+        result = world_.session(workspace(tmp_path, files)).diff("org.x", "lib", "3", "m", phase="explicit")
+        assert result.rows[:2] == (f"change: {said} [basis: declared]", "changed org.x:lib: 2 -> 3 [basis: estimate]"), result

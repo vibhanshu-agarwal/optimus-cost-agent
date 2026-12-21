@@ -707,8 +707,19 @@ def test_the_service_checks_the_project_files_of_a_receipt(with_jars: World, tmp
     turn.dispatched(planning_round=1, attempt=1, blocks=[replace(block, sources=())])  # the support snapshot's own limit is not the point
     receipt = turn.binding()[1]
     assert receipt is not None and svc.verify(receipt) is None
-    (root / "src/main/java/com/acme/New.java").write_bytes(b"class New {}")
+    new = root / "src/main/java/com/acme/New.java"
+    new.write_bytes(b"class New {}")
     assert svc.verify(receipt) == "dependency.input_changed"
+    new.unlink()
+    assert svc.verify(receipt) is None
+    inner = root / "src/main/java/pom.xml"  # the same sources, now another module's
+    inner.write_bytes(PROJECT["pom.xml"])
+    assert svc.verify(receipt) == "dependency.input_changed"
+    inner.unlink()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("optimus.context.dependency_service.VERIFY_SECONDS", 0.0)
+        assert svc.verify(receipt) == "dependency.check_timed_out"
+    assert svc.verify(receipt) is None
 
 
 def test_a_file_read_in_two_generations_matches_no_read(with_jars: World, tmp_path: Path) -> None:

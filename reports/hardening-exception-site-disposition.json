@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:fbb0140e6643432e083b4cf0b871082477249da8c93e92cdd48162bb15e30901",
+  "source_sha256": "sha256:66adf19f62762ff73a2e0f0b9842225be528a6f2b23718faae1af3f2fd5d3332",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6074,7 +6074,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._chat_call",
       "kind": "except",
-      "line": 2464,
+      "line": 2465,
       "column": 9,
       "fingerprint": "sha256:a14b0d33b208187d030059c4c5f2db6a07b7d99d19cbb9dac8f42e5cf98fbf39",
       "occurrence": 1,
@@ -6101,7 +6101,7 @@
       "path": "src/optimus/agent/runner.py",
       "symbol": "optimus.agent.runner.AgentRunner._chat_call",
       "kind": "except",
-      "line": 2478,
+      "line": 2479,
       "column": 13,
       "fingerprint": "sha256:490be45949bad420cc1b5134a002a0369a9b02c1290da58b46a197c49e55e8e4",
       "occurrence": 1,

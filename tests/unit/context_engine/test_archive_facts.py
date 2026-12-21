@@ -208,7 +208,8 @@ def test_a_release_names_one_fixed_artifact() -> None:
 
 def test_a_changed_projection_changes_its_schema() -> None:
     """The Gateway serves stored facts for as long as their schema is this one. If this digest changes, bump `FACTS_SCHEMA`."""
-    metadata = b'{"properties":[{"name":"a.b","deprecation":{"level":"error","replacement":"a.c"}},{"name":"bad name"}]}'
+    metadata = b'{"properties":[{"name":"a.b","deprecation":{"level":"error","replacement":"a.c"}},{"name":"bad name"},'
+    metadata += b'{"name":"a.d"},{"name":"a.d","deprecated":true}]}'
     entries = {
         "org/x/A.class": b"1",
         "org/x/A$B.class": b"2",
@@ -217,8 +218,9 @@ def test_a_changed_projection_changes_its_schema() -> None:
         "BOOT-INF/lib/in.jar": b"5",
         "META-INF/spring-configuration-metadata.json": metadata,
     }
-    pinned = {"optimus.dependency.archive_facts/1": "hex:22e896c11677aeba"}
-    digest = hashlib.sha256(af.dump_facts(af.project_archive(jar(entries)))).hexdigest()[:16]
+    pinned = {"optimus.dependency.archive_facts/2": "hex:7dfd45983e0a36b3"}
+    data = jar([*entries.items(), ("org/x/D.class", b"6"), ("org/x/D.class", b"7")])
+    digest = hashlib.sha256(af.dump_facts(af.project_archive(data))).hexdigest()[:16]
     assert f"hex:{digest}" == pinned[af.FACTS_SCHEMA]
 
 
@@ -227,3 +229,11 @@ def test_a_type_stored_twice_is_not_read() -> None:
     one, two = [("lib/Gone.class", b"first"), ("lib/Gone.class", b"other")], ("lib/Kept.class", b"k")
     first, second = af.project_archive(jar([*one, two])), af.project_archive(jar([*reversed(one), two]))
     assert first == second and set(first.classes["lib"]) == {"Kept"} and first.unread_classes == 2
+
+
+def test_entries_of_one_property_that_disagree_are_kept_as_such_in_any_order() -> None:
+    rows = [{"name": "app.key"}, {"name": "app.key", "deprecated": True}, {"name": "same"}, {"name": "same"}]
+    for order in (rows, rows[::-1], [*rows, rows[0]]):
+        found = af.project_archive(jar({af.SPRING_METADATA: json.dumps({"properties": order}).encode()}))
+        assert found.properties == {"app.key": ("mixed", None), "same": None}
+        assert af.load_facts(af.dump_facts(found)) == found

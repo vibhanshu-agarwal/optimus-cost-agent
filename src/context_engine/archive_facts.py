@@ -27,11 +27,12 @@ from typing import Any, Literal, get_args
 MAX_ENTRIES = 50_000
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 MAX_FACTS_BYTES = 2 * 1024 * 1024  # the host reads at most 4 MiB of reply, which carries these base64-encoded
-FACTS_SCHEMA = "optimus.dependency.archive_facts/1"
+FACTS_SCHEMA = "optimus.dependency.archive_facts/2"
 SPRING_METADATA = "META-INF/spring-configuration-metadata.json"
 
 MetadataState = Literal["read", "absent", "ambiguous", "too_large", "unreadable"]
 _LEVELS = ("warning", "error")
+_STORED_LEVELS = (*_LEVELS, "mixed")  # the entries of one name disagree
 _IDENTIFIER = re.compile(r"(?:[^\W\d]|\$)[\w$]*")
 _PROPERTY = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _MAX_PROPERTY = 200
@@ -144,7 +145,8 @@ def _properties(archive: zipfile.ZipFile) -> tuple[MetadataState, dict[str, tupl
         if name is None:
             skipped += 1
             continue
-        out[name] = _deprecation(row)
+        entry = _deprecation(row)
+        out[name] = entry if out.get(name, entry) == entry else ("mixed", None)
     return "read", out, skipped
 
 
@@ -217,6 +219,9 @@ def _check_shape(document: object) -> None:
         if _property(name) is None:
             raise ValueError("property")
         if entry is not None and not (
-            isinstance(entry, list) and len(entry) == 2 and entry[0] in _LEVELS and (entry[1] is None or _property(entry[1]) is not None)
+            isinstance(entry, list)
+            and len(entry) == 2
+            and entry[0] in _STORED_LEVELS
+            and (entry[1] is None or _property(entry[1]) is not None)
         ):
             raise ValueError("deprecation")

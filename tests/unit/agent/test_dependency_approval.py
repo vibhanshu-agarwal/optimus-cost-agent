@@ -334,3 +334,11 @@ def test_a_bound_plan_leaves_a_trace_row_with_its_expiry_and_its_evidence_limit(
             "evidence_valid_until": receipt_valid_until(record.dependency_receipt),
         }
     ]
+
+
+def test_a_check_that_runs_out_of_time_is_not_called_a_change(online: World, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    monkeypatch.setattr("optimus.context.dependency_service.VERIFY_SECONDS", 0.0)
+    result = planned.apply()
+    assert "could not be checked in time (dependency.check_timed_out), so nothing was changed" in result.output_text
+    assert result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()

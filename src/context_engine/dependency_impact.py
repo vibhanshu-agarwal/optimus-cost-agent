@@ -40,8 +40,10 @@ _MAX_PARTS = 64  # dotted parts looked at in one name
 _IMPORT = re.compile(r"import\s+(?:static\s+)?([\w$.]+)")
 _PACKAGE = re.compile(r"(?:^|[ )])package ([\w$.]+)$")
 _TOKEN = re.compile(r"//|/\*|\"{3}|[\"'(){]")
-_CLOSE = {"//": "\n", "/*": "*/", '"""': '"""'}
-_LITERAL = {quote: re.compile(rf"(?:[^{quote}\\\n]|\\.)*{quote}") for quote in "\"'"}
+_CLOSE = {"//": "\n", "/*": "*/"}
+_LITERAL = {quote: re.compile(rf"(?:[^{quote}\\\n]|\\.)*+{quote}") for quote in "\"'"}
+_LITERAL['"""'] = re.compile(r'(?:[^"\\]|\\.|"(?!""))*+"""', re.DOTALL)
+_UNICODE = re.compile(r"(?<!\\)((?:\\\\)*+)\\u+([0-9a-fA-F]{4})")
 _DOTS = re.compile(r"\s*\.\s*")
 _TEST = re.compile(r"(?:^|/)src/(?:test[^/]*|[^/]*Test)/")
 _CONFIG = re.compile(r"(?:.*/)?(?:application|bootstrap)(?:-[^/]*)?\.(?:properties|ya?ml)")
@@ -92,7 +94,7 @@ class ArtifactChange:
 class TypeUse:
     name: str  # a type, or `package.*`
     what: str  # how the compared artifacts change it
-    removed: bool  # an artifact no longer has it, even if another now does
+    removed: bool  # an artifact no longer has it, or another one now has it too: said type by type, not counted
     files: tuple[str, ...]
 
 
@@ -127,9 +129,13 @@ class Impact:
 # --- reading the workspace's own text --------------------------------------------------------------------------------
 
 
-def _header(text: str) -> str:
-    """A Java file up to its first type body, without comments and literals. A brace inside parentheses is an annotation's."""
+def _header(text: str) -> tuple[str, bool]:
+    """A Java file up to its first type body, without comments and literals, and whether each of those was closed. A brace inside
+    parentheses is an annotation's."""
+    if "\\u" in text:  # Java reads these before anything else, so one may even close a literal
+        text = _UNICODE.sub(lambda found: found[1] + chr(int(found[2], 16)), text)
     out: list[str] = []
+    closed = True
     at = position = depth = 0
     while (found := _TOKEN.search(text, position)) is not None:
         token, position = found[0], found.end()
@@ -139,24 +145,28 @@ def _header(text: str) -> str:
         if token == "{":
             if depth:
                 continue
-            return "".join((*out, text[at : found.start()]))
+            return "".join((*out, text[at : found.start()])), closed
         out += text[at : found.start()], " "
         if token in _CLOSE:
             end = text.find(_CLOSE[token], position)
+            closed = closed and (end >= 0 or token == "//")
             at = position = len(text) if end < 0 else end + len(_CLOSE[token])
-        else:  # one that does not close on its line is no Java: the rest of the line goes with it
-            literal = _LITERAL[token].match(text, position)
-            line = text.find("\n", position)
-            at = position = literal.end() if literal is not None else line if line >= 0 else len(text)
-    return "".join((*out, text[at:]))
+        elif (literal := _LITERAL[token].match(text, position)) is not None:
+            at = position = literal.end()
+        else:  # no Java: the rest of the line, or of the file for a text block, goes with it
+            closed = False
+            line = -1 if len(token) == 3 else text.find("\n", position)
+            at = position = line if line >= 0 else len(text)
+    return "".join((*out, text[at:])), closed
 
 
 def read_java(path: str, module: str, text: str) -> SourceFile:
     """The package and imports of one Java file: everything before its first type body."""
     package = ""
     imports: dict[tuple[str, bool], None] = {}
-    unread = 0
-    for statement in _header(text.lstrip("\ufeff")).split(";"):
+    header, closed = _header(text.lstrip("\ufeff"))
+    unread = 0 if closed else 1
+    for statement in header.split(";"):
         statement = _DOTS.sub(".", " ".join(statement.split()))  # one space at most, or a long run costs its square
         if (found := _PACKAGE.search(statement)) is not None and len(found[1]) <= _MAX_NAME:  # annotations may come first
             package = found[1]
@@ -214,7 +224,7 @@ def _yaml_keys(text: str) -> list[str] | str:
                 node, prefix = pending.pop()
                 if not isinstance(node, yaml.ScalarNode):
                     budget -= len(node.value)  # paid before they are queued: an alias may name them again and again
-                if budget < 0 or len(prefix) > 1000:
+                if budget < 0:
                     return "too_large"
                 if isinstance(node, yaml.SequenceNode) and node.value:
                     pending += [(child, prefix) for child in node.value]
@@ -223,6 +233,8 @@ def _yaml_keys(text: str) -> list[str] | str:
                         if name.tag == "tag:yaml.org,2002:merge":  # `<<: *base` sets the base's keys here
                             pending.append((value, prefix))
                         elif isinstance(name, yaml.ScalarNode):
+                            if len(prefix) + len(name.value) > 1000:  # before it is built: a shared key costs its length each time
+                                return "too_large"
                             pending.append((value, f"{prefix}.{name.value}" if prefix else name.value))
                 elif prefix:
                     keys.append(prefix)
@@ -250,16 +262,22 @@ class ProjectFiles:
 
     def digest(self, seen: Mapping[str, str]) -> str:
         """What an answer about these files rests on: which there are, and what each one looked at held (a digest or a reason)."""
-        return hashlib.sha256(json.dumps([self.names, self.other, self.unlisted, sorted(seen.items())]).encode("utf-8")).hexdigest()
+        owned = [(name, self.module(name)) for name in self.names]  # a new pom.xml moves files to another module
+        return hashlib.sha256(json.dumps([owned, self.other, self.unlisted, sorted(seen.items())]).encode("utf-8")).hexdigest()
 
 
-def project_files(names: Iterable[str], unlisted: int, selected: str) -> ProjectFiles:
-    """Configuration files first (there are few), then the selected module's sources."""
+def project_files(names: Iterable[str], unlisted: int, selected: str, check: Callable[[], None] = lambda: None) -> ProjectFiles:
+    """Configuration files first (there are few), then the selected module's sources. ``check`` may raise to stop."""
     names = tuple(names)
     folders = frozenset(name.rpartition("/")[0] for name in names if name.rpartition("/")[2] == "pom.xml")
     wanted = [name for name in names if is_config(name) or name.endswith(".java")]
     files = ProjectFiles(tuple(wanted), folders, sum(name.endswith((".kt", ".groovy", ".scala")) for name in names), unlisted)
-    return replace(files, names=tuple(sorted(wanted, key=lambda name: (not is_config(name), files.module(name) != selected, name))))
+
+    def order(name: str) -> tuple[bool, bool, str]:
+        check()
+        return not is_config(name), files.module(name) != selected, name
+
+    return replace(files, names=tuple(sorted(wanted, key=order)))
 
 
 # --- the comparison --------------------------------------------------------------------------------------------------
@@ -324,19 +342,23 @@ def assess(
     sources = sorted(sources, key=order)
     configs = sorted(configs, key=order)
     before: dict[str, dict[str, list[ArtifactChange]]] = {}
+    known: dict[str, set[str]] = {}  # every type either side has: one may be new here and today come from a JAR that is not compared
     for change in changes:
+        for facts in (change.old, change.new):
+            for package, held in facts.classes.items() if facts else ():
+                known.setdefault(package, set()).update(held)
         for package, held in (change.old.classes if change.old else {}).items():
             for leaf in held:
                 before.setdefault(package, {}).setdefault(leaf, []).append(change)
 
     def resolve(name: str, wildcard: bool) -> tuple[str, str | None] | None:
         """The type an import names, by the longest package that has it: `a.b.Outer.Inner` is `Outer` in `a.b`."""
-        if wildcard and name in before:
+        if wildcard and name in known:
             return name, None
         parts = name.split(".")
         for end in _prefixes(parts[:-1]):
             package = ".".join(parts[:end])
-            if parts[end] in before.get(package, {}):
+            if parts[end] in known.get(package, ()):
                 return package, parts[end]
         return None
 
@@ -351,7 +373,7 @@ def assess(
     affected: dict[str, TypeUse] = {}  # file path -> the first affected type it imports, a removed one before a differing one
     unchanged = undecided = 0
     for (package, name), files in sorted(used.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        owners = before[package].get(name, []) if name is not None else []
+        owners = before.get(package, {}).get(name, []) if name is not None else []
         verdict = _type_change(package, name, owners, changes) if name is not None else _package_change(package, changes)
         if verdict is None:
             undecided += 1
@@ -384,7 +406,10 @@ def assess(
 
 def _type_change(package: str, name: str, owners: Sequence[ArtifactChange], changes: Sequence[ArtifactChange]) -> tuple[str, bool] | None:
     """(what changes, whether an artifact no longer has the type), an empty text when nothing changes, or None when a JAR it needs
-    was not read, or was read in part and so may still hold it."""
+    was not read, or was read in part and so may still hold it. A type another artifact now has too is said like a removed one: which
+    of the two is loaded is not known."""
+    if not owners and _old_unread(changes):
+        return None
     said: list[str] = []
     gone = 0
     for owner in owners:
@@ -400,11 +425,24 @@ def _type_change(package: str, name: str, owners: Sequence[ArtifactChange], chan
         elif now != owner.old.classes[package][name]:
             said.append(f"class file differs in {owner.key} {owner.before} -> {owner.after}")
     moved = [c for c in changes if c not in owners and c.new is not None and name in c.new.classes.get(package, {})]
-    if gone:
-        said[-1] += f", now in {' and '.join(f'{c.key} {c.after}' for c in moved)}" if moved else _may_be_elsewhere(changes)
+    if gone and gone == len(owners):
+        said[-1] += f", now in {_providers(moved)}" if moved else _may_be_elsewhere(changes)
+    elif moved:
+        said.append(f"now also in {_providers(moved)}")
+    elif gone:
+        said[-1] += _may_be_elsewhere(changes)
     if said and len(owners) > 1:
         said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
-    return "; ".join(said), gone > 0
+    return "; ".join(said), gone > 0 or bool(moved)
+
+
+def _providers(changes: Sequence[ArtifactChange]) -> str:
+    return " and ".join(f"{change.key} {change.after}" for change in changes)
+
+
+def _old_unread(changes: Sequence[ArtifactChange]) -> bool:
+    """Whether a release in use was not read, or in part: a type that looks new may have been there."""
+    return any(change.before is not None and (change.old is None or _part_read(change.old)) for change in changes)
 
 
 def _may_be_elsewhere(changes: Sequence[ArtifactChange]) -> str:
@@ -417,6 +455,8 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
     said = []
     gone = 0
     owners = [change for change in changes if change.old is not None and package in change.old.classes]
+    if not owners and _old_unread(changes):
+        return None
     for owner in owners:
         if not owner.decided or owner.old is None:
             return None
@@ -432,7 +472,9 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
             )
     if said and len(owners) > 1:
         said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
-    return "; ".join(said) + (_may_be_elsewhere(changes) if gone else ""), gone > 0
+    if moved := [change for change in changes if change not in owners and change.new is not None and package in change.new.classes]:
+        said.append(f"the package is now also in {_providers(moved)}")
+    return "; ".join(said) + (_may_be_elsewhere(changes) if gone else ""), gone > 0 or bool(moved)
 
 
 def _property_changes(
@@ -465,11 +507,11 @@ def _property_changes(
     for (target, below), paths in sorted(used.items()):
         now, was = new.get(target, {}), old.get(target, {})
         entries = set().union(*(now or was).values())
-        entry = next(iter(entries)) if len(entries) == 1 else None
+        entry = next(iter(entries)) if len(entries) == 1 else ("mixed", None)
         if now:
             if entries == {None}:
                 continue
-            what = f"deprecated ({entry[0]})" if entry else "deprecated differently by the compared artifacts"
+            what = f"deprecated ({entry[0]})" if entry and entry[0] != "mixed" else "listed with metadata that disagrees on its deprecation"
             what = "already " + what if entries == set().union(*was.values()) else what
         elif target in owned_by_unread:
             undecided.add(target)

@@ -1710,7 +1710,8 @@ class AgentRunner:
             status=AgentRunStatus.FAILED,
             final_state="FAILED",
             output_text=(
-                "The dependency evidence this plan was made on no longer holds "
+                "The dependency evidence this plan was made on "
+                f"{'could not be checked in time' if reason == 'dependency.check_timed_out' else 'no longer holds'} "
                 f"({reason}), so nothing was changed. Plan again to use current evidence."
             ),
             tool_calls=tool_calls,

@@ -21,6 +21,7 @@ import os
 import posixpath
 import re
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -142,6 +143,7 @@ from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI
 MAX_WAVES = 64
 # an impact report's share of the run's 30 s explicit allowance, so a turn's later operations keep some; and its file reads' part
 IMPACT_SECONDS, IMPACT_READ_SECONDS = 15.0, 6.0
+VERIFY_SECONDS = 20.0  # an approval check; it repeats at most what IMPACT_READ_SECONDS allowed, and the bound models
 IMPACT_FILES, IMPACT_ARTIFACTS = 4000, 24
 _JARS_AT_ONCE = 4  # each may take 32 MiB in the Gateway while it is read
 _LISTED = 6  # items named in one limit
@@ -210,19 +212,19 @@ def _absent(path: str | os.PathLike[str]) -> bool:
     return False
 
 
-def project_reader(policy: FilePolicy, read: Callable[[str], bytes]) -> Callable[[str], str]:
+def project_reader(policy: FilePolicy, read: Callable[[str], bytes], check: Callable[[], None] = lambda: None) -> Callable[[str], str]:
     """What a `PROJECT_FILES` receipt input stands for now: the project's files listed and read again in the same order."""
 
     def current(key: str) -> str:
         count, _, selected = key.removeprefix(PROJECT_FILES).partition("/")
-        files = project_files(*policy.names(), selected)
+        files = project_files(*policy.names(check), selected, check)
         return files.digest({path: _digest(read, path) for path in files.names[: int(count)]})
 
     return current
 
 
-class _ListingUnfinished(Exception):
-    """The project's files could not be listed within the impact report's reading time."""
+class _OutOfTime(Exception):
+    """The project's files could not be listed, or a receipt checked, within its time."""
 
 
 @dataclass(frozen=True)
@@ -390,11 +392,23 @@ class DependencyService:
         )
 
     def verify(self, receipt: str) -> str | None:
-        """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2)."""
-        read = workspace_reader(self._policy)
-        reason = verify_receipt(
-            receipt, read=read, policy_digest=self.policy_digest, now=self._now(), project=project_reader(self._policy, read)
-        )
+        """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2), and one deadline for all of it."""
+        stop_at = time.monotonic() + VERIFY_SECONDS
+        reader = workspace_reader(self._policy)
+
+        def check() -> None:
+            if time.monotonic() >= stop_at:
+                raise _OutOfTime
+
+        def read(path: str) -> bytes:
+            check()
+            return reader(path)
+
+        project = project_reader(self._policy, read, check)
+        try:
+            reason = verify_receipt(receipt, read=read, policy_digest=self.policy_digest, now=self._now(), project=project)
+        except _OutOfTime:
+            reason = "dependency.check_timed_out"
         from optimus.acp.debug_trace import acp_debug_log  # for the agent-run suite's A2 evidence (Plan 12.17 Task 6)
 
         acp_debug_log(
@@ -1147,11 +1161,11 @@ class DependencySession:
             def listing() -> None:
                 check()
                 if self.run.clock() >= stop_at:
-                    raise _ListingUnfinished
+                    raise _OutOfTime
 
             try:
-                files = project_files(*self.files(listing), selected)
-            except _ListingUnfinished:
+                files = project_files(*self.files(listing), selected, listing)
+            except _OutOfTime:
                 limits.append(f"the project's files could not be listed in {IMPACT_READ_SECONDS:g} s: none was looked at")
                 return None
             for number, path in enumerate(files.names):

@@ -71,8 +71,25 @@ def test_imports_are_read_before_the_first_type_and_never_from_comments() -> Non
         '"' * 1_000_001,
         '\\"' * 500_000,
         " package a" * 100_000,
+        "''" * 800_000,
+        "\\" * 1_000_000 + "\\u0041",
+        '"""a' * 250_000,
     ],
-    ids=["open-comments", "imports", "comments", "long-name", "dots", "spaces", "many", "quotes", "escapes", "packages"],
+    ids=[
+        "open-comments",
+        "imports",
+        "comments",
+        "long-name",
+        "dots",
+        "spaces",
+        "many",
+        "quotes",
+        "escapes",
+        "packages",
+        "literals",
+        "backslashes",
+        "text-blocks",
+    ],
 )
 def test_a_hostile_source_file_is_read_in_linear_time(text: str) -> None:
     started = time.perf_counter()
@@ -451,7 +468,7 @@ def test_two_spellings_of_one_property_are_one_property() -> None:
     assert (use.name, use.what) == ("spring.foo-bar", "deprecated (error), replaced by spring.new")
     mixed = facts(properties={"spring.foo-bar": None, "spring.fooBar": ("error", "spring.new")})
     (use,) = di.assess((change("org.x:auto", old, mixed),), (), configs).properties
-    assert use.what == "deprecated differently by the compared artifacts"
+    assert use.what == "listed with metadata that disagrees on its deprecation"
     (use,) = di.assess((change("org.x:auto", mixed, facts(properties={})),), (), configs).properties
     assert use.what == "no longer listed by the compared artifacts"
 
@@ -477,3 +494,72 @@ def test_the_projects_files_are_ordered_by_the_listing_alone_and_bound_as_one_se
     ]
     digests = {files.digest(seen), files.digest({**seen, "A.java": "2"}), files.digest({}), *(other.digest(seen) for other in changed)}
     assert len(digests) == 6
+
+
+# what Codex's second review of Task 5 found
+
+
+def test_a_long_key_shared_by_aliases_is_refused_before_its_paths_are_built() -> None:
+    text = "a: {? &k " + "k" * 20_000 + " : 1, " + ", ".join(["? *k : 1"] * 5000) + "}"
+    tracemalloc.start()
+    try:
+        assert di.read_config("application.yml", "", text) == "too_large"
+        assert tracemalloc.get_traced_memory()[1] < 60 * 1024 * 1024
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        '@Doc("""\n a \\""" ) { import org.x.Text; ""x \\\\""") ',  # an escaped delimiter, then an escaped backslash
+        '@Doc("a\\u0022) ',  # Java reads the escape first: it closes the string
+        '@Doc("a\\\\u0022) { ") ',  # an escaped backslash: no escape of a character
+    ],
+)
+def test_a_literal_ends_where_java_ends_it(before: str) -> None:
+    found = di.read_java("package-info.java", "", f"{before}package app; import org.x.Gone;")
+    assert (found.package, found.imports, found.unread) == ("app", (("org.x.Gone", False),), 0)
+
+
+def test_a_header_whose_literal_or_comment_never_closes_is_said() -> None:
+    for text in ('import a.B; @X("', "import a.B; /* ", 'import a.B; @X("""a"'):
+        found = di.read_java("A.java", "", text)
+        assert (found.imports, found.unread) == ((("a.B", False),), 1), text
+    assert di.read_java("A.java", "", "import a.B; // end").unread == 0
+
+
+def test_a_type_or_package_a_second_artifact_now_has_too_is_said() -> None:
+    core = change("org.x:core", facts({"lib.Foo": "1", "lib.Bar": "1"}), facts({"lib.Foo": "1", "lib.Bar": "1"}))
+    two = change("org.x:two", facts({"org.two.T": "1"}), facts({"org.two.T": "1", "lib.Foo": "9"}))
+    text = rows(core, two, sources=(java("A.java", "lib.Foo", "lib.*", "lib.Bar"),))
+    assert "impact lib.Foo: now also in org.x:two 2; imported by A.java" in text
+    assert "impact lib.*: the package is now also in org.x:two 2; imported by A.java" in text
+    assert "lib.Bar" not in text and "no import or configured property" not in text
+
+
+def test_a_type_that_only_the_new_release_has_may_come_from_a_jar_that_is_not_compared() -> None:
+    """The import works today, so an artifact that does not change provides it."""
+    two = change("org.x:two", facts({"org.two.T": "1"}), facts({"org.two.T": "1", "lib.Foo": "9"}))
+    sources = (java("A.java", "lib.Foo", "lib.*"),)
+    assert [(use.name, use.what) for use in di.assess((two,), sources, ()).types] == [
+        ("lib.*", "the package is now also in org.x:two 2"),
+        ("lib.Foo", "now also in org.x:two 2"),
+    ]
+    unread = change("org.x:one", None, facts({}))  # what it held before is not known, so it may simply have moved
+    impact = di.assess((two, unread), sources, ())
+    assert (impact.types, impact.undecided) == ((), 2)
+
+
+def test_metadata_that_disagrees_with_itself_is_said() -> None:
+    mixed = facts(properties={"app.key": ("mixed", None)})
+    (use,) = di.assess((change("org.x:auto", facts(properties={"app.key": None}), mixed),), (), (config("app.key=1"),)).properties
+    assert use.what == "listed with metadata that disagrees on its deprecation"
+
+
+def test_a_new_pom_that_takes_over_a_projects_file_changes_what_is_bound() -> None:
+    names = ["pom.xml", "a/A.java", "b/B.java"]
+    files, moved, unmoved = (di.project_files([*names, *more], 0, "") for more in ([], ["b/pom.xml"], ["c/pom.xml"]))
+    seen = dict.fromkeys(files.names, "1")
+    assert files.names == moved.names and (files.module("b/B.java"), moved.module("b/B.java")) == ("", "b")
+    assert moved.digest(seen) != files.digest(seen) == unmoved.digest(seen)

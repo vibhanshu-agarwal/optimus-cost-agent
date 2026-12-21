@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -338,7 +339,7 @@ def test_a_link_that_loops_is_left_out_and_the_walk_goes_on(tmp_path, monkeypatc
         def is_file(self):
             raise OSError(40, "Too many levels of symbolic links")
 
-    monkeypatch.setattr(file_policy.os, "scandir", lambda path: [_Loop(), *real_scandir(path)])
+    monkeypatch.setattr(file_policy.os, "scandir", lambda path: nullcontext(iter([_Loop(), *real_scandir(path)])))
     assert set(_reasons(FilePolicy(tmp_path))) == {"a.py"}
 
 
@@ -783,3 +784,24 @@ def test_a_listing_stops_when_its_check_does(tmp_path):
     with pytest.raises(TimeoutError):
         FilePolicy(tmp_path).names(check)
     assert len(calls) == 6
+
+
+def test_a_listing_never_takes_a_whole_folder_before_its_check(tmp_path, monkeypatch):
+    for number in range(20):
+        _write(tmp_path, f"f{number}.py", SENTINEL)
+    taken, calls, real = [], [], os.scandir
+
+    @contextmanager
+    def counted(folder):
+        with real(folder) as found:
+            yield (taken.append(1) or entry for entry in found)
+
+    def check():
+        calls.append(1)
+        if len(calls) > 5:
+            raise TimeoutError
+
+    monkeypatch.setattr("optimus.guardrails.file_policy.os.scandir", counted)
+    with pytest.raises(TimeoutError):
+        FilePolicy(tmp_path).names(check)
+    assert len(taken) <= 6

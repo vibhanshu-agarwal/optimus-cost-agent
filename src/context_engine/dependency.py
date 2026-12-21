@@ -228,8 +228,8 @@ def candidate_change(
     changed_models: dict[Coordinate, PomModel] = {}
     declared_in: list[Coordinate] = []
     left = set(versioned)
-    for identity, model in chain if versioned else ():  # the module and a parent may each version another type of it
-        own = [entry for entry in model.dependencies if names_target(entry) and entry.version is not None and kind(entry) in versioned]
+    for identity, model in chain if versioned else ():  # the module and a parent may each version a type of it; the nearest wins
+        own = [entry for entry in model.dependencies if names_target(entry) and entry.version is not None and kind(entry) in left]
         if own:
             entries = tuple(replace(entry, version=version) if entry in own else entry for entry in model.dependencies)
             changed_models[identity] = replace(model, dependencies=entries)
@@ -241,12 +241,17 @@ def candidate_change(
     unmanaged = ({(d.type, d.classifier) for d in direct} | {("jar", "")}) - versioned
     managed_in: list[Coordinate] = []
     if unmanaged:
-        for identity, model in chain:  # an entry the project already has keeps its exclusions and scope
-            if mine := {kind(entry) for entry in model.dependency_management if names_target(entry)}:
-                management = tuple(replace(e, version=version) if names_target(e) else e for e in model.dependency_management)
+        seen = set(versioned)
+        for identity, model in chain:  # an entry the project already has keeps its exclusions and scope; the nearest one wins
+            if mine := {kind(entry) for entry in model.dependency_management if names_target(entry)} - seen:
+                management = tuple(
+                    replace(entry, version=version) if names_target(entry) and kind(entry) in mine else entry
+                    for entry in model.dependency_management
+                )
                 changed_models[identity] = replace(changed_models.get(identity, model), dependency_management=management)
                 managed_in.append(identity)
-                unmanaged -= mine
+                seen |= mine
+        unmanaged -= seen
     if unmanaged:  # last entry wins in a model
         added = tuple(
             Dependency(*key, version, type_, classifier or None, None, None, (), False) for type_, classifier in sorted(unmanaged)

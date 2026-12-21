@@ -205,10 +205,22 @@ class FilePolicy:
             identity = (facts.st_dev, facts.st_ino)
             if identity in ancestors:
                 return
-            entries = list(os.scandir(folder))
+            found = os.scandir(folder)
         except OSError:
             yield parts, False
             return
+        entries = []
+        with found as listing:
+            while True:
+                check()  # one folder may hold any number; outside the handler, which would take a TimeoutError for a folder's error
+                try:
+                    entry = next(listing, None)
+                except OSError:
+                    yield parts, False
+                    return
+                if entry is None:
+                    break
+                entries.append(entry)
         for entry in entries:
             child = (*parts, entry.name)
             if links is not None and (entry.is_symlink() or entry.is_junction()):
