@@ -6,6 +6,7 @@ hold the repository's own manifest (`tests/profiles.toml`) against the real coll
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -518,6 +519,26 @@ _CONCURRENCY_SIGNAL_NOT_PRODUCT = {
 # Current-source guards that v4 design contract 1 names: each must stay `gates` or `audit-current`, never a
 # change-selected cost tier, so a commit cannot skip them.
 _CURRENT_SOURCE_GUARDS = {
+    "issue 898 source and inventory guards": (
+        "tests/unit/tools/test_run_context_child_keyring.py::test_every_default_launch_site_has_a_keyring_verdict_that_holds",
+        "tests/unit/tools/test_run_context_child_keyring.py::test_every_default_launch_site_that_starts_no_python_is_accounted_for",
+        "tests/unit/tools/test_run_context_child_keyring.py::test_every_nested_pytest_verdict_loads_the_root_conftest",
+        "tests/unit/tools/test_test_profiles.py::test_tracked_source_scanners_have_a_gate_or_reviewed_exclusion",
+        "tests/unit/optimus_gateway/test_correction_diagnostics.py::test_every_interpolated_refusal_text_is_reviewed_or_projected_for_the_log",
+        "tests/unit/optimus_gateway/test_correction_diagnostics.py::test_the_refusal_text_control_fails_an_unreviewed_change",
+        "tests/unit/acp/test_frozen_exception_state.py::test_the_sweep_covers_every_frozen_exception_in_src",
+        "tests/unit/acp/test_frozen_exception_state.py::test_frozen_exception_module_binds_its_export_once_by_its_def",
+        "tests/unit/acp/test_session_new_mcp_refusals.py::test_the_list_of_shown_rules_is_every_rule_a_definition_can_break",
+        "tests/unit/agent/test_failure_cause_diagnostics.py::test_the_audit_code_allowlist_is_every_code_the_source_raises",
+        "tests/unit/file_lock/test_file_lock.py::test_the_package_imports_only_the_standard_library",
+        "tests/unit/guardrails/test_ci_tool_job_list.py::test_every_test_file_is_in_exactly_one_job",
+        "tests/unit/guardrails/test_ci_tool_job_list.py::test_every_test_file_belongs_to_exactly_one_ci_job_and_no_job_is_empty",
+        "tests/unit/tools/test_acp_scenario_files.py::test_every_tracked_scenario_file_is_listed_and_sound",
+        "tests/unit/tools/test_acpx_runner_cli.py::test_only_frozen_tools_resolve_acpx_from_path",
+        "tests/unit/tools/test_gateway_dependency_fixture.py::test_nothing_in_src_imports_tests",
+        "tests/unit/tools/test_helper_launch_keyring.py::test_every_launch_in_src_and_tools_has_a_verdict_that_its_check_confirms",
+        "tests/unit/tools/test_run_context_child_keyring.py::test_every_test_that_drives_a_measurement_controls_the_measurement_child",
+    ),
     "S1 execution closure": (
         "tests/unit/tools/plan1126_runtime_audit/test_serving_custody.py::test_a_binding_that_omits_an_executing_distribution_is_refused",
         "tests/unit/tools/plan1126_runtime_audit/test_serving_custody.py::test_a_binding_that_omits_an_executing_product_file_is_refused",
@@ -633,6 +654,56 @@ def _signal_files(signal: object, universe: tuple[str, ...]) -> set[str]:
         if relative in collected and signal(path.read_text(encoding="utf-8")):  # type: ignore[operator]
             found.add(relative)
     return found
+
+
+_REVIEWED_SCANNER_EXCLUSIONS = {
+    "tests/unit/tools/test_plan12_memory_m1_evaluate.py": "Reads sealed fixture golds and their report, not current sources.",
+    "tests/unit/tools/test_plan12_memory_probes.py": "Imports only the inventory marker constant; does not scan the repository.",
+}
+_SCANNER_MODULES = {"tools.tracked_repository_files", "tests.support.child_launch_inventory", "tests.support.helper_launch_inventory"}
+
+
+def _imports_repository_scanner(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            names = {node.module or ""} | {f"{node.module}.{alias.name}" for alias in node.names}
+        else:
+            continue
+        if names & _SCANNER_MODULES:
+            return True
+    return False
+
+
+def _scanner_problems(scanners: set[str], tiers: dict[str, set[str]], exclusions: dict[str, str]) -> set[str]:
+    gated = {path for path in scanners if "gates" in tiers.get(path, set())}
+    missing = scanners - gated - set(exclusions)
+    stale = set(exclusions) - (scanners - gated)
+    return (
+        {f"missing: {path}" for path in missing}
+        | {f"stale: {path}" for path in stale}
+        | {f"empty reason: {path}" for path, reason in exclusions.items() if not reason.strip()}
+    )
+
+
+def test_tracked_source_scanners_have_a_gate_or_reviewed_exclusion(
+    classification: profiles.Classification, universe: tuple[str, ...]
+) -> None:
+    scanners = _signal_files(_imports_repository_scanner, universe)
+    assert not _scanner_problems(scanners, _files(classification), _REVIEWED_SCANNER_EXCLUSIONS)
+
+
+def test_scanner_inventory_detects_imports_and_rejects_missing_or_stale_dispositions() -> None:
+    assert _imports_repository_scanner("from tools.tracked_repository_files import tracked_repository_files")
+    assert _imports_repository_scanner("from tests.support import child_launch_inventory")
+    assert _imports_repository_scanner("from tests.support.helper_launch_inventory import launch_functions")
+    assert not _imports_repository_scanner("# tracked_repository_files\nx = 'child_launch_inventory'")
+    assert _scanner_problems({"new.py"}, {}, {}) == {"missing: new.py"}
+    assert _scanner_problems({"new.py"}, {"new.py": {"gates"}}, {}) == set()
+    assert _scanner_problems({"fixture.py"}, {}, {"fixture.py": "sealed fixture"}) == set()
+    assert _scanner_problems(set(), {}, {"old.py": "stale"}) == {"stale: old.py"}
+    assert _scanner_problems({"new.py"}, {"new.py": {"gates"}}, {"new.py": "redundant"}) == {"stale: new.py"}
 
 
 def test_the_manifest_classifies_the_whole_default_selection_with_no_dead_rule(
