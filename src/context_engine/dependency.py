@@ -208,7 +208,7 @@ def candidate_change(
         if model.parent is not None and (model.parent.group, model.parent.artifact) == key:
             if any(name.key == key for name, _ in chain):
                 return "change_names_a_workspace_parent"
-            if model.version is None:
+            if model.version is None and model.parent.version != version:
                 return "change_alters_the_project_version"  # and with it whatever names ${project.version}: another project's estimate
             changed = replace(model, parent=replace(model.parent, version=version))
             return {identity: changed}, f"parent {target} in {identity}"

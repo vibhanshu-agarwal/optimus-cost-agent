@@ -632,3 +632,27 @@ def test_a_test_beside_a_class_of_another_module_is_not_listed() -> None:
 def test_a_java_line_comment_ends_at_every_line_ending(text: str) -> None:
     found = di.read_java("A.java", "", text)
     assert (found.package, found.imports, found.unread) == ("app", (("a.B", False),), 0)
+
+
+# what Codex's fourth review of Task 5 found
+
+
+def test_what_a_partly_read_old_release_may_have_had_is_not_called_new() -> None:
+    old, new = facts({"lib.Base": "1", "lib.Gone": "1"}, nested=1), facts({"lib.Base": "1", "lib.Foo": "1"})
+    wild = (java("A.java", "lib.*"),)
+    (use,) = di.assess((change("org.x:lib", old, new),), wild, ()).types
+    assert use.what == "1 type(s) no longer in org.x:lib 2, 1 perhaps new, 0 with a differing class file"
+    only = di.assess((change("org.x:lib", facts({"lib.Base": "1"}, nested=1), new),), wild, ())
+    assert (only.types, only.undecided) == ((), 1)
+    moved = (change("org.x:core", facts({"lib.Foo": "1"}), facts({})), change("org.x:auto", None, facts({"lib.Foo": "9"})))
+    (use,) = di.assess(moved, (java("A.java", "lib.Foo"),), ()).types
+    assert use.what == (
+        "no longer in org.x:core 2 (in 1), now in org.x:auto 2 (perhaps there before too: that release was not read in full)"
+    )
+
+
+def test_a_third_provider_does_not_hide_that_two_already_share_the_type() -> None:
+    one, two = (change(f"org.x:{name}", facts({"lib.Foo": "1"}), facts({"lib.Foo": "1"})) for name in ("one", "two"))
+    three = change("org.x:three", facts({}), facts({"lib.Foo": "9"}))
+    (use,) = di.assess((one, two, three), (java("A.java", "lib.Foo"),), ()).types
+    assert (use.what, use.removed) == ("ambiguous, provided by org.x:one and org.x:two; now also in org.x:three 2", True)

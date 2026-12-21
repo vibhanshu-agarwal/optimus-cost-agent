@@ -226,6 +226,7 @@ class FilePolicy:
                     break
                 entries.append(entry)
         for entry in entries:
+            check()  # asking what a link is may resolve it, and a broken one yields nothing the caller could check at
             child = (*parts, entry.name)
             if links is not None and (entry.is_symlink() or entry.is_junction()):
                 links.add(child)

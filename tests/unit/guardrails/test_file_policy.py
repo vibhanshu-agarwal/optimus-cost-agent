@@ -819,3 +819,35 @@ def test_a_very_deep_tree_is_cut_and_said(tmp_path):
     finally:
         for folder in reversed(made[1:]):
             os.rmdir(folder)
+
+
+def test_a_listing_checks_before_it_asks_what_an_entry_is(tmp_path, monkeypatch):
+    """A folder of broken links yields nothing, so the caller's own check never ran."""
+    asked, late = [], [False]
+
+    class _Broken:
+        path = str(tmp_path / "link")
+        name = "link"
+
+        def is_symlink(self):
+            asked.append(1)
+            late[0] = True
+            return True
+
+        def is_junction(self):
+            return False
+
+        def is_dir(self, follow_symlinks=True):
+            return False
+
+        def is_file(self):
+            return False
+
+    def check():
+        if late[0]:
+            raise TimeoutError
+
+    monkeypatch.setattr(file_policy.os, "scandir", lambda path: nullcontext(iter([_Broken()] * 50)))
+    with pytest.raises(TimeoutError):
+        FilePolicy(tmp_path).names(check)
+    assert len(asked) == 1

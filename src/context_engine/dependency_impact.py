@@ -26,7 +26,7 @@ from context_engine.archive_facts import ArchiveFacts
 from context_engine.dependency_evidence import based
 
 IMPACT_LABEL = (
-    "impact: which artifacts change is a static estimate; a use is an import or a configured key in the project's files, "
+    "impact: which artifacts change is a static estimate of the runtime path; a use is an import or a configured key in the project's files, "
     "not runtime reachability; a listed test was not run; of the configuration only application and bootstrap files are looked at; a "
     "class a JAR has for some Java versions only counts as present"
 )
@@ -450,18 +450,20 @@ def _type_change(package: str, name: str, owners: Sequence[ArtifactChange], chan
         said[-1] += f", now in {_providers(moved)}" if moved else _may_be_elsewhere(changes)
     elif fresh := [change for change in moved if not _old_unread(change)]:
         said.append(f"now also in {_providers(fresh)}")
-        return "; ".join(said), True
     elif gone:
         said[-1] += _may_be_elsewhere(changes)
     elif moved and not said:
         return None  # it may have been there before too
     if said and len(owners) > 1:
         said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
-    return "; ".join(said), gone > 0
+    return "; ".join(said), gone > 0 or any(not _old_unread(change) for change in moved)
 
 
 def _providers(changes: Sequence[ArtifactChange]) -> str:
-    return " and ".join(f"{change.key} {change.after}" for change in changes)
+    return " and ".join(
+        f"{change.key} {change.after}{' (perhaps there before too: that release was not read in full)' if _old_unread(change) else ''}"
+        for change in changes
+    )
 
 
 def _old_unread(change: ArtifactChange) -> bool:
@@ -478,6 +480,7 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
     """The same for a wildcard import. Which of the package's types a file uses is not known, so the changes are counted."""
     said = []
     gone = 0
+    unsure = False
     owners = [change for change in changes if change.old is not None and package in change.old.classes]
     if not owners and any(map(_old_unread, changes)):
         return None
@@ -491,15 +494,19 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
         if removed and owner.new and _part_read(owner.new):
             return None
         gone += removed
-        if removed or differs or added:
+        partly = _old_unread(owner)
+        unsure = unsure or (added > 0 and partly)
+        if removed or differs or (added and not partly):
             where = f"{owner.key} {owner.after or '(gone from the estimate)'}"
-            said.append(f"{removed} type(s) no longer in {where}, {added} new, {differs} with a differing class file")
+            said.append(
+                f"{removed} type(s) no longer in {where}, {added} {'perhaps ' if partly else ''}new, {differs} with a differing class file"
+            )
     if said and len(owners) > 1:
         said.insert(0, f"{_AMBIGUOUS}{' and '.join(owner.key for owner in owners)}")
     moved = [change for change in changes if change not in owners and change.new is not None and package in change.new.classes]
     if fresh := [change for change in moved if not _old_unread(change)]:
         said.append(f"the package is now also in {_providers(fresh)}")
-    elif moved and not said:
+    elif (moved or unsure) and not said:
         return None
     return "; ".join(said) + (_may_be_elsewhere(changes) if gone else ""), gone > 0 or bool(fresh)
 

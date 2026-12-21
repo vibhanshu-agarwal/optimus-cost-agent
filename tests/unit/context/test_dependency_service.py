@@ -3184,3 +3184,21 @@ def test_configuration_that_imports_other_files_is_a_limit(with_jars: World, tmp
     files = {**PROJECT, "src/main/resources/application-db.yml": b"spring:\n  config:\n    import: file:database.properties\n"}
     result = _advice_on(with_jars.session(workspace(tmp_path, files)), "org.x:lib:3")
     assert "impact 1 configuration file(s) import others, which are not looked at" in result.frontier
+
+
+# what Codex's fourth review of Task 5 found
+
+
+@pytest.mark.parametrize("scope", ["test", "provided"])
+def test_a_change_outside_the_runtime_path_is_not_said_to_alter_nothing(scope: str, with_jars: World, tmp_path: Path) -> None:
+    files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.x:lib:2", scope))}
+    result = _advice_on(with_jars.session(workspace(tmp_path, files)), "org.x:lib:3")
+    assert result.rows[-1].startswith("impact: no changed artifact was identified"), result
+    assert f"impact org.x:lib is declared with scope {scope}: only the runtime path is compared" in result.frontier
+
+
+def test_a_parents_own_version_is_no_upgrade_and_not_declined(tmp_path: Path) -> None:
+    files = {"pom.xml": pom("com.acme:app:", parent="org.x:parent:1", deps=dep("org.x:lib:2"))}
+    for world_ in impact_world(extra={"org.x:parent:1": pom("org.x:parent:1", packaging="pom")}):
+        result = world_.session(workspace(tmp_path, files)).diff("org.x", "parent", "1", phase="explicit")
+        assert result.rows[0] == "change: parent org.x:parent:1 in com.acme:app:1 [basis: declared]", result

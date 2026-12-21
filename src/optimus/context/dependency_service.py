@@ -1102,9 +1102,14 @@ class DependencySession:
         known = set(estimate.closure.frontier)
         added = dict.fromkeys(f"candidate stop {stop.reason}: {stop.subject}" for stop in after.frontier if stop not in known)
         limits += list(added)[:_LISTED]
+        declared = estimate.inventory.declarations if isinstance(estimate.inventory, Inventory) else ()
+        if scopes := sorted({d.scope for d in declared if (d.group, d.artifact) == target.key and d.scope not in ("compile", "runtime")}):
+            limits.append(
+                f"{target.group}:{target.artifact} is declared with scope {' and '.join(scopes)}: only the runtime path is compared"
+            )
         changed = self._changed(estimate.closure, after, bool(added))
         if not changed:
-            said = "no changed artifact was identified" if limits else "this change alters no artifact"
+            said = "no changed artifact was identified" if limits else "this change alters no artifact of the runtime path"
             return replace(empty, rows=(*rows, based(f"impact: {said}", "published")))
         assert estimate.selection.module is not None
         folder = posixpath.dirname(estimate.selection.module.path)
@@ -1115,8 +1120,8 @@ class DependencySession:
         with self.run.charged(phase) as check:
             imported = imported_groups(sources, {group for group, _ in changed}, check)
         classified = {edge.target.key for edge in (*estimate.closure.edges, *after.edges) if edge.classifier}
-        if isinstance(estimate.inventory, Inventory):  # the graph keeps one edge where the module declares the plain JAR too
-            classified |= {(entry.group, entry.artifact) for entry in estimate.inventory.declarations if entry.classifier}
+        # the graph keeps one edge where the module declares the plain JAR too
+        classified |= {(entry.group, entry.artifact) for entry in declared if entry.classifier}
         classified &= changed.keys()
         if classified:
             limits.append(f"{len(classified)} changed artifact(s) used with a classifier: only the main JAR is compared")
