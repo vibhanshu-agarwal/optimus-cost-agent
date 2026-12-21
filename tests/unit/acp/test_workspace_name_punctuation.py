@@ -64,7 +64,7 @@ def _new(text: str, listed) -> tuple[str, ...]:
     return workspace_context.extract_file_references(text, set(listed).__contains__, listed)
 
 
-async def _turns(tmp_path: Path, *texts: str, mode: str = "chat"):
+async def _turns(tmp_path: Path, *texts: str, mode: str = "chat", attachment=None):
     """Each text is one prompt in one session. Returns each prompt's result, what the model was sent first, and what was sent out."""
     gateway = _SamePlan("WRITE a.py" + chr(10) + "x" + chr(10))
     outbound = _recording_outbound()
@@ -73,6 +73,7 @@ async def _turns(tmp_path: Path, *texts: str, mode: str = "chat"):
         workspace_root=tmp_path,
         sessions=InMemoryAcpSpecSessionStore(),
         outbound=outbound,
+        context_attachment=attachment,
     )
     new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
     session_id = (await _rpc(adapter, new))["result"]["sessionId"]
@@ -387,8 +388,8 @@ async def test_sweep_every_character_resolves_whole_through_the_prompt_and_never
         required.clear()
         result, sent = await _turn(root, f"Explain {text} now")
 
-        if char == "@" and named.startswith("dir/"):  # "a@b.py" is masked as an e-mail address before selection reads it (_EMAIL_RE)
-            assert required == [], required
+        if char == "@" and named.startswith("dir/"):
+            assert result["stopReason"] == "end_turn" and not sent and required == []
             continue
         assert required and set(required) == {named} and NAMED in sent, (named, required, result["_meta"].get("runStopReason"))
 
@@ -775,3 +776,197 @@ def test_a_leftover_staging_file_is_never_a_literal_candidate_and_never_attached
     assert "PARTIAL" not in named.text and staging not in named.prioritized_paths
     assert named.blocking_stop_reason in (None, "WORKSPACE_REFERENCE_NOT_READABLE")
     assert beside.prioritized_paths == ("New folder (2)/a.py",) and "PARTIAL" not in beside.text
+
+
+@pytest.mark.parametrize("mode", ["chat", "agent"])
+async def test_masked_listed_path_stops_with_reason_without_disclosure(tmp_path, mode):
+    _write(tmp_path, "dir/a@b.py", NAMED)
+    _write(tmp_path, "a-decoy.py", DECOY)
+    [(result, sent, outbound)] = await _turns(tmp_path, "Explain dir/a@b.py and email person@example.com", mode=mode)
+    notices = _strings([n["params"] for n in outbound.notifications])
+    assert not sent
+    assert any("mask" in notice.lower() and "workspace" in notice.lower() for notice in notices)
+    assert all("person@example.com" not in notice and "a@b.py" not in notice for notice in notices)
+
+
+@pytest.mark.parametrize("reference", ["dir/a@b.py", "a@b.py", '"dir/a@b.py"', r"dir\a@b.py"])
+async def test_masked_workspace_reference_stops_for_each_spelling(tmp_path, reference):
+    _write(tmp_path, "dir/a@b.py", NAMED)
+    _write(tmp_path, "a-decoy.py", DECOY)
+    [(result, sent, outbound)] = await _turns(tmp_path, f"Explain {reference}")
+    notices = _strings([n["params"] for n in outbound.notifications])
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("workspace reference" in notice.lower() for notice in notices)
+    assert all("a@b.py" not in notice for notice in notices)
+
+
+async def test_unlisted_email_remains_masked_and_prompt_runs(tmp_path):
+    _write(tmp_path, "a-decoy.py", DECOY)
+    [(result, sent, _)] = await _turns(tmp_path, "Explain a-decoy.py and email person@example.com")
+    assert result["stopReason"] == "end_turn" and sent
+    assert "person@example.com" not in sent
+
+
+async def test_unrelated_email_is_not_stopped_by_many_unrelated_odd_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(workspace_context, "_MAX_LITERAL_PATHS", 1)
+    _write(tmp_path, "one (1).py", "one")
+    _write(tmp_path, "two (2).py", "two")
+    [(result, sent, _)] = await _turns(tmp_path, "Explain the code and email person@example.com")
+    assert result["stopReason"] == "end_turn" and sent and "person@example.com" not in sent
+
+
+async def test_inventory_error_stops_masked_candidate_without_echo(tmp_path, monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise OSError("private path")
+
+    monkeypatch.setattr("optimus.acp.spec.FilePolicy.names", fail)
+    [(result, sent, outbound)] = await _turns(tmp_path, "Explain dir/a@b.py")
+    notices = _strings([n["params"] for n in outbound.notifications])
+    assert result["stopReason"] == "end_turn" and not sent
+    assert all("private path" not in notice and "a@b.py" not in notice for notice in notices)
+    records = [
+        record.getMessage() for record in caplog.records if "masked workspace reference inventory unavailable" in record.getMessage()
+    ]
+    assert records == ["masked workspace reference inventory unavailable (OSError)"]
+    assert all("private path" not in record.getMessage() for record in caplog.records)
+
+
+async def test_masked_path_stops_before_attached_context_preparation(tmp_path):
+    from tests.unit.acp.test_context_engine_admission import make_attachment
+
+    _write(tmp_path, "dir/a@b.py", NAMED)
+    _write(tmp_path, "a-decoy.py", DECOY)
+    [(result, sent, outbound)] = await _turns(tmp_path, "Explain dir/a@b.py", attachment=make_attachment())
+    notices = _strings([n["params"] for n in outbound.notifications])
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("workspace reference" in notice.lower() for notice in notices)
+
+
+@pytest.mark.parametrize("text", ["Compare c.py+a@b.py", "diff x%a@b.py"])
+async def test_email_match_containing_a_listed_basename_stops(tmp_path, text):
+    _write(tmp_path, "a@b.py", NAMED)
+    _write(tmp_path, "c.py", DECOY)
+    [(result, sent, outbound)] = await _turns(tmp_path, text)
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("workspace reference" in item.lower() for item in _strings([n["params"] for n in outbound.notifications]))
+
+
+async def test_masked_binary_name_is_stopped_before_attached_context(tmp_path):
+    from tests.unit.acp.test_context_engine_admission import make_attachment
+
+    path = tmp_path / "icons" / "logo@2x.png"
+    path.parent.mkdir()
+    path.write_bytes(b"\x00\xff\x00")
+    [(result, sent, outbound)] = await _turns(tmp_path, "Inspect icons/logo@2x.png", attachment=make_attachment())
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("workspace reference" in item.lower() for item in _strings([n["params"] for n in outbound.notifications]))
+
+
+async def test_matching_candidate_limit_stops_with_uncertainty(tmp_path, monkeypatch):
+    monkeypatch.setattr(workspace_context, "_MAX_LITERAL_PATHS", 1)
+    _write(tmp_path, "one/bob@example.com", "one")
+    _write(tmp_path, "two/bob@example.com", "two")
+    [(result, sent, outbound)] = await _turns(tmp_path, "Email bob@example.com")
+    notices = _strings([n["params"] for n in outbound.notifications])
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("could not be checked" in text for text in notices)
+    assert all("bob@example.com" not in text for text in notices)
+
+
+async def test_masked_preflight_does_not_read_file_contents(tmp_path, monkeypatch):
+    _write(tmp_path, "dir/a@b.py", NAMED)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("content walk used")
+
+    monkeypatch.setattr("optimus.acp.spec.FilePolicy.walk", fail)
+    [(result, sent, _)] = await _turns(tmp_path, "Explain dir/a@b.py")
+    assert result["stopReason"] == "end_turn" and not sent
+
+
+@pytest.mark.parametrize("named", ["main.py@feature.branch", "folder with space/a@b.py"])
+async def test_exact_listed_masked_names_stop(tmp_path, named):
+    _write(tmp_path, named, NAMED)
+    [(result, sent, outbound)] = await _turns(tmp_path, f'Explain "{named}"')
+    notices = _strings([n["params"] for n in outbound.notifications])
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("workspace reference" in text.lower() for text in notices)
+
+
+async def test_unlisted_larger_email_token_does_not_imply_a_file_reference(tmp_path):
+    _write(tmp_path, "main.py", NAMED)
+    [(result, sent, _)] = await _turns(tmp_path, "Explain main.py@feature.branch")
+    assert result["stopReason"] == "end_turn" and sent and "main.py@feature.branch" not in sent
+
+
+async def test_unmentioned_files_under_email_folder_do_not_exhaust_candidate_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(workspace_context, "_MAX_LITERAL_PATHS", 1)
+    _write(tmp_path, "mail/bob@example.com/x.py", "one")
+    _write(tmp_path, "mail/bob@example.com/y.py", "two")
+    [(result, sent, _)] = await _turns(tmp_path, "Email bob@example.com")
+    assert result["stopReason"] == "end_turn" and "Current question: Email **********" in sent
+
+
+async def test_oversized_sanitized_prompt_skips_inventory(tmp_path, monkeypatch):
+    from optimus.acp.conversation import CONVERSATION_MAX_BYTES
+
+    def fail(*args, **kwargs):
+        raise AssertionError("inventory should not run for a prompt admission must reject")
+
+    monkeypatch.setattr("optimus.acp.spec.FilePolicy.names", fail)
+    [(result, sent, _)] = await _turns(tmp_path, "x" * (CONVERSATION_MAX_BYTES + 1) + " person@example.com")
+    assert result["stopReason"] == "end_turn" and not sent
+
+
+async def test_cancel_during_masked_name_inventory_stops_without_notice(tmp_path, monkeypatch):
+    import threading
+
+    _write(tmp_path, "dir/a@b.py", NAMED)
+    started, release = threading.Event(), threading.Event()
+    real = workspace_context.FilePolicy.names
+
+    def held(policy):
+        started.set()
+        assert release.wait(5)
+        return real(policy)
+
+    monkeypatch.setattr(workspace_context.FilePolicy, "names", held)
+    gateway = _SamePlan("unused")
+    outbound = _recording_outbound()
+    adapter = AcpDuplexAdapter(
+        runner=checked_agent_runner(_RealRunner(gateway)),
+        workspace_root=tmp_path,
+        sessions=InMemoryAcpSpecSessionStore(),
+        outbound=outbound,
+    )
+    new = {"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {"cwd": str(tmp_path), "mcpServers": []}}
+    sid = (await _rpc(adapter, new))["result"]["sessionId"]
+    request = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "session/prompt",
+        "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "Explain dir/a@b.py"}]},
+    }
+    task = asyncio.create_task(_rpc(adapter, request))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        await adapter.handle_client_notification({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}})
+    finally:
+        release.set()
+    response = await asyncio.wait_for(task, 10)
+    assert response["result"]["stopReason"] == "cancelled" and not gateway.calls
+    assert not any("workspace reference" in x.lower() for x in _strings([n["params"] for n in outbound.notifications]))
+
+
+async def test_a_listed_name_overlapped_by_an_earlier_email_stops(tmp_path):
+    _write(tmp_path, "b.pya@b.py", NAMED)
+    [(result, sent, outbound)] = await _turns(tmp_path, "Explain a@b.pya@b.py")
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("workspace reference" in item.lower() for item in _strings([n["params"] for n in outbound.notifications]))
+
+
+async def test_an_at_prefixed_listed_name_glued_to_email_stops(tmp_path):
+    _write(tmp_path, "@b.py", NAMED)
+    [(result, sent, outbound)] = await _turns(tmp_path, "Explain c.py+@b.py")
+    assert result["stopReason"] == "end_turn" and not sent
+    assert any("workspace reference" in item.lower() for item in _strings([n["params"] for n in outbound.notifications]))
