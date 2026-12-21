@@ -125,6 +125,7 @@ class GuardedLoopToolExecutor:
             start_byte=request.start_byte,
             end_byte=request.end_byte,
             source_sha256=source_sha256,
+            source_bytes=len(file_bytes),
             range_text=range_text,
             line_endings=line_ending_style(file_bytes),
         )

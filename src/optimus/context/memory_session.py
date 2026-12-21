@@ -24,10 +24,19 @@ from typing import Any, Final
 
 from context_engine.code_index import PARSER_VERSION, parse_file, path_id
 from context_engine.context_pack import Pack, assemble_pack
+from context_engine.dependency_impact import read_java
 from context_engine.index_worker import Embedder, IndexStorage, IndexWorker, StorageRefusedError, StorageUnavailableError, WorkerOutcome
 from context_engine.repo_map import MapFile, RepoMap, build_repo_map
 from context_engine.retrieval import RRF_K, WEIGHTS, CatalogueFile, Retrieval, Retriever, query_terms, read_catalogue, seed_files
 from optimus.acp.trusted_paths import TrustedPathError, resolve_workspace_identity
+from optimus.agent.directives import (
+    AgentDirectiveParseError,
+    AgentEditDirective,
+    AgentWriteDirective,
+    outside_edit_blocks,
+    parse_agent_plan,
+)
+from optimus.agent.edits import EditNotApplicable, apply_edit_blocks
 from optimus.agent.workspace_context import (
     DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES,
     NO_HINTS,
@@ -59,6 +68,7 @@ from optimus.context.memory_workspace import (
 )
 from optimus.context.project_registry import ProjectRegistration, ProjectRegistry, ProjectRegistryError
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.tools.mutation_tools import ABSENT
 from optimus_security.memory_index_config import MemoryIndexConfig
 
 PACK_SHARE: Final = 0.25  # of the route's usable input; history and evidence keep the rest
@@ -112,6 +122,11 @@ class GroundingReport:
     ambiguous: tuple[str, ...] = ()
     not_in_index: tuple[str, ...] = ()  # symbols with no definition in that generation: reading every file for each reply is not affordable
     generation: int | None = None
+    # A plan's own (#258): the new file and new declarations its proposed content holds, and the imports it adds that no evidence decides
+    # or that only another version of the dependency has, with where.
+    intended_new: tuple[str, ...] = ()
+    unchecked: tuple[str, ...] = ()
+    other_version: Mapping[str, str] = field(default_factory=dict)
 
     def note(self) -> str | None:
         parts = []
@@ -124,7 +139,34 @@ class GroundingReport:
             )
         if self.ambiguous:
             parts.append("matches more than one file: " + ", ".join(self.ambiguous))
+        if self.other_version:
+            said = "; ".join(f"{name} ({where})" for name, where in self.other_version.items())
+            parts.append(f"not in the dependency version this module uses, and other artifacts were not checked: {said}")
         return "; ".join(parts) or None
+
+
+def _digests(report: GroundingReport, change: _PlannedChange | None) -> dict[str, Any]:
+    """What is kept of a plan's check: the digest of every name under its reason, and of the file's text before and as proposed."""
+
+    def sha(text: str | None) -> str | None:
+        return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    kept: dict[str, Any] = {
+        reason: found if reason == "generation" else [sha(name) for name in found] for reason, found in vars(report).items()
+    }
+    return kept if change is None else {**kept, "before_sha256": sha(change.before), "proposed_sha256": sha(change.after)}
+
+
+@dataclass(frozen=True)
+class _PlannedChange:
+    """The one file a plan writes: its text now (None: a new file) and as proposed, and what the proposed text newly declares."""
+
+    path: str
+    prose: str  # the plan without the content it writes
+    before: str | None
+    after: str
+    declared: frozenset[str]
+    imports: tuple[str, ...]  # Java types it adds an import of
 
 
 @dataclass
@@ -862,6 +904,7 @@ class MemoryTurn:
             omitted_paths=omitted,
             diagnostics=diagnostics,
             file_sha256s=dict(pack.file_sha256s),
+            whole_paths=frozenset(item.path for item in pack.selected if item.disclosure == "required"),
             shown_paths=shown,
             policy_revision=policy.revision(),
             fallback_text=fallback_text,
@@ -1057,8 +1100,43 @@ class MemoryTurn:
             "grounding": None,
         }
 
-    def ground(self, answer: str) -> GroundingReport:
-        """Check what an answer cited against what exists now. An intended new file is #258's; here it only reads as not found."""
+    def _planned_change(self, plan_text: str) -> _PlannedChange | None:
+        """What an approved plan would write, parsed at its target; None when it writes nothing or its result cannot be read. Only a
+        declaration counts as new: a name the plan's prose, a comment or a string calls new does not."""
+        try:
+            write = parse_agent_plan(plan_text).write
+            if write is None:
+                return None
+            path = Path(write.path).as_posix()
+            disk = self._session._read(path)
+            before = None if disk is None else disk.decode("utf-8")
+            if isinstance(write, AgentEditDirective):
+                after, prose = apply_edit_blocks(before or "", write.blocks), "".join(outside_edit_blocks(plan_text))
+            else:
+                head, header, rest = plan_text.partition(f" base_sha256={write.base_sha256}")
+                after, prose = write.content, head + header + rest.replace(write.content, "", 1)
+        except AgentDirectiveParseError, EditNotApplicable, UnicodeDecodeError:
+            return None
+
+        def symbols(text: str | None) -> set[str]:
+            records = () if text is None else parse_file(path, text.encode("utf-8")).records
+            return {name for record in records if record.symbol for name in (record.symbol, record.symbol.rpartition(".")[2])}
+
+        def imports(text: str | None) -> dict[str, None]:
+            java = text is not None and path.endswith(".java")
+            return {name: None for name, wildcard in read_java(path, "", text or "").imports if java and not wildcard}
+
+        new_file = {path, path.rpartition("/")[2]} if isinstance(write, AgentWriteDirective) and write.base_sha256 == ABSENT else set()
+        known = imports(before)
+        added = tuple(name for name in imports(after) if name not in known)
+        return _PlannedChange(path, prose, before, after, frozenset((symbols(after) - symbols(before)) | new_file), added)
+
+    def ground(self, answer: str, *, plan: bool = False) -> GroundingReport:
+        """Check what an answer cited against what exists now. With ``plan``, the answer is a plan awaiting approval (#258): what it would
+        newly declare is not missing, the imports it adds are checked too, and only digests of the names are recorded. It never blocks."""
+        change = self._planned_change(answer) if plan else None
+        declared = change.declared if change is not None else frozenset()
+        answer = answer if change is None else change.prose
         self._session.policy.forget_ignore_files()
         listed = list(
             self._session.listing_for(extract_file_references(answer, on_disk(self._session.policy.root), self._session.listing_for(())))
@@ -1074,7 +1152,10 @@ class MemoryTurn:
         unresolved: dict[str, None] = {}
         ambiguous: dict[str, None] = {}
         not_in_index: dict[str, None] = {}
+        intended = {name: None for name in (*references, *_BACKTICKED.findall(answer)) if name in declared}
         for reference in references:
+            if reference in intended:
+                continue
             if refused_by_name(reference):  # resolution refuses it by name, so it is not what the answer read (#701)
                 unresolved.setdefault(reference)
             elif len(names.get(reference, ())) > 1:  # a bare name, even if one of its owners sits at the root
@@ -1096,7 +1177,7 @@ class MemoryTurn:
             return proved[0] == (generation, True)
 
         for symbol in dict.fromkeys(_BACKTICKED.findall(answer)):
-            if symbol in resolved or symbol in unresolved or symbol in ambiguous or symbol in not_in_index:
+            if any(symbol in said for said in (resolved, unresolved, ambiguous, not_in_index, intended)):
                 continue
             found = self._symbol_state(symbol, generation_is_the_disk)
             if found == "found":
@@ -1105,13 +1186,44 @@ class MemoryTurn:
                 ambiguous.setdefault(symbol)
             elif found == "absent":
                 not_in_index.setdefault(symbol)
+        unchecked, other_version = self._imports(change, listed, resolved) if change is not None else ((), {})
+        generation = proved[0][0][0] if proved and not_in_index else None
         report = GroundingReport(
-            tuple(resolved), tuple(unresolved), tuple(ambiguous), tuple(not_in_index), proved[0][0][0] if proved and not_in_index else None
+            tuple(resolved),
+            tuple(unresolved),
+            tuple(ambiguous),
+            tuple(not_in_index),
+            generation,
+            tuple(intended),
+            unchecked,
+            other_version,
         )
         if self.manifest:
-            self.manifest["grounding"] = asdict(report)
+            self.manifest["grounding"] = _digests(report, change) if plan else asdict(report)
             self._session.write_manifest(self._run_id, self.manifest)
         return report
+
+    def _imports(self, change: _PlannedChange, listed: Sequence[str], resolved: dict[str, None]) -> tuple[tuple[str, ...], dict[str, str]]:
+        """The imports a plan adds that nothing read decides, and those only another version of a dependency has. A type the workspace has
+        a file for, or the selected version's JAR holds, is added to ``resolved``."""
+        if not change.imports:
+            return (), {}
+        folders: dict[str, set[str]] = {}
+        for path in listed:
+            folder, _, leaf = f"/{path}".rpartition("/")
+            if leaf.endswith(".java"):
+                folders.setdefault(leaf.removesuffix(".java"), set()).add(folder)
+
+        def in_workspace(name: str) -> bool:
+            parts = name.split(".")
+            return any(
+                folder.endswith("/" + "/".join(parts[:end])) for end in range(1, len(parts)) for folder in folders.get(parts[end], ())
+            )
+
+        names = [name for name in change.imports if not in_workspace(name)]
+        here, elsewhere = (set(), {}) if self.dependencies is None else self.dependencies.api_versions(change.path, names)
+        resolved.update(dict.fromkeys(name for name in change.imports if name not in names or name in here))
+        return tuple(name for name in names if name not in here and name not in elsewhere), elsewhere
 
     def _generation_is_the_disk(self, current: Mapping[str, Any]) -> bool:
         """Whether a generation may be reported as having no definition of a name. Size and time are only a hint, so every file Git calls

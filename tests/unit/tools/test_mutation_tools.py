@@ -1,10 +1,24 @@
+import hashlib
+import os
+import sys
+
 import pytest
 
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolResult, PreToolVerdict
 from optimus.runtime.modes import ExecutionMode
 from optimus.runtime.mutation import MutationForbidden
 from optimus.runtime.state import AgentState, RuntimeContext
-from optimus.tools.mutation_tools import shadow_apply, shell_exec, write_file
+from optimus.tools import mutation_tools
+from optimus.tools.mutation_tools import (
+    ABSENT,
+    WriteFailed,
+    WriteSourceChanged,
+    in_state,
+    shadow_apply,
+    shell_exec,
+    write_file,
+    write_file_keeping_line_endings,
+)
 
 
 class ProbeRunner:
@@ -154,3 +168,58 @@ def test_write_file_never_creates_a_file_in_the_reserved_runtime_tree(tmp_path):
 
     assert not target.exists()
     assert guard.audit_events()[-1].verdict == "BLOCK"
+
+
+# --- #258: a WRITE goes only over the state that was approved --------------------------------------------------------------
+
+
+def _agent_write(root, path, body, expected_state):
+    guard = PreToolGuard.for_workspace(workspace_root=root, allowed_network_hosts=())
+    write_file_keeping_line_endings(
+        root / path, body, context=approved_agent_context(), guard=guard, workspace_root=root, expected_state=expected_state
+    )
+
+
+def test_a_file_is_replaced_only_while_it_has_the_approved_digest(tmp_path):
+    (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\r\n")
+    digest = hashlib.sha256(b"one\r\ntwo\r\n").hexdigest()
+
+    _agent_write(tmp_path, "a.txt", "new\n", digest)
+
+    assert (tmp_path / "a.txt").read_bytes() == b"new\r\n"  # its line endings are still kept
+    with pytest.raises(WriteSourceChanged):
+        _agent_write(tmp_path, "a.txt", "again\n", digest)
+    assert (tmp_path / "a.txt").read_bytes() == b"new\r\n"
+
+
+def test_a_path_approved_as_new_is_created_with_its_folders_but_never_over_a_file(tmp_path):
+    _agent_write(tmp_path, "d/e/a.txt", "new\n", ABSENT)
+    assert (tmp_path / "d" / "e" / "a.txt").read_bytes() == b"new\n"
+    with pytest.raises(WriteSourceChanged):
+        _agent_write(tmp_path, "d/e/a.txt", "again\n", ABSENT)
+    assert (tmp_path / "d" / "e" / "a.txt").read_bytes() == b"new\n"
+
+
+def test_a_mismatch_creates_no_folder(tmp_path):
+    with pytest.raises(WriteSourceChanged):
+        _agent_write(tmp_path, "gone/a.txt", "x\n", "0" * 64)  # approved over a file that is no longer there
+    assert not (tmp_path / "gone").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="POSIX replaces atomically; the instant after the last check stays open there")
+def test_a_file_that_arrives_after_the_last_check_is_not_replaced(tmp_path, monkeypatch):
+    rename = os.rename
+
+    def arrives_first(source, target):
+        target.write_bytes(b"theirs\n")
+        rename(source, target)
+
+    monkeypatch.setattr(mutation_tools.os, "rename", arrives_first)
+    with pytest.raises(WriteFailed) as failed:
+        _agent_write(tmp_path, "a.txt", "mine\n", ABSENT)
+    assert failed.value.no_effect and [p.name for p in tmp_path.iterdir()] == ["a.txt"]
+    assert (tmp_path / "a.txt").read_bytes() == b"theirs\n"
+
+
+def test_a_folder_is_not_an_absent_path(tmp_path):
+    assert not in_state(tmp_path, ABSENT) and in_state(tmp_path / "none", ABSENT) and not in_state(tmp_path / "none", "0" * 64)

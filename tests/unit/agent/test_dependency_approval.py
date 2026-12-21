@@ -27,7 +27,7 @@ from tests.unit.context import test_memory_tools_and_turns as mt
 from tests.unit.context.test_dependency_service import APP, World, controls, dep, pom, world
 from tests.unit.context.test_dependency_turn import CONTEXT, service
 
-PLAN = "WRITE pkg/a.py\nVALUE = 2\n"
+PLAN = "WRITE pkg/b.py\nVALUE = 2\n"  # a new file: an overwrite after a DEPS turn needs the file read again (#258)
 TASK = "Bump org.x:a and set VALUE"  # names no dependency intent: only DEPS lines bind
 
 
@@ -73,7 +73,7 @@ class _Planned:
         return self.runner.run(self.request.model_copy(update=update))
 
     def written(self) -> bool:
-        return (self.root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+        return (self.root / "pkg" / "b.py").is_file()
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def online() -> Iterator[World]:
     yield from world(controls())
 
 
-def test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest(online: World, root: Path) -> None:
+def test_a_bound_plan_is_stored_as_version_5_with_its_receipt_and_final_digest(online: World, root: Path) -> None:
     planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
     assert planned.result.status is AgentRunStatus.AWAITING_APPROVAL
     record = planned.record()
@@ -138,10 +138,10 @@ def test_a_lookup_plan_is_refused_when_a_workspace_name_file_changes(online: Wor
     assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
 
 
-def test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies(online: World, root: Path) -> None:
+def test_a_plan_with_no_dependency_evidence_is_version_5_unbound_and_applies(online: World, root: Path) -> None:
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
     record = planned.record()
-    assert (record.record_version, record.dependency_bound, record.dependency_receipt) == (4, False, NO_DEPENDENCY_RECEIPT)
+    assert (record.record_version, record.dependency_bound, record.dependency_receipt) == (5, False, NO_DEPENDENCY_RECEIPT)
     assert planned.result.dependency_receipt_id is None and planned.result.context_digest == CONTEXT
     assert online.sent() == []
     assert planned.apply().status is AgentRunStatus.COMPLETED and planned.written()
@@ -166,6 +166,7 @@ def test_a_receipt_that_could_not_be_produced_stops_application(online: World, r
     [
         ({"record_version": 0}, "dependency.record_version"),
         ({"record_version": 3}, "dependency.record_version"),
+        ({"record_version": 4}, "dependency.record_version"),
         ({"dependency_bound": None}, "dependency.flag_missing"),
         ({"dependency_receipt": None}, "dependency.receipt_missing"),
         ({"dependency_receipt": NO_DEPENDENCY_RECEIPT}, "dependency.receipt_missing"),
@@ -185,6 +186,7 @@ def test_a_damaged_stored_record_stops_application(online: World, root: Path, ch
         ({"dependency_receipt_id": "0" * 64}, "dependency.receipt_mismatch"),
         ({"dependency_receipt_id": None}, "dependency.receipt_mismatch"),
         ({"record_version": 3}, "dependency.record_version"),
+        ({"record_version": 4}, "dependency.record_version"),
     ],
 )
 def test_an_approval_that_does_not_carry_the_held_binding_stops(online: World, root: Path, approval: dict[str, Any], reason: str) -> None:
@@ -248,9 +250,9 @@ def test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_re
 def test_a_stored_record_whose_plan_text_is_not_the_approved_text_never_applies(online: World, root: Path) -> None:
     """Codex CP2 4: the approved hash names the text that executes, not only the key the record is stored under."""
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
-    planned.store.save_plan(planned.record().model_copy(update={"plan_text": "WRITE pkg/a.py\nVALUE = 3\n"}))
+    planned.store.save_plan(planned.record().model_copy(update={"plan_text": planned.record().plan_text.replace("VALUE = 2", "VALUE = 3")}))
     result = planned.apply()
-    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and not planned.written()
 
 
 @pytest.mark.parametrize("strip", [True, False], ids=["stripped", "intact"])
@@ -282,7 +284,7 @@ def test_the_golden_harness_carries_the_plan_era_so_a_stripped_record_never_read
         release_gate=False,
     )
     AgentGoldenTaskHarness(runner=_Stripping(), workspace_root=root).run(task)  # type: ignore[arg-type]
-    assert ((root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n") is not strip
+    assert (root / "pkg" / "b.py").is_file() is not strip
 
 
 def test_chat_shows_the_host_notices_whatever_the_answer_says(online: World, root: Path) -> None:

@@ -29,10 +29,10 @@ async def test_a_read_of_the_write_target_that_is_not_utf8_stops_with_a_reason_a
     (tmp_path / "legacy.txt").write_bytes(NOT_UTF8)
     result, outbound, runner, records = await _drive(tmp_path, _SamePlan("READ legacy.txt\nWRITE legacy.txt\nnew\nTEST pytest -q\n"))
 
-    assert result["_meta"]["runStopReason"] == "WRITE_DIRECTIVE_NOT_EXECUTED" and result["stopReason"] == "end_turn"
+    assert result["_meta"]["runStopReason"] == "EDIT_NOT_APPLICABLE" and result["stopReason"] == "end_turn"
     assert (tmp_path / "legacy.txt").read_bytes() == NOT_UTF8
     assert runner.commands == []  # the plan's TESTs check a change that was not made
-    assert _final_text(outbound).startswith(NOT_APPLIED)
+    assert "WRITE_SOURCE_UNSEEN" in _final_text(outbound)  # it is never shown to the model, so no plan may replace it (#258)
     assert _effect(records) is EffectState.NONE
 
 

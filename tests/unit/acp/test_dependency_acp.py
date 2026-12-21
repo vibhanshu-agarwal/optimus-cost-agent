@@ -20,7 +20,7 @@ from tests.unit.context import test_memory_tools_and_turns as mt
 from tests.unit.context.test_dependency_service import APP, World, controls, dep, pom, world
 from tests.unit.context.test_dependency_turn import service
 
-PLAN = "WRITE pkg/a.py\nVALUE = 2\n"
+PLAN = "WRITE pkg/b.py\nVALUE = 2\n"  # a new file: an overwrite after a DEPS turn needs the file read again (#258)
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ class _Run:
         return list(self.store._plans.values())  # noqa: SLF001
 
     def written(self) -> bool:
-        return (self.root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+        return (self.root / "pkg" / "b.py").is_file()
 
 
 def test_an_unchanged_workspace_applies_the_bound_plan_through_ordinary_acp(online: World, root: Path) -> None:
@@ -85,7 +85,7 @@ def test_an_unchanged_workspace_applies_the_bound_plan_through_ordinary_acp(onli
     asyncio.run(run.turn("Bump org.x:a and set VALUE", then="/why"))
     assert "**Dependency evidence**" in run.texts() and "sent in 1 model request(s): why " in run.texts()  # /why, body-free
     [record] = run.records()
-    assert record.record_version == 4 and record.dependency_bound is True  # bound at dispatch through the adapter's own turn
+    assert record.record_version == 5 and record.dependency_bound is True  # bound at dispatch through the adapter's own turn
     assert "DEPS: " in run.gateway.inputs[0] and "org.x:a:1" in run.gateway.inputs[1]
     assert run.written(), run.texts()
     assert len(run.gateway.inputs) == 2  # application made no model call

@@ -20,7 +20,9 @@ from optimus.agent.directives import (
     AgentDirectiveParseError,
     AgentDirectivePathError,
     AgentEditDirective,
+    AgentWriteDirective,
     bind_edit_base,
+    bind_write_base,
     parse_agent_plan,
     parse_index_tool_reply,
 )
@@ -92,7 +94,7 @@ from optimus.runtime.state import AgentState, AwaitingApproval, RuntimeContext, 
 from optimus.skills.registry import SkillRegistry
 from optimus.telemetry.events import TelemetryEvent
 from optimus.tools.line_endings import write_line_endings_mixed_text
-from optimus.tools.mutation_tools import DEFAULT_TEST_DEADLINE_SECONDS, WriteFailed, WriteRefused, WriteSourceChanged
+from optimus.tools.mutation_tools import ABSENT, DEFAULT_TEST_DEADLINE_SECONDS, WriteFailed, WriteRefused, WriteSourceChanged, in_state
 from optimus.usage.accounting import UsageAccountingService
 from optimus.usage.turn_settlement import ReceiptConflictError, StageReceipt, publish_accounting_conflict
 
@@ -686,6 +688,7 @@ class AgentRunner:
                     workspace_context.prioritized_paths,
                 ),
                 initial_workspace_sha256s=dict(workspace_context.file_sha256s),
+                initial_workspace_whole_paths=workspace_context.whole_paths,
                 progress_observer=planning_progress_observer,
                 client_mcp_service=client_mcp_service,
                 mcp_permission_broker=mcp_permission_broker,
@@ -805,6 +808,7 @@ class AgentRunner:
         initial_workspace_file_sizes: dict[str, int] | None = None,
         required_file_sizes: dict[str, int] | None = None,
         initial_workspace_sha256s: dict[str, str] | None = None,
+        initial_workspace_whole_paths: frozenset[str] = frozenset(),
         progress_observer: PlanningProgressObserver | None = None,
         client_mcp_service: object | None = None,
         mcp_permission_broker: object | None = None,
@@ -890,6 +894,7 @@ class AgentRunner:
             initial_workspace_file_sizes=initial_workspace_file_sizes,
             required_file_sizes=required_file_sizes,
             initial_workspace_sha256s=initial_workspace_sha256s,
+            initial_workspace_whole_paths=initial_workspace_whole_paths,
             # Only an attached turn's planner renders history in its own section; every other
             # caller keeps its existing input (design spec 7; Fable CP3 review MINOR-8).
             conversation_envelope=request.conversation_envelope if request.selection_text is not None else "",
@@ -929,6 +934,7 @@ class AgentRunner:
             candidate_plan_text=planning_result.plan_text,
             operation_control=operation_control,
             edit_evidence_sha256s=planning_result.evidence_sha256s,
+            whole_file_sha256s=planning_result.whole_file_sha256s,
             dependencies=getattr(getattr(context_packer, "memory", None), "dependencies", None),
         )
 
@@ -951,6 +957,7 @@ class AgentRunner:
         candidate_plan_text: str | None = None,
         operation_control: TurnOperationControl | None = None,
         edit_evidence_sha256s: Mapping[str, str] | None = None,
+        whole_file_sha256s: Mapping[str, str] | None = None,
         dependencies: Any = None,
     ) -> AgentRunResult:
         if request.execution_mode is ExecutionMode.AGENT:
@@ -987,10 +994,13 @@ class AgentRunner:
                     cost_complete=cost_complete,
                     unknown_cost_attempt_count=unknown_cost_attempt_count,
                 )
-            if isinstance(directives.write, AgentEditDirective):
+            if directives.write is not None:
                 # Bound before the plan is hashed, so approval, the stored record and replay all carry the base.
                 try:
-                    output_text = _bind_edit(output_text, directives.write, request.workspace_root, edit_evidence_sha256s or {})
+                    if isinstance(directives.write, AgentEditDirective):
+                        output_text = _bind_edit(output_text, directives.write, request.workspace_root, edit_evidence_sha256s or {})
+                    else:
+                        output_text = _bind_whole_file(output_text, directives.write, request.workspace_root, whole_file_sha256s or {})
                 except EditNotApplicable as failure:
                     _log_edit(request.run_id, directives.write.path, failure.code, base_sha256=None)
                     return self._edit_failure_result(
@@ -1670,9 +1680,9 @@ class AgentRunner:
 
     def _dependency_refusal(self, record: AgentPlanRecord, approval: AgentApproval) -> str | None:
         """Plan 12.17 Task 4: None when the stored plan may be applied as far as dependency evidence goes, else the stable reason.
-        A record or approval of the dependency era must agree on version 4, an explicit flag and its receipt; a bound receipt must be
+        A record or approval of the dependency era must agree on the current version, an explicit flag and its receipt; a bound receipt must be
         the one the host held for the permission call and still verify offline. A genuine legacy record keeps its existing checks."""
-        record_era = record.record_version in {0, DEPENDENCY_RECEIPT_RECORD_VERSION} or any(
+        record_era = record.record_version in {0, 4, DEPENDENCY_RECEIPT_RECORD_VERSION} or any(
             value is not None for value in (record.dependency_bound, record.dependency_receipt)
         )
         approval_era = approval.record_version is not None or approval.dependency_receipt_id is not None
@@ -1862,10 +1872,15 @@ class AgentRunner:
         target = workspace_root / relative_path
         if isinstance(directives.write, AgentEditDirective):
             return self._execute_edit_directive(directives.write, target=target, toolbox=toolbox, gate=gate)
-        content = directives.write.content
+        content, base = directives.write.content, directives.write.base_sha256
         calls: list[AgentToolCall] = []
         write_id = gate.operation_id("write", 0)
-        if target.exists():
+        if base is None:  # as for an EDIT: replay accepts only a bound WRITE and never binds one itself (#258)
+            gate.edit_failure = "WRITE_SOURCE_UNSEEN"
+            gate.complete(DirectiveKind.WRITE, write_id, "suppressed")
+            _log_edit(gate.run_id, relative_path, gate.edit_failure, base_sha256=None)
+            return calls
+        if base != ABSENT and target.exists():
             read_id = gate.operation_id("read-before-write", 0)
             gate.register([(DirectiveKind.READ, read_id)])
             try:
@@ -1887,8 +1902,17 @@ class AgentRunner:
             calls.append(read[1])
         try:
             started, write_call = _run_gated(
-                gate, DirectiveKind.WRITE, write_id, partial(toolbox.write_file, target, content, requested=relative_path), effectful=True
+                gate,
+                DirectiveKind.WRITE,
+                write_id,
+                partial(toolbox.write_file, target, content, requested=relative_path, expected_state=base),
+                effectful=True,
             )
+        except WriteSourceChanged:
+            # _run_gated has settled the WRITE as failed_no_effect: the check precedes the write.
+            gate.edit_failure = "WRITE_TARGET_APPEARED" if base == ABSENT else "EDIT_SOURCE_CHANGED"
+            _log_edit(gate.run_id, relative_path, gate.edit_failure, base_sha256=base)
+            return calls
         except GuardDenied as denied:
             _guard_refused(gate, WRITE_GUARD_REFUSED, denied)
             return calls
@@ -2655,6 +2679,25 @@ def _bind_edit(plan_text: str, edit: AgentEditDirective, workspace_root: Path, e
         changed = exc.code == "PLANNING_READ_SOURCE_CHANGED"
         raise EditNotApplicable("EDIT_SOURCE_CHANGED" if changed else "EDIT_TARGET_MISSING") from exc
     return bind_edit_base(plan_text, base_sha256=evidence_sha256)
+
+
+def _bind_whole_file(plan_text: str, write: AgentWriteDirective, workspace_root: Path, whole_files: Mapping[str, str]) -> str:
+    """Bind the model's WRITE to what is at its path now (#258): nothing, or a file whose every byte the final planning turn showed."""
+    target = resolve_target(workspace_root / write.path)
+    if target is None:  # never read; what is there is not known
+        raise EditNotApplicable("WRITE_SOURCE_UNSEEN")
+    if in_state(target, ABSENT):
+        return bind_write_base(plan_text, base=ABSENT)
+    evidence_sha256 = whole_files.get(Path(write.path).as_posix())
+    if evidence_sha256 is None:
+        raise EditNotApplicable("WRITE_SOURCE_UNSEEN")
+    try:
+        current = in_state(target, evidence_sha256)
+    except OSError:
+        current = False
+    if not current:
+        raise EditNotApplicable("EDIT_SOURCE_CHANGED")
+    return bind_write_base(plan_text, base=evidence_sha256)
 
 
 def _reads_as_main(plan_text: str) -> bool:

@@ -456,6 +456,10 @@ class DependencyTurn:
         lines.extend(dict.fromkeys(block.notice for block in sent if block.notice))
         return tuple(lines)
 
+    def api_versions(self, path: str, names: Sequence[str]) -> tuple[set[str], dict[str, str]]:
+        """What the JARs this turn read say of the types a planned file would import (#258). Nothing is looked up."""
+        return (set(), {}) if self._session is None else self._session.api_versions(path, names)
+
     def why_facts(self) -> dict[str, Any]:
         """Body-free facts for `/why`: what was sent, in which dispatches, and what was left out and why."""
         return {

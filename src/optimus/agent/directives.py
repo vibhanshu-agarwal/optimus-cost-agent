@@ -26,10 +26,11 @@ _QUOTED_PATH_PATTERN = re.compile(QUOTED_PATH)
 _NO_QUOTED_PATH = r"(?!)()"
 
 
-def _path_patterns(quoted: str) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
+def _path_patterns(quoted: str, write_base: str) -> tuple[re.Pattern[str], ...]:
     return (
         re.compile(rf"^READ[ \t]+(?:{quoted}|(\S+))[ \t]*$"),
         re.compile(rf"^WRITE[ \t]+(?:{quoted}|(\S+))[ \t]*$"),
+        re.compile(rf"^WRITE[ \t]+(?:{quoted}|(\S+)){write_base}[ \t]*$"),
         re.compile(rf"^EDIT[ \t]+(?:{quoted}|(\S+))(?:[ \t]+base_sha256=(\S*))?[ \t]*$"),
     )
 
@@ -37,12 +38,14 @@ def _path_patterns(quoted: str) -> tuple[re.Pattern[str], re.Pattern[str], re.Pa
 @dataclass(frozen=True)
 class _Grammar:
     read: re.Pattern[str]
-    write: re.Pattern[str]
+    write: re.Pattern[str]  # as a model writes it: this ends a WRITE body, so a bound header inside one stays content
+    write_header: re.Pattern[str]  # also with the base the harness binds (#258)
     edit: re.Pattern[str]
 
 
-_GRAMMAR = _Grammar(*_path_patterns(QUOTED_PATH))
-_MAIN_GRAMMAR = _Grammar(*_path_patterns(_NO_QUOTED_PATH))  # #711: a plan stored before quoted paths
+_GRAMMAR = _Grammar(*_path_patterns(QUOTED_PATH, r"(?:[ \t]+base_sha256=(\S*))?"))
+# #711: a plan stored before quoted paths, and before a WRITE could carry a base (#258; its group is never set)
+_MAIN_GRAMMAR = _Grammar(*_path_patterns(_NO_QUOTED_PATH, r"((?!))?"))
 READ_DIRECTIVE, WRITE_DIRECTIVE, _EDIT_DIRECTIVE = _GRAMMAR.read, _GRAMMAR.write, _GRAMMAR.edit
 _EDIT_PREFIX = re.compile(r"^EDIT(?:[ \t]|$)")
 # #711: a line whose bare operand runs on past a plain space (quoting can name it; a tab it cannot). Only picks a notice.
@@ -104,6 +107,8 @@ class AgentDirectivePathError(AgentDirectiveParseError):
 class AgentWriteDirective:
     path: str
     content: str
+    # Bound by the harness before approval, never by the model (#258): the sha256 of the file replaced, or ``absent``.
+    base_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,7 +127,8 @@ class AgentEditDirective:
     base_sha256: str | None = None
 
 
-# How a caller treats an EDIT's base: a model's plan must not carry one, a stored (approved) plan must.
+# How a caller treats a WRITE's or EDIT's base: a model's plan must not carry one, a stored (approved) EDIT must. A stored WRITE
+# without one still parses, as an older record's does; the runner refuses to apply it (#258).
 EditBase = Literal["forbidden", "required", "any"]
 
 
@@ -266,7 +272,7 @@ def _invents_an_edit(plan_text: str, grammar: _Grammar) -> bool:
     index = 0
     while index < len(lines):
         line = _normalize_directive_line(lines[index])
-        if grammar.write.match(line) is not None:
+        if grammar.write_header.match(line) is not None:
             index += 1
             while index < len(lines) and not _is_directive_line(lines[index], grammar):
                 index += 1
@@ -300,25 +306,26 @@ def _parse_plan_lines(lines: list[str], *, edit_base: EditBase, keepends: bool, 
             index += 1
             continue
 
-        write_match = grammar.write.match(line)
+        write_match = grammar.write_header.match(line)
         if write_match is not None:
             if isinstance(write, AgentWriteDirective):
                 raise AgentDirectiveParseError("multiple WRITE directives are not supported")
             if write is not None:
                 raise AgentDirectiveParseError(_ONE_MUTATION)
-            path = directive_path(write_match)
+            path, base = directive_path(write_match), write_match.group(3)
             _validate_relative_path(path)
+            _validate_base(base, "WRITE", edit_base=edit_base, absent=True)
             index += 1
             content_lines = []
             while index < len(lines) and not _is_directive_line(lines[index], grammar):
                 content_lines.append(lines[index])
                 index += 1
             if not keepends:  # an exact EDIT parse: a WRITE here is never returned (the plan is re-parsed)
-                write = AgentWriteDirective(path=path, content="\n".join(content_lines))
+                write = AgentWriteDirective(path=path, content="\n".join(content_lines), base_sha256=base)
                 continue
             if index < len(lines) and content_lines and content_lines[-1] in ("\n", "\r\n"):
                 content_lines.pop()  # #410 R2: one empty line before the next directive separates it from the body
-            write = AgentWriteDirective(path=path, content="".join(content_lines))
+            write = AgentWriteDirective(path=path, content="".join(content_lines), base_sha256=base)
             continue
 
         if _EDIT_PREFIX.match(line) is not None:
@@ -370,16 +377,38 @@ def bind_edit_base(plan_text: str, *, base_sha256: str) -> str:
     return bound
 
 
+def bind_write_base(plan_text: str, *, base: str) -> str:
+    """Return the model's plan with its WRITE header bound to ``base``, a sha256 or ``absent``; every other byte is kept (#258)."""
+    plan = parse_agent_plan(plan_text, edit_base="forbidden")
+    if not isinstance(plan.write, AgentWriteDirective):
+        raise AgentDirectiveParseError("no WRITE directive to bind")
+    lines = plan_lines(plan_text)
+    for index, line in enumerate(lines):
+        if _GRAMMAR.write.match(_normalize_directive_line(line)) is not None:
+            body = line.rstrip(" \t\r\n")
+            lines[index] = f"{body} base_sha256={base}{line[len(body) :]}"
+            break
+    bound = "".join(lines)
+    # The first matching line is the header; the re-parse proves it and that nothing else moved.
+    if parse_agent_plan(bound, edit_base="any") != replace(plan, write=replace(plan.write, base_sha256=base)):
+        raise AgentDirectiveParseError("WRITE header could not be bound")
+    return bound
+
+
+def _validate_base(base: str | None, keyword: str, *, edit_base: EditBase, absent: bool = False) -> None:
+    if base is not None and _SHA256_HEX.match(base) is None and not (absent and base == "absent"):
+        raise AgentDirectiveParseError(f"malformed {keyword} base_sha256")
+    if base is not None and edit_base == "forbidden":
+        raise AgentDirectiveParseError(f"a model's {keyword} must not carry base_sha256")
+
+
 def _parse_edit(lines: list[str], index: int, *, edit_base: EditBase, grammar: _Grammar) -> tuple[AgentEditDirective, int]:
     match = grammar.edit.match(_normalize_directive_line(lines[index]))
     if match is None:
         raise AgentDirectiveParseError("malformed EDIT directive")
     path, base = directive_path(match), match.group(3)
     _validate_relative_path(path)
-    if base is not None and _SHA256_HEX.match(base) is None:
-        raise AgentDirectiveParseError("malformed EDIT base_sha256")
-    if base is not None and edit_base == "forbidden":
-        raise AgentDirectiveParseError("a model's EDIT must not carry base_sha256")
+    _validate_base(base, "EDIT", edit_base=edit_base)
     if base is None and edit_base == "required":
         raise AgentDirectiveParseError("a stored EDIT must carry base_sha256")
     index += 1
@@ -473,6 +502,25 @@ def split_cr_lf(text: str) -> list[str]:
 def split_cr_lf_keepends(text: str) -> list[str]:
     """#407's EDIT lines (CRLF, LF or CR ends one), each with its own terminator."""
     return _CR_LF_LINE.findall(text)
+
+
+def outside_edit_blocks(text: str) -> list[str]:
+    """The lines outside EDIT blocks: OLD/NEW bodies are opaque content, never directives (#407). Blocks end
+    at CR/LF lines, as the plan parser's do; the text outside them takes #410's R1 split (LF and CRLF lines that
+    keep their terminators), like the final-plan parser's."""
+    outside: list[str] = []
+    pending = ""
+    inside = False
+    for line in split_cr_lf_keepends(text):
+        marker = line.strip()
+        if inside:
+            inside = marker != EDIT_END_MARKER
+        elif marker == EDIT_OLD_MARKER:
+            outside += plan_lines(pending)
+            pending, inside = "", True
+        else:
+            pending += line
+    return outside + plan_lines(pending)
 
 
 def _unwrap_markdown_code_fence(plan_text: str, *, exact: bool = False) -> str:

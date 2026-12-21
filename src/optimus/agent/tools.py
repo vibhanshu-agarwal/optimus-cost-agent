@@ -187,10 +187,12 @@ class AgentToolbox:
         requested: str | None = None,
         newline: str | None = None,
         expected_sha256: str | None = None,
+        expected_state: str | None = None,
     ) -> AgentToolCall:
         """Write one file after the guard allows it, judging ``requested`` beside the resolved target (Plan 12.2 W).
 
-        A WRITE body (no ``expected_sha256``) takes the file's line endings, final newline and BOM (#410). An EDIT's
+        A WRITE body (no ``expected_sha256``) takes the file's line endings, final newline and BOM (#410), and only over the
+        approved ``expected_state`` (#258). An EDIT's
         computed content is written exactly, with ``newline`` and ``expected_sha256`` passed through (#407)."""
         resolved = resolve_target(Path(path))
         destination = path if resolved is None else resolved
@@ -204,6 +206,7 @@ class AgentToolbox:
                     requested_relative_path=requested,
                     target_unresolved=resolved is None,
                     workspace_root=self._workspace_root,  # #689: a WRITE may need new folders; an EDIT's file exists
+                    expected_state=expected_state,
                 )
             else:
                 exact_write_file(

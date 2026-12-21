@@ -522,24 +522,24 @@
   "generated:030": {
    "changed": {
     "bind": {
-     "branch": "!AgentDirectiveParseError:  no EDIT directive to bind",
-     "main": "!AgentDirectiveParseError:  no valid agent directives"
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     },
     "lines": {
      "branch": "[False, False, False, True]",
      "main": "[False, False, False, False]"
     },
     "plan:any": {
-     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=None, tests=())",
-     "main": "!AgentDirectiveParseError:  no valid agent directives"
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='a.py', content='READ inside body\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
     },
     "plan:forbidden": {
-     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=None, tests=())",
-     "main": "!AgentDirectiveParseError:  no valid agent directives"
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     },
     "plan:required": {
-     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=None, tests=())",
-     "main": "!AgentDirectiveParseError:  no valid agent directives"
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='a.py', content='READ inside body\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
     },
     "turn": {
      "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
@@ -668,7 +668,24 @@
    "input": "LIST \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n- READ\tx#bytes=0:4\nSYMBOLS\ta b.py\n"
   },
   "generated:049": {
-   "changed": {},
+   "changed": {
+    "plan:any": {
+     "main": "!AgentDirectiveParseError:  EDIT block marker outside an EDIT directive",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a b.py', content='ANSWER: docs/x.md\\nx = 1\\n>>>>>>> END\\nSYMBOLS \\t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\n* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "plan:forbidden": {
+     "main": "!AgentDirectiveParseError:  EDIT block marker outside an EDIT directive",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "plan:required": {
+     "main": "!AgentDirectiveParseError:  EDIT block marker outside an EDIT directive",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a b.py', content='ANSWER: docs/x.md\\nx = 1\\n>>>>>>> END\\nSYMBOLS \\t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\n* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  EDIT block marker outside an EDIT directive",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    }
+   },
    "input": "WRITE\t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nANSWER: docs/x.md\nx = 1\n>>>>>>> END\nSYMBOLS \t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
   },
   "generated:050": {
@@ -1464,6 +1481,22 @@
     "turn:index": {
      "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
      "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "plan:any": {
+     "main": "!AgentDirectiveParseError:  EDIT requires at least one OLD/NEW block",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a.py', content='OUTLINE\\ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nWRITE a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nEDIT  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nx = 1\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "plan:forbidden": {
+     "main": "!AgentDirectiveParseError:  a model's EDIT must not carry base_sha256",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "plan:required": {
+     "main": "!AgentDirectiveParseError:  EDIT requires at least one OLD/NEW block",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a.py', content='OUTLINE\\ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nWRITE a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nEDIT  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nx = 1\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  a model's EDIT must not carry base_sha256",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     }
    },
    "input": "WRITE a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\r\nOUTLINE\ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nWRITE a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nEDIT  a.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nx = 1\n"
@@ -2597,6 +2630,22 @@
     "turn:index": {
      "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
      "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "plan:any": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a.py', content='', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "plan:forbidden": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "plan:required": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a.py', content='', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     }
    },
    "input": "new\nWRITE \ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
@@ -2840,6 +2889,22 @@
     "turn:index": {
      "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
      "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "plan:any": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a b.py', content='- READ \\tNew folder (2)/a.py\\n\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "plan:forbidden": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "plan:required": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a b.py', content='- READ \\tNew folder (2)/a.py\\n\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     }
    },
    "input": "\rWRITE  \"a  b.py\"\n* WRITE  \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\n- READ \tNew folder (2)/a.py\n\n"
@@ -3104,6 +3169,14 @@
     "turn:index": {
      "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
      "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "plan:forbidden": {
+     "main": "!AgentDirectiveParseError:  unsafe TEST directive: \"a b.py\"",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  unsafe TEST directive: \"a b.py\"",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     }
    },
    "input": "OUTLINE \"a  b.py\"\n* WRITE \ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nANSWER: a.py\nANSWER:  x#bytes=0:4\nTEST\t\"a b.py\"\n"
@@ -3669,24 +3742,28 @@
      "main": "[False, False, True]"
     },
     "plan:any": {
-     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())",
-     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())"
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())",
+     "branch": "!AgentDirectiveParseError:  multiple WRITE directives are not supported"
     },
     "plan:forbidden": {
-     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())",
-     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())"
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     },
     "plan:required": {
-     "branch": "AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())",
-     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())"
+     "main": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=())",
+     "branch": "!AgentDirectiveParseError:  multiple WRITE directives are not supported"
     },
     "turn": {
-     "branch": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
-     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
+     "branch": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
     },
     "turn:index": {
-     "branch": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=('New folder (2)/a.py',), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
-     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())"
+     "main": "PlanningTurnDecision(kind=<PlanningTurnKind.FINAL_PLAN: 'FINAL_PLAN'>, observation_text=None, read_requests=(), failure_signature=None, plan_text='* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\\nREAD\\t\"New folder (2)/a.py\"\\n* WRITE docs/x.md\\n', directives=AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='docs/x.md', content=''), tests=()), reason=None, mcp_operation=None, mcp_server=None, mcp_tool=None, mcp_arguments=None, index_requests=())",
+     "branch": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  no EDIT directive to bind",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     }
    },
    "input": "* WRITE \"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nREAD\t\"New folder (2)/a.py\"\n* WRITE docs/x.md\n"
@@ -4032,6 +4109,22 @@
     "turn:index": {
      "branch": "!PlanningTurnParseError: PLAN_PATH_UNQUOTED a plan path with a space was not quoted",
      "main": "!PlanningTurnParseError: GRAMMAR_UNRECOGNIZED no recognized planning-turn grammar"
+    },
+    "plan:any": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a b.py', content='READ inside body\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "plan:forbidden": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "plan:required": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "AgentPlanDirectives(read_paths=(), write=AgentWriteDirective(path='a b.py', content='READ inside body\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  no valid agent directives",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     }
    },
    "input": "WRITE \t\"a b.py\" base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nREAD inside body\n"
@@ -4402,6 +4495,22 @@
     "lines": {
      "branch": "[False, True, False, False, False, False]",
      "main": "[False, False, False, False, False, False]"
+    },
+    "plan:any": {
+     "main": "!AgentDirectiveParseError:  malformed EDIT directive",
+     "branch": "AgentPlanDirectives(read_paths=('in body.md',), write=AgentWriteDirective(path='a.py', content='old\\nEDIT \\t\"a b.py\\nOBSERVE: \\t\"a b.py\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "plan:forbidden": {
+     "main": "!AgentDirectiveParseError:  malformed EDIT directive",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
+    },
+    "plan:required": {
+     "main": "!AgentDirectiveParseError:  malformed EDIT directive",
+     "branch": "AgentPlanDirectives(read_paths=('in body.md',), write=AgentWriteDirective(path='a.py', content='old\\nEDIT \\t\"a b.py\\nOBSERVE: \\t\"a b.py\\n', base_sha256='0000000000000000000000000000000000000000000000000000000000000000'), tests=())"
+    },
+    "bind": {
+     "main": "!AgentDirectiveParseError:  malformed EDIT directive",
+     "branch": "!AgentDirectiveParseError:  a model's WRITE must not carry base_sha256"
     }
    },
    "input": "OUTLINE \t\"a  b.py\"\nREAD \"in body.md\"\nWRITE \ta.py base_sha256=0000000000000000000000000000000000000000000000000000000000000000\nold\nEDIT \t\"a b.py\nOBSERVE: \t\"a b.py\n"

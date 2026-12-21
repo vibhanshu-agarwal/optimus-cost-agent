@@ -71,6 +71,17 @@ class WriteSourceChanged(MutationForbidden):
     """The target no longer has the content a write was computed from; nothing was written (#407)."""
 
 
+ABSENT = "absent"  # the state of a path that names nothing, beside a file's SHA-256 (#258)
+
+
+def in_state(path: Path, expected: str) -> bool:
+    """Whether the path provably names nothing (``ABSENT``), or its file has this SHA-256. An unreadable file raises ``OSError``."""
+    absent = _absent(path)
+    if absent or expected == ABSENT:
+        return absent and expected == ABSENT
+    return hashlib.sha256(path.read_bytes()).hexdigest() == expected
+
+
 def write_file(
     path: str | Path,
     content: str,
@@ -123,19 +134,29 @@ def write_file_keeping_line_endings(
     requested_relative_path: str | None = None,
     target_unresolved: bool = False,
     workspace_root: Path | None = None,
+    expected_state: str | None = None,
 ) -> None:
     """An Agent WRITE (#410): only after the gate and the guard allow it is the target read, as bytes; the body then
     takes the file's line endings, final newline and BOM. A mixed-ending file is refused, unchanged.
 
     With ``workspace_root`` (#689), the target's missing folders are created first, inside that root. If a folder or the
     write fails, the folders this call created are removed again (only while empty and still resolving to itself) and the
-    failure is re-raised. The file itself is published atomically (#691): a failed write leaves its original bytes."""
+    failure is re-raised. The file itself is published atomically (#691): a failed write leaves its original bytes.
+
+    ``expected_state`` (#258) is the approved SHA-256 or ``ABSENT``: another state, a file at a path planned as new included, raises
+    ``WriteSourceChanged`` before anything is created and again just before the file is replaced."""
     _authorize_file_mutation(
         path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved
     )
     real = _resolved_now(Path(path))
     target = Path(path)
+
+    def as_approved() -> None:
+        if expected_state is not None and not in_state(target, expected_state):
+            raise WriteSourceChanged(f"source changed before write: {path}")
+
     try:
+        as_approved()
         existing = target.read_bytes() if target.is_file() else None
     except OSError as error:  # nothing has been created yet (Codex r3 #5)
         raise WriteFailed("read", error, no_effect=True) from error
@@ -146,7 +167,8 @@ def write_file_keeping_line_endings(
     try:
         if workspace_root is not None:
             _create_missing_folders(target.parent, workspace_root, created, attempted)
-        _publish(target, real, fit_body_to_file(body, existing).encode("utf-8"))
+        data = fit_body_to_file(body, existing).encode("utf-8")
+        _publish(target, real, data, before_replace=as_approved)
     except (OSError, MutationForbidden) as failed:
         removed = 0
         for folder in reversed(created):
@@ -329,7 +351,10 @@ def _swap_in(staging: Path, target: Path, *, existed: bool) -> None:
             displaced = ctypes.WinError(code)
             raise _PublishUnconfirmed(displaced.errno, f"ReplaceFileW {code}: the original was displaced") from displaced
         raise ctypes.WinError(code)
-    os.replace(staging, target)
+    if sys.platform == "win32":
+        os.rename(staging, target)  # never over a file that arrived meanwhile (#258)
+    else:
+        os.replace(staging, target)  # shortcut: would replace a file that arrived since the last check, as #691 accepts
 
 
 def _replace(staging: Path, target: Path, check: Callable[[], None], restage: Callable[[], None], *, existed: bool) -> None:

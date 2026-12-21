@@ -82,6 +82,8 @@ from context_engine.dependency_impact import (
     impact_rows,
     imported_groups,
     imports_config,
+    named_type,
+    part_read,
     project_files,
     read_config,
     read_java,
@@ -1252,6 +1254,39 @@ class DependencySession:
             f"{identity}: Central now serves another JAR; the one recorded first was compared" for identity in read if read[identity][2]
         ]
         return changes, {f"jar:{identity}": found[1] for identity, found in read.items()}
+
+    def api_versions(self, path: str, names: Iterable[str]) -> tuple[set[str], dict[str, str]]:
+        """What the JARs this run has already read say of the dotted ``names`` a file at ``path`` would import (#258): those in the
+        version its module's estimate selects, and those only another version of the same artifact has, each with where. The rest are
+        not decided. Types only: the facts hold no members."""
+        modules = [
+            (posixpath.dirname(estimate.selection.module.path), estimate)
+            for estimate in self._estimates.values()
+            if isinstance(estimate, Estimate) and estimate.selection.module is not None
+        ]
+        holding = [folder for folder, _ in modules if not folder or path.startswith(f"{folder}/")]
+        selected: dict[tuple[str, str], set[str]] = {}
+        for folder, estimate in modules:
+            if holding and folder == max(holding, key=len):
+                for key, versions in _versions(estimate.closure).items():
+                    selected.setdefault(key, set()).update(versions)
+        read: dict[tuple[str, str], dict[str, ArchiveFacts]] = {}
+        for identity, found in self._archives.items():
+            if not isinstance(found, str):
+                read.setdefault(identity.key, {})[identity.version] = found[0]
+        here: set[str] = set()
+        elsewhere: dict[str, str] = {}
+        for name in names:
+            for key, by_version in sorted(read.items()):
+                used = next(iter(selected.get(key, ()))) if len(selected.get(key, ())) == 1 else None
+                facts = by_version.get(used) if used is not None else None
+                if facts is None:
+                    continue
+                if named_type(name, facts.classes) is not None:
+                    here.add(name)
+                elif not part_read(facts) and (others := sorted(v for v, f in by_version.items() if named_type(name, f.classes))):
+                    elsewhere[name] = f"{':'.join(key)} {used}, the estimated version, does not have it; {', '.join(others)} does"
+        return here, {name: where for name, where in elsewhere.items() if name not in here}
 
     def _archive(self, identity: Coordinate, phase: Phase, stop_at: float) -> tuple[ArchiveFacts, str, bool] | str:
         """One release's JAR facts, its SHA-256 and whether Central has since served other bytes; or why there are none."""

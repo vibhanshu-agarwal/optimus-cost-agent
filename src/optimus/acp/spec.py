@@ -2711,7 +2711,8 @@ class AcpDuplexAdapter:
             if planning_result.status is not AgentRunStatus.AWAITING_APPROVAL:
                 turn_control.record_outcome(Settlement(_conversation_outcome(planning_result).value))
             if attached_turn is not None and attached_turn.memory is not None:
-                await self._emit_grounding(turn, attached_turn.memory, planning_result.output_text)
+                awaits = planning_result.status is AgentRunStatus.AWAITING_APPROVAL
+                await self._emit_grounding(turn, attached_turn.memory, planning_result.output_text, plan=awaits)
             if turn.served_memory is not None:
                 await self._emit_citation_check(turn, planning_result.output_text)
                 if planning_result.status is AgentRunStatus.AWAITING_APPROVAL and planning_result.plan_hash:
@@ -3443,10 +3444,10 @@ class AcpDuplexAdapter:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(backlog.remove, [notice.event_id])
 
-    async def _emit_grounding(self, turn: AcpPromptTurn, memory: Any, text: str) -> None:
+    async def _emit_grounding(self, turn: AcpPromptTurn, memory: Any, text: str, *, plan: bool = False) -> None:
         """A card naming what the reply cited that the inspected scope does not hold. It reports; it decides nothing, and it never fails a turn."""
         try:
-            note = (await asyncio.to_thread(memory.ground, text)).note()
+            note = (await asyncio.to_thread(memory.ground, text, plan=plan)).note()
             if note is None or turn.turn_control.transport_abandoned():
                 return
             await self._outbound.notify(

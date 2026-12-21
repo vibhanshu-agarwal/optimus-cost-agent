@@ -17,7 +17,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 import yaml
@@ -310,7 +310,17 @@ def _prefixes(parts: Sequence[str]) -> Iterable[int]:
     return range(min(len(parts), _MAX_PARTS), 0, -1)
 
 
-def _part_read(facts: ArchiveFacts) -> bool:
+def named_type(name: str, held: Mapping[str, Container[str]]) -> tuple[str, str] | None:
+    """The top-level type a dotted name means, by the longest package of ``held`` that has it."""
+    parts = name.split(".")
+    for end in _prefixes(parts[:-1]):
+        package = ".".join(parts[:end])
+        if parts[end] in held.get(package, ()):
+            return package, parts[end]
+    return None
+
+
+def part_read(facts: ArchiveFacts) -> bool:
     return bool(facts.nested_archives or facts.unread_classes)
 
 
@@ -373,14 +383,7 @@ def assess(
 
     def resolve(name: str, wildcard: bool) -> tuple[str, str | None] | None:
         """The type an import names, by the longest package that has it: `a.b.Outer.Inner` is `Outer` in `a.b`."""
-        if wildcard and name in known:
-            return name, None
-        parts = name.split(".")
-        for end in _prefixes(parts[:-1]):
-            package = ".".join(parts[:end])
-            if parts[end] in known.get(package, ()):
-                return package, parts[end]
-        return None
+        return (name, None) if wildcard and name in known else named_type(name, known)
 
     used: dict[tuple[str, str | None], list[SourceFile]] = {}
     for file in sources:
@@ -438,7 +441,7 @@ def _type_change(package: str, name: str, owners: Sequence[ArtifactChange], chan
             return None
         now = owner.new.classes.get(package, {}).get(name) if owner.new else None
         if now is None:
-            if owner.new and _part_read(owner.new):
+            if owner.new and part_read(owner.new):
                 return None
             gone += 1
             where = f"{owner.after} (in {owner.before})" if owner.after else f"(gone from the estimate; in {owner.before})"
@@ -468,7 +471,7 @@ def _providers(changes: Sequence[ArtifactChange]) -> str:
 
 def _old_unread(change: ArtifactChange) -> bool:
     """Whether the release in use was not read, or in part: a type that looks new may have been there."""
-    return change.before is not None and (change.old is None or _part_read(change.old))
+    return change.before is not None and (change.old is None or part_read(change.old))
 
 
 def _may_be_elsewhere(changes: Sequence[ArtifactChange]) -> str:
@@ -491,7 +494,7 @@ def _package_change(package: str, changes: Sequence[ArtifactChange]) -> tuple[st
         removed = sum(name not in new for name in old)
         differs = sum(name in new and new[name] != digest for name, digest in old.items())
         added = sum(name not in old for name in new)  # one may share its name with what another wildcard import finds today
-        if removed and owner.new and _part_read(owner.new):
+        if removed and owner.new and part_read(owner.new):
             return None
         gone += removed
         partly = _old_unread(owner)

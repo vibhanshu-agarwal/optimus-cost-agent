@@ -171,12 +171,12 @@ async def test_a_write_over_a_file_that_is_not_utf8_stops_with_a_reason_and_leav
     (tmp_path / "legacy.txt").write_bytes(original)
     result, outbound, runner, records = await _drive(tmp_path, _SamePlan("WRITE legacy.txt\nnew\nTEST pytest -q\n"))
 
-    assert result["_meta"]["runStopReason"] == "WRITE_DIRECTIVE_NOT_EXECUTED" and result["stopReason"] == "end_turn"
+    assert result["_meta"]["runStopReason"] == "EDIT_NOT_APPLICABLE" and result["stopReason"] == "end_turn"
     assert (tmp_path / "legacy.txt").read_bytes() == original  # no encoding guessed, nothing rewritten
     assert runner.commands == []
-    assert _final_text(outbound).startswith(NOT_APPLIED)
+    assert "WRITE_SOURCE_UNSEEN" in _final_text(outbound)  # it is never shown to the model, so no plan may replace it (#258)
     [record] = records.values()
-    assert record.completion_text.startswith(NOT_APPLIED)
+    assert "WRITE_SOURCE_UNSEEN" in record.completion_text
 
 
 async def test_a_write_target_removed_before_its_read_stops_with_a_reason(tmp_path, monkeypatch):

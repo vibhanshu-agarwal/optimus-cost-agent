@@ -22,6 +22,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from optimus.acp.debug_trace import DiagnosticLevel, configure_debug_trace, reset_debug_trace_context
 from optimus.acp.errors import INTERNAL_ERROR
 from optimus.agent.models import AgentToolCall
+from optimus.agent.tools import AgentToolbox
 from optimus.redis.async_bridge import RedisLoopOwnerClosed
 from optimus.runtime import process_tree
 from tests.integration.acp.test_server_stream import InteractiveLineReader, MemoryLineWriter, configured_test_agent_server
@@ -115,14 +116,20 @@ async def test_a_test_that_ran_and_exited_non_zero_stays_completed(tmp_path):
     assert _plans(updates) == [["pending"] * 3, ["completed"] * 3]  # the control: a completed plan still says so
 
 
-async def test_a_write_that_was_not_executed_clears_the_plan(tmp_path):
-    (tmp_path / "legacy.txt").write_bytes(bytes([0x63, 0xE9, 0xFF, 0x00]))  # not UTF-8: the WRITE's read stops it
+async def test_a_write_that_was_not_executed_clears_the_plan(tmp_path, monkeypatch):
+    (tmp_path / "legacy.txt").write_text("old\n")
+    real = AgentToolbox.read_file
 
-    result, outbound, _runner, _records = await _drive(tmp_path, _SamePlan("READ legacy.txt\nWRITE legacy.txt\nnew\nTEST pytest -q\n"))
+    def damaged_first(self, path, **kwargs):
+        path.write_bytes(bytes([0x63, 0xE9, 0xFF, 0x00]))  # not UTF-8 by the time of the WRITE's read, which stops it
+        return real(self, path, **kwargs)
+
+    monkeypatch.setattr(AgentToolbox, "read_file", damaged_first)
+    result, outbound, _runner, _records = await _drive(tmp_path, _SamePlan("WRITE legacy.txt\nnew\nTEST pytest -q\n"))
 
     updates = _updates(outbound)
     _assert_pins(result, updates, "WRITE_DIRECTIVE_NOT_EXECUTED")
-    assert _plans(updates) == [["pending"] * 4, []]
+    assert _plans(updates) == [["pending"] * 3, []]
     assert [status for _, status in _cards(updates)] == ["completed"] * len(_cards(updates))  # only READs ran
 
 
