@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:7be896c32618c671a1a6d54087b7fcead633841d6af494eaa01917d3260fc86e",
+  "source_sha256": "sha256:950000281ff86ca9c8e4f7c85c16667f78c0e53a2abe525ffdd6374c79024d52",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -8783,32 +8783,6 @@
       "rationale": "If acquisition fails or is interrupted after opening the file but before publishing `self._handle`, this closes the local handle and re-raises. The native file lock is released by handle close.",
       "evidence": "__init__.py:92\u2013125",
       "disposition": "re-raise"
-    },
-    {
-      "key": "sha256:edfac23ad50ebf9ddd54ef23afeebbc532efc55cf498840922fee4a67fd1dd2a",
-      "path": "src/optimus_gateway/dependency_fetch.py",
-      "symbol": "optimus_gateway.dependency_fetch._Watchdog._cut",
-      "kind": "except",
-      "line": 173,
-      "column": 17,
-      "fingerprint": "sha256:90c5034cb59899dccbecedf2ab531334a70155af6af29188bf6a001f8a7ab579",
-      "occurrence": 1,
-      "caught": "OSError",
-      "unresolved": false,
-      "lint": [
-        {
-          "code": "SIM105",
-          "effective": true
-        }
-      ],
-      "review_state": "source_reviewed",
-      "source_review_status": "source-reviewed",
-      "owning_issue": 836,
-      "behavior_owner": "Plan 12.17 dependency fetch deadline",
-      "rationale": "The watchdog's shutdown at the attempt deadline is best effort: when it fails the socket is already closed or reset, so the exchange has ended anyway, and the exchange still maps the deadline to FetchStop. Only OSError is contained; a closed descriptor is never reused because stop() marks the watchdog done before the socket is closed.",
-      "evidence": "optimus_gateway/dependency_fetch.py _Watchdog; tests/unit/optimus_gateway/test_dependency_fetch.py::test_a_dripped_reply_head_stops_at_the_deadline and ::test_a_drip_stops_at_the_deadline",
-      "disposition": "contain",
-      "test_scope": "Unit tests over a loopback HTTP server that drips the reply head and body."
     },
     {
       "key": "sha256:09eb57766d821b4bf5626fae639b5a7db699029c13d748e22cef8de65a89dd72",

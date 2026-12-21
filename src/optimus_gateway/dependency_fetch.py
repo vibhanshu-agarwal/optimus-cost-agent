@@ -15,14 +15,15 @@ operation deadline; a denial or an integrity failure is never retried.
 from __future__ import annotations
 
 import http.client
+import io
 import re
 import socket
 import ssl
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Buffer, Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from optimus_security.dependency_policy import CLOSED_HOSTS
 
@@ -153,30 +154,46 @@ def _connect(host: str, timeout: float) -> socket.socket:
 _TLS = True
 
 
-class _Watchdog:
-    """Shuts the socket down at the attempt deadline, so a host that drips the handshake or the reply head cannot hold
-    the attempt past it: each blocked receive then returns at once (Codex CP1 2)."""
+class _DeadlineReader(io.RawIOBase):
+    """Apply the remaining attempt time to each receive, including those inside a buffered readline."""
 
-    def __init__(self, sock: socket.socket, seconds: float) -> None:
+    def __init__(self, sock: socket.socket, raw: socket.SocketIO, remaining: Callable[[], float]) -> None:
+        self._raw = raw
         self._sock = sock
-        self._lock = threading.Lock()
-        self._done = False
-        self._timer = threading.Timer(seconds, self._cut)
-        self._timer.daemon = True
-        self._timer.start()
+        self._remaining = remaining
 
-    def _cut(self) -> None:
-        with self._lock:
-            if not self._done:
-                try:
-                    socket.socket.shutdown(self._sock, socket.SHUT_RDWR)  # the raw socket, under any TLS layer
-                except OSError:
-                    pass
+    def readable(self) -> bool:
+        return True
 
-    def stop(self) -> None:
-        self._timer.cancel()
-        with self._lock:
-            self._done = True  # the socket is closed only after this, so a late cut never reaches a reused descriptor
+    def readinto(self, buffer: Buffer, /) -> int | None:
+        self._sock.settimeout(self._remaining())
+        return self._raw.readinto(buffer)
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            self._raw.close()
+
+
+class _DeadlineSocket:
+    """The socket interface used by http.client for a single, already-connected request."""
+
+    def __init__(self, sock: socket.socket, remaining: Callable[[], float]) -> None:
+        self._sock = sock
+        self._remaining = remaining
+
+    def sendall(self, data: Buffer) -> None:
+        self._sock.settimeout(self._remaining())
+        self._sock.sendall(data)
+
+    def makefile(self, mode: Literal["rb"]) -> io.BufferedReader:
+        # SocketIO keeps the socket open if HTTPConnection hands ownership to the response.
+        raw = self._sock.makefile(mode, buffering=0)
+        return io.BufferedReader(_DeadlineReader(self._sock, raw, self._remaining))
+
+    def close(self) -> None:
+        self._sock.close()
 
 
 class HttpsTransport:
@@ -197,37 +214,42 @@ class HttpsTransport:
         if destination.body is not None:
             headers["Content-Type"] = "application/json"
         sock: socket.socket | None = None
-        watchdog: _Watchdog | None = None
-        connection: http.client.HTTPConnection | None = None
+        connection: http.client.HTTPSConnection | None = None
+        response: http.client.HTTPResponse | None = None
+
+        def remaining() -> float:
+            return self._left(deadline)
+
         try:
-            sock = _connect(destination.host, self._left(deadline))
+            sock = _connect(destination.host, remaining())
             if _TLS:
                 sock = self._context.wrap_socket(sock, server_hostname=destination.host, do_handshake_on_connect=False)
-            watchdog = _Watchdog(sock, self._left(deadline))
             if isinstance(sock, ssl.SSLSocket):
-                sock.settimeout(self._left(deadline))
+                # The TLS implementation already treats this timeout as a total handshake budget.
+                sock.settimeout(remaining())
                 sock.do_handshake()
             connection = http.client.HTTPSConnection(destination.host, _port, context=self._context)
-            connection.sock = sock  # already connected: `request` never opens another socket
+            # http.client uses sendall, makefile and close on this preconnected socket.
+            connection.sock = cast("ssl.SSLSocket", _DeadlineSocket(sock, remaining))
             connection.request(destination.method, destination.path, body=destination.body, headers=headers)
-            sock.settimeout(self._left(deadline))
-            response = connection.getresponse()  # drops `connection.sock` when the reply will close; reads still use `sock`
-            return Reply(response.status, self._read(sock, response, destination.limit, deadline))
-        except FetchStop:
-            raise
+            response = connection.getresponse()
+            remaining()
+            body = self._read(response, destination.limit, deadline)
+            remaining()
+            return Reply(response.status, body)
         except (OSError, http.client.HTTPException) as error:
             if isinstance(error, TimeoutError) or self._clock() >= deadline:
-                raise FetchStop("deadline", transient=True) from None  # includes the watchdog's cut
+                raise FetchStop("deadline", transient=True) from None
             raise FetchStop(f"transport_{type(error).__name__}", transient=True) from None
         finally:
-            if watchdog is not None:
-                watchdog.stop()
+            if response is not None:
+                response.close()
             if connection is not None:
                 connection.close()
             if sock is not None:
                 sock.close()
 
-    def _read(self, sock: socket.socket, response: http.client.HTTPResponse, limit: int, deadline: float) -> bytes:
+    def _read(self, response: http.client.HTTPResponse, limit: int, deadline: float) -> bytes:
         declared = response.getheader("Content-Length")
         if declared is not None and (not declared.isascii() or not declared.isdigit() or int(declared) > limit):
             raise FetchStop("reply_too_large" if declared.isascii() and declared.isdigit() else "reply_framing")
@@ -236,10 +258,9 @@ class HttpsTransport:
         while True:
             if response.isclosed():
                 break  # the declared body is complete and http.client has released the socket
-            sock.settimeout(self._left(deadline))
-            chunk = response.read1(_READ_CHUNK)  # what has arrived: a drip cannot hold one read past the deadline
+            chunk = response.read1(_READ_CHUNK)
+            self._left(deadline)
             if not chunk:
-                self._left(deadline)  # the watchdog's cut also reads as an empty chunk: then it is `deadline`, not the end
                 break
             size += len(chunk)
             if size > limit:

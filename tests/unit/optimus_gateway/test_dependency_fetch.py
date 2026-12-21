@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -130,6 +133,8 @@ def test_a_past_deadline_starts_nothing() -> None:
 class _Handler(BaseHTTPRequestHandler):
     hits: list[tuple[str, str]] = []
     mode = "ok"
+    partial_sent: threading.Event
+    release: threading.Event
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -163,6 +168,13 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(bytes([byte]))
                 self.wfile.flush()
                 time.sleep(0.05)
+        elif self.mode in {"silent_head", "silent_chunk_size"}:
+            if self.mode == "silent_chunk_size":
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n")
+            time.sleep(0.75)
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: y" if self.mode == "silent_head" else b"1")
+            self.partial_sent.set()
+            self.release.wait(5)  # stay open and send nothing, even after the client closes
         elif self.mode == "drip":
             self.send_response(200)
             self.send_header("Content-Length", "50")
@@ -183,6 +195,8 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_Handler]]:
     class Handler(_Handler):
         hits: list[tuple[str, str]] = []
 
+    Handler.partial_sent = threading.Event()
+    Handler.release = threading.Event()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -199,6 +213,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[_Handler]]:
     try:
         yield Handler
     finally:
+        Handler.release.set()
         httpd.shutdown()
         httpd.server_close()
 
@@ -232,11 +247,8 @@ def test_a_cut_body_is_never_a_reply(server) -> None:
 
 
 @pytest.mark.parametrize("mode", ["stall_sized", "stall_unsized"])
-def test_a_body_the_watchdog_cuts_is_a_deadline_never_a_reply(server, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    """#879: the cut reads as an empty chunk, which looks like the end of the body with or without a Content-Length.
-
-    The test makes the cut itself when the body stalls, so no timer decides the order. It shuts down only the send side:
-    after a full shutdown Windows may report an error instead of the empty chunk."""
+def test_a_body_ending_at_the_deadline_is_never_a_reply(server, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """#879: an empty read at the deadline must stop, with or without a Content-Length."""
     server.mode = mode
     now = [100.0]
     deadline = now[0] + 30  # also bounds every receive if the cut does not work
@@ -250,10 +262,13 @@ def test_a_body_the_watchdog_cuts_is_a_deadline_never_a_reply(server, monkeypatc
 
     def cut_when_stalled(response: df.http.client.HTTPResponse, n: int = -1) -> bytes:
         if b"".join(chunks) == b"cut":
-            now[0] = deadline
-            socks[0].shutdown(socket.SHUT_WR)
-        chunks.append(read1(response, n))
-        return chunks[-1]
+            socks[0].shutdown(socket.SHUT_WR)  # let the peer close while the next receive is still within budget
+            chunk = read1(response, n)
+            now[0] = deadline  # the read has returned EOF at the deadline
+        else:
+            chunk = read1(response, n)
+        chunks.append(chunk)
+        return chunk
 
     monkeypatch.setattr(df, "_connect", connect)
     monkeypatch.setattr(df.http.client.HTTPResponse, "read1", cut_when_stalled)
@@ -277,6 +292,78 @@ def test_a_dripped_reply_head_stops_at_the_deadline(server) -> None:
     with pytest.raises(df.FetchStop, match="deadline"):
         df.HttpsTransport().exchange(_get(), deadline=time.monotonic() + 0.6)
     assert time.monotonic() - started < 1.5  # the head alone would take about 2.8 s
+
+
+@pytest.mark.parametrize("mode", ["silent_head", "silent_chunk_size"])
+def test_a_partial_reply_from_a_silent_peer_ends_at_the_deadline(server, mode: str) -> None:
+    server.mode = mode
+    transport = df.HttpsTransport()
+    started = time.monotonic()
+    with pytest.raises(df.FetchStop) as stopped:
+        transport.exchange(_get(), deadline=started + 1.0)
+    elapsed = time.monotonic() - started
+
+    assert server.partial_sent.is_set()
+    assert (stopped.value.reason, stopped.value.transient) == ("deadline", True)
+    assert elapsed < 1.5  # allows scheduling slack, but catches a fresh one-second wait after the partial reply
+
+
+def test_a_partial_tls_handshake_stops_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    transport = df.HttpsTransport()
+    partial_sent = threading.Event()
+    release = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        address = listener.getsockname()
+        listener.settimeout(5)
+
+        def serve_partial_handshake() -> None:
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(5)
+                if peer.recv(64):
+                    time.sleep(0.75)
+                    peer.sendall(b"\x16\x03\x03\x00\x10\x02")  # incomplete TLS handshake record
+                    partial_sent.set()
+                    release.wait(5)
+
+        monkeypatch.setattr(df, "_connect", lambda host, timeout: socket.create_connection(address, timeout=timeout))
+        thread = threading.Thread(target=serve_partial_handshake, daemon=True)
+        thread.start()
+        try:
+            started = time.monotonic()
+            with pytest.raises(df.FetchStop) as stopped:
+                transport.exchange(_get(), deadline=started + 1.0)
+            elapsed = time.monotonic() - started
+
+            assert partial_sent.is_set()
+            assert (stopped.value.reason, stopped.value.transient) == ("deadline", True)
+            assert elapsed < 1.5
+        finally:
+            release.set()
+            thread.join(6)
+
+
+def test_a_verified_tls_reply_can_read_the_body_after_connection_close(
+    provider_server_tls: ssl.SSLContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Handler(_Handler):
+        hits: list[tuple[str, str]] = []
+
+    transport = df.HttpsTransport()
+    transport._context.load_verify_locations(cafile=tmp_path / "loopback.pem")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
+        httpd.socket = provider_server_tls.wrap_socket(httpd.socket, server_side=True)
+        address = httpd.server_address
+        monkeypatch.setattr(df, "_connect", lambda host, timeout: socket.create_connection(address, timeout=timeout))
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # BaseHTTPRequestHandler sends an HTTP/1.0 reply, so getresponse closes the HTTPConnection before reading its body.
+            reply = transport.exchange(replace(_get(), host=address[0]), deadline=time.monotonic() + 5)
+            assert (reply.status, reply.body) == (200, b"ok")
+        finally:
+            httpd.shutdown()
+            thread.join(5)
 
 
 def test_central_paths_and_sidecars() -> None:
