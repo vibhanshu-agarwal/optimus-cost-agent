@@ -344,13 +344,18 @@ def test_the_wrappers_own_version_and_reviewed_maven_options_are_accepted(fake: 
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows is asked for the machine")
-def test_the_import_knows_the_machine_when_windows_does_not_answer(fake: Fake) -> None:
-    recipe = parse_recipe(("recipe", "uv-import", "module=.", "import=a"))
-    assert recipe is not None
+def test_the_import_knows_the_machine_when_windows_does_not_answer(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    recipe, expected = parse_recipe(("recipe", "uv-import", "module=.", "import=a")), platform.machine()
+    assert recipe is not None and expected
     env = fake.checks._child_environment(recipe, SimpleNamespace(program="python"), "C:/s")  # type: ignore[arg-type]
-    late = "import platform\ndef late(*_): raise OSError\nplatform._wmi_query = late\nprint(platform.machine())"
-    shown = subprocess.run([sys.executable, "-c", late], env=env, capture_output=True, text=True, timeout=60, check=True)  # noqa: S603
-    assert shown.stdout.strip() == platform.machine() != ""
+
+    def late(*_: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(platform, "_wmi_query", late)
+    monkeypatch.setattr(os, "environ", env)
+    monkeypatch.setattr(platform, "_uname_cache", None)
+    assert platform.machine() == expected
 
 
 @pytest.mark.parametrize(("name", "reason"), [("JAVA_HOME", "no_jdk"), ("PATH", "no_maven")])

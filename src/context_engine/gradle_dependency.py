@@ -821,7 +821,7 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
                 return True
         return False
 
-    def taken(argument: str, elsewhere: bool, script: bool) -> bool:
+    def taken(argument: str, script: bool) -> bool:
         found = _TAKEN.match(argument)
         if found is None or argument[found.end() :].strip()[:1] not in ("", ",", ")", "]", "{", "}"):
             return False
@@ -831,11 +831,8 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
             return False  # a script of that name would be read as if its paths started from its own folder
         if ".." not in written.split("/"):
             return copied or bool(base or owner)
-        if settings:
-            own = owner in (None, "settings") and base.removeprefix("settings.") in ("", "rootDir", "settingsDir")
-        else:
-            own = owner in (None, "project") and base.removeprefix("project.") in ("", "projectDir") and not elsewhere
-        return own and not leaves(written)
+        own = owner in (None, "settings") and base.removeprefix("settings.") in ("", "rootDir", "settingsDir")
+        return not leaves(written) and (own or not settings)  # a build script's own base is judged below, with its literals
 
     blocks: list[str] = []
     for kind, segment in _continued(_segments(text)):
@@ -847,7 +844,7 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
         arguments = [(segment[found.end() :], found[0].startswith("apply")) for found in _TAKES.finditer(code)]
         if blocks and blocks[-1] in _APPLY_BLOCKS and (found := _BLOCK_FROM.match(segment)):
             arguments.append((found[1], True))
-        if not all(taken(argument, elsewhere, script) for argument, script in arguments) or _ABOVE_ROOT.search(code):
+        if not all(taken(argument, script) for argument, script in arguments) or _ABOVE_ROOT.search(code):
             return True
         if any(found["plain"] is None for found in _BUILD_FILE_NAME.finditer(segment)):
             return True

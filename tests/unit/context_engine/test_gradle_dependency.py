@@ -655,6 +655,7 @@ def test_a_byte_order_mark_hides_no_statement() -> None:
         ("build.gradle", "dependencies { implementation files('a.jar', '/x/b.jar') }", True),
         ("build.gradle", "sourceSets.main.java.srcDirs = ['/x/src']", True),
         ("build.gradle", "dependencies { implementation files(new File(rootDir.parentFile, 'a.jar')) }", True),
+        ("sub/settings.gradle", "includeBuild(new File(rootProject.projectDir, '../logic'))", True),  # a folder the script may move
         ("settings.gradle", "includeFlat 'shared'", True),
         ("sub/settings.gradle", "includeFlat names", True),
         ("sub/settings.gradle", "includeFlat '../../shared'", True),
