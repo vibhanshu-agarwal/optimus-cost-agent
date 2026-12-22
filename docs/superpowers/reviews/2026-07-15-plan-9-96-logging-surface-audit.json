@@ -521,6 +521,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.acp.__main__:main:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: startup exports only the fixed AttachmentLimitsError message. Numeric inputs and the original cause stay out of stderr. Registry errors use refusal_text, and cleanup diagnostics report the presence of notes without their contents.",
+      "sanitizer": "fixed typed exception message and bounded registry projection",
+      "test_node": "tests/unit/acp/test_configuration_changed_during_launch.py::test_context_attachment_numeric_refusal_keeps_startup_cleanup_and_omits_the_value",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.acp.__main__:main:stderr_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: optimus.acp.__main__:main:stderr_export prints only controlled operational, status, or typed failure text to stderr and does not retain it.",

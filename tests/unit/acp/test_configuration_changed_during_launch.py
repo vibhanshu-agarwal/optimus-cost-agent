@@ -13,14 +13,19 @@ from typing import Any
 import pytest
 
 from optimus.acp import __main__ as acp_main
-from optimus.acp import local_infra
+from optimus.acp import bootstrap, local_infra, preflight
 from optimus.acp.gateway_refusal import GatewayRefusalServer
+from optimus.context import memory_extraction, memory_session
+from optimus.gateway.client import GatewayClient
 from optimus_model_policy.binding import APPROVAL_LITERAL_NAME, trusted_approval_literal
-from optimus_security import accounting_config
+from optimus_security import accounting_config, memory_index_config, memory_store_config
 from tests.unit.acp.conftest import authorize_workspace_for_test
+from tests.unit.acp.test_bootstrap import _fake_client_runtime, _lifetime_runtime
 from tests.unit.acp.test_config_reader_refusals import ACCOUNTING, INDEX, REFERENCES, STORE, _assert_names_only, _fail_reads_of, _write
 from tests.unit.acp.test_gateway_attach_wiring import _ENV, launch  # noqa: F401 - fixture
 from tests.unit.acp.test_operator_registry_override import _run_gateway
+from tests.unit.context.test_memory_setup import _run as _configure_index
+from tests.unit.context.test_memory_store_setup import _run as _configure_store
 
 # These tests also write to the default roots when explicitly run in passive mode.
 pytestmark = pytest.mark.usefixtures("isolated_posix_operator_home")
@@ -259,3 +264,239 @@ def test_a_machine_with_no_store_is_told_nothing(launch, monkeypatch, tmp_path) 
     monkeypatch.setattr(acp_main, "confirm_running_gateway", lambda *_a, **_k: None)
     assert acp_main.main(["--no-auto-start", "--workspace-root", str(tmp_path)]) == 0
     assert "memory_store_notice" not in launch["built"][0]
+
+
+@pytest.mark.parametrize(
+    ("config_setup", "config_module", "ensure", "notice"),
+    [
+        (_configure_index, memory_index_config, "ensure_memory_redis", "memory_notice"),
+        (_configure_store, memory_store_config, "ensure_memory_store_redis", "memory_store_notice"),
+    ],
+    ids=["index", "store"],
+)
+@pytest.mark.parametrize("late_change", ["deleted", "rewritten", "unreadable"])
+def test_dedicated_redis_uses_only_the_configuration_that_was_approved(
+    launch,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    config_setup,
+    config_module,
+    ensure,
+    notice,
+    late_change,
+) -> None:
+    config_root = _config_root(tmp_path)
+    config_root.mkdir(parents=True, exist_ok=True)
+    path = config_setup(config_root)
+    _config_root(tmp_path)
+    assert config_module.read(path.parent)[1] is not None
+    original_bytes = path.read_bytes()
+    change = (
+        (lambda: path.write_bytes(original_bytes + b"\n"))
+        if late_change == "rewritten"
+        else (lambda: _CHANGES[late_change](monkeypatch, path))
+    )
+    _after(monkeypatch, ensure, change)
+    checks: list[object] = []
+
+    def check_redis(config, *args, **kwargs):
+        checks.append(config)
+        return local_infra.MemoryRedisStatus("ready")
+
+    monkeypatch.setattr(local_infra, "_ensure_dedicated_redis", check_redis)
+    monkeypatch.setattr(acp_main, "confirm_running_gateway", lambda *_a, **_k: None)
+
+    assert acp_main.main(["--no-auto-start", "--workspace-root", str(tmp_path)]) == 0
+
+    assert checks == []
+    [built] = launch["built"]
+    expected_notice = acp_main.MEMORY_CHANGED_NOTICE if notice == "memory_notice" else acp_main.MEMORY_STORE_CHANGED_NOTICE
+    assert built[notice] == expected_notice
+    assert "memory_index" not in built and "memory_store" not in built
+
+
+@pytest.mark.parametrize(
+    ("config_setup", "config_module", "argument"),
+    [
+        (_configure_index, memory_index_config, "memory_index"),
+        (_configure_store, memory_store_config, "memory_store"),
+    ],
+    ids=["index", "store"],
+)
+def test_server_composition_receives_the_configuration_already_checked_for_redis(
+    launch,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    config_setup,
+    config_module,
+    argument,
+) -> None:
+    config_root = _config_root(tmp_path)
+    config_root.mkdir(parents=True, exist_ok=True)
+    path = config_setup(config_root)
+    _config_root(tmp_path)
+    expected = config_module.read(path.parent)[1]
+    assert expected is not None
+
+    def confirm_redis(config, *args, **kwargs):
+        assert config == expected
+        return local_infra.MemoryRedisStatus("ready")
+
+    monkeypatch.setattr(local_infra, "_ensure_dedicated_redis", confirm_redis)
+    monkeypatch.setattr(acp_main, "confirm_running_gateway", lambda *_a, **_k: None)
+
+    _lifetime_runtime(monkeypatch)
+    monkeypatch.setattr(bootstrap, "build_client_mcp_runtime", lambda **kwargs: _fake_client_runtime())
+    consumed: list[object] = []
+    if argument == "memory_index":
+        create_session = memory_session.session_factory
+
+        def make_session(**kwargs):
+            consumed.append(kwargs["config"])
+            return create_session(**kwargs)
+
+        monkeypatch.setattr(memory_session, "session_factory", make_session)
+        expected_input = expected
+    else:
+        create_extractor = memory_extraction.extractor_factory
+
+        def make_extractor(**kwargs):
+            consumed.append(kwargs["strength_ranking"])
+            return create_extractor(**kwargs)
+
+        monkeypatch.setattr(memory_extraction, "extractor_factory", make_extractor)
+        expected_input = expected.strength_ranking_enabled
+
+    def assemble(**kwargs):
+        _fail_reads_of(monkeypatch, path)
+        return bootstrap.build_configured_server(**kwargs)
+
+    monkeypatch.setattr(acp_main, "build_configured_server", assemble)
+
+    assert acp_main.main(["--no-auto-start", "--workspace-root", str(tmp_path)]) == 0
+
+    assert consumed == [expected_input]
+    assert launch["served"] and all(isinstance(server, bootstrap.AcpStreamServer) for server in launch["served"])
+
+
+@pytest.mark.parametrize("mode", ["strict", "serve"])
+@pytest.mark.parametrize("cleanup_failure", [False, True])
+def test_late_registry_refusal_is_safe_and_runs_owned_cleanup(
+    launch,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    capsys,
+    mode,
+    cleanup_failure,
+) -> None:
+    path = _write(_config_root(tmp_path), "model-registry.yaml", b"{}")
+    _config_root(tmp_path)
+    closed: list[str] = []
+
+    def close(name: str) -> None:
+        closed.append(name)
+        if cleanup_failure and name != "gateway":
+            raise OSError("synth-cleanup-detail")
+
+    def replace_registry() -> None:
+        path.write_bytes(b"policy_version: !!int synth-bad-registry")
+
+    gateway = SimpleNamespace(stop=lambda: close("gateway"))
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", lambda **kwargs: gateway)
+    monkeypatch.setattr(GatewayClient, "create_response", lambda *args, **kwargs: pytest.fail("dispatched a model request"))
+    if mode == "strict":
+        runtime = SimpleNamespace(ping=lambda: None, close=lambda: close("preflight"))
+        monkeypatch.setattr(acp_main, "run_preflight", preflight.run_preflight)
+        monkeypatch.setattr(preflight.RedisRuntime, "from_url", lambda _url: runtime)
+        monkeypatch.setattr(preflight, "_require_redis_timeseries", lambda _runtime: None)
+        _after(monkeypatch, "run_preflight", replace_registry)
+        flags = ["--check-config", "--strict"]
+        expected = ["preflight", "gateway"]
+    else:
+        runtime = _lifetime_runtime(monkeypatch)
+        runtime.close = lambda **kwargs: close("redis")
+        client_runtime = _fake_client_runtime()
+        client_runtime.close = lambda: close("mcp")
+
+        def build_client_runtime(**kwargs):
+            replace_registry()
+            return client_runtime
+
+        monkeypatch.setattr(bootstrap, "build_client_mcp_runtime", build_client_runtime)
+        monkeypatch.setattr(acp_main, "build_configured_server", bootstrap.build_configured_server)
+        flags = []
+        expected = ["mcp", "redis", "gateway"]
+
+    assert acp_main.main([*flags, "--workspace-root", str(tmp_path)]) == 2
+
+    err = capsys.readouterr().err
+    assert closed == expected and launch["served"] == []
+    assert "MODEL_REGISTRY_INVALID: YAML_REJECTED" in err
+    assert ("STARTUP_CLEANUP_FAILED" in err) is cleanup_failure
+    assert "synth" not in err and "Traceback" not in err and str(path.parent) not in err
+
+
+@pytest.mark.parametrize(
+    ("override", "marker"),
+    [
+        (b'models: {anthropic/claude-haiku-5.5: {prices: {input_usd_per_million: "1e-1000000"}}}', "1000000"),
+        (b'estimators: {haiku-5-5-empirical: {tokens_per_byte: "1e-20"}}', "1e-20"),
+    ],
+    ids=["price", "estimator"],
+)
+def test_context_attachment_numeric_refusal_keeps_startup_cleanup_and_omits_the_value(
+    launch,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    capsys,
+    override,
+    marker,
+) -> None:
+    _write(_config_root(tmp_path), "model-registry.yaml", override)
+    _config_root(tmp_path)
+    runtime = _lifetime_runtime(monkeypatch)
+    monkeypatch.setattr(bootstrap, "build_client_mcp_runtime", lambda **kwargs: _fake_client_runtime())
+    monkeypatch.setattr(acp_main, "build_configured_server", bootstrap.build_configured_server)
+    stops: list[str] = []
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", lambda **kwargs: SimpleNamespace(stop=lambda: stops.append("gateway")))
+
+    assert acp_main.main(["--workspace-root", str(tmp_path), "--model", "anthropic/claude-haiku-5.5"]) == 2
+
+    err = capsys.readouterr().err
+    assert runtime.closed == 1 and stops == ["gateway"] and launch["served"] == []
+    assert "ATTACHMENT_LIMITS_INVALID" in err and marker not in err and "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("config_setup", "name", "notice"),
+    [
+        (_configure_index, INDEX, "memory_notice"),
+        (_configure_store, STORE, "memory_store_notice"),
+    ],
+    ids=["index", "store"],
+)
+@pytest.mark.parametrize("flags", [[], ["--no-auto-start"]], ids=["auto-start", "no-auto-start"])
+def test_memory_configuration_that_appears_after_approval_cannot_start_redis(
+    launch,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    config_setup,
+    name,
+    notice,
+    flags,
+):
+    fixture_root = tmp_path / "memory-config-fixture"
+    fixture_root.mkdir()
+    source = config_setup(fixture_root).read_bytes()
+    config_root = _config_root(tmp_path)
+    _after(monkeypatch, _BEFORE_IDENTITY, lambda: _write(config_root, name, source))
+    monkeypatch.setattr(local_infra, "_ensure_dedicated_redis", lambda *args, **kwargs: pytest.fail("used unapproved configuration"))
+    monkeypatch.setattr(acp_main, "confirm_running_gateway", lambda *args, **kwargs: None)
+
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", lambda **kwargs: None)
+    assert acp_main.main([*flags, "--workspace-root", str(tmp_path)]) == 0
+
+    [built] = launch["built"]
+    expected_notice = acp_main.MEMORY_CHANGED_NOTICE if notice == "memory_notice" else acp_main.MEMORY_STORE_CHANGED_NOTICE
+    assert built[notice] == expected_notice
+    assert "memory_index" not in built and "memory_store" not in built

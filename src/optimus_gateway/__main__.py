@@ -22,7 +22,7 @@ from optimus_model_policy.binding import (
     trusted_snapshot,
     use_operator_override,
 )
-from optimus_model_policy.savings_references import parse_references
+from optimus_model_policy.savings_references import load_references, packaged_references, parse_references
 from optimus_model_policy.stage_c import StageCGuard, StageCLedgerError, compose_stage_c_envelope, require_stage_c_profile
 from optimus_model_policy.test_profiles import TEST_PROFILE_NAMES, compose_test_profile_snapshot
 from optimus_security.accounting_config import REFERENCES_NAME, AccountingConfigError, accounting_literal
@@ -210,9 +210,13 @@ def main(argv: list[str] | None = None) -> int:
     if accounting_dir is not None:
         try:
             captured_literal, accounting_config, accounting_refusal, references_bytes = read_accounting_config(accounting_dir)
-            accounting_bound = accounting_literal(accounting_dir, captured_literal)
         except AccountingConfigError as exc:
             print(f"optimus-local-gateway: accounting configuration is not usable ({exc}); refusing to start.", file=sys.stderr)
+            return 2
+        try:
+            accounting_bound = accounting_literal(accounting_dir, captured_literal)
+        except OSError:
+            print("optimus-local-gateway: ACCOUNTING_ROOT_UNAVAILABLE: accounting directory cannot be opened.", file=sys.stderr)
             return 2
 
     # Plan 12.10: the same for the context index. A configuration that does not parse serves no index; models still work.
@@ -224,7 +228,11 @@ def main(argv: list[str] | None = None) -> int:
         except MemoryIndexConfigError as exc:  # no bytes, so nothing to hold against the manifest
             print(f"optimus-local-gateway: context index configuration is not usable ({exc}); refusing to start.", file=sys.stderr)
             return 2
-        memory_bound = memory_index_literal(memory_dir, captured_memory_literal)
+        try:
+            memory_bound = memory_index_literal(memory_dir, captured_memory_literal)
+        except OSError:
+            print("optimus-local-gateway: MEMORY_INDEX_ROOT_UNAVAILABLE: context index directory cannot be opened.", file=sys.stderr)
+            return 2
 
     # Plan 12.11: the same for the memory store. A configuration that does not parse serves no memory; models still work.
     store_dir = None if args.memory_store_root is None else Path(args.memory_store_root)
@@ -235,7 +243,11 @@ def main(argv: list[str] | None = None) -> int:
         except MemoryStoreConfigError as exc:
             print(f"optimus-local-gateway: memory store configuration is not usable ({exc}); refusing to start.", file=sys.stderr)
             return 2
-        store_bound = memory_store_literal(store_dir, captured_store_literal)
+        try:
+            store_bound = memory_store_literal(store_dir, captured_store_literal)
+        except OSError:
+            print("optimus-local-gateway: MEMORY_STORE_ROOT_UNAVAILABLE: memory store directory cannot be opened.", file=sys.stderr)
+            return 2
 
     try:
         hmac_key = read_manifest_hmac_key(_keyring_module)
@@ -309,6 +321,24 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
 
+    references = None
+    if accounting_dir is not None:
+        try:
+            # Use the exact override bytes bound by the manifest, or the installed fallback. Resolve both before
+            # opening the Stage C ledger or starting the accounting writer.
+            references = (
+                load_references(packaged_references()) if references_bytes is None else parse_references(references_bytes, REFERENCES_NAME)
+            )
+        except OSError:
+            print(
+                "optimus-local-gateway: PACKAGED_REFERENCES_READ_FAILED: cannot read the installed savings references.",
+                file=sys.stderr,
+            )
+            return 2
+        except RegistryError as exc:
+            print(f"optimus-local-gateway: savings references are not usable ({exc.code}); refusing to start.", file=sys.stderr)
+            return 2
+
     guard = None
     if envelope is not None:
         try:
@@ -318,14 +348,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"optimus-local-gateway: Stage C ledger cannot be opened ({code}); refusing to start.", file=sys.stderr)
             return 2
         config = replace(config, stage_c_guard=guard)
-
-    references = None
-    if references_bytes is not None:  # Plan 12.9: the approved override, parsed from the bytes the manifest bound
-        try:
-            references = parse_references(references_bytes, REFERENCES_NAME)
-        except RegistryError as exc:
-            print(f"optimus-local-gateway: savings references are not usable ({exc.code}); refusing to start.", file=sys.stderr)
-            return 2
 
     accounting = None
     if accounting_dir is not None:

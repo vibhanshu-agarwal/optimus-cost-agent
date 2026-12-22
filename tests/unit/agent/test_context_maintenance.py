@@ -456,6 +456,7 @@ def test_the_preflight_codes_are_exactly_the_gateways_refusals_before_any_attemp
         "STAGE_C_LEDGER_NOT_ABSOLUTE",
         "STAGE_C_PROFILE_MIGRATED",
         "OPERATOR_OVERRIDE_UNSAFE",
+        "PACKAGED_REGISTRY_READ_FAILED",  # startup uses this code before any HTTP server exists
     }
 
 

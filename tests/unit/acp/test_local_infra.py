@@ -790,7 +790,7 @@ def test_ensure_local_gateway_fails_closed_when_popen_raises(tmp_path, monkeypat
     assert any("could not start local gateway process" in msg for msg in messages)
 
 
-def test_ensure_local_gateway_returns_none_when_process_exits_early(tmp_path, monkeypatch) -> None:
+def test_ensure_local_gateway_refuses_when_process_exits_early(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(local_infra, "_tcp_reachable", lambda *_a, **_k: False)
     monkeypatch.setattr(local_infra.time, "sleep", lambda _seconds: None)
     messages: list[str] = []
@@ -813,13 +813,15 @@ def test_ensure_local_gateway_returns_none_when_process_exits_early(tmp_path, mo
 
     monkeypatch.setattr(local_infra.subprocess, "Popen", lambda *a, **k: ExitingProcess())
 
-    result = local_infra.ensure_local_gateway(
-        **_ensure_gateway_kwargs(),
-        runtime_root=tmp_path / ".optimus",
-        log=messages.append,
-    )
+    with pytest.raises(local_infra.LocalInfrastructureError) as refused:
+        local_infra.ensure_local_gateway(
+            **_ensure_gateway_kwargs(),
+            runtime_root=tmp_path / ".optimus",
+            log=messages.append,
+        )
 
-    assert result is None
+    assert refused.value.code == "GATEWAY_CHILD_EXITED_EARLY"
+    assert ".optimus/local-gateway.log" in refused.value.user_message
     assert any("exited early" in msg for msg in messages)
 
 

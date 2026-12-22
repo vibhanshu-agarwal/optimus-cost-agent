@@ -230,6 +230,27 @@ def test_a_gateway_with_its_bound_root_and_no_configuration_captures_locally(sta
     assert started[0].usage_store is None
 
 
+def test_a_gateway_refuses_unreadable_packaged_savings_references_before_accounting(started, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(gateway_main, "_keyring_module", _Keyring())
+    root = tmp_path / "accounting"
+    package_file = gateway_main.packaged_references()
+    read_bytes = Path.read_bytes
+
+    def refuse_reference_read(path: Path) -> bytes:
+        if path == package_file:
+            raise PermissionError(13, "synth-reference-read", str(path))
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse_reference_read)
+
+    assert _run(root, _serialized(accounting=ac.accounting_literal(root, None))) == 2
+
+    assert started == [] and not (root / "outbox").exists()
+    err = capsys.readouterr().err
+    assert "PACKAGED_REFERENCES_READ_FAILED" in err
+    assert "synth-reference-read" not in err and str(package_file.parent) not in err and "Traceback" not in err
+
+
 def test_a_gateway_refuses_a_root_the_manifest_does_not_bind(started, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(gateway_main, "_keyring_module", _Keyring())
 
@@ -361,7 +382,11 @@ def test_the_gateway_reports_against_the_approved_override_or_the_packaged_file(
         (root / ac.REFERENCES_NAME).write_bytes(override)
 
     assert _run(root, _serialized(accounting=ac.accounting_literal(root, ac.config_literal(root)))) == 0
-    assert (None if captured[0] is None else [r.id for r in captured[0].references]) == (None if override is None else ["ref-override"])
+    [references] = captured
+    if override is None:
+        assert references == gateway_main.load_references(gateway_main.packaged_references())
+    else:
+        assert [entry.id for entry in references.references] == ["ref-override"]
 
 
 @pytest.mark.parametrize("override", [b"version: 1\nreferences: [{id: ref-x}]\n", _OVERRIDE.replace(b'input: "1"', b'input: "1e1000000"')])

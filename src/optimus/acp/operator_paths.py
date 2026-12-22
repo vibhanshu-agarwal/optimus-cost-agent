@@ -70,6 +70,16 @@ def bootstrap_workspace_runtime_root(paths: OperatorPaths) -> Path:
     return require_workspace_runtime_root(runtime_root)
 
 
+def resolve_workspace_root(workspace: Path) -> Path:
+    """Resolve the workspace at the existing lookup sites with a value-free refusal."""
+    try:
+        return workspace.resolve()
+    except OSError as exc:
+        raise OperatorPathConfigurationError(
+            "WORKSPACE_ROOT_UNAVAILABLE: The workspace directory cannot be opened. Check that it is accessible."
+        ) from exc
+
+
 def _resolved_config_root(config_root: Path) -> Path:
     """Windows raises while resolving a share or drive it cannot open (#726). Only the configuration root is resolved here, so
     a workspace that cannot be opened is never reported as a bad configuration directory."""
@@ -84,7 +94,7 @@ def _resolved_config_root(config_root: Path) -> Path:
 
 def _is_at_or_below(candidate: Path, workspace: Path, *, windows: bool) -> bool:
     resolved_candidate = _resolved_config_root(candidate)  # only configuration roots are checked here
-    resolved_workspace = workspace.resolve()
+    resolved_workspace = resolve_workspace_root(workspace)
     if windows:
         folded_candidate = PureWindowsPath(str(resolved_candidate).casefold())
         folded_workspace = PureWindowsPath(str(resolved_workspace).casefold())
@@ -160,7 +170,7 @@ def validate_config_root_override(
         )
 
     resolved_candidate = _resolved_config_root(candidate)
-    resolved_workspace = workspace_root.resolve()
+    resolved_workspace = resolve_workspace_root(workspace_root)
     windows = _is_windows(platform_name)
 
     if _is_at_or_below(resolved_candidate, resolved_workspace, windows=windows):
@@ -195,7 +205,7 @@ def resolve_config_root(
         )
 
     resolved_candidate = candidate.resolve()
-    resolved_workspace = workspace_root.resolve()
+    resolved_workspace = resolve_workspace_root(workspace_root)
 
     if _is_at_or_below(resolved_candidate, resolved_workspace, windows=windows):
         message = (
@@ -214,7 +224,7 @@ def resolve_operator_paths(
     environ: Mapping[str, str],
     platform_name: str | None = None,
 ) -> OperatorPaths:
-    resolved_workspace = Path(workspace_root).resolve()
+    resolved_workspace = resolve_workspace_root(Path(workspace_root))
     config_root = resolve_config_root(
         workspace_root=resolved_workspace,
         environ=environ,
@@ -291,7 +301,7 @@ def resolve_operator_paths_from_trusted(
     The workspace .optimus runtime root (debug/Gateway logs) remains inside the
     workspace, separate from the external approval runtime root.
     """
-    resolved_workspace = Path(workspace_root).resolve()
+    resolved_workspace = resolve_workspace_root(Path(workspace_root))
 
     config_root = _resolved_config_root(validated_config_root) if validated_config_root is not None else trusted_roots.default_config_root
 
