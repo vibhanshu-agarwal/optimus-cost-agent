@@ -355,6 +355,7 @@ COMPILER = (
     "<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><executable >/j/javac</executable>"
     "</configuration></plugin></plugins></build>"
 )
+LIFECYCLE = "<build><plugins><plugin><artifactId>maven-{}-plugin</artifactId><configuration>{}</configuration></plugin></plugins></build>"
 CHILD = "<parent><groupId>org.y</groupId><artifactId>top</artifactId><version>1</version><relativePath/></parent>"
 
 
@@ -388,6 +389,78 @@ def test_compile_refuses_a_compiler_it_does_not_name(fake: Fake, tmp_path: Path,
         assert refused(fake, BUILD) == reason
     else:
         assert fake.bound(BUILD).binding
+
+
+SDK = "<dependencies><dependency><groupId>v</groupId><artifactId>sdk</artifactId><version>1</version><scope>system</scope><systemPath>{}</systemPath></dependency></dependencies>"
+ON_A_FILE = "<profiles><profile><id>p</id><activation><file><exists>{}</exists></file></activation></profile></profiles>"
+SOURCES = "<build><sourceDirectory>{}</sourceDirectory></build>"
+
+
+@pytest.mark.parametrize(
+    ("more", "tree", "compiled"),
+    [
+        (SDK.format("/opt/vendor/sdk.jar"), False, False),
+        (SDK.format("C:\\vendor\\sdk.jar"), False, False),
+        (SDK.format("${env.VENDOR}/sdk.jar"), False, False),
+        (SDK.format("${project.basedir}/lib/sdk.jar"), True, True),
+        (SDK.format("${sdk}/sdk.jar") + "<properties><sdk>${basedir}/lib</sdk></properties>", True, True),
+        (SDK.format("${sdk}/sdk.jar") + "<properties><sdk>/opt</sdk></properties>", False, False),
+        (SDK.format("${sdk}/sdk.jar") + "<properties><sdk>${sdk}/x</sdk></properties>", False, False),  # which never ends
+        (ON_A_FILE.format("${user.home}/.company"), False, False),
+        (ON_A_FILE.format("${java.home}/lib/x"), True, True),
+        (ON_A_FILE.format("${java.home}/../x"), False, False),
+        (ON_A_FILE.format("src/main/kotlin"), True, True),
+        (SOURCES.format("../shared/src"), True, False),
+        (SOURCES.format("lib/../src"), True, True),
+        (SOURCES.format("${project.build.directory}/made"), True, True),
+        ("<build><directory>/tmp/out</directory></build>", True, False),
+        ("<build><resources><resource><directory>../r</directory></resource></resources></build>", True, False),
+        ("<build><filters><filter>${user.home}/f.properties</filter></filters></build>", True, False),
+        (LIFECYCLE.format("compiler", "<arg>-Akey=/opt/x</arg><arg>-Xlint:all</arg>"), True, False),
+        (LIFECYCLE.format("compiler", "<release>${java.version}</release><arg>-XepExcludedPaths:.*/gen/.*</arg>"), True, True),
+        (LIFECYCLE.format("resources", "<outputDirectory>/srv/x</outputDirectory>"), True, False),
+        (LIFECYCLE.format("site", "<outputDirectory>/srv/x</outputDirectory>"), True, True),  # another plugin's own: the card says so
+    ],
+)
+def test_maven_itself_uses_no_path_outside_the_copy(fake: Fake, more: str, tree: bool, compiled: bool) -> None:
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{more}</project>"))
+    for line, fine in ((MAVEN, tree), (BUILD, compiled)):
+        if fine:
+            assert fake.bound(line).binding
+        else:
+            assert refused(fake, line) == "outside_maven"
+
+
+@pytest.mark.parametrize("line", ["maven-tree module=apps/web", "compile module=apps/web"])
+@pytest.mark.parametrize(("path", "fine"), [("../../shared/x.jar", True), ("../../../shared/x.jar", False)])
+@pytest.mark.parametrize("where", ["own", "beside", "released"])
+def test_a_path_counts_from_the_module_that_inherits_it(fake: Fake, line: str, path: str, fine: bool, where: str) -> None:
+    said = SDK.format(f"${{project.basedir}}/{path}")
+    parent = CHILD if where == "released" else CHILD.replace("<relativePath/>", "<relativePath>../../parent/pom.xml</relativePath>")
+    above = POM.replace(
+        "<groupId>g</groupId><artifactId>app</artifactId><version>1-SNAPSHOT</version>",
+        "<groupId>org.y</groupId><artifactId>top</artifactId><version>1</version>",
+    )
+    fake.put(
+        fake.root / "pom.xml", POM.replace("</project>", "<packaging>pom</packaging><modules><module>apps/web</module></modules></project>")
+    )
+    fake.put(
+        fake.root / "apps/web/pom.xml",
+        POM.replace("app<", "web<").replace("</project>", f"{parent}{said if where == 'own' else ''}</project>"),
+    )
+    fake.put(fake.root / "parent/pom.xml", above.replace("</project>", f"{said if where == 'beside' else ''}</project>"))
+    if where == "released":
+        (fake.root / "parent/pom.xml").unlink()
+        fake.put(fake.home / ".m2/repository/org/y/top/1/top-1.pom", above.replace("</project>", f"{said}</project>"))
+    if fine:
+        assert fake.bound(line).binding
+    else:
+        assert refused(fake, line) == "outside_maven"
+
+
+def test_a_profile_of_the_settings_that_a_file_switches_on_refuses(fake: Fake) -> None:
+    fake.put(fake.home / ".m2/settings.xml", f"<settings>{ON_A_FILE.format('src')}</settings>")
+    assert (refused(fake, MAVEN), refused(fake, BUILD)) == ("outside_maven", "outside_maven")
 
 
 PLUGIN = "com/acme/build-rules/1.0-SNAPSHOT/build-rules-1.0-SNAPSHOT.jar"
@@ -534,11 +607,11 @@ def test_maven_gets_the_settings_that_were_approved(fake: Fake, said: str | None
         fake.put(live, "<settings><offline>false</offline></settings>")
         argv = fake.runs[-1][0].argv
         held.extend(Path(argv[argv.index(option) + 1]).read_text() for option in ("--settings", "--toolchains"))
-        held.append(next(part for part in argv if part.startswith("-Dsettings.security=")).partition("=")[2])
+        held.append(Path(next(part for part in argv if part.startswith("-Dsettings.security=")).partition("=")[2]).exists())
 
     fake.during = during
     assert fake.run(fake.bound(MAVEN)).reason == "environment_changed"
-    assert held == [said or "<settings/>", "<toolchains/>", f"{fake.runs[-1][0].scratch}/host/settings-security.xml"]
+    assert held == [said or "<settings/>", "<toolchains/>", False]
 
 
 @pytest.mark.parametrize(
@@ -1381,13 +1454,14 @@ def stored(fake: Fake, gav: str, *, origin: str | None, pom_text: bytes | None =
         fake.put(folder / "_remote.repositories", f"#NOTE\n{artifact}-{version}.pom>{origin}=\n")
 
 
-@pytest.mark.parametrize("place", ["dependency", "managed", "property", "workspace"])
+@pytest.mark.parametrize("place", ["dependency", "managed", "property", "profile", "workspace"])
 @pytest.mark.parametrize(
     ("version", "keeps"), [("[1,2)", False), ("(,2]", False), ("[v1.0,v2.0)", False), ("LATEST", False), ("1.0", True)]
 )
 def test_a_tree_whose_versions_a_list_can_move_is_not_kept(kept: Fake, place: str, version: str, keeps: bool) -> None:
     asked = f"<dependencies><dependency><groupId>org.x</groupId><artifactId>q</artifactId><version>{version}</version></dependency></dependencies>"
     said = {"managed": f"<dependencyManagement>{asked}</dependencyManagement>", "property": f"<properties><q>{version}</q></properties>"}
+    said["profile"] = f"<profiles><profile><id>p</id>{said['property']}</profile></profiles>"
     text = said.get(place, asked)
     if place == "workspace":
         kept.put(kept.root / "pom.xml", POM.replace("</project>", f"{text}</project>"))

@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:f4843531543c0fa490b8618c1f61f182a9b3f654352ff26ed385072efa87e588",
+  "source_sha256": "sha256:b4265ab3c8c1d38771490fbfaba31aa71b0e435de6fd249f5b7fcde1ae4654f3",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6392,7 +6392,7 @@
       "path": "src/optimus/context/dependency_native.py",
       "symbol": "optimus.context.dependency_native.NativeChecks._publish",
       "kind": "except",
-      "line": 304,
+      "line": 308,
       "column": 9,
       "fingerprint": "sha256:0cefb5af7ff1841462655b1d7694aee068a2767f4ba9ec631b2b04db7ac16805",
       "occurrence": 1,
@@ -6418,7 +6418,7 @@
       "path": "src/optimus/context/dependency_native.py",
       "symbol": "optimus.context.dependency_native.NativeChecks.configurations",
       "kind": "except",
-      "line": 318,
+      "line": 322,
       "column": 9,
       "fingerprint": "sha256:667c528ac2377ad6bcd8653fd2df0e66f09fe471b4dc6e898bb42c550d400813",
       "occurrence": 1,
@@ -6439,7 +6439,7 @@
       "path": "src/optimus/context/dependency_native.py",
       "symbol": "optimus.context.dependency_native.NativeChecks.report",
       "kind": "except",
-      "line": 331,
+      "line": 335,
       "column": 9,
       "fingerprint": "sha256:667c528ac2377ad6bcd8653fd2df0e66f09fe471b4dc6e898bb42c550d400813",
       "occurrence": 1,

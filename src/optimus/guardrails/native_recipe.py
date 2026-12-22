@@ -113,7 +113,7 @@ class Invocation:
             f"{self.scratch}/host/settings.xml",
             "--toolchains",
             f"{self.scratch}/host/toolchains.xml",
-            f"-Dsettings.security={self.scratch}/host/settings-security.xml",
+            f"-Dsettings.security={self.scratch}/host/none",  # it can lead to another file, and no password is needed offline
         )
         if self.recipe.name == MAVEN_TREE:
             report = ("-DoutputType=json", f"-DoutputFile={self.scratch}/out/report.json")
@@ -135,6 +135,9 @@ class Invocation:
                 "--no-daemon",
                 "--no-configuration-cache",
                 f"-Dorg.gradle.java.home={self.program.rsplit('/', 2)[0]}",  # over whatever a properties file says
+                # nor their JVM arguments, which can load code before the host's script is read
+                "-Dorg.gradle.jvmargs=-Xmx2g",
+                "-Pkotlin.daemon.jvmargs=-Xmx2g",
                 # no JDK but this one: any other would not be bound. Gradle before 9 takes these as project properties only
                 *(
                     f"-{kind}org.gradle.java.installations.{setting}"

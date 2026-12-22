@@ -348,6 +348,21 @@ def test_code_that_was_not_looked_at_is_not_loaded(session: Session, tmp_path: P
     assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
 
 
+@pytest.mark.parametrize("whose", ["project", "person"])
+def test_no_agent_of_a_properties_file_is_loaded(session: Session, tmp_path: Path, whose: str) -> None:
+    """Gradle's own process would load it before the host's script is read; an agent that is not there would end that process."""
+    said = f"org.gradle.jvmargs=-javaagent:{(tmp_path / 'absent-agent.jar').as_posix()}\n"
+    session.put("settings.gradle", "")
+    session.put("build.gradle", GRADLE.format(SLF4J_GRADLE))
+    if whose == "project":
+        session.put("gradle.properties", said)
+    else:
+        (tmp_path / "gradle-home").mkdir(exist_ok=True)
+        (tmp_path / "gradle-home/gradle.properties").write_text(said)
+    _, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
+
+
 def test_a_plugin_from_a_folder_elsewhere_is_refused_before_it_is_loaded(session: Session, tmp_path: Path) -> None:
     published(session, "lib", "1.0")
     (session.root / "repo").rename(tmp_path / "elsewhere")
@@ -529,6 +544,39 @@ def _lock(versions: str, marker: str = "") -> str:
     )
     package = '[[package]]\nname = "tiny-pkg"\nversion = "{0}"\nsource = {{ registry = "https://pypi.org/simple" }}\n'
     return head + "\n".join(package.format(version) for version in versions.split())
+
+
+@pytest.mark.parametrize("how", ["path file", "finder", "direct_url"])
+def test_an_editable_install_is_not_the_locked_package(python_project: Session, tmp_path: Path, how: str) -> None:
+    """Its name and version stay what the lock says while the folder it leads to changes."""
+    site, ran = python_project.site, tmp_path / "ran"  # type: ignore[attr-defined]
+    live = tmp_path / "checkout/tiny_pkg"
+    live.mkdir(parents=True)
+    (site / "tiny_pkg-1.0.dist-info/top_level.txt").write_text("tiny_pkg\n")
+    (live / "__init__.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+    if how == "direct_url":
+        (site / "tiny_pkg-1.0.dist-info/direct_url.json").write_text('{"url": "file:///x", "dir_info": {"editable": true}}')
+        (site / "tiny_pkg/__init__.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+    else:
+        for file in (site / "tiny_pkg").iterdir():
+            file.unlink()
+        (site / "tiny_pkg").rmdir()
+    if how == "path file":
+        (site / "__editable__.tiny_pkg-1.0.pth").write_text(f"{live.parent}\n")
+    if how == "finder":  # as setuptools writes one
+        (site / "__editable___tiny_pkg_1_0_finder.py").write_text(
+            "import sys\nfrom importlib.util import spec_from_file_location\n\n\nclass Finder:\n    @classmethod\n"
+            "    def find_spec(cls, name, path=None, target=None):\n        if name == 'tiny_pkg':\n"
+            f"            return spec_from_file_location(name, {str(live / '__init__.py')!r})\n\n\n"
+            "def install():\n    sys.meta_path.append(Finder)\n"
+        )
+        (site / "__editable__.tiny_pkg-1.0.pth").write_text(
+            "import __editable___tiny_pkg_1_0_finder; __editable___tiny_pkg_1_0_finder.install()\n"
+        )
+    python_project.put("uv.lock", _lock("1.0"))
+    _, result = python_project.run("uv-import module=. import=tiny_pkg")
+    assert result is not None and (result.state, ran.exists()) == ("unresolved", False)
+    assert result.reason == ("other_source" if how == "direct_url" else "import_failed")
 
 
 @pytest.mark.parametrize(

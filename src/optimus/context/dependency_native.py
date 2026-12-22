@@ -49,6 +49,8 @@ from context_engine.native_reports import (
     names_a_list,
     names_compiler,
     pom_sources,
+    reject_outside,
+    switches_on_a_file,
 )
 from context_engine.uv_dependency import UvRejected, parse_uv_lock, target_environment, versions_for
 from optimus.guardrails.file_policy import POLICY_VERSION, FilePolicy, reachable_path
@@ -87,7 +89,7 @@ _CLEANUP_SECONDS: Final = 5.0
 _KEY: Final = "odeps:v1:native:"
 _UTC: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
-_MAVEN_SETTINGS: Final = ("settings.xml", "toolchains.xml", "settings-security.xml")
+_MAVEN_SETTINGS: Final = ("settings.xml", "toolchains.xml")
 _EMPTY: Final = {"settings.xml": b"<settings/>", "toolchains.xml": b"<toolchains/>"}
 _GRADLES_MAVEN: Final = "Maven settings.xml"  # looked at for Gradle, which is told where the repository lies instead
 _GRADLE_BUILD: Final = ("build.gradle", "build.gradle.kts")
@@ -148,6 +150,7 @@ REASONS: Final = {
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
     "changing_build": "a plugin or version catalog of the Gradle build comes from a folder that was not looked at",
     "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
+    "outside_maven": "the Maven build, or your Maven settings, use a file or folder outside the workspace, or one they do not name plainly",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
     "parent_unread": "a POM the project names is hidden, above the workspace, or not named pom.xml",
@@ -164,6 +167,7 @@ REASONS: Final = {
     "not_locked": "the package that provides it is not a registry package of uv.lock",
     "version": "the installed version is not the locked one",
     "lock_branch": "uv.lock does not say that exactly one version of it applies to this environment",
+    "other_source": "the installed package came from a folder or an address, not from the registry that uv.lock names",
     "import_failed": "the package is installed at its locked version, but importing it failed",
     "environment_changed": "the tool, its settings or its caches changed while it ran",
     "copy_failed": "the workspace copy could not be made",
@@ -566,6 +570,8 @@ class NativeChecks:
             try:
                 named = [file for file in (self._home / ".m2" / "settings.xml", home / "conf" / "settings.xml") if file.is_file()]
                 changing = any(names_a_list(_contents(file)) for file in named)  # a profile's property can be a dependency's version
+                if any(switches_on_a_file(_contents(file)) for file in named):
+                    raise NativeUnavailable("outside_maven")
             except OSError, ReportRefused:
                 raise NativeUnavailable("local_repository") from None
             name, reads = "Maven", self._shown(repository)
@@ -574,6 +580,12 @@ class NativeChecks:
                 digests["parents"] = self._outside_parents(root, kept, repository, home)
             if recipe.name == MAVEN_TREE:
                 digests["plugin"] = self._plugin(repository)
+                try:
+                    reject_outside(_under(recipe["module"], "pom.xml"), kept, _released(repository), compiles=False)
+                except ReportRefused as refused:
+                    raise NativeUnavailable(refused.reason) from None
+                except OSError:
+                    raise NativeUnavailable("pom_unread") from None
         return _Tool(
             f"{name} {version} on JDK {java_version}",
             version,
@@ -745,17 +757,11 @@ class NativeChecks:
     def _outside_parents(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> str:
         """The parents `compile` takes from the local repository, by content. It answers for one JDK, so nothing it is made from may name
         another, or a compiler program."""
-
-        def released(group: str, artifact: str, version: str) -> bytes | None:
-            coordinate(group, artifact, version)
-            pom = repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
-            return _contents(pom) if pom.is_file() else None
-
         try:
             for settings in (self._home / ".m2" / "settings.xml", maven / "conf" / "settings.xml"):
                 if settings.is_file() and names_compiler(_contents(settings)):
                     raise NativeUnavailable("other_jdk")
-            found = compiler_risk(_under(root, "pom.xml"), kept, released, lambda path: os.path.lexists(self._root / path))
+            found = compiler_risk(_under(root, "pom.xml"), kept, _released(repository), lambda path: os.path.lexists(self._root / path))
             return _canonical({name: _sha(data) for name, data in found.items()})
         except ReportRefused as refused:
             raise NativeUnavailable(refused.reason) from None
@@ -1085,6 +1091,15 @@ def _listing(
     return _sha("\n".join(sorted(found)).encode("utf-8", "surrogatepass"))
 
 
+def _released(repository: Path) -> Callable[[str, str, str], bytes | None]:
+    def read(group: str, artifact: str, version: str) -> bytes | None:
+        coordinate(group, artifact, version)
+        pom = repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
+        return _contents(pom) if pom.is_file() else None
+
+    return read
+
+
 def _user_scripts(user: Path) -> list[Path]:
     return [user / "init.gradle", user / "init.gradle.kts", *_scripts_in(user / "init.d")]
 
@@ -1262,7 +1277,7 @@ def _locked(lock: Path, python: str) -> dict[str, Any]:
         raise NativeUnavailable("lock_unread") from None
 
 
-_IMPORT_REASONS: Final = ("not_installed", "ambiguous", "not_locked", "version", "lock_branch", "import_failed")
+_IMPORT_REASONS: Final = ("not_installed", "ambiguous", "not_locked", "other_source", "version", "lock_branch", "import_failed")
 
 
 def _import_result(data: bytes) -> NativeResult:
@@ -1407,9 +1422,30 @@ gradle.allprojects { project ->
 import importlib
 import importlib.metadata as metadata
 import json
+import os
 import platform
 import re
 import sys
+import sysconfig
+
+# An editable install leads to a folder that can change under the same version: only what was installed, and Python's own, is imported.
+inside = [os.path.realpath(sysconfig.get_path(kind)) for kind in ("purelib", "platlib", "stdlib", "platstdlib")]
+own = {os.path.realpath(p) for p in (sys.base_prefix, os.path.join(sys.base_prefix, "DLLs"), os.path.dirname(__file__))}
+own.add(os.path.join(os.path.dirname(inside[2]), os.path.basename(f"python{sys.version_info[0]}{sys.version_info[1]}.zip")))
+
+
+def installed(path):
+    real = os.path.realpath(path)
+    return real in own or any(real == folder or real.startswith(folder + os.sep) for folder in inside)
+
+
+sys.path[:] = [path for path in sys.path if installed(path)]
+sys.meta_path[:] = [
+    finder
+    for finder in sys.meta_path
+    if (getattr(finder, "__module__", "") or "").partition(".")[0]
+    in ("_frozen_importlib", "_frozen_importlib_external", "_distutils_hack", "_virtualenv")
+]
 
 
 def check(name, locked, here, taken_for):
@@ -1419,6 +1455,8 @@ def check(name, locked, here, taken_for):
     version = metadata.version(found[0])
     if found[0] not in locked:
         return "not_locked", found[0], version
+    if metadata.distribution(found[0]).read_text("direct_url.json") is not None:
+        return "other_source", found[0], version
     if version not in locked[found[0]]:
         return "version", found[0], version
     actual = [sys.implementation.name, platform.python_version(), sys.platform, platform.machine()]
