@@ -516,6 +516,13 @@ SPELLED = {
     "@git folder": ("foo @ git+https://host.example/o/r@v1#subdirectory=one", 'git = "https://host.example/o/r?subdirectory=one&rev=v1"'),
     "@url folder": ("foo @ https://h.example/a.zip#subdirectory=one", 'url = "https://h.example/a.zip", subdirectory = "one"'),
 }
+if not uv_module._WINDOWS:
+    del SPELLED["path in Windows form"]
+
+
+def test_a_backslash_is_a_letter_of_a_folders_name_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(uv_module, "_WINDOWS", False)
+    assert uv_module._source_reference({"path": "..\\x"}, {}, "") is uv_module._CONDITIONAL
 
 
 @pytest.mark.parametrize("declared", SPELLED)
