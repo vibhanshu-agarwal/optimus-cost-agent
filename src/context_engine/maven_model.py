@@ -166,6 +166,7 @@ class PomModel:
     profiles: tuple[Profile, ...]
     declares_repositories: bool  # top-level <repositories>; pluginRepositories resolve plugins, never project dependencies
     relocated: bool  # distributionManagement/relocation: the artifact moved, so it is no complete leaf
+    description: str | None = None  # untrusted prose; only the release-note reader matches it (Plan 12.18 Task 8)
 
 
 def _decode_check(data: bytes) -> bytes:
@@ -370,7 +371,17 @@ def project_pom(data: bytes) -> PomModel:
         profiles=tuple(_profile(reader, item) for item in reader.items(root, "profiles", "profile")),
         declares_repositories=repositories,
         relocated=_relocated(reader, root),
+        description=_description(reader, root),
     )
+
+
+def _description(reader: _Reader, root: object) -> str | None:
+    """The one plain `<description>`, else None: unusable prose never rejects a POM that otherwise reads."""
+    found = [child for name, child in reader.children(root) if name == "description"]
+    if len(found) != 1 or len(found[0]):  # type: ignore[arg-type]
+        return None
+    value = (getattr(found[0], "text", None) or "").strip()
+    return value if value and len(value) <= MAX_TEXT_CHARS else None
 
 
 def _relocated(reader: _Reader, root: object) -> bool:

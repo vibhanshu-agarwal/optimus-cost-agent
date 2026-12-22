@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from context_engine.dependency_evidence import (
+    CENTRAL_VALIDITY,
     OPERATIONS,
     PROJECT_FILES,
     UNDATED_ROW_DAYS,
@@ -65,7 +66,7 @@ _VERSION = re.compile(_NAME)
 _SELECTOR = re.compile(r"module=(\S{1,200})")
 PYPI_LOOKUP_SELECTOR: Final = "uv:."  # the one project whose lock admits a `lookup pypi:<name>`
 # How long a source observation backs a plan, from when it was observed (the Gateway's own ceilings; the snapshot's undated rule).
-_VALIDITY = {"OSV": timedelta(hours=6), "Initializr": timedelta(hours=24), "Central": timedelta(hours=24)}
+_VALIDITY = {"OSV": timedelta(hours=6), "Initializr": timedelta(hours=24), "Central": CENTRAL_VALIDITY}
 _SNAPSHOT_VALIDITY = timedelta(days=UNDATED_ROW_DAYS)
 
 

@@ -253,6 +253,10 @@ class DependencyRun:
         """The monotonic clock this run's deadlines are measured on."""
         return self._client.clock()
 
+    def now_ms(self) -> int:
+        """The host's wall clock now: when a reply this run reads was observed."""
+        return self._client._wall_ms()
+
     def _wall(self, deadline: float) -> str:
         wall, mono = self._anchor
         return format_utc(wall + int((deadline - mono) * 1000))

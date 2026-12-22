@@ -1,0 +1,151 @@
+{
+ "assumptions": [
+  "deps.dev resolves a dependency graph for a generic 64-bit Linux install; uv.lock covers every platform, so a dependency with a marker is listed as conditional and not compared.",
+  "Maven is compared with the direct compile and runtime jar dependencies the version's own POM declares; a version the POM leaves to a property, parent or BOM is not compared.",
+  "uv.lock holds the versions this repository resolved; deps.dev resolves the newest allowed versions, so a version difference is not by itself an error in either source.",
+  "No Central publication listing is in our evidence for the Maven cohort, so Maven publish times are not compared.",
+  "deps.dev documents GetDependencies as deprecated; it stops working on 2027-05-20 (docs.deps.dev/api/v3)."
+ ],
+ "capture": {
+  "captured_utc": "2026-12-22T02:21:43.308Z",
+  "manifest_sha256": "hex:e434072fd032e5e1f97fec36f0a013ce81c4740f023b633a5ce1152d6048ebca",
+  "mode": "live",
+  "release": "operator 2026-12-22 Release both"
+ },
+ "items": [
+  {
+   "conditional_dependencies": [],
+   "coverage": {
+    "dependencies": "not_found",
+    "ours": "present",
+    "package": "ok",
+    "version": "ok"
+   },
+   "depsdev_advisory_ids": [],
+   "depsdev_deprecated": false,
+   "depsdev_graph_errors": 0,
+   "discrepancies": [],
+   "freshness": {
+    "depsdev_default_version": "7.1.1",
+    "depsdev_published_utc": "2026-11-19T13:55:16Z",
+    "ours_is": "Central POM observed",
+    "ours_utc": "2026-12-04T18:57:13.768Z"
+   },
+   "name": "org.springframework:spring-core",
+   "system": "MAVEN",
+   "version": "7.0.11"
+  },
+  {
+   "conditional_dependencies": [],
+   "coverage": {
+    "dependencies": "ok",
+    "ours": "present",
+    "package": "ok",
+    "version": "ok"
+   },
+   "depsdev_advisory_ids": [
+    "GHSA-3wrr-7qpf-2prh",
+    "GHSA-3x8x-79m2-3w2w",
+    "GHSA-57j2-w4cx-62h2",
+    "GHSA-5gvw-p9qm-jgwh",
+    "GHSA-5jmj-h7xm-6q6v",
+    "GHSA-cxp5-3px4-pw24",
+    "GHSA-gx83-3vf8-gh7j",
+    "GHSA-hgj6-7826-r7m5",
+    "GHSA-j3rv-43j4-c7qm",
+    "GHSA-jjjh-jjxp-wpff",
+    "GHSA-rgv9-q543-rqg4",
+    "GHSA-rmj7-2vxq-3g9f",
+    "GHSA-vvgp-rfg2-7rr6",
+    "GHSA-wjgm-6hv5-3cvf",
+    "GHSA-wv8q-qhhj-9h54"
+   ],
+   "depsdev_deprecated": false,
+   "depsdev_graph_errors": 0,
+   "discrepancies": [],
+   "freshness": {
+    "depsdev_default_version": "2.23.1",
+    "depsdev_published_utc": "2021-03-03T21:21:37Z",
+    "ours_is": "Central POM observed",
+    "ours_utc": "2026-12-04T18:58:10.917Z"
+   },
+   "name": "com.fasterxml.jackson.core:jackson-databind",
+   "system": "MAVEN",
+   "version": "2.12.2"
+  },
+  {
+   "conditional_dependencies": [],
+   "coverage": {
+    "dependencies": "ok",
+    "ours": "present",
+    "package": "ok",
+    "version": "ok"
+   },
+   "depsdev_advisory_ids": [],
+   "depsdev_deprecated": false,
+   "depsdev_graph_errors": 0,
+   "discrepancies": [
+    {
+     "dependency": null,
+     "depsdev": "26.3.0",
+     "kind": "version_spelling",
+     "ours": "26.3"
+    }
+   ],
+   "freshness": {
+    "depsdev_default_version": "26.4.0",
+    "depsdev_published_utc": "2026-08-04T18:15:27Z",
+    "ours_is": "uv.lock first upload",
+    "ours_utc": "2026-08-04T18:15:27.159Z"
+   },
+   "name": "packaging",
+   "system": "PYPI",
+   "version": "26.3"
+  },
+  {
+   "conditional_dependencies": [],
+   "coverage": {
+    "dependencies": "ok",
+    "ours": "present",
+    "package": "ok",
+    "version": "ok"
+   },
+   "depsdev_advisory_ids": [],
+   "depsdev_deprecated": false,
+   "depsdev_graph_errors": 0,
+   "discrepancies": [
+    {
+     "dependency": "charset-normalizer",
+     "depsdev": "3.5.3",
+     "kind": "version",
+     "ours": "3.4.7"
+    },
+    {
+     "dependency": "idna",
+     "depsdev": "3.22.0",
+     "kind": "version",
+     "ours": "3.18"
+    }
+   ],
+   "freshness": {
+    "depsdev_default_version": "2.34.2",
+    "depsdev_published_utc": "2026-05-14T19:25:26Z",
+    "ours_is": "uv.lock first upload",
+    "ours_utc": "2026-05-14T19:25:26.443Z"
+   },
+   "name": "requests",
+   "system": "PYPI",
+   "version": "2.34.2"
+  }
+ ],
+ "lock_sha256": "hex:7a924cb53cbdc0ffe949e56c8b8a385c607dac7c27aeb92ccb5429afa7be3a81",
+ "recommendation": {
+  "decided_by": "",
+  "decided_on": "",
+  "decision": "",
+  "owner": "#235",
+  "rationale": ""
+ },
+ "schema": "plan12-memory-m5a2.depsdev-report.v1",
+ "tool_version": "plan12-memory-m5a2.depsdev/1"
+}

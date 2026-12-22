@@ -64,6 +64,7 @@ from context_engine.dependency_evidence import (
     inventory_result,
     load_support,
     lookup_result,
+    merged_citations,
     official_trains,
     outcome_from_slot,
     parse_boot_dependencies,
@@ -138,6 +139,7 @@ from context_engine.uv_dependency import (
     uv_why_result,
 )
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
+from optimus.context.dependency_release_notes import MAX_STARTERS, NoteRead, eligible, release_notes
 from optimus.context.dependency_turn import PYPI_LOOKUP_SELECTOR, DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
@@ -329,6 +331,7 @@ class _Reads:
 
     verified: dict[Coordinate, tuple[PomModel, str, str]] = field(default_factory=dict)  # model, sha256, source
     failed: dict[Coordinate, str] = field(default_factory=dict)
+    observed: dict[Coordinate, int] = field(default_factory=dict)  # when each verified model was read, host epoch ms
 
 
 def packaged_support() -> tuple[SupportRow, ...] | str:
@@ -867,6 +870,7 @@ class DependencySession:
                     self._reads.failed[identity] = outcome
                 else:
                     self._reads.verified[identity] = outcome
+                    self._reads.observed[identity] = self.run.now_ms()
                     learned = True
         return learned
 
@@ -1055,9 +1059,60 @@ class DependencySession:
             out = replace(out, labels=tuple(GRADLE_LABEL if label == STATIC_LABEL else label for label in out.labels))
         if isinstance(self._support, str):
             out = replace(out, frontier=(*out.frontier, f"support snapshot unavailable ({self._support})"))
+        # Boot releases all its artifacts together, so moving any one of them asks about that Boot version
+        noted = target.version if target is not None and target.group == BOOT_GROUP else base.boot
+        if operation == "advice" and noted:
+            out = self._with_release_notes(out, estimate, noted, phase)
         if operation == "advice" and target is None and result.status == "recommended" and isinstance(estimate, Estimate) and base.cloud:
             target = result.candidate if result.candidate and result.candidate.version != base.cloud else None
         return out if target is None else self._with_impact(out, estimate, target, phase)
+
+    # --- release notes (Plan 12.18 Task 8, case 3) -----------------------------------------------------------------
+
+    def _with_release_notes(self, out: OperationResult, estimate: Estimate | GradleEstimate, boot: str, phase: Phase) -> OperationResult:
+        """``out`` with what the declared Boot starters' own POMs at ``boot`` say about their deprecation."""
+        if isinstance(estimate, GradleEstimate):
+            declared = [(item.group, item.artifact) for item in estimate.scan.declarations]
+        else:
+            assert isinstance(estimate.inventory, Inventory)
+            declared = [(item.group, item.artifact) for item in estimate.inventory.declarations if item.stop is None]
+        starters = sorted({artifact for group, artifact in declared if eligible(group, artifact)})
+        if not starters:
+            return out
+        models: dict[str, str] = {}  # every POM a note was read from, for the approval receipt
+
+        def read(wanted: list[Coordinate]) -> dict[Coordinate, NoteRead | str]:
+            found = self._note_reads(wanted, phase)
+            models.update({str(identity): note.sha256 for identity, note in found.items() if isinstance(note, NoteRead)})
+            return found
+
+        rows, citations = release_notes(starters[:MAX_STARTERS], boot, read, self.run.now_ms())
+        limits = (f"release notes: only the first {MAX_STARTERS} starters were read",) if len(starters) > MAX_STARTERS else ()
+        return replace(
+            out,
+            rows=(*out.rows, *rows),
+            citations=merged_citations((*out.citations, *citations)),
+            frontier=(*out.frontier, *limits),
+            extra_models={**out.extra_models, **models},
+        )
+
+    def _note_reads(self, wanted: list[Coordinate], phase: Phase) -> dict[Coordinate, NoteRead | str]:
+        wave = {}
+        for identity in wanted:
+            if identity not in self._reads.verified and identity not in self._reads.failed:
+                origin = self.run.model_origin(_fields(identity))
+                if origin is not None:
+                    wave[identity] = origin
+        if wave:
+            self._fetch_wave(wave, phase)
+        out: dict[Coordinate, NoteRead | str] = {}
+        for identity in wanted:
+            if identity in self._reads.verified:
+                model, sha256, _source = self._reads.verified[identity]
+                out[identity] = NoteRead(model.description, sha256, self._reads.observed[identity])
+            else:
+                out[identity] = self._reads.failed.get(identity, NOT_LOOKED_UP)
+        return out
 
     # --- impact on the project (Plan 12.18 Task 5, C1) ----------------------------------------------------------------
 
@@ -1079,7 +1134,7 @@ class DependencySession:
             labels=(*out.labels, IMPACT_LABEL),
             coverage={**out.coverage, **found.coverage},
             extra_inputs=found.extra_inputs,
-            extra_models=found.extra_models,
+            extra_models={**out.extra_models, **found.extra_models},
         )
 
     def _impact(

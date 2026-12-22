@@ -2,9 +2,11 @@
 
 M5a-1's rules (`m5a_codec.RULES`) stay unchanged as history. The successor starts from them and removes what M5a-1 deferred
 to this plan (Fable 5.2 design review, round 158, finding 2): case 8's native comparison is scored, and case 4's warm
-timing is scored against the CP3 released-boundary receipt. Case 3 has no rules until Task 8's release-note route defines
-its projection, and is held by name so it can never score as an unknown leaf. Gradle, uv and conventions rules land with
-the successor contract (Task 9's later slices); until then their leaves trip `unmapped:` and fail.
+timing is scored against the CP3 released-boundary receipt. Gradle, uv and conventions rules land with the successor
+contract (Task 9's later slices); until then their leaves trip `unmapped:` and fail.
+
+Task 8: case 3 scores the advice's `release note` rows. Its rules carry their whole meaning in the encodings, as the
+support case's do, so no convention section changes and the forms written under the conventions stay bound.
 
 Slice 2 (Fable 5.2 round 158 review 2): notes are explicit `{subject, kind, profile}` entries, every one scored (#868), in the
 product's own kinds (#871); case 1 scores compatibility, Java compatibility, each support line, publication and the
@@ -25,7 +27,7 @@ from tools.plan12_memory import m5a_codec as m5a1
 from tools.plan12_memory.m5a_codec import Rule
 
 SCHEMA: Final = "plan12-memory-m5a2.codec.v1"
-HELD: Final[Mapping[str, str]] = {"3": "Task 8: the release-note route defines case 3's projection"}
+HELD: Final[Mapping[str, str]] = {}  # a case named here is never scored or projected; none is today
 
 _REPLACED: Final[Mapping[str, Rule]] = {
     "8:$.actual_native_comparison": Rule(
@@ -138,6 +140,7 @@ WORDS: Final[Mapping[str, Mapping[str, tuple[str, ...]]]] = {
     "support": {**m5a1.WORDS["support"], **_own(ABSENT)},  # support_fact statuses
     "publication": _own("published", "listed", "unpublished", "prerelease", "unknown", ABSENT),  # _publication_fact
     "recommendation": _own("recommended", "not_recommended", "unknown", ABSENT),  # Advice.status
+    "note_verdict": _own("deprecated", "unknown"),  # the word after a `release note` row's coordinate
     "gradle_kind": _own("module", "platform", "enforced_platform", "constraint"),  # GradleDeclaration.kind
     "gradle_class": _own(*sorted(set(GRADLE_CLASSES.values()))),
     "graph_answer": _own("unknown"),  # a Gradle graph answer before a pinned native report
@@ -492,13 +495,47 @@ _SUPPORT: Final[Mapping[str, Rule]] = {
     )
 }
 
+# Task 8 (the operator chose the source, 2026-12-22): a Boot starter's release note is the description of its own POM.
+_CASE3: Final = _rules(
+    "3",
+    (
+        "release_notes[].starter",
+        "scored",
+        "release_note",
+        "the advice's `release note` rows",
+        "group:artifact:version. One entry for each org.springframework.boot `spring-boot-starter*` the module declares whose"
+        " POM at the baseline Boot version was not read, or says `deprecated in favor of` in its description; a POM that says"
+        " nothing has no entry. Entries are sorted by starter.",
+    ),
+    (
+        "release_notes[].verdict",
+        "scored",
+        "release_note",
+        "the row's verdict",
+        "words:note_verdict. `deprecated` only when the description says the phrase once and ends with `(deprecated in favor of"
+        " <artifactId>)`, the POM was observed under 24 hours ago, the artifactId is in the coordinate grammar and is not the"
+        " starter, and that artifact's POM at the same version verifies on Central and does not say it is deprecated; else"
+        " `unknown`.",
+    ),
+    ("release_notes[].replacement", "scored", "release_note", "the proven replacement", "group:artifact:version; empty when unknown"),
+    (
+        "release_notes[].note_sha256",
+        "scored",
+        "release_note",
+        "the digest the row cites",
+        "hex:<sha256> of the starter's POM bytes; empty when unknown",
+    ),
+    ("release_notes[].basis", "scored", "release_note", "the row's basis label", "`release-note`"),
+)
+
 _REQUEST_ROOT: Final = "6:$.unmanaged.request_basis.root"
-RULES: Final[Mapping[str, Rule]] = {  # M5a-1 has no case 3 rule (a test holds that)
+RULES: Final[Mapping[str, Rule]] = {
     **{k: r for k, r in m5a1.RULES.items() if ".note_" not in k and k != "1:$.current_support"},
     **_REPLACED,
     **_NOTE_RULES,
     **_CASE1,
     **_LABEL_RULES,
+    **_CASE3,
     **_GRADLE,
     **_UV,
     **_SUPPORT,

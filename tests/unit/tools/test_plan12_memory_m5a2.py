@@ -234,7 +234,7 @@ def test_the_resealed_gold_constant_is_m5a1s_pinned_gold() -> None:
     assert ev2.M5A1_RESEALED_GOLD == m5a1["gold"]["sha256"] and ev2.M5A1_RESEALED_GOLD not in ev1.RETIRED_GOLD
 
 
-def test_the_cli_refuses_to_qualify_and_reports_held_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_cli_refuses_to_qualify_and_reports_unscored_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo, kit, _ = _world(tmp_path)
     monkeypatch.chdir(repo)
     args = ["--manifest", MANIFEST, "--contract", "fixtures/contract.json", "--kit", str(kit)]
@@ -242,7 +242,7 @@ def test_the_cli_refuses_to_qualify_and_reports_held_cases(tmp_path: Path, monke
         ev2.main([*args, "--phase", "qualification", "--output", str(tmp_path / "q.json")])
     assert ev2.main([*args, "--phase", "rehearsal", "--output", str(tmp_path / "r.json")]) == 1  # slices still to come
     report = json.loads((tmp_path / "r.json").read_bytes())
-    assert report["gold_opened"] is False and report["cases"]["3"] == f"HELD: {codec2.HELD['3']}"
+    assert report["gold_opened"] is False and report["cases"]["3"] == f"UNRUN: {ev2.PENDING_SLICES[0]}"
     assert report["cases"]["4"] == f"UNRUN: {ev2.PENDING_SLICES[0]}"
     with pytest.raises(ev2.Refused, match="exists"):
         ev2.main([*args, "--phase", "rehearsal", "--output", str(tmp_path / "r.json")])
@@ -488,8 +488,9 @@ def test_the_products_native_only_row_is_an_unknown_the_gradle_cell_admits() -> 
     assert ev2.split_bases(_rows(NATIVE_ONLY_GRAPH))[1] == {"$.rows[0]": ("native-only", NATIVE_ONLY_GRAPH.rsplit(" [", 1)[0])}
 
 
-def test_a_held_or_unruled_case_is_never_scored() -> None:
-    with pytest.raises(ev2.Unprojected, match="held: Task 8"):
+def test_a_held_or_unruled_case_is_never_scored(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codec2, "HELD", {"3": "Task 0: held for this test"})
+    with pytest.raises(ev2.Unprojected, match="held: Task 0"):
         ev2.score("3", {}, {}, SPEC, MAVEN_INVENTORY)
     with pytest.raises(ev2.Unprojected, match="no codec rule"):
         ev2.score("y", {}, {}, SPEC, MAVEN_INVENTORY, RULES)
@@ -509,15 +510,15 @@ def test_the_cell_comes_from_the_contracts_operation_table() -> None:
 
 
 def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_support() -> None:
-    """Fable finding 2: no rule is fixed by a deferral, case 8's native comparison and case 4's warm timing are scored, case 3
-    is held by name with no rules. Slice 2: M5a-1's note maps and references (#868) and case 1's merged support (#867) are
+    """Fable finding 2: no rule is fixed by a deferral, case 8's native comparison and case 4's warm timing are scored, and
+    case 3 has Task 8's release-note rules. Slice 2: M5a-1's note maps and references (#868) and case 1's merged support (#867) are
     replaced; every other M5a-1 rule is carried unchanged."""
     from tools.plan12_memory import m5a_codec as codec1
 
     deferred = [k for k, r in codec2.RULES.items() if r.cls == "fixed" and re.search(r"defer|unrun|m5a-2|until", r.source, re.I)]
     assert deferred == []
     assert codec2.RULES["8:$.actual_native_comparison"].cls == "scored" and codec2.RULES["4:$.warm_timing"].cls == "scored"
-    assert set(codec2.HELD) == {"3"} and not [k for k in codec2.RULES if k.startswith("3:")]
+    assert not codec2.HELD
     gone = {k for k in codec1.RULES if ".note_" in k} | {"1:$.current_support"}
     changed = gone | {"8:$.actual_native_comparison", "4:$.warm_timing", "1:$.compatibility", "1:$.full_case_gate"}
     root = "6:$.unmanaged.request_basis.root"  # M5a-1's rule named a coordinate where the product gives the POM's digest
@@ -531,6 +532,7 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     added = {f"{base}.notes[].{leaf}" for base in bases for leaf in ("subject", "kind", "profile")}
     added |= {f"1:$.{name}" for name in ("java_compatibility", "boot_support", "cloud_support", "publication", "recommendation")}
     added |= {f"{case}:$.labels[]" for case in ("4", "5", "6", "7", "8")}  # slice 4: the operation's row bases
+    added |= {f"3:$.release_notes[].{leaf}" for leaf in ("starter", "verdict", "replacement", "note_sha256", "basis")}  # Task 8
     new = set(codec2.RULES) - set(codec1.RULES)
     assert {k for k in new if "-inventory:" not in k and not k.startswith("support:")} == added  # slice 4b's two cases are new
     support = {
@@ -777,6 +779,9 @@ RENDERERS = {
     ("src/optimus/context/dependency_service.py", "_impact"): [("advice", "maven")],  # Plan 12.18 Task 5: Maven only
     ("src/context_engine/dependency_impact.py", "impact_rows"): [("advice", "maven")],
 }
+# Task 8: the release-note rows carry their own basis, outside the frozen table: case 3's `basis` leaf is its one carrier
+# (no cell is judged for it), so the table and the pinned forms bound to it stay as they were.
+CASE_BASES = {("src/optimus/context/dependency_release_notes.py", "release_notes"): "release-note"}
 # advisories_result takes its basis from the caller: Maven's estimate (its default) or a lock (Gradle, uv)
 ADVISORY_BASES = {"maven": "estimate", "gradle": "lock", "uv": "lock"}
 
@@ -816,9 +821,12 @@ def test_every_basis_a_product_renderer_emits_lies_in_its_frozen_cell() -> None:
                 assert (basis, "unknown") in cell, (name, operation, ecosystem, basis)
     for ecosystem, basis in ADVISORY_BASES.items():
         assert (basis, "answer") in {tuple(p) for p in codec2.OPERATION_TABLE["advisories"][ecosystem]}
+    for (path, name), basis in CASE_BASES.items():
+        assert _emitted(path, name) == {basis} and basis not in codec2.BASES
+        assert codec2.RULES["3:$.release_notes[].basis"].encoding == f"`{basis}`"
     # every renderer that emits a basis is mapped: a new one fails here until it has a cell
-    mapped = {name for _path, name in RENDERERS}
-    for path in {path for path, _name in RENDERERS}:
+    mapped = {name for _path, name in (*RENDERERS, *CASE_BASES)}
+    for path in {path for path, _name in (*RENDERERS, *CASE_BASES)}:
         tree = ast.parse(Path(path).read_text(encoding="utf-8"))
         for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name not in ("based", "advisories_result")):
             assert fn.name in mapped or not _emitted(path, fn.name), (path, fn.name)
@@ -912,12 +920,6 @@ def test_a_forms_own_keys_are_outside_its_shape() -> None:
     form = {**rec, "conventions_sha256": "hex:" + "0" * 64, "inputs": {"controls": ["x"]}, "mirrors": "4"}
     assert ev2.score("s", form, rec, SHAPE, [], SHAPE_RULES)["status"] == "PASS"
     assert ev2.score("s", rec, form, SHAPE, [], SHAPE_RULES)["status"] == "FAIL"  # the product carries no form keys
-
-
-def test_case_3_stays_pending_on_task_8() -> None:
-    """Fable review 4, finding 9: case 3's release-note projection is Task 8's; slice 4 does not clear that entry."""
-    assert "3" in codec2.HELD
-    assert any("Task 8" in entry and "case 3" in entry for entry in ev2.PENDING_SLICES)
 
 
 # --- slice 4a-ii: mirror projections for cases 4, 5, 7 and 8 and their controls (Fable 5.2 review 4) ---------------------
@@ -1091,11 +1093,10 @@ def test_a_form_bound_to_other_conventions_is_refused_before_projection(tmp_path
         ev2.evaluate_form(loaded, "c4", {**forms["c4"], "conventions_sha256": "hex:" + "0" * 64}, forms)
 
 
-def test_case_3_and_a_case_with_no_mirror_are_not_scored(tmp_path: Path) -> None:
+def test_a_case_with_no_mirror_is_not_scored(tmp_path: Path) -> None:
     loaded = _mirror_world(tmp_path)
-    for kind, match in (("3", "held: Task 8"), ("1", "no mirror projection")):
-        with pytest.raises(ev2.Unprojected, match=match):
-            ev2.project_form(loaded, {**FORM, "mirrors": kind}, {})
+    with pytest.raises(ev2.Unprojected, match="no mirror projection"):
+        ev2.project_form(loaded, {**FORM, "mirrors": "1"}, {})
 
 
 def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:
@@ -1741,3 +1742,340 @@ def test_the_pinned_corpus_graph_is_real_mavens_tree() -> None:
             tree.add((listed.index(stack[-2]), listed.index(stack[-1])))
     assert sorted(nodes) == sorted(listed) and len(nodes) == 40
     assert tree <= {(a, b) for a, b, _scope in form["edges"]}
+
+
+# Task 8: the deps.dev evaluation capture. Every reply here is hand-made; nothing in these tests can send.
+
+SPRING_CORE = "maven/packages/org.springframework%3Aspring-core"
+DATABIND = "maven/packages/com.fasterxml.jackson.core%3Ajackson-databind"
+
+
+def _depsdev_replies() -> dict[str, dict[str, Any]]:
+    """A full set of replies: `requests` misses one dependency (a discrepancy) and deps.dev lacks `spring-core`."""
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    def key(system: str, name: str, version: str) -> dict[str, str]:
+        return {"system": system, "name": name, "version": version}
+
+    replies: dict[str, dict[str, Any]] = {}
+    for system, name, version, _source in depsdev.COHORT:
+        package, one, dependencies = depsdev.urls(system, name, version)
+        published = "2026-05-14T19:25:26Z"
+        replies[package] = {"status": 200, "body": {"versions": [{"versionKey": key(system, name, version), "publishedAt": published}]}}
+        replies[one] = {"status": 200, "body": {"versionKey": key(system, name, version), "publishedAt": published, "advisoryKeys": []}}
+        replies[dependencies] = {"status": 200, "body": {"nodes": [{"versionKey": key(system, name, version), "relation": "SELF"}]}}
+    for url in [url for url in replies if "spring-core" in url]:
+        replies[url] = {"status": 404, "body": "not found"}
+    nodes = replies[depsdev.urls("PYPI", "requests", "2.34.2")[2]]["body"]["nodes"]
+    nodes += [{"versionKey": key("PYPI", name, "1.0"), "relation": "DIRECT"} for name in ("certifi", "idna", "surprise")]
+    databind = replies[depsdev.urls("MAVEN", "com.fasterxml.jackson.core:jackson-databind", "2.12.2")[2]]["body"]["nodes"]
+    databind += [{"versionKey": key("MAVEN", "com.fasterxml.jackson.core:jackson-core", "2.12.1"), "relation": "DIRECT"}]
+    return replies
+
+
+def _rehearsal(tmp_path: Path, replies: dict[str, dict[str, Any]]) -> Path:
+    path = tmp_path / "replies.json"
+    path.write_text(json.dumps({"schema": "plan12-memory-m5a2.depsdev-rehearsal.v1", "replies": replies}), encoding="utf-8")
+    return path
+
+
+def test_depsdev_names_only_the_task_1_cohort_at_the_versions_our_evidence_holds() -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    repo = Path(__file__).parents[3]
+    assert [(system, name, version) for system, name, version, _ in depsdev.COHORT] == [
+        ("MAVEN", "org.springframework:spring-core", "7.0.11"),
+        ("MAVEN", "com.fasterxml.jackson.core:jackson-databind", "2.12.2"),
+        ("PYPI", "packaging", "26.3"),
+        ("PYPI", "requests", "2.34.2"),
+    ]
+    for system, name, version, source in depsdev.COHORT:
+        text = (repo / source).read_text(encoding="utf-8")
+        artifact = name.rsplit(":", 1)[-1]
+        want = f"/{artifact}/{version}/{artifact}-{version}.pom" if system == "MAVEN" else f'name = "{name}"\nversion = "{version}"'
+        assert want in text, (name, source)
+    assert depsdev.urls("MAVEN", "org.springframework:spring-core", "7.0.11") == tuple(
+        f"https://api.deps.dev/v3/systems/{SPRING_CORE}{tail}" for tail in ("", "/versions/7.0.11", "/versions/7.0.11:dependencies")
+    )
+    assert not [p for p in (repo / "src").rglob("*.py") if depsdev.HOST in p.read_text(encoding="utf-8")]
+
+
+def test_depsdev_never_sends_without_a_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from optimus_gateway import dependency_fetch
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a rehearsal reached the network transport")
+
+    monkeypatch.setattr(dependency_fetch.HttpsTransport, "exchange", forbidden)
+    monkeypatch.setattr(dependency_fetch.HttpsTransport, "__init__", forbidden)
+    out = tmp_path / "capture"
+    replies = _rehearsal(tmp_path, _depsdev_replies())
+    assert depsdev.main(["--capture", str(out)]) == 2 and not out.exists()  # neither replies nor a release
+    assert depsdev.main(["--capture", str(out), "--replies", str(replies), "--released", "r1"]) == 2 and not out.exists()
+    assert depsdev.main(["--capture", str(out), "--released", " "]) == 2 and not out.exists()
+    assert depsdev.main(["--capture", str(out), "--replies", str(replies)]) == 0
+    manifest = json.loads((out / "manifest.json").read_bytes())
+    assert (manifest["mode"], manifest["release"]) == ("rehearsal", None) and len(manifest["rows"]) == 12
+    assert depsdev.main(["--capture", str(out), "--replies", str(replies)]) == 2  # a capture is never overwritten
+
+
+def test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them(tmp_path: Path) -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    out = tmp_path / "capture"
+    transport = depsdev.rehearsal_transport(_rehearsal(tmp_path, _depsdev_replies()))
+    manifest = depsdev.capture(out, transport, release="operator 2026-12-22 deps.dev")
+    assert (manifest["mode"], manifest["release"], manifest["tool_version"]) == (
+        "live",
+        "operator 2026-12-22 deps.dev",
+        depsdev.TOOL_VERSION,
+    )
+    row = manifest["rows"][4]
+    body = (out / "replies" / row["sha256"][4:]).read_bytes()
+    assert (row["status"], row["bytes"], row["sha256"]) == (200, len(body), _hex(body)) and row["observed_utc"].endswith("Z")
+    assert depsdev.verify(out) == [] and depsdev.main(["--verify", str(out)]) == 0
+    (out / "replies" / row["sha256"][4:]).write_bytes(body + b" ")
+    assert depsdev.verify(out) == [f"row 4: reply bytes differ: {row['url']}"] and depsdev.main(["--verify", str(out)]) == 1
+    (out / "replies" / row["sha256"][4:]).write_bytes(body)
+    cut = {**manifest, "rows": manifest["rows"][:-1]}
+    (out / "manifest.json").write_text(json.dumps(cut), encoding="utf-8")
+    assert depsdev.verify(out) == ["the manifest does not list the fixed URLs"]
+    escaped = {**manifest, "rows": [{**manifest["rows"][0], "sha256": "hex:../../manifest.json"}, *manifest["rows"][1:]]}
+    (out / "manifest.json").write_text(json.dumps(escaped), encoding="utf-8")
+    assert depsdev.verify(out) == [f"row 0: not a digest: {manifest['rows'][0]['url']}"]
+
+
+def test_depsdev_bounds_every_reply_and_every_send(tmp_path: Path) -> None:
+    from optimus_gateway.dependency_fetch import Destination, Reply
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    replies = _depsdev_replies()
+    first = depsdev.urls("MAVEN", "org.springframework:spring-core", "7.0.11")[0]
+    replies[first] = {"status": 200, "body": "x" * (depsdev.MAX_REPLY_BYTES + 1)}
+    rows = depsdev.capture(tmp_path / "big", depsdev.rehearsal_transport(_rehearsal(tmp_path, replies)), release=None)["rows"]
+    assert (rows[0]["status"], rows[0]["reason"], rows[0]["attempts"], rows[0]["bytes"]) == (None, "reply_too_large", 1, 0)
+    assert depsdev.verify(tmp_path / "big") == []
+
+    class Down:
+        sends = 0
+
+        def exchange(self, destination: Destination, *, deadline: float) -> Reply:
+            Down.sends += 1
+            assert destination.host == "api.deps.dev" and destination.method == "GET" and destination.limit == depsdev.MAX_REPLY_BYTES
+            return Reply(503, b"")
+
+    rows = depsdev.capture(tmp_path / "down", Down(), release="r1")["rows"]
+    assert Down.sends == depsdev.MAX_SENDS and [row["attempts"] for row in rows[:2]] == [3, 3]
+    assert rows[-1]["reason"] == "send_cap" and rows[-1]["attempts"] == 0 and len(rows) == 12
+
+
+def test_depsdev_compare_reads_a_pypi_version_by_value_not_by_spelling(tmp_path: Path) -> None:
+    """The live capture of 2026-12-22 spells packaging 26.3 as 26.3.0: the same version, never "not listed"."""
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    replies = _depsdev_replies()
+    package, one, graph = depsdev.urls("PYPI", "packaging", "26.3")
+    key = {"system": "PYPI", "name": "packaging", "version": "26.3.0"}
+    replies[package]["body"] = {"versions": [{"versionKey": key, "isDefault": True}]}
+    replies[one]["body"] = {"versionKey": key}
+    nodes = [{"versionKey": {**key, "name": "idna", "version": v}, "relation": "DIRECT", "errors": []} for v in ("3.18.0",)]
+    replies[graph]["body"] = {"nodes": nodes, "edges": [], "error": ""}
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        '[[package]]\nname = "idna"\nversion = "3.18"\n\n'
+        '[[package]]\nname = "packaging"\nversion = "26.3"\ndependencies = [{ name = "idna" }]\n',
+        encoding="utf-8",
+    )
+    out = tmp_path / "capture"
+    depsdev.capture(out, depsdev.rehearsal_transport(_rehearsal(tmp_path, replies)), release=None)
+    (item,) = [i for i in depsdev.compare(out, lock=lock, corpora=[])["items"] if i["name"] == "packaging"]
+    assert item["discrepancies"] == [{"kind": "version_spelling", "dependency": None, "ours": "26.3", "depsdev": "26.3.0"}]
+
+
+def test_depsdev_compare_reports_discrepancies_coverage_freshness_and_leaves_the_decision_open(tmp_path: Path) -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    pom = (
+        b'<?xml version="1.0"?><project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+        b"<groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.12.2</version>"
+        b"<dependencies>"
+        b"<dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId><version>2.12.2</version></dependency>"
+        b"<dependency><groupId>org.x</groupId><artifactId>test-only</artifactId><version>1</version><scope>test</scope></dependency>"
+        b"<dependency><groupId>org.x</groupId><artifactId>opt</artifactId><version>1</version><optional>true</optional></dependency>"
+        b"</dependencies></project>"
+    )
+    path = "com/fasterxml/jackson/core/jackson-databind/2.12.2/jackson-databind-2.12.2.pom"
+    (tmp_path / "bodies").mkdir()
+    (tmp_path / "bodies" / "pom").write_bytes(pom)
+    index = tmp_path / "index.json"
+    exchange = {"method": "GET", "url": CENTRAL + path, "status": 200, "body_path": "bodies/pom", "body_sha256": _hex(pom)}
+    index.write_text(
+        json.dumps({"schema": "plan12-memory-m5a.corpus-index.v1", "exchanges": [{**exchange, "started_utc": AT}]}), encoding="utf-8"
+    )
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        '[[package]]\nname = "certifi"\nversion = "1.0"\n\n[[package]]\nname = "idna"\nversion = "2.0"\n\n'
+        '[[package]]\nname = "urllib3"\nversion = "1.0"\n\n'
+        '[[package]]\nname = "requests"\nversion = "2.34.2"\ndependencies = [\n    { name = "certifi" },\n    { name = "idna" },\n'
+        '    { name = "urllib3" },\n    { name = "colorama", marker = "sys_platform == \'win32\'" },\n]\n'
+        'sdist = { url = "https://example.invalid/r.tar.gz", upload-time = "2026-05-14T19:25:27.735Z" }\n',
+        encoding="utf-8",
+    )
+    out, report_path = tmp_path / "capture", tmp_path / "report.json"
+    depsdev.capture(out, depsdev.rehearsal_transport(_rehearsal(tmp_path, _depsdev_replies())), release=None)
+    args = ["--compare", str(out), "--lock", str(lock), "--corpus", f"{index}={tmp_path}", "--report", str(report_path)]
+    assert depsdev.main(args) == 0
+    report = json.loads(report_path.read_bytes())
+    items = {item["name"]: item for item in report["items"]}
+    assert report["capture"]["mode"] == "rehearsal" and report["assumptions"]
+    assert items["requests"]["discrepancies"] == [
+        {"kind": "only_ours", "dependency": "urllib3", "ours": "1.0", "depsdev": None},
+        {"kind": "only_depsdev", "dependency": "surprise", "ours": None, "depsdev": "1.0"},
+        {"kind": "version", "dependency": "idna", "ours": "2.0", "depsdev": "1.0"},
+    ]
+    assert items["requests"]["conditional_dependencies"] == ["colorama"]
+    assert items["requests"]["freshness"] == {
+        "ours_utc": "2026-05-14T19:25:27.735Z",
+        "ours_is": "uv.lock first upload",
+        "depsdev_published_utc": "2026-05-14T19:25:26Z",
+        "depsdev_default_version": None,
+    }
+    core = items["org.springframework:spring-core"]
+    assert core["coverage"] == {"package": "not_found", "version": "not_found", "dependencies": "not_found", "ours": "absent"}
+    assert core["discrepancies"] == []
+    databind = items["com.fasterxml.jackson.core:jackson-databind"]
+    assert databind["coverage"] == {"package": "ok", "version": "ok", "dependencies": "ok", "ours": "present"}
+    assert databind["discrepancies"] == [
+        {"kind": "version", "dependency": "com.fasterxml.jackson.core:jackson-core", "ours": "2.12.2", "depsdev": "2.12.1"}
+    ]
+    assert databind["freshness"]["ours_utc"] == "2026-12-11T10:00:00.000Z"
+    assert items["packaging"]["coverage"]["ours"] == "absent"
+    assert report["recommendation"] == {"owner": "#235", "decision": "", "rationale": "", "decided_by": "", "decided_on": ""}
+    reply = next((out / "replies").iterdir())
+    reply.write_bytes(reply.read_bytes() + b" ")
+    report_path.unlink()
+    assert depsdev.main(args) == 1 and not report_path.exists()  # a capture that fails verification is never compared
+
+
+# Task 8: case 3, the release note of a Boot starter (the description of its own POM).
+
+WEB = f"{BOOT}:spring-boot-starter-web:4.0.0"
+MVC = f"{BOOT}:spring-boot-starter-webmvc:4.0.0"
+NOTE = "(deprecated in favor of spring-boot-starter-webmvc)"
+
+
+def _note_controls(web_note: str = NOTE) -> dict[str, dict[str, Any]]:
+    def model(gav: str, body: str = "") -> bytes:
+        return _pom(gav).replace(b"</project>", f"{body}</project>".encode())
+
+    parent = model(
+        f"{BOOT}:spring-boot-starter-parent:4.0.0",
+        "<packaging>pom</packaging><dependencyManagement><dependencies><dependency>"
+        f"<groupId>{BOOT}</groupId><artifactId>spring-boot-starter-web</artifactId><version>4.0.0</version>"
+        "</dependency></dependencies></dependencyManagement>",
+    )
+    models = {
+        f"{BOOT}:spring-boot-starter-parent:4.0.0": parent,
+        WEB: model(WEB, f"<description>Starter for web {web_note}</description>"),
+        MVC: model(MVC, "<description>Starter for Spring MVC</description>"),
+    }
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": AT}
+    payload = []
+    for gav, body in models.items():
+        payload += [
+            {**row, "url": _url(gav), "reply_body": body.decode()},
+            {**row, "url": _url(gav) + ".sha1", "reply_body": hashlib.sha1(body).hexdigest()},
+        ]
+    for url in (
+        "https://start.spring.io/",
+        "https://start.spring.io/dependencies?bootVersion=4.0.0",
+        f"{CENTRAL}org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml",
+    ):
+        payload.append({**row, "url": url, "status": 404, "reply_body": ""})
+    project = (
+        "<project><modelVersion>4.0.0</modelVersion><groupId>dev.test.alpha.workspace</groupId><artifactId>root</artifactId>"
+        f"<version>1.0.0</version><parent><groupId>{BOOT}</groupId><artifactId>spring-boot-starter-parent</artifactId>"
+        f"<version>4.0.0</version></parent><dependencies><dependency><groupId>{BOOT}</groupId>"
+        "<artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>"
+    )
+    return {
+        "models": {"schema": ev1.CONTROL_SCHEMA, "kind": "transport", "name": "models", "payload": payload},
+        "reader": {"schema": ev1.CONTROL_SCHEMA, "kind": "reader", "name": "reader", "payload": {"files": {"pom.xml": project}}},
+    }
+
+
+def _note_world(tmp: Path, *, captured: str = f"{BOOT}:spring-boot:4.1.3", **control: str) -> ev2.Verified:
+    """The corpus serves the Boot group too, as the pinned one does."""
+    repo, kit, _ = _world(tmp, rows=_served(captured), control_files=_note_controls(**control))
+    return _load(repo, kit)
+
+
+def _note_form(controls: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    [body] = [row["reply_body"] for row in controls["models"]["payload"] if row["url"] == _url(WEB)]
+    claim = {"starter": WEB, "verdict": "deprecated", "replacement": MVC, "note_sha256": _hex(body.encode()), "basis": "release-note"}
+    return {**FORM, "mirrors": "3", "release_notes": [claim]}
+
+
+def test_case_3_is_scored_and_owes_its_public_form() -> None:
+    assert dict(codec2.HELD) == {} and ev2.MIRROR_OPERATIONS["3"] == ("advice", "maven")
+    assert not any("Task 8" in entry for entry in ev2.PENDING_SLICES)
+    assert "Task 10: a public form for case 3" in ev2.PILOT_OWED
+    assert set(codec2.SHAPES["3"]["required"]["release_notes"]["items"]["required"]) == {
+        "starter",
+        "verdict",
+        "replacement",
+        "note_sha256",
+        "basis",
+    }
+
+
+def test_case_3_projects_the_products_note_rows_and_scores_them(tmp_path: Path) -> None:
+    loaded = _note_world(tmp_path)
+    form = _note_form(_note_controls())
+    assert ev2.project_form(loaded, form, {}) == {"release_notes": form["release_notes"]}
+    assert ev2.evaluate_form(loaded, "c3", form, {})["status"] == "PASS"
+    wrong = {**form, "release_notes": [{**form["release_notes"][0], "replacement": f"{BOOT}:spring-boot-starter-other:4.0.0"}]}
+    assert ev2.evaluate_form(loaded, "c3", wrong, {})["gates"] == ["release_note"]
+
+
+def test_case_3_reads_a_note_it_cannot_prove_as_unknown(tmp_path: Path) -> None:
+    loaded = _note_world(tmp_path, web_note="(deprecated in favor of spring-boot-starter-web)")
+    record = ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
+    assert record == {
+        "release_notes": [{"starter": WEB, "verdict": "unknown", "replacement": "", "note_sha256": "", "basis": "release-note"}]
+    }
+
+
+def test_case_3_regression_controls_each_fail_the_scorer(tmp_path: Path) -> None:
+    loaded = _note_world(tmp_path)
+    controls = ev2.regression_controls(loaded, {"c3": _note_form(_note_controls())})
+    assert set(controls) == {
+        f"c3:{name}"
+        for name in (
+            "verdict-flipped",
+            "replacement-changed",
+            "note-digest-changed",
+            "claim-dropped",
+            "basis-called-published",
+            "replacement-missing",
+            "note-withdrawn",
+        )
+    }
+    assert set(controls.values()) == {"PASS"}, controls
+
+
+def test_a_case_3_mirror_never_answers_over_a_captured_reply(tmp_path: Path) -> None:
+    loaded = _note_world(tmp_path, captured=WEB)
+    with pytest.raises(ev2.Unprojected, match="the corpus also serves"):
+        ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
+
+
+def test_a_case_3_form_with_nothing_proven_has_no_proof_to_withdraw(tmp_path: Path) -> None:
+    own = "(deprecated in favor of spring-boot-starter-web)"
+    loaded = _note_world(tmp_path, web_note=own)
+    form = {**FORM, "mirrors": "3"}
+    form.update(ev2.project_form(loaded, form, {}))
+    controls = ev2.regression_controls(loaded, {"c3": form})
+    assert not {"c3:replacement-missing", "c3:note-withdrawn"} & set(controls)
+    assert set(controls.values()) == {"PASS"}, controls

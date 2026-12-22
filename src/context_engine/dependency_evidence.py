@@ -29,6 +29,7 @@ from context_engine.maven_model import Coordinate, CoordinateRejected, check_ver
 
 SUPPORT_SCHEMA = "optimus.dependency.spring_support/1"
 UNDATED_ROW_DAYS = 30  # a snapshot row without a stated support end expires 30 days after its observation
+CENTRAL_VALIDITY = timedelta(hours=24)  # how long a refreshable Central observation backs an approval receipt
 BOOT_GROUP, CLOUD_GROUP = "org.springframework.boot", "org.springframework.cloud"
 BOOT_PARENT, BOOT_BOM, CLOUD_BOM = "spring-boot-starter-parent", "spring-boot-dependencies", "spring-cloud-dependencies"
 STATIC_LABEL = "static estimate from declared POMs, not a resolved build"
@@ -638,7 +639,7 @@ class AdvisoryCoverage:
 # --- operation results and rendering ----------------------------------------------------------------------------------
 
 
-Basis = Literal["declared", "estimate", "lock", "published", "native", "native-only"]
+Basis = Literal["declared", "estimate", "lock", "published", "native", "native-only", "release-note"]
 _BASIS = re.compile(r" \[basis: (" + "|".join(get_args(Basis)) + r")\]\Z")
 
 

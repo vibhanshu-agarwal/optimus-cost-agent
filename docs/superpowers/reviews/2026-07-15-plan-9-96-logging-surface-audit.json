@@ -8321,6 +8321,62 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a2_depsdev:rehearsal_transport:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a rehearsal fixture's reply object into the bytes the fixture transport serves; nothing is logged or written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:capture:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the manifest and one event per fetch hold only the fixed public URL, HTTP status, a fixed stop reason, byte count, SHA-256, attempt count, UTC times, tool version and the operator's release name; no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:capture:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints one JSON line per fetch with the fixed public URL, status, fixed stop reason, byte count, digest, attempts and time; no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the verify result (fixed problem texts) and the comparison report of public package coordinates and versions; no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_compare_reports_discrepancies_coverage_freshness_and_leaves_the_decision_open",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the verify result as one JSON line of fixed problem texts; no file content, body or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:refuse:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes one of the fixed refusal reasons; no input value is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_never_sends_without_a_release",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:refuse:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints one of the fixed refusal reasons; no input value is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_never_sends_without_a_release",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m5a_evaluate:canonical:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: serializes the evaluator's own report (custody verdicts, per-case field names and gate ids, fuzz counts) as sorted-key JSON for the fresh output; no gold value is ever loaded in rehearsal and nothing is logged.",

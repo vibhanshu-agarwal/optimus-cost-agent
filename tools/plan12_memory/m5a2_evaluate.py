@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
+from context_engine.dependency_evidence import BOOT_GROUP
 from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a_evaluate as m5a1
 from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json, write_canonical
@@ -61,11 +62,11 @@ CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8", "gradle-inventory", "uv-
 PENDING_SLICES: Final = (
     "Task 10: the corpus projections, and the operation-table cells no form scores yet: uv why, conflicts and diff; Gradle and uv"
     " advisories, compatibility, advice and lookup",
-    "Task 8: case 3's release-note projection and its regression control",
 )
 PILOT_KINDS: Final = ("4", "5", "6", "7", "gradle-inventory", "uv-inventory", "support")  # each needs a passing form
 PILOT_OWED: Final = (  # Fable's pilot review, finding 3: no public form rehearses these, and sealing needs one
     "Task 10: a public form for case 1",
+    "Task 10: a public form for case 3",
     "Task 10: a public form for case 2's notes and coverage",
 )
 FORM_KEYS: Final = frozenset({"conventions_sha256", *m5a1.ADDED_TWIN_KEYS})  # a form's own keys: outside its shape
@@ -477,7 +478,9 @@ def _session(
 
 
 @contextlib.contextmanager
-def mirror_session(loaded: Verified, controls: Sequence[str], *, direct: bool = False) -> Iterator[tuple[Any, dict[str, Any]]]:
+def mirror_session(
+    loaded: Verified, controls: Sequence[str], *, direct: bool = False, shared: frozenset[str] = frozenset()
+) -> Iterator[tuple[Any, dict[str, Any]]]:
     """A synthetic mirror: the named reader controls' files as the workspace, the named transport controls as the Gateway's
     only replies, their Central groups listed for this replay alone (mechanism credit, as M5a-1's mirror)."""
     from optimus_security.dependency_policy import parse_policy
@@ -485,13 +488,16 @@ def mirror_session(loaded: Verified, controls: Sequence[str], *, direct: bool = 
     exchanges, files, rows = _control_exchanges(loaded, controls)
     groups = m5a1._central_groups(url for _method, url, _digest in exchanges)
     captured = m5a1._central_groups(row["url"] for row in loaded.index["exchanges"] if isinstance(row.get("url"), str))
-    if set(groups) & set(captured):
-        raise Unprojected(f"a synthetic group the corpus also serves: {sorted(set(groups) & set(captured))}")
+    if clash := set(groups) & set(captured) - shared:
+        raise Unprojected(f"a synthetic group the corpus also serves: {sorted(clash)}")
+    # a case whose subject is a real group (case 3: only Boot starters have notes) still never answers over a capture
+    if shared and {url for _method, url, _digest in exchanges} & {row.get("url") for row in loaded.index["exchanges"]}:
+        raise Unprojected("a synthetic reply for a URL the corpus also serves")
     environ = dict(m5a1._APPROVED_POLICY)
     if direct:
         environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE"] = "true"
-    if groups:
-        environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(groups)
+    if added := [group for group in groups if group not in shared]:  # a shared group is already approved: listing it twice is off
+        environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(added)
     encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
     with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows) as (session, record):
         record["synthetic_groups"] = groups
@@ -793,6 +799,7 @@ def score(
 # --- slices 4a and 4b: the mirror projections and their regression controls (Fable 5.2 reviews 4 and 5) -------------------------
 
 MIRROR_OPERATIONS: Final = {  # each mirror form's operation and ecosystem
+    "3": ("advice", "maven"),
     "4": ("inventory", "maven"),
     "5": ("why", "maven"),
     "6": ("conflicts", "maven"),
@@ -1102,14 +1109,50 @@ def _observe_support(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any
     }
 
 
+_NOTE_ROW: Final = re.compile(
+    r"release note: (\S+): (?:deprecated in favor of \S+ \(POM sha256 ([0-9a-f]{64}), observed \S+\); (\S+) verified on Central"
+    r"|unknown: .+) \[basis: ([^\]]+)\]"
+)
+
+
+def _project3(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+    """The advice's `release note` rows, over the form's controls or its corpus workspace."""
+    if _corpus_root(form) is None:
+        opened = mirror_session(loaded, m5a1.mirror_controls(form), shared=frozenset({BOOT_GROUP}))
+    else:
+        opened = _graph_session(loaded, form)
+    with opened as (session, _record):
+        result = session.advice(phase="explicit")
+    claims = []
+    for row in result.rows:
+        if not row.startswith("release note: "):
+            continue
+        match = _NOTE_ROW.fullmatch(row)
+        if match is None:
+            raise Unprojected("a release-note row outside its form")
+        starter, digest, replacement, basis = match.groups()
+        claims.append(
+            {
+                "starter": starter,
+                "verdict": "deprecated" if digest else "unknown",
+                "replacement": replacement or "",
+                "note_sha256": f"hex:{digest}" if digest else "",
+                "basis": basis,
+            }
+        )
+    return {"release_notes": claims}
+
+
 def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """The product's record for one mirror form over the successor session: M5a-1's pure projections, the successor's notes and
-    labels. `forms` are the sibling forms a coordinate reference may name. Case 3 is held (Task 8)."""
+    labels. `forms` are the sibling forms a coordinate reference may name."""
     kind = str(form.get("mirrors"))
     if kind in codec2.HELD:
         raise Unprojected(f"case {kind} is held: {codec2.HELD[kind]}")
     if kind not in MIRROR_OPERATIONS:
         raise Unprojected(f"no mirror projection for case {kind}")
+    if kind == "3":
+        return _project3(loaded, form)
     if kind == "gradle-inventory":
         return gradle_record(*_observe_gradle(loaded, form))
     if kind == "uv-inventory":
@@ -1245,6 +1288,56 @@ def _support_rejections(base: Mapping[str, Any]) -> list[_Run]:
     ]
 
 
+def _note_claim_rejections(base: Mapping[str, Any]) -> list[_Run]:
+    """Each field of the first release-note claim made wrong, and the claim dropped."""
+    claims = base["release_notes"]
+    first = claims[0] if claims else {}
+    changes = (
+        ("verdict-flipped", {"verdict": "unknown" if first.get("verdict") == "deprecated" else "deprecated"}),
+        ("replacement-changed", {"replacement": f"{first.get('replacement', '')}.x"}),
+        ("note-digest-changed", {"note_sha256": "hex:" + "0" * 64}),
+        ("basis-called-published", {"basis": "published"}),
+    )
+    out = [(name, _with(base, "release_notes", _changed_entry(lambda c: True, **change)), "release_note") for name, change in changes]
+    return [*out, ("claim-dropped", _with(base, "release_notes", lambda c: c[1:]), "release_note")]
+
+
+def _note_replays(loaded: Verified, form: Mapping[str, Any], base: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
+    """The product asked again with the proof gone: the replacement's POM missing, then the starter's note withdrawn."""
+    from optimus_gateway.dependency_fetch import central_path
+
+    claim: Mapping[str, Any] = next((c for c in base["release_notes"] if c["verdict"] == "deprecated"), {})
+    if not claim or _corpus_root(form) is not None:  # nothing proven to withdraw, or proof no control serves
+        return []
+
+    def pom_url(gav: str) -> str:
+        group, artifact, version = gav.split(":")
+        return "https://repo1.maven.org" + central_path(group, artifact, version, f"{artifact}-{version}.pom")
+
+    note, successor = pom_url(claim["starter"]), pom_url(claim["replacement"])
+    rows = [r for c in loaded.controls.values() if c.get("kind") == "transport" for r in c["payload"]]
+    silent = {r["url"]: re.sub(r"<description>.*?</description>", "", r["reply_body"], flags=re.S) for r in rows if r["url"] == note}
+    withdrawn = {
+        **{url: {"reply_body": body} for url, body in silent.items()},
+        **{
+            url + ".sha1": {"reply_body": hashlib.sha1(body.encode("utf-8"), usedforsecurity=False).hexdigest()}
+            for url, body in silent.items()
+        },
+    }
+
+    def ask(changes: Mapping[str, Mapping[str, Any]]) -> Any:
+        controls = {
+            name: {**c, "payload": [{**r, **changes.get(r["url"], {})} for r in c["payload"]]} if c.get("kind") == "transport" else c
+            for name, c in loaded.controls.items()
+        }
+        return functools.partial(project_form, dataclasses.replace(loaded, controls=controls), form, {})
+
+    return [
+        ("replacement-missing", ask({successor: {"status": 404, "reply_body": ""}}), "release_note"),
+        ("note-withdrawn", ask(withdrawn), "release_note"),
+    ]
+
+
 def _relabelled(record: Mapping[str, Any], basis: str) -> list[str]:
     return sorted({label.replace("[basis: lock]", f"[basis: {basis}]") for label in record["labels"]})
 
@@ -1321,6 +1414,10 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
             for label, wrong, gate in _shared_claims(kind, product):
                 judge(f"{name}:{label}", {gate}, kind, {**form, **wrong}, functools.partial(dict, wrong))
             for label, produce, gate in _replays(loaded, base) if kind == "uv-inventory" else ():
+                judge(f"{name}:{label}", {gate}, kind, base, produce)
+        elif kind == "3":
+            runs += _note_claim_rejections(base)
+            for label, produce, gate in _note_replays(loaded, form, base):
                 judge(f"{name}:{label}", {gate}, kind, base, produce)
         elif kind == "6":
             runs += m5a1._conflict_rejections(base)
