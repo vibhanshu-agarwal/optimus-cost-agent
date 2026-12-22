@@ -156,10 +156,14 @@ def _bounded(root: Path, name: str) -> bytes | None:
     path = root / name
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        if path.resolve(strict=True) != root.resolve(strict=True) / name:
-            return None
         with os.fdopen(os.open(path, flags), "rb") as file:
-            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            opened = os.fstat(file.fileno())
+            # after the open, so a folder swapped under it is seen: what was opened must be the capture's own file
+            if not (
+                stat.S_ISREG(opened.st_mode)
+                and path.resolve(strict=True) == root.resolve(strict=True) / name
+                and os.path.samestat(opened, os.lstat(path))
+            ):
                 return None
             data = file.read(MAX_REPLY_BYTES + 1)
     except OSError:

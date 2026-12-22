@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -64,6 +64,19 @@ KNOWN_CONFIGURATIONS = frozenset(
         "testFixturesImplementation",
     }
 )
+_TEST = ("testCompileClasspath", "testRuntimeClasspath")
+_ALL = ("compileClasspath", "runtimeClasspath", *_TEST)
+# the resolvable configurations a declaration reaches, whose lock rows speak for it; any other name's reach is unknown
+RESOLVED_IN: Mapping[str, tuple[str, ...]] = {
+    "api": _ALL,
+    "implementation": _ALL,
+    "compileOnly": ("compileClasspath",),
+    "compileOnlyApi": ("compileClasspath",),
+    "runtimeOnly": ("runtimeClasspath", "testRuntimeClasspath"),
+    "testImplementation": _TEST,
+    "testCompileOnly": ("testCompileClasspath",),
+    "testRuntimeOnly": ("testRuntimeClasspath",),
+}
 _CONTROL_WORDS = frozenset({"if", "else", "for", "when", "while", "try", "catch", "finally", "switch", "do"})
 _CONVENTION_BLOCKS = frozenset({"allprojects", "subprojects", "configure", "project", "configurations"})
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -83,6 +96,11 @@ _SOURCE_COMPATIBILITY = re.compile(
     r"""(?:java\.)?sourceCompatibility\s*=\s*(?:JavaVersion\.VERSION_(\d{1,2}(?:_\d{1,2})?)|(['"]?)(\d{1,2}(?:\.\d{1,2})?)\2)"""
 )
 BOOT_PLUGIN = "org.springframework.boot"
+# rules this scanner does not interpret that can set another version than the one a declaration states
+_VERSION_RULE = re.compile(
+    r"\b(?:resolutionStrategy|dependencySubstitution|dependencyManagement|eachDependency|force|useVersion|useTarget|strictly)\b"
+    r"|\bapply\s*\(?\s*from\b|spring-boot\.version"
+)
 
 
 class GradleRejected(ValueError):
@@ -124,6 +142,7 @@ class GradleScan:
     unresolved: tuple[Unresolved, ...]
     truncated: bool = False
     facts: tuple[BaselineFact, ...] = ()
+    version_rules: bool = False  # the file holds a rule that can set another version than a declaration states
 
 
 @dataclass(frozen=True)
@@ -716,8 +735,8 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
         text = data.decode("utf-8-sig")  # else the mark hides the first statement
     except UnicodeDecodeError as error:
         raise GradleRejected("build_file_not_utf8") from error
-    scanner = _Scanner(path, catalog)
-    for kind, segment, line in _segments(text):
+    scanner, segments = _Scanner(path, catalog), _segments(text)
+    for kind, segment, line in segments:
         if scanner.truncated:
             break
         if kind == "open":
@@ -726,7 +745,8 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
             scanner.leave()
         elif segment:
             scanner.statement(segment, line)
-    return GradleScan(tuple(scanner.declarations), tuple(scanner.unresolved), scanner.truncated, tuple(scanner.facts))
+    rules = any(_VERSION_RULE.search(segment) for _kind, segment, _line in segments)
+    return GradleScan(tuple(scanner.declarations), tuple(scanner.unresolved), scanner.truncated, tuple(scanner.facts), rules)
 
 
 def _segments(text: str) -> list[tuple[Literal["open", "close", "statement"], str, int]]:

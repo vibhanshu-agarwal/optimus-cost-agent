@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from context_engine.dependency_evidence import OperationResult, fits, render
+from context_engine.gradle_dependency import GradleDeclaration, GradleLock, GradleScan, LockEntry
 from context_engine.maven_model import project_pom
 from optimus.context import dependency_service, dependency_turn
 from optimus.context.dependency_release_notes import eligible, parse_note
@@ -191,33 +192,89 @@ UNREAD = "release notes: 1 starter(s) without a readable version were not read"
 GRADLE_WEB = "    implementation 'org.springframework.boot:spring-boot-starter-web'\n"
 
 
+STATED = "release notes: without a lock entry, a starter is read at the version the build file states; Gradle may select another"
+MAIN = "compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath"
+FORCE = "}\nconfigurations.configureEach {\n    resolutionStrategy {\n        force 'org.springframework.boot:spring-boot-starter-web:3.5.0'\n    }\n"
+
+
 @pytest.mark.parametrize(
     ("lines", "lock", "noted"),
     [
-        ("    implementation enforcedPlatform('org.springframework.boot:spring-boot-dependencies:3.5.0')\n" + GRADLE_WEB, None, False),
-        ("    implementation platform('org.springframework.boot:spring-boot-dependencies:4.0.0')\n" + GRADLE_WEB, None, True),
-        ("    implementation platform('com.acme:platform:1')\n" + GRADLE_WEB, None, False),
-        ('    implementation platform("com.acme:platform:$v")\n' + GRADLE_WEB, None, False),
+        ("    implementation enforcedPlatform('org.springframework.boot:spring-boot-dependencies:3.5.0')\n" + GRADLE_WEB, "", False),
+        ("    implementation platform('org.springframework.boot:spring-boot-dependencies:4.0.0')\n" + GRADLE_WEB, "", True),
+        ("    implementation platform('com.acme:platform:1')\n" + GRADLE_WEB, "", False),
+        ('    implementation platform("com.acme:platform:$v")\n' + GRADLE_WEB, "", False),
         (
             GRADLE_WEB + "    constraints {\n        implementation 'org.springframework.boot:spring-boot-starter-web:3.5.0'\n    }\n",
-            None,
+            "",
             False,
         ),
-        ("    implementation enforcedPlatform('com.acme:platform:1')\n" + GRADLE_WEB, "4.0.0", True),  # the lock says what resolved
-        (GRADLE_WEB, "3.5.0", False),
+        (GRADLE_WEB + FORCE, "", False),
+        (GRADLE_WEB + "}\ndependencyManagement {\n    imports {\n        mavenBom 'com.acme:bom:1'\n    }\n", "", False),
+        (GRADLE_WEB + "}\next['spring-boot.version'] = '3.5.0'\next {\n", "", False),
+        (GRADLE_WEB + "}\napply from: 'versions.gradle'\next {\n", "", False),
+        (GRADLE_WEB + FORCE, "4.0.0=" + MAIN, True),  # the lock says what resolved
+        (GRADLE_WEB, "3.5.0=" + MAIN, False),
+        (GRADLE_WEB.replace("web'", "web:4.0.0'"), "3.5.0=legacyClasspath", True),  # another configuration's row says nothing here
+        (GRADLE_WEB.replace("implementation", "testImplementation"), "4.0.0=testCompileClasspath,testRuntimeClasspath", True),
+        (GRADLE_WEB.replace("implementation", "custom") + FORCE, "4.0.0=" + MAIN, False),  # what `custom` feeds is unknown
     ],
-    ids=["enforced", "agreeing", "foreign-platform", "unread-platform", "constraint", "locked", "locked-elsewhere"],
+    ids=[
+        "enforced",
+        "agreeing",
+        "foreign-platform",
+        "unread-platform",
+        "constraint",
+        "forced",
+        "managed",
+        "property",
+        "script",
+        "locked",
+        "locked-elsewhere",
+        "locked-for-another",
+        "locked-for-test",
+        "custom",
+    ],
 )
-def test_a_gradle_starter_is_read_only_at_a_version_the_build_supports(lines: str, lock: str | None, noted: bool, tmp_path: Path) -> None:
+def test_a_gradle_starter_is_read_only_at_a_version_the_build_supports(lines: str, lock: str, noted: bool, tmp_path: Path) -> None:
     old = f"{BOOT}:spring-boot-starter-web:3.5.0"
     build = "plugins { id 'org.springframework.boot' version '4.0.0' }\ndependencies {\n" + lines + "}\n"
     files = {"build.gradle": build.encode()}
     if lock:
-        files["gradle.lockfile"] = f"{BOOT}:spring-boot-starter-web:{lock}=runtimeClasspath\nempty=\n".encode()
+        files["gradle.lockfile"] = f"{BOOT}:spring-boot-starter-web:{lock}\nempty=\n".encode()
     with _online(*_real(), (old, _described(old, "Starter"))) as used:
         result = _advice(used, tmp_path, files)
+    governed = bool(lock) and "legacy" not in lock and "custom" not in lines
     assert _notes(result) == ([CONFIRMED] if noted else [])
-    assert (UNREAD in result.frontier) == (not noted and lock is None)
+    assert (UNREAD in result.frontier) == (not noted and not governed)
+    assert (STATED in result.frontier) == (noted and not governed)  # a version the build file states is never called the one in use
+
+
+def test_a_configuration_the_lock_leaves_out_is_not_called_locked(tmp_path: Path) -> None:
+    """Only the test classpath is locked, at 3.5.0: the build file's 4.0.0 still speaks for the others."""
+    old = f"{BOOT}:spring-boot-starter-web:3.5.0"
+    build = "plugins { id 'org.springframework.boot' version '4.0.0' }\ndependencies {\n" + GRADLE_WEB + "}\n"
+    files = {"build.gradle": build.encode(), "gradle.lockfile": f"{old}=testRuntimeClasspath\nempty=\n".encode()}
+    with _online(*_real(), (old, _described(old, "Starter"))) as used:
+        result = _advice(used, tmp_path, files)
+    assert _notes(result) == [CONFIRMED] and STATED in result.frontier
+
+
+def test_starters_are_selected_in_one_pass_over_the_build_and_its_lock() -> None:
+    passes: list[str] = []
+
+    class Counted(tuple[object, ...]):
+        def __iter__(self) -> Iterator[object]:
+            passes.append("pass")
+            return super().__iter__()
+
+    names = [f"spring-boot-starter-n{index}" for index in range(60)]
+    declared = Counted(GradleDeclaration("implementation", BOOT, name, None, "module", "build.gradle:1") for name in names)
+    entries = Counted(LockEntry(BOOT, name, "4.0.0", tuple(MAIN.split(","))) for name in names)
+    estimate = dependency_service.GradleEstimate("", GradleScan(declared, ()), GradleLock(entries, ()), ())  # type: ignore[arg-type]
+    found, stated = dependency_service._gradle_starters(estimate)
+    assert found == [(name, {"4.0.0"}, True) for name in sorted(names)] and stated == set()
+    assert len(passes) <= 4
 
 
 def test_a_gradle_line_that_cannot_be_read_is_a_stated_limit(tmp_path: Path) -> None:

@@ -1894,7 +1894,7 @@ def test_depsdev_reads_each_capture_file_once_and_never_past_its_cap(tmp_path: P
     assert report.read_text(encoding="utf-8") == "mine"
 
 
-def test_depsdev_reads_only_regular_files_inside_the_capture(tmp_path: Path) -> None:
+def test_depsdev_reads_only_regular_files_inside_the_capture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tools.plan12_memory import m5a2_depsdev as depsdev
 
     out = tmp_path / "capture"
@@ -1906,6 +1906,14 @@ def test_depsdev_reads_only_regular_files_inside_the_capture(tmp_path: Path) -> 
     path.mkdir()
     assert depsdev.verify(out) == differs
     path.rmdir()
+    outside.replace(path)
+    outside.write_bytes(path.read_bytes())
+    with monkeypatch.context() as patch:  # the folder is swapped between the check of the name and the open
+        real_open = os.open
+        patch.setattr(depsdev.os, "open", lambda name, flags: real_open(outside if Path(name) == path else name, flags))
+        assert depsdev.verify(out) == differs
+    assert depsdev.verify(out) == []
+    path.unlink()
     if hasattr(os, "mkfifo"):  # with no writer, a blocking open would wait for ever
         os.mkfifo(path)
         assert depsdev.verify(out) == differs
