@@ -1182,11 +1182,20 @@ def _declared_key(requirement: Requirement, extra: str, sources: Mapping[str, st
 
 def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
     """The versions of each registry package the lock can put in an environment of its projects on ``target``, with any of their extras
-    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out."""
+    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out. Every version is
+    given where the lock does not say which one a workspace's own group takes."""
+    supported = [_decide(_marker(text), target) for text in _list(lock.settings.get("environments", []))]
+    python = lock.requires_python
+    if supported and not any(supported) or python is not None and not python.contains(target["python_full_version"], prereleases=True):
+        return {}
     found: dict[str, list[str]] = {}
     done: set[tuple[int, str]] = set()
-    queue = [(package, extra) for package in lock.packages if package.source == "workspace" for extra in ("", *package.optional)]
-    grouped = [edge for package in lock.packages if package.source == "workspace" for edges in package.groups.values() for edge in edges]
+    projects = [package for package in lock.packages if package.source == "workspace" and package.name in lock.inside]
+    queue = [(package, extra) for package in projects for extra in ("", *package.optional)]
+    grouped = [edge for package in projects for edges in package.groups.values() for edge in edges]
+    for name, extras, _specifier, marker, _extra, _reference in (key for keys in lock.root_groups.values() for key in keys):
+        if _decide(_marker(marker) if marker else None, target):
+            queue += [(package, extra) for package in lock.rows.get(name, {}).values() for extra in ("", *filter(None, extras.split(",")))]
     while queue or grouped:
         edges: Iterable[LockEdge] = grouped
         if not grouped:

@@ -183,6 +183,7 @@ TEST_STOP_REASONS = {
     "containment_failed": "TEST_CONTAINMENT_FAILED",
     "stop_unconfirmed": "TEST_STOP_UNCONFIRMED",
     "not_started": "TEST_NOT_STARTED",  # #700: the launch failed (pytest missing): nothing ran
+    "output_limit": "TEST_OUTPUT_LIMIT",
     "files_left": "TEST_FILES_LEFT",  # a native check finished, and its copy of the workspace could not be removed
 }
 

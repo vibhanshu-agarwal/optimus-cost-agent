@@ -1939,3 +1939,41 @@ def test_the_versions_a_lock_can_put_in_one_environment() -> None:
     assert (old["numpy"], new["numpy"]) == (["1.26.4"], ["2.1.0"])
     assert "colorama" not in old and new["colorama"] == ["0.4.6"]
     assert {"orjson", "ruff", "pytest", "internal-auth", "psycopg-binary"} <= old.keys()  # any extra and group, and what a member brings
+
+
+_ROW = '[[package]]\nname = "{}"\nversion = "{}"\nsource = {{ registry = "https://pypi.org/simple" }}\n'
+
+
+def _here(body: str, head: str = "", python: str = "3.12.4") -> dict[str, list[str]]:
+    lock = parse_uv_lock(f"version = 1\nrevision = 3\n{head}\n{body}".encode())
+    return versions_for(lock, target_environment(python=python, platform="linux"))
+
+
+def test_a_folder_the_environment_does_not_take_brings_nothing() -> None:
+    app = '[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\n'
+    app += """dependencies = [{ name = "winonly", marker = "sys_platform == 'win32'" }]\n"""
+    folder = '[[package]]\nname = "winonly"\nversion = "1"\nsource = { directory = "../winonly" }\ndependencies = [{ name = "idna" }]\n'
+    assert _here(app + folder + _ROW.format("idna", "3.7")) == {}
+
+
+def test_a_root_that_is_no_project_has_its_groups_too() -> None:
+    groups = (
+        '[manifest]\n[manifest.dependency-groups]\ndev = [{ name = "ruff" }, { name = "tool", marker = "sys_platform == \'win32\'" }]\n'
+    )
+    rows = _ROW.format("ruff", "1.0") + _ROW.format("tool", "1.0")
+    assert _here(groups + rows) == {"ruff": ["1.0"]}
+    assert sorted(_here(groups + rows + _ROW.format("ruff", "2.0"))["ruff"]) == ["1.0", "2.0"]  # the lock does not say which one
+
+
+@pytest.mark.parametrize(
+    ("head", "applies"),
+    [
+        ('requires-python = ">=3.12"', True),
+        ('requires-python = ">=3.13"', False),
+        ("supported-markers = [\"sys_platform == 'linux'\", \"sys_platform == 'darwin'\"]", True),
+        ("supported-markers = [\"sys_platform == 'win32'\"]", False),
+    ],
+)
+def test_an_environment_the_lock_leaves_out_has_no_versions(head: str, applies: bool) -> None:
+    app = '[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "idna" }]\n'
+    assert _here(app + _ROW.format("idna", "3.7"), head) == ({"idna": ["3.7"]} if applies else {})

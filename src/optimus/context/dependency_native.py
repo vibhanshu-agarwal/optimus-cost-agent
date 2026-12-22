@@ -552,8 +552,7 @@ class NativeChecks:
             "packages": _sha("\n".join(names).encode()),
         }
         version = re.search(r"^version(?:_info)?\s*=\s*([0-9]+\.[0-9]+\.[0-9]+)", _text(config), re.M)
-        kind = re.search(r"^implementation\s*=\s*(\w+)", _text(config), re.M)
-        exact = version.group(1) if version and (kind is None or kind.group(1).lower() == "cpython") else ""
+        exact = version.group(1) if version else ""
         label = f"uv with the project's Python {exact}" if exact else "uv with the project's Python"
         return _Tool(label, exact, Path(found).resolve().as_posix(), python.as_posix(), "", root, digests, "", {})
 
@@ -633,6 +632,8 @@ class NativeChecks:
             system = self._environ.get("SYSTEMROOT", "C:\\Windows")
             env = {"SYSTEMROOT": system, "WINDIR": system, "SYSTEMDRIVE": self._environ.get("SYSTEMDRIVE", "C:")}
             env |= {"USERPROFILE": str(self._home), "TEMP": temporary, "TMP": temporary}
+            # Python asks Windows for the machine and reads this when the answer is late; the import script compares it
+            env["PROCESSOR_ARCHITECTURE"] = self._environ.get("PROCESSOR_ARCHITECTURE") or platform.machine()
             path = [f"{system}\\System32"]
         else:
             env = {"HOME": str(self._home), "TMPDIR": temporary, "LC_ALL": "C.UTF-8"}
@@ -719,12 +720,7 @@ class NativeChecks:
             here = scratch.as_posix()
             invocation = replace(prepared.invocation, scratch=here)
             env = {name: value.replace(_SCRATCH, str(scratch) if name != "PATH" else here) for name, value in prepared.env.items()}
-            try:
-                finished = execute(invocation, env, log)
-            except CommandStopped as stopped:
-                if stopped.outcome == "output_limit":
-                    return NativeResult("unresolved", "report_too_large")
-                raise
+            finished = execute(invocation, env, log)
         try:
             result = self._result(recipe, finished, scratch, prepared.build_files)
             # it has run: `check` would say that nothing did
@@ -762,11 +758,13 @@ class NativeChecks:
 
 
 def _read_whole(path: Path, limit: int) -> bytes:
-    """A file the tool wrote: a plain file of at most `limit` bytes, so nothing it left there can hold or fill this process."""
+    """A file the tool wrote: a plain file of at most `limit` bytes in the scratch folder itself, so nothing it left there can hold or
+    fill this process, or stand for a file elsewhere."""
     try:
         # the open file is what is looked at, and opening a pipe does not wait for its writer
         with open(os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)), "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            named, opened = os.lstat(path), os.fstat(handle.fileno())
+            if not stat.S_ISREG(named.st_mode) or not os.path.samestat(named, opened) or path.resolve() != path:
                 raise NativeUnavailable("malformed")
             data = handle.read(limit + 1)
     except OSError:
@@ -875,8 +873,9 @@ def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
     return ". ".join(parts) + "."
 
 
-def _locked(lock: Path, python: str) -> dict[str, dict[str, list[str]]]:
-    """Every registry version the lock holds, and those that apply to the project's own environment: none when its Python is unknown."""
+def _locked(lock: Path, python: str) -> dict[str, Any]:
+    """Every registry version the lock holds, and those that apply to the environment this host takes the project's to be; the import
+    script compares that with the Python it runs in."""
     everywhere: dict[str, list[str]] = {}
     try:
         parsed = parse_uv_lock(lock.read_bytes())
@@ -884,7 +883,8 @@ def _locked(lock: Path, python: str) -> dict[str, dict[str, list[str]]]:
             if package.indexed and package.version:
                 everywhere.setdefault(package.name, []).append(package.version)
         target = target_environment(python=python, platform=sys.platform, machine=platform.machine()) if python else None
-        return {"locked": everywhere, "here": versions_for(parsed, target) if target else {}}
+        taken_for = ["cpython", python, sys.platform, platform.machine()]
+        return {"locked": everywhere, "here": versions_for(parsed, target) if target else {}, "taken_for": taken_for}
     except UvRejected:
         raise NativeUnavailable("lock_unread") from None
 
@@ -942,11 +942,12 @@ def refuse = { reason ->
 }
 def inside = { folders -> if (!folders.every { it.canonicalFile.toPath().startsWith(work) }) refuse('outside_build') }
 
-// the host has read every script for what it names; this catches what code put together, some of it only once evaluated
+// the host has read every script for what it names; these catch what code put together, a project's place before it is evaluated
 def own = []
 gradle.settingsEvaluated { settings -> if (settings.hasProperty('includedBuilds')) inside(settings.includedBuilds*.rootDir) }
+gradle.projectsLoaded { inside(gradle.rootProject.allprojects.collectMany { [it.projectDir, it.buildFile] }) }
 gradle.taskGraph.whenReady { graph ->
-    inside(gradle.includedBuilds*.projectDir + gradle.rootProject.allprojects*.projectDir)
+    inside(gradle.includedBuilds*.projectDir)
     if (gradle.parent == null) {
         def tasks = graph.allTasks
         if (own.size() != 1 || tasks.size() != 1 || !tasks[0].is(own[0].get())) refuse('other_tasks')
@@ -992,11 +993,12 @@ gradle.allprojects { project ->
 import importlib
 import importlib.metadata as metadata
 import json
+import platform
 import re
 import sys
 
 
-def check(name, locked, here):
+def check(name, locked, here, taken_for):
     found = sorted({re.sub(r"[-_.]+", "-", d).lower() for d in metadata.packages_distributions().get(name.split(".")[0], [])})
     if len(found) != 1:
         return ("ambiguous" if found else "not_installed"), "", ""
@@ -1005,8 +1007,9 @@ def check(name, locked, here):
         return "not_locked", found[0], version
     if version not in locked[found[0]]:
         return "version", found[0], version
+    actual = [sys.implementation.name, platform.python_version(), sys.platform, platform.machine()]
     applies = here.get(found[0], [])
-    if len(applies) != 1:
+    if len(applies) != 1 or actual != taken_for:
         return "lock_branch", found[0], version
     if version != applies[0]:
         return "version", found[0], version

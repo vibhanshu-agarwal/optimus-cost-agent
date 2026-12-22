@@ -6,7 +6,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
@@ -341,6 +343,16 @@ def test_the_wrappers_own_version_and_reviewed_maven_options_are_accepted(fake: 
     assert fake.bound(GRADLE).binding and fake.bound(MAVEN).binding
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows is asked for the machine")
+def test_the_import_knows_the_machine_when_windows_does_not_answer(fake: Fake) -> None:
+    recipe = parse_recipe(("recipe", "uv-import", "module=.", "import=a"))
+    assert recipe is not None
+    env = fake.checks._child_environment(recipe, SimpleNamespace(program="python"), "C:/s")  # type: ignore[arg-type]
+    late = "import platform\ndef late(*_): raise OSError\nplatform._wmi_query = late\nprint(platform.machine())"
+    shown = subprocess.run([sys.executable, "-c", late], env=env, capture_output=True, text=True, timeout=60, check=True)  # noqa: S603
+    assert shown.stdout.strip() == platform.machine() != ""
+
+
 @pytest.mark.parametrize(("name", "reason"), [("JAVA_HOME", "no_jdk"), ("PATH", "no_maven")])
 def test_a_missing_tool_is_named(fake: Fake, name: str, reason: str) -> None:
     fake.checks = NativeChecks(workspace_root=fake.root, environ={**fake.environ, name: ""})
@@ -560,19 +572,29 @@ def test_a_report_or_log_that_is_no_plain_file_of_a_sane_size_is_not_read(fake: 
     monkeypatch.setattr(dependency_native, "MAX_OUTPUT_FILE_BYTES", 10)
     assert fake.run(fake.bound(MAVEN)).reason == "report_too_large"
 
-    def overfull() -> None:
-        raise CommandStopped("output_limit", "stopped: it wrote too much output")
-
-    fake.during = overfull
-    assert fake.run(fake.bound(MAVEN)).reason == "report_too_large"
-
 
 def test_a_report_that_grows_after_it_was_looked_at_is_still_cut(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "report").write_bytes(b"x" * 11)
     real = os.fstat
-    monkeypatch.setattr(os, "fstat", lambda fd: SimpleNamespace(st_mode=real(fd).st_mode, st_size=1, st_blksize=512))
+
+    def small(fd: int) -> Any:
+        facts = real(fd)
+        return SimpleNamespace(st_mode=facts.st_mode, st_ino=facts.st_ino, st_dev=facts.st_dev, st_size=1, st_blksize=512)
+
+    monkeypatch.setattr(os, "fstat", small)
     with pytest.raises(NativeUnavailable, match="too large"):
-        dependency_native._read_whole(tmp_path / "report", 10)
+        dependency_native._read_whole(tmp_path.resolve() / "report", 10)
+
+
+def test_a_report_that_only_leads_to_another_file_is_not_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path.resolve()
+    for name in ("report", "older"):
+        (root / name).write_bytes(b"{}")
+    assert dependency_native._read_whole(root / "report", 10) == b"{}"
+    real = os.open
+    monkeypatch.setattr(os, "open", lambda _path, flags: real(root / "older", flags))  # as a link does, on every system
+    with pytest.raises(NativeUnavailable, match="could not be read"):
+        dependency_native._read_whole(root / "report", 10)
 
 
 def test_the_card_names_the_users_own_settings_and_scripts(fake: Fake) -> None:

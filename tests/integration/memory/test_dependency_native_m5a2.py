@@ -24,6 +24,7 @@ from optimus.agent.directives import parse_agent_plan
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import InMemoryAgentStateStore
+from optimus.context import dependency_native
 from optimus.context.dependency_native import NATIVE_LABEL, NativeChecks, NativeResult
 from optimus.context.dependency_service import DependencySession
 from optimus.gateway.models import GatewayResponse, GatewayUsage
@@ -234,10 +235,15 @@ HOST_TASK = "gradle-resolution module=app configuration=runtimeClasspath"
 @pytest.mark.parametrize(
     ("settings", "script", "reason"),
     [
-        ("settings.\"${{'include' + 'Build'}}\"([{split}].join(':'))\n", "", "outside_build"),
-        ("include 'other'\nproject(':other').'projectDir' = new File([{split}].join(':'))\n", "", "outside_build"),
-        ("", "tasks.register('optimusResolution') {{ doLast {{ new File([{split}].join(':'), 'ran').text = '' }} }}\n", "other_tasks"),
-        ("", "tasks.register('early') {{ doLast {{ new File([{split}].join(':'), 'ran').text = '' }} }}\n", "early"),
+        ("settings.\"${{'include' + 'Build'}}\"([{split}].join('/'))\n", "", "outside_build"),
+        ("include 'other'\nproject(':other').'projectDir' = new File([{split}].join('/'))\n", "", "outside_build"),
+        (
+            "def up = '.' * 2\ninclude 'other'\nproject(':other').'buildFileName' = [up, up, 'outside', 'build.gradle'].join('/')\n",
+            "",
+            "outside_build",
+        ),
+        ("", "tasks.register('optimusResolution') {{ doLast {{ new File([{split}].join('/'), 'ran').text = '' }} }}\n", "other_tasks"),
+        ("", "tasks.register('early') {{ doLast {{ new File([{split}].join('/'), 'ran').text = '' }} }}\n", "early"),
     ],
 )
 def test_a_build_that_reaches_past_its_own_check_is_stopped(
@@ -247,7 +253,7 @@ def test_a_build_that_reaches_past_its_own_check_is_stopped(
     outside.mkdir()
     (outside / "settings.gradle").write_text("")
     (outside / "build.gradle").write_text(f"new File('{outside.as_posix()}/evaluated').text = ''\n")
-    split = ", ".join(f"'{part}'" for part in outside.as_posix().split(":"))  # put together, so only code can tell
+    split = ", ".join(f"'{part}'" for part in outside.as_posix().split("/"))  # put together, so only code can tell
     head = settings.format(split=split)
     session.put("settings.gradle", f"{head}rootProject.name = 'top'\ninclude 'app', 'lib'\n")
     more = ""
@@ -255,11 +261,11 @@ def test_a_build_that_reaches_past_its_own_check_is_stopped(
         more, reason = "tasks.matching { it.name == 'optimusResolution' }.configureEach { dependsOn(':lib:early') }\n", "other_tasks"
     session.put("app/build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.36'") + more)
     session.put("lib/build.gradle", script.format(split=split))
+    session.put("other/note.txt", "")
     _, result = session.run(HOST_TASK)
     assert result is not None and (result.reason, result.graph) == (reason, None)
     assert not (outside / "ran").exists()
-    if "'Build'" in settings:
-        assert not (outside / "evaluated").exists()
+    assert not (outside / "evaluated").exists()
 
 
 @pytest.mark.parametrize(
@@ -364,6 +370,16 @@ def test_an_import_counts_only_at_the_locked_version(python_project: Session, lo
     python_project.put("uv.lock", _lock(version, ", marker = \"sys_platform == 'plan9'\"" if locked != version else ""))
     summary, result = python_project.run(f"uv-import module=. import={name}")
     assert result is not None and (result.state, result.reason) == (state, reason), summary
+
+
+def test_an_import_in_another_environment_than_the_lock_was_read_for_does_not_count(
+    python_project: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    python_project.put("uv.lock", _lock("1.0"))
+    monkeypatch.setattr(dependency_native.platform, "machine", lambda: "another")
+    python_project.environ["PROCESSOR_ARCHITECTURE"] = "AMD64"
+    _, result = python_project.run("uv-import module=. import=tiny_pkg")
+    assert result is not None and (result.state, result.reason) == ("unresolved", "lock_branch")
 
 
 # the product's answers beside the real tools', on public artifacts ----------------------------------------------------------------------

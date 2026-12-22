@@ -94,9 +94,11 @@ def test_a_deadline_that_passes_while_the_cancellation_is_read_is_seen(monkeypat
         run_bounded([sys.executable, "-c", "pass"], deadline=time.monotonic() + 0.05, cancelled=lambda: time.sleep(0.2) is not None)
 
 
-def test_a_command_that_fills_its_output_file_is_stopped(tmp_path, monkeypatch):
+@pytest.mark.parametrize("then", ["; import time; time.sleep(60)", ""])
+def test_a_command_that_fills_its_output_file_is_stopped(tmp_path, monkeypatch, then):
     monkeypatch.setattr(process_tree, "MAX_OUTPUT_FILE_BYTES", 1000)
-    code = "import time; print('x' * 2000, flush=True); time.sleep(60)"
+    monkeypatch.setattr(process_tree, "_POLL_SECONDS", 0.2 if then else 40)  # the second one ends before any poll
+    code = f"print('x' * 2000, flush=True){then}"
     with open(tmp_path / "log", "xb") as log, pytest.raises(CommandStopped) as stopped:
         run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 50, cancelled=_never, output=log)
     assert stopped.value.outcome == "output_limit"

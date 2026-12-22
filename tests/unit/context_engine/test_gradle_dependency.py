@@ -639,6 +639,32 @@ def test_a_byte_order_mark_hides_no_statement() -> None:
         ("settings.gradle.kts", 'project(":a").projectDir = rootDir.resolve("x/a")', False),
         ("build.gradle", "tasks.register('c', Copy) { from sourceSets.main.output; from({ x }) }", False),
         ("build.gradle.kts", "tasks.jar.apply { from(configurations.runtimeClasspath.get()) }", False),
+        ("build.gradle", 'description = "Configuration to apply from our guide, or includeBuild it"', False),
+        ("sub/settings.gradle", "includeBuild(settingsDir.resolve('../logic'))", False),
+        ("sub/settings.gradle", "includeFlat 'shared', 'other'", False),
+        ("settings.gradle", 'rootProject.children.each { it.buildFileName = "${it.name}.gradle.kts" }', False),
+        ("modules/app/build.gradle", "dependencies { implementation files('../lib/a.jar') }", False),
+        ("modules/app/build.gradle", 'apply from: "$projectDir/../shared.gradle"', False),
+        ("modules/app/build.gradle", "apply from: rootProject.file('../../shared.gradle')", True),
+        ("modules/app/build.gradle", "dependencies { implementation files(rootProject.file('../a.jar')) }", True),
+        ("modules/app/build.gradle", "rootProject.allprojects { apply from: '../../shared.gradle' }", True),
+        ("modules/app/build.gradle", "project(':') { p -> apply from: '../../shared.gradle' }", True),
+        ("modules/app/build.gradle", "apply from: 'config/build.gradle'", True),  # whose own `..` would start here
+        ("modules/app/build.gradle", "apply from: new File('shared.gradle')", True),
+        ("modules/app/build.gradle", "apply from: new File(rootDir.parentFile, 'a.gradle')", True),
+        ("build.gradle", "dependencies { implementation files('a.jar', '/x/b.jar') }", True),
+        ("build.gradle", "sourceSets.main.java.srcDirs = ['/x/src']", True),
+        ("build.gradle", "dependencies { implementation files(new File(rootDir.parentFile, 'a.jar')) }", True),
+        ("settings.gradle", "includeFlat 'shared'", True),
+        ("sub/settings.gradle", "includeFlat names", True),
+        ("sub/settings.gradle", "includeFlat '../../shared'", True),
+        ("settings.gradle", "include ':..:shared'", True),
+        ("sub/settings.gradle", "project(':a').buildFileName = '../../a.gradle'", True),
+        ("sub/settings.gradle", "project(':a').setBuildFileName('gradle/a.gradle')", True),
+        ("sub/settings.gradle", "project(':a').buildFileName = chosen", True),
+        ("settings.gradle", "sourceControl { gitRepository(uri('https://x.example/r')) { producesModule('a:b') } }", True),
+        ("build.gradle", "// it's\napply from: shared // isn't it", True),
+        ("build.gradle", "def a = /'/\napply from: shared\ndef b = /'/", True),  # a pattern this reader takes for a string
         ("build.gradle", "// apply from: '/x/a.gradle'\ndef r = 'a/../b'\nif (p.projectDir == q) {}", False),
         ("build.gradle", "apply from: '/x/a.gradle'", True),
         ("build.gradle", "apply from: 'C:/x/a.gradle'", True),
@@ -672,4 +698,6 @@ def test_a_build_script_too_long_to_read_counts_as_reaching_outside() -> None:
 
 def test_a_persons_own_script_has_no_neighbours_in_the_workspace() -> None:
     assert reaches_outside("init.gradle", b"apply from: 'a.gradle'", copied=False)
+    assert not reaches_outside("init.gradle", b"allprojects { apply from: rootProject.file('gradle/a.gradle') }", copied=False)
+    assert reaches_outside("init.gradle", b"allprojects { apply from: rootProject.file('../a.gradle') }", copied=False)
     assert not reaches_outside("init.gradle", b'allprojects { apply from: "$rootDir/a.gradle" }', copied=False)

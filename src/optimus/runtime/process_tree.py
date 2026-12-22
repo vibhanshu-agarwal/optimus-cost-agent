@@ -52,7 +52,9 @@ _jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], int | None] = weakref.We
 _api: Any = None
 _entry: Any = None
 _structures: Any = None
-MAX_OUTPUT_FILE_BYTES = 64 * 1024 * 1024  # a command whose `output` file grows past this is stopped at the next poll
+MAX_OUTPUT_FILE_BYTES = (
+    64 * 1024 * 1024
+)  # a command whose `output` file grows past this is stopped at the next poll, or refused if it has ended
 _POLL_SECONDS = 0.2  # how quickly a cancellation is noticed while a command runs
 
 
@@ -120,20 +122,24 @@ def run_bounded(
     except OSError as error:  # #700: Popen itself failed (no such program): no process exists, nothing ran
         raise CommandStopped("not_started", "could not be started, so it did not run") from error
     drained = overfull = False
+
+    def filled() -> bool:
+        return output is not None and os.fstat(output.fileno()).st_size > MAX_OUTPUT_FILE_BYTES
+
     finished: subprocess.CompletedProcess[str] | None = None
     while (remaining := deadline - time.monotonic()) > 0 and not cancelled():
         try:
             out, err = process.communicate(timeout=min(_POLL_SECONDS, remaining))
         except subprocess.TimeoutExpired:
-            if output is not None and os.fstat(output.fileno()).st_size > MAX_OUTPUT_FILE_BYTES:
-                overfull = True
+            if overfull := filled():
                 break
             continue
-        if not cancelled():
+        overfull = filled()
+        if not overfull and not cancelled():
             finished = subprocess.CompletedProcess(process.args, process.returncode, out, err)
             if not end_tree:
                 return finished
-        drained = True  # cancelled while the root exited: a descendant may still run, so stop the tree
+        drained = True  # cancelled or overfull while the root exited: a descendant may still run, so stop the tree
         break
     cleanup_deadline = time.monotonic() + _CLEANUP_SECONDS
     try:
@@ -150,7 +156,7 @@ def run_bounded(
     if finished is not None:
         return finished
     if overfull:
-        raise CommandStopped("output_limit", "stopped: it wrote too much output")
+        raise CommandStopped("output_limit", f"wrote more than {MAX_OUTPUT_FILE_BYTES // 1024 // 1024} MiB of output")
     if remaining <= 0:
         raise CommandStopped("timed_out", f"timed out after {round(allowed)} s")
     raise CommandStopped("cancelled", "cancelled")

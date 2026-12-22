@@ -764,62 +764,105 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
 
 # --- what a build script takes in ----------------------------------------------------------------------------------------
 
-_BUILD_FILES = ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
+_SETTINGS_FILES = ("settings.gradle", "settings.gradle.kts")
+_BUILD_FILES = ("build.gradle", "build.gradle.kts", *_SETTINGS_FILES)
 _FOLDER = r"(?:(?:rootProject|project|settings)\s*\.\s*)?(?:rootDir|projectDir|settingsDir)"
-_FILE_CALL = r"(?:(?:rootProject|project|settings|layout)\s*\.\s*)?(?:file|uri)"
+_OWNER = r"rootProject|project|settings|layout"
 # a quick look first: most build scripts hold none of these
-_MAY_REACH = re.compile(r"""\bfrom\b|includeBuild|rojectDir|\.\.|['"](?:[A-Za-z]:|file:|/)""")
+_MAY_REACH = re.compile(
+    r"""\bfrom\b|includeBuild|includeFlat|rojectDir|uildFileName|gitRepository|\.\.|Dir\s*\.\s*(?:parent|getParent)"""
+    r"""|['"](?:[A-Za-z]:|file:|[\\/])"""
+)
 _TAKES = re.compile(r"(?:\bapply\b.*?\bfrom\b\s*[:=]?|\bincludeBuild\b|\bprojectDir\s*=(?!=)|\bsetProjectDir\b)\s*", re.S)
+_APPLY_BLOCKS = ("apply", "project.apply", "rootProject.apply")
 _BLOCK_FROM = re.compile(r"from\b\s*[=:]?\s*(.*)$", re.S)
 _TAKEN = re.compile(
-    rf"""\(*\s*(?:{_FILE_CALL}\s*\(\s*|(?:new\s+)?File\s*\(\s*(?P<folder>{_FOLDER})\s*,\s*|(?P<resolved>{_FOLDER})\s*\.\s*resolve\s*\(\s*)?"""
-    rf"""(?P<quote>['"])(?P<start>\$(?:{_FOLDER}|\{{\s*{_FOLDER}\s*\}})/)?(?P<path>[^'"$\\:]*)(?P=quote)\s*\)*""",
+    rf"""\(*\s*(?:(?:(?P<owner>{_OWNER})\s*\.\s*)?(?:file|uri)\s*\(\s*"""
+    rf"""|(?:new\s+)?File\s*\(\s*(?P<folder>{_FOLDER})\s*,\s*|(?P<resolved>{_FOLDER})\s*\.\s*resolve\s*\(\s*)?"""
+    rf"""(?P<quote>['"])(?:\$(?:(?P<start>{_FOLDER})|\{{\s*(?P<braced>{_FOLDER})\s*\}})/)?(?P<path>[^'"$\\:]*)(?P=quote)\s*\)*""",
     re.S,
 )
-_OUTSIDE_LITERAL = re.compile(
-    r"""['"](?:[A-Za-z]:[\\/]|file:)|\b(?:file|files|fileTree|uri|url|File|dirs?|from|get|of)\s*[(:=]?\s*['"][\\/]"""
+_FLAT = re.compile(r"\bincludeFlat\b\s*\(?(.*?)\)?\s*$", re.S)
+# the name alone, which may hold a project's own name; with a folder in it, the script's paths would start elsewhere than it lies
+_BUILD_FILE_NAME = re.compile(
+    r"\b(?:buildFileName\s*=(?!=)|setBuildFileName\b)\s*(?P<plain>\(?\s*(['\"])(?:[^'\"$\\/]|\$\{\s*[\w.]*\bname\s*\})*\2)?"
 )
+_ELSEWHERE = re.compile(
+    r"\b(?:rootProject|rootDir|parent|allprojects|subprojects|childProjects)\b|\bproject\s*\("
+)  # than this script's folder
+_ABOVE_ROOT = re.compile(r"\b(?:rootDir|settingsDir)\s*\.\s*(?:parent|getParent)|\bgitRepository\b")
+_PLACES = re.compile(
+    rf"""\b(?:file|files|fileTree|uri|url|setUrl|File|dirs?|srcDirs?|from|get|of|resolve)\b\s*[(:=]?\s*\[?\s*((?:(?:{_LITERAL_TEXT.pattern})\s*,?\s*)+)""",
+    re.S,
+)
+_ABSOLUTE = re.compile(r"[A-Za-z]:[\\/]|file:")
 
 
 def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
-    """Whether this build script names a file, a script or a build that is not in the workspace, or that cannot be told from its text.
-    ``copied`` is False for a person's own Gradle script, whose neighbours are not in the workspace either. A path that code puts
-    together is not seen here: such code is the project's own."""
+    """Whether this build script names a file, a script or a build that is not in the workspace, or one whose place its text does not
+    settle. ``copied`` is False for a person's own Gradle script, whose neighbours are not in the workspace either. A path that code
+    puts together is not seen here: such code is the project's own."""
     if len(data) > MAX_BUILD_BYTES:
         return True
     text = data.decode("utf-8-sig", "replace")
     if _MAY_REACH.search(text) is None:
         return False
     folder, _, name = path.rpartition("/")
+    settings = name in _SETTINGS_FILES
+    # where a string may not end where this reader thinks, its text is read as code too
+    exact = "'''" not in text and '"""' not in text and not any("\n" in literal for literal in _LITERAL_TEXT.findall(text))
 
     def leaves(written: str) -> bool:
-        parts = written.replace("\\", "/").split("/")
+        """Whether a path that starts from this script's own folder ends outside the workspace, or passes through there."""
         depth = len(folder.split("/")) if folder and copied and name in _BUILD_FILES else 0  # another script's paths start elsewhere
-        for part in parts:
+        for part in re.split(r"[\\/:]", written):  # a project path has colons
             depth += -1 if part == ".." else part not in ("", ".")
             if depth < 0:
                 return True
         return False
 
-    def taken(argument: str) -> bool:
+    def taken(argument: str, elsewhere: bool, script: bool) -> bool:
         found = _TAKEN.match(argument)
         if found is None or argument[found.end() :].strip()[:1] not in ("", ",", ")", "]", "{", "}"):
             return False
-        placed = found["folder"] or found["resolved"] or found["start"]
-        if placed:
-            return not found["path"].startswith("/") and ".." not in found["path"].split("/")
-        return copied and not found["path"].startswith("/") and not leaves(found["path"])
+        written, owner = found["path"], found["owner"]
+        base = re.sub(r"\s", "", found["folder"] or found["resolved"] or found["start"] or found["braced"] or "")
+        if written.startswith("/") or script and written.rpartition("/")[2] in _BUILD_FILES:
+            return False  # a script of that name would be read as if its paths started from its own folder
+        if ".." not in written.split("/"):
+            return copied or bool(base or owner)
+        if settings:
+            own = owner in (None, "settings") and base.removeprefix("settings.") in ("", "rootDir", "settingsDir")
+        else:
+            own = owner in (None, "project") and base.removeprefix("project.") in ("", "projectDir") and not elsewhere
+        return own and not leaves(written)
 
-    applying = False
+    blocks: list[str] = []
     for kind, segment in _continued(_segments(text)):
-        arguments = [segment[found.end() :] for found in _TAKES.finditer(segment)]
-        if applying and (found := _BLOCK_FROM.match(segment)):
-            arguments.append(found.group(1))
-        applying = kind == "open" and segment in ("apply", "project.apply", "rootProject.apply") or applying and kind == "statement"
-        if not all(map(taken, arguments)) or _OUTSIDE_LITERAL.search(segment):
+        if kind == "close":
+            del blocks[-1:]
+            continue
+        code = _LITERAL_TEXT.sub(lambda found: f"'{'_' * (len(found[0]) - 2)}'", segment) if exact else segment
+        elsewhere = any(map(_ELSEWHERE.search, (*blocks, segment)))
+        arguments = [(segment[found.end() :], found[0].startswith("apply")) for found in _TAKES.finditer(code)]
+        if blocks and blocks[-1] in _APPLY_BLOCKS and (found := _BLOCK_FROM.match(segment)):
+            arguments.append((found[1], True))
+        if not all(taken(argument, elsewhere, script) for argument, script in arguments) or _ABOVE_ROOT.search(code):
             return True
-        if any(".." in literal and leaves(literal[1:-1]) for literal in _LITERAL_TEXT.findall(segment)):
+        if any(found["plain"] is None for found in _BUILD_FILE_NAME.finditer(segment)):
             return True
+        if (flat := _FLAT.search(code)) is not None:
+            names = [_QUOTED.fullmatch(item.strip()) for item in segment[flat.start(1) : flat.end(1)].split(",")]
+            if not settings or any(item is None or leaves(f"../{item[2]}") for item in names):  # beside the root's folder
+                return True
+        for literal in _LITERAL_TEXT.findall(segment):
+            climbs = ".." in re.split(r"[\\/:]", literal[1:-1])
+            if _ABSOLUTE.match(literal[1:-1]) or climbs and (leaves(literal[1:-1]) or elsewhere and not settings):
+                return True
+        if any(literal[1:2] in ("/", "\\") for found in _PLACES.finditer(segment) for literal in _LITERAL_TEXT.findall(found[1])):
+            return True
+        if kind == "open":
+            blocks.append(segment)
     return False
 
 
