@@ -427,10 +427,11 @@ def pom_note(data: bytes) -> tuple[str, bool, bool]:
     try:
         document = _xml(data)
     except ReportRefused:
-        text = data.replace(b"\0", b"")
-        if b"project" in text and re.search(rb"parent|systemPath|exists|missing", text):
-            raise
-        return "", False, False  # no POM, or one that neither names a file nor has a parent that could
+        with suppress(UnicodeDecodeError):  # Maven knows more encodings than this reader
+            text = data.decode("utf-8")
+            if "project" not in text and "\0" not in text:
+                return "", False, False  # plain text that is no POM: a server's error page, say
+        raise
     named = [re.sub(r"\$\{(?:(?:project|pom)\.)?basedir\}", "", field.text or "") for field in _file_fields(document)]
     parent = document.find("{*}parent/{*}artifactId")
     return "" if parent is None else (parent.text or "").strip(), bool(named), any("${" in text for text in named)
@@ -450,6 +451,8 @@ def _file_fields(document: Any) -> list[Any]:
     for profile in profiles:
         if not _SHAPES.isdisjoint(map(_tag, profile)):
             fields += [field for file in profile.findall("{*}activation/{*}file") for field in file if _tag(field) in ("exists", "missing")]
+    if len(fields) > _MAX_SPELLINGS:
+        raise ReportRefused("outside_maven")
     return fields
 
 
@@ -469,20 +472,25 @@ def without_paths(data: bytes, released: Released, known: Mapping[str, str], bou
     named = _named_elsewhere(chain, chain[0], known, bound)
     if not named:
         return data
-    spans, new = _spans(data), data
-    for place, element in reversed(list(enumerate(chain[0].iter()))):  # from the end: what lies before keeps its place
+    parts, rest = list[bytes](), 0
+    for element, (start, end) in zip(chain[0].iter(), _spans(data), strict=True):
         if element in named:
-            start, end = spans[place]
-            coding = next((one for one in ("utf-16-le", "utf-16-be") if data.startswith("<".encode(one), start)), "latin-1")
-            opening = f"<{_tag(element)}>"
-            if len(element) or not data.startswith(opening.encode(coding), start):  # a prefix or an attribute, say
+            coding, width = next(
+                ((one, 2) for one in ("utf-16-le", "utf-16-be") if data.startswith("<".encode(one), start)), ("latin-1", 1)
+            )
+            opening = re.match(rf"<{_tag(element)}\s*>", data[start:end].decode(coding))
+            if len(element) or opening is None:  # a prefix or an attribute, say
                 raise ReportRefused("outside_maven")
-            text = escape(nowhere, quote=False).encode("ascii", "xmlcharrefreplace").decode()
-            new = new[:start] + f"{opening}{text}".encode(coding) + new[end:]
-            element.text = nowhere
+            parts += data[rest : start + opening.end() * width], _in_xml(nowhere).encode(coding)
+            element.text, rest = nowhere, end
+    new = b"".join([*parts, data[rest:]])
     if _all_of(_xml(new)) != _all_of(chain[0]):
         raise ReportRefused("outside_maven")
     return new
+
+
+def _in_xml(text: str) -> str:
+    return escape(text, quote=False).encode("ascii", "xmlcharrefreplace").decode()
 
 
 def _all_of(document: Any) -> list[tuple[Any, ...]]:

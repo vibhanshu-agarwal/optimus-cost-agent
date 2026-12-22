@@ -33,7 +33,7 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
 from context_engine.gradle_dependency import reaches_outside
-from context_engine.maven_model import CoordinateRejected, PomRejected, coordinate
+from context_engine.maven_model import MAX_POM_BYTES, CoordinateRejected, PomRejected, coordinate
 from context_engine.native_answers import NATIVE_INPUT, NATIVE_LABEL, NativeReport
 from context_engine.native_reports import (
     MAX_REPORT_BYTES,
@@ -74,6 +74,7 @@ _log = logging.getLogger(__name__)
 MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _MAX_OUTSIDE: Final = 64 * 1024 * 1024  # one file read whole from outside the workspace
+_MAX_PARENTS: Final = 32  # of one POM
 _MAX_CACHED: Final = 1_000_000  # files and folders of a tool's caches
 _ORIGINS: Final = "_remote.repositories"
 _BOOKKEEPING: Final = (
@@ -783,14 +784,19 @@ class NativeChecks:
     def _elsewhere(self, repository: Path, jdk: Path, maven: Path, check: Callable[[], None], *, trust_times: bool) -> str:
         """The files outside the copy that Maven would look for because a POM of its repository names them. Each must be absent, which
         counts for the approval; `_keep_absent` holds the run to it."""
-        known, bound = self._folders(jdk, maven)
-        found: set[str] = set()
         if not trust_times:
             self._pom_notes.clear()
-        for file in self._poms(repository, check, self._pom_notes):
+        known, bound = self._folders(jdk, maven, check)
+        return self._absent(self._poms(repository, check, self._pom_notes), repository, known, bound, check)
+
+    def _absent(
+        self, poms: list[str], repository: Path, known: Mapping[str, str], bound: Callable[[str], bool], check: Callable[[], None]
+    ) -> str:
+        found: set[str] = set()
+        for file in poms:
             check()
             with _poms_read():
-                found |= paths_elsewhere(_contents(Path(file)), _released(repository), known, bound)
+                found |= paths_elsewhere(_contents(Path(file), MAX_POM_BYTES), _released(repository, check), known, bound)
         absent = [_full(path) for path in sorted(found)]
         if any(map(os.path.lexists, absent)):
             raise NativeUnavailable("outside_maven")
@@ -799,14 +805,17 @@ class NativeChecks:
     def _keep_absent(self, tool: _Tool, scratch: Path, check: Callable[[], None]) -> None:
         """In the run's own repository those POMs name a path in its scratch folder instead: whatever appears meanwhile where they
         looked, Maven goes on as approved."""
-        known, bound = self._folders(Path(tool.program).parent.parent.resolve(), Path(tool.home).resolve())
+        known, bound = self._folders(Path(tool.program).parent.parent.resolve(), Path(tool.home).resolve(), check)
         repository = Path(reachable_path(scratch / "repo", room=0))
+        poms = self._poms(repository, check, {})
+        if self._absent(poms, repository, known, bound, check) != tool.digests["elsewhere"]:
+            raise NativeUnavailable("environment_changed")
         nowhere, changed, size = (scratch / "none").as_posix(), dict[str, bytes](), 0
-        for file in self._poms(repository, check, {}):
+        for file in poms:
             check()
             with _poms_read():
-                data = _contents(Path(file))
-                new = without_paths(data, _released(repository), known, bound, nowhere)
+                data = _contents(Path(file), MAX_POM_BYTES)
+                new = without_paths(data, _released(repository, check), known, bound, nowhere)
             if new != data:
                 changed[file], size = new, size + len(new)
                 if size > _MAX_OUTSIDE:
@@ -816,17 +825,19 @@ class NativeChecks:
             with _new(Path(file)) as own:
                 own.write(new)
 
-    def _folders(self, jdk: Path, maven: Path) -> tuple[dict[str, str], Callable[[str], bool]]:
+    def _folders(self, jdk: Path, maven: Path, check: Callable[[], None]) -> tuple[dict[str, str], Callable[[str], bool]]:
         """What a POM can name of this computer's folders, and whether a path is in one of those looked at in full."""
         known = {"java.home": jdk.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "maven.home": maven.as_posix()}
         known["user.home"] = self._home.as_posix()  # the run has an empty one, but a file there would change the person's own build
         known["env.USERPROFILE" if sys.platform == "win32" else "env.HOME"] = self._home.as_posix()
 
         def bound(path: str) -> bool:  # as it is spelled too: a link to the tool from elsewhere can come to lead elsewhere
+            check()
             places = Path(os.path.normpath(_full(path))), Path(os.path.realpath(_full(path)))
-            return any(all(place.is_relative_to(tool) for place in places) for tool in (jdk, maven))
+            # one that is not there is kept absent, as anywhere else
+            return os.path.exists(_full(path)) and any(all(place.is_relative_to(tool) for place in places) for tool in (jdk, maven))
 
-        return known, bound
+        return known, cache(bound)  # the same answer for the whole of a run
 
     def _poms(self, repository: Path, check: Callable[[], None], notes: dict[str, tuple[int, int, tuple[str, bool, bool]]]) -> list[str]:
         """Every POM of a repository that names a file, itself or through a parent whose path it can change by a property. `notes` holds,
@@ -837,7 +848,7 @@ class NativeChecks:
             facts, known = os.stat(file), notes.get(file)
             if known is None or known[:2] != (facts.st_size, facts.st_mtime_ns):
                 with _poms_read():
-                    known = facts.st_size, facts.st_mtime_ns, pom_note(_contents(Path(file)))
+                    known = facts.st_size, facts.st_mtime_ns, pom_note(_contents(Path(file), MAX_POM_BYTES))
                 notes[file] = known
             return known[2]
 
@@ -919,11 +930,14 @@ class NativeChecks:
             raise NativeUnavailable("tool_unreadable")
 
         files: list[Path] = []
-        for parent, _folders, names in os.walk(folder, onerror=refuse, followlinks=True):
+        whole = hashlib.sha256()
+        for parent, folders, names in os.walk(folder, onerror=refuse, followlinks=True):
+            check()
+            folders.sort()
             files.extend(Path(parent, name) for name in names)
             if len(files) > MAX_FILES:
                 raise NativeUnavailable("tool_unreadable")
-        whole = hashlib.sha256()
+            whole.update(f"{Path(parent).relative_to(folder).as_posix()}/\n".encode())  # an empty one can switch a profile too
         for file in sorted(files):
             check()
             whole.update(f"{file.relative_to(folder).as_posix()}\0{self._file_digest(file, trust_times=trust_times)}\n".encode())
@@ -1113,11 +1127,12 @@ def _plain(path: Path) -> BufferedReader:
     return handle
 
 
-def _contents(file: Path) -> bytes:
+def _contents(file: Path, most: int | None = None) -> bytes:
+    most = _MAX_OUTSIDE if most is None else most
     with _plain(file) as handle:
         size = os.fstat(handle.fileno()).st_size
-        data = b"" if size > _MAX_OUTSIDE else handle.read(size + 1)  # Python sets aside all it is asked for, thousands of times over
-    if size > _MAX_OUTSIDE or len(data) > size:
+        data = b"" if size > most else handle.read(size + 1)  # Python sets aside all it is asked for, thousands of times over
+    if size > most or len(data) > size:
         raise OSError("too large, or still being written")
     return data
 
@@ -1226,11 +1241,20 @@ def _full(path: str) -> str:
     return os.path.join(tempfile.gettempdir(), path)
 
 
-def _released(repository: Path) -> Callable[[str, str, str], bytes | None]:
+def _released(repository: Path, check: Callable[[], None] | None = None) -> Callable[[str, str, str], bytes | None]:
+    """The POMs of a repository by their names. With `check`, for the parents of one POM: only so many, and within the deadline."""
+    left = _MAX_PARENTS
+
     def read(group: str, artifact: str, version: str) -> bytes | None:
         coordinate(group, artifact, version)
         pom = repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
-        return _contents(pom) if pom.is_file() else None
+        if check is not None:
+            nonlocal left
+            check()
+            left -= 1
+            if left < 0:
+                raise OSError("too many parents")
+        return _contents(pom, MAX_POM_BYTES) if pom.is_file() else None
 
     return read
 
