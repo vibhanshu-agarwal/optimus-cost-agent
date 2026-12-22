@@ -417,7 +417,7 @@ def test_an_import_is_bound_to_the_python_the_environment_was_made_from(fake: Fa
     before = fake.bound(UV).binding
     fake.put(python, "updated")
     after = fake.bound(UV).binding
-    site = next(fake.root.glob(".venv/**/site-packages"))
+    site = fake.root / ".venv" / ("Lib" if sys.platform == "win32" else "lib/python3.14") / "site-packages"
     fake.put(site / "sitecustomize.py", "")
     assert len({before, after, fake.bound(UV).binding}) == 3
     config = fake.root / ".venv/pyvenv.cfg"
