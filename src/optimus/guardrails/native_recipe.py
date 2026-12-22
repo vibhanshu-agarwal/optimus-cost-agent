@@ -81,7 +81,7 @@ class Invocation:
     recipe: Recipe
     program: str  # the JDK's java, or uv
     tool: str  # the Maven or Gradle home, or the virtual environment's interpreter
-    entry: str  # the launcher JAR; empty for uv
+    entry: str  # the launcher JAR; for uv, the Python the environment was made from
     home: str
     root: str  # the build's root folder in the workspace, "." for the workspace itself
     scratch: str
@@ -159,7 +159,9 @@ class Invocation:
             "--no-config",
             "--no-env-file",
             "--python",
+            self.entry,  # uv starts the one it is given, to learn its version
             self.tool,
+            "-S",  # nothing of the environment runs before the host's program
             f"{self.scratch}/host/import_check.py",
             self.recipe["import"],
             f"{self.scratch}/host/lock.json",

@@ -48,6 +48,7 @@ from context_engine.native_reports import (
     module_sources,
     names_a_list,
     names_compiler,
+    paths_elsewhere,
     pom_sources,
     reject_outside,
     switches_on_a_file,
@@ -112,6 +113,7 @@ _BUILD_INPUTS: Final = {
     ),
     UV_IMPORT: ("uv.lock",),
 }
+_POM_PATH: Final = re.compile(rb"systemPath|exists|missing")
 _MAVEN_OPTION: Final = re.compile(
     r"-P[A-Za-z0-9_.,!?+-]+|-T[0-9.]+C?|-B|--batch-mode|-ntp|--no-transfer-progress|-D(?:revision|sha1|changelist)=[A-Za-z0-9_.-]*"
 )
@@ -168,6 +170,7 @@ REASONS: Final = {
     "version": "the installed version is not the locked one",
     "lock_branch": "uv.lock does not say that exactly one version of it applies to this environment",
     "other_source": "the installed package came from a folder or an address, not from the registry that uv.lock names",
+    "other_module": "that name leads to another module, such as one of Python's own, and not to the locked package",
     "import_failed": "the package is installed at its locked version, but importing it failed",
     "environment_changed": "the tool, its settings or its caches changed while it ran",
     "copy_failed": "the workspace copy could not be made",
@@ -259,6 +262,7 @@ class NativeChecks:
         self._root = workspace_root.resolve()
         self._environ = {key.upper(): value for key, value in environ.items()} if sys.platform == "win32" else dict(environ)
         self._store = store
+        self._plain_poms: dict[str, tuple[int, int]] = {}  # the same, for a POM that names no path
         self._seen: dict[str, tuple[int, int, str]] = {}  # an answer's check only: (size, mtime) for a file already read in full
 
     @property
@@ -284,6 +288,7 @@ class NativeChecks:
     def forget_times(self) -> None:
         """Read every tool file again the next time, whatever its size and time say: an approval is about to rest on it."""
         self._seen.clear()
+        self._plain_poms.clear()
 
     # the reports kept ---------------------------------------------------------------------------------------------------------------
 
@@ -570,18 +575,20 @@ class NativeChecks:
             try:
                 named = [file for file in (self._home / ".m2" / "settings.xml", home / "conf" / "settings.xml") if file.is_file()]
                 changing = any(names_a_list(_contents(file)) for file in named)  # a profile's property can be a dependency's version
-                if any(switches_on_a_file(_contents(file)) for file in named):
+                said = [_contents(file) for file in named]
+                if any(map(switches_on_a_file, said)):
                     raise NativeUnavailable("outside_maven")
             except OSError, ReportRefused:
                 raise NativeUnavailable("local_repository") from None
             name, reads = "Maven", self._shown(repository)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
+            digests["elsewhere"] = self._elsewhere(repository, jdk.resolve(), root, check, trust_times=trust_times)
             if recipe.name == COMPILE:
-                digests["parents"] = self._outside_parents(root, kept, repository, home)
+                digests["parents"] = self._outside_parents(root, kept, repository, said)
             if recipe.name == MAVEN_TREE:
                 digests["plugin"] = self._plugin(repository)
                 try:
-                    reject_outside(_under(recipe["module"], "pom.xml"), kept, _released(repository), compiles=False)
+                    reject_outside(_under(recipe["module"], "pom.xml"), kept, _released(repository), said, compiles=False)
                 except ReportRefused as refused:
                     raise NativeUnavailable(refused.reason) from None
                 except OSError:
@@ -675,24 +682,30 @@ class NativeChecks:
         if stated.get("include-system-site-packages", "").lower() != "false":
             raise NativeUnavailable("system_packages")
         packages = [venv / "Lib" / "site-packages"] if sys.platform == "win32" else sorted((venv / "lib").glob("python*/site-packages"))
+        base = Path(stated.get("home", ""))
+        bound = _base_python(python, stated.get("home", ""))
+        asked = python.resolve()  # which uv starts to learn its version, with all that Python runs at its start: not the project's
+        if asked.is_relative_to(venv.resolve()):  # a copy
+            asked = base / ("python.exe" if sys.platform == "win32" else "python3")
+        if not asked.is_file():
+            raise NativeUnavailable("no_environment")
+        theirs = [base / "Lib" / "site-packages"] if sys.platform == "win32" else sorted(base.parent.glob("lib/python*/*-packages"))
         names = [
             f"{entry.name}:{self._outside(entry) if entry.suffix in ('.pth', '.py') else ''}"
-            for folder in packages
+            for folder in (*packages, *(folder for folder in theirs if folder.is_dir()))
             for entry in _entries(folder)
         ]
         digests = {
             "uv": self._file_digest(Path(found).resolve(), trust_times=trust_times),
             "python": self._file_digest(python, trust_times=trust_times),
-            "base": _sha(
-                "".join(self._file_digest(file, trust_times=trust_times) for file in _base_python(python, stated.get("home", ""))).encode()
-            ),
+            "base": _sha("".join(self._file_digest(file, trust_times=trust_times) for file in bound).encode()),
             "config": self._outside(config),
             "packages": _sha("\n".join(names).encode()),
         }
         version = re.search(r"^version(?:_info)?\s*=\s*([0-9]+\.[0-9]+\.[0-9]+)", written, re.M)
         exact = version.group(1) if version else ""
         label = f"uv with the project's Python {exact}" if exact else "uv with the project's Python"
-        return _Tool(label, exact, Path(found).resolve().as_posix(), python.as_posix(), "", root, digests, "", {})
+        return _Tool(label, exact, Path(found).resolve().as_posix(), python.as_posix(), asked.as_posix(), root, digests, "", {})
 
     def _check_mvn_folder(self, root: str, kept: Mapping[str, bytes]) -> None:
         start = self._root / root
@@ -754,19 +767,66 @@ class NativeChecks:
             return True
         return False
 
-    def _outside_parents(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> str:
+    def _outside_parents(self, root: str, kept: Mapping[str, bytes], repository: Path, settings: list[bytes]) -> str:
         """The parents `compile` takes from the local repository, by content. It answers for one JDK, so nothing it is made from may name
         another, or a compiler program."""
         try:
-            for settings in (self._home / ".m2" / "settings.xml", maven / "conf" / "settings.xml"):
-                if settings.is_file() and names_compiler(_contents(settings)):
-                    raise NativeUnavailable("other_jdk")
-            found = compiler_risk(_under(root, "pom.xml"), kept, _released(repository), lambda path: os.path.lexists(self._root / path))
+            if any(map(names_compiler, settings)):
+                raise NativeUnavailable("other_jdk")
+            found = compiler_risk(
+                _under(root, "pom.xml"), kept, _released(repository), lambda path: os.path.lexists(self._root / path), settings
+            )
             return _canonical({name: _sha(data) for name, data in found.items()})
         except ReportRefused as refused:
             raise NativeUnavailable(refused.reason) from None
         except OSError, CoordinateRejected:
             raise NativeUnavailable("pom_unread") from None
+
+    def _elsewhere(self, repository: Path, jdk: Path, root: str, check: Callable[[], None], *, trust_times: bool) -> str:
+        """The files outside the copy that Maven looks for because a POM of its repository names them. Each must be absent, and that
+        counts for the approval: one that is there could change under it, and which POMs take part is known only once Maven has run."""
+
+        def names_a_path(file: str) -> bool:
+            check()
+            facts = os.stat(file)
+            state = facts.st_size, facts.st_mtime_ns
+            if trust_times and self._plain_poms.get(file) == state:
+                return False
+            if _POM_PATH.search(_contents(Path(file)).replace(b"\0", b"")):  # in UTF-16 too
+                return True
+            self._plain_poms[file] = state
+            return False
+
+        known = {"java.home": jdk.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "user.home": self._home.as_posix()}
+        known["env.USERPROFILE" if sys.platform == "win32" else "env.HOME"] = self._home.as_posix()
+        found: set[str] = set()
+        try:
+            files = [
+                os.path.join(parent, name)
+                for parent, _folders, names in os.walk(reachable_path(repository))
+                for name in names
+                if name.endswith(".pom")
+            ]
+            with ThreadPoolExecutor(8) as pool:
+                for file, names in zip(files, pool.map(names_a_path, files), strict=True):
+                    if names:
+                        found |= paths_elsewhere(
+                            _contents(Path(file)), _released(repository), known, 0 if root == "." else root.count("/") + 1
+                        )
+        except ReportRefused as refused:
+            raise NativeUnavailable(refused.reason) from None
+        except OSError:
+            raise NativeUnavailable("tool_unreadable") from None
+        absent = []
+        for path in sorted(found):
+            # one without a drive is on the drive Maven runs on, which is that of the copy
+            full = os.path.join(tempfile.gettempdir() if path[0] in "\\/" else self._root / root, path)
+            if Path(os.path.realpath(full)).is_relative_to(jdk):  # looked at in full
+                continue
+            if os.path.lexists(full):
+                raise NativeUnavailable("outside_maven")
+            absent.append(full)
+        return _canonical(absent)
 
     def _plugin(self, repository: Path) -> str:
         """Every JAR the reviewed plugin loads, by content; read in full each time."""
@@ -1277,7 +1337,16 @@ def _locked(lock: Path, python: str) -> dict[str, Any]:
         raise NativeUnavailable("lock_unread") from None
 
 
-_IMPORT_REASONS: Final = ("not_installed", "ambiguous", "not_locked", "other_source", "version", "lock_branch", "import_failed")
+_IMPORT_REASONS: Final = (
+    "not_installed",
+    "ambiguous",
+    "not_locked",
+    "other_source",
+    "version",
+    "other_module",
+    "lock_branch",
+    "import_failed",
+)
 
 
 def _import_result(data: bytes) -> NativeResult:
@@ -1421,31 +1490,35 @@ gradle.allprojects { project ->
     "import_check.py": """\
 import importlib
 import importlib.metadata as metadata
+import importlib.util
 import json
 import os
 import platform
 import re
 import sys
-import sysconfig
 
-# An editable install leads to a folder that can change under the same version: only what was installed, and Python's own, is imported.
-inside = [os.path.realpath(sysconfig.get_path(kind)) for kind in ("purelib", "platlib", "stdlib", "platstdlib")]
-own = {os.path.realpath(p) for p in (sys.base_prefix, os.path.join(sys.base_prefix, "DLLs"), os.path.dirname(__file__))}
-own.add(os.path.join(os.path.dirname(inside[2]), os.path.basename(f"python{sys.version_info[0]}{sys.version_info[1]}.zip")))
-
-
-def installed(path):
-    real = os.path.realpath(path)
-    return real in own or any(real == folder or real.startswith(folder + os.sep) for folder in inside)
+# Python was started without its `site`: what an environment runs at the start can be code of a checkout, which changes under one
+# version. Its packages are added here instead, with the folders among them that its path files name.
+top = os.path.dirname(os.path.dirname(sys.executable))
+kind = "python{}.{}{}".format(*sys.version_info[:2], "t" if "t" in getattr(sys, "abiflags", "") else "")
+packages = os.path.join(top, "Lib", "site-packages") if os.name == "nt" else os.path.join(top, "lib", kind, "site-packages")
 
 
-sys.path[:] = [path for path in sys.path if installed(path)]
-sys.meta_path[:] = [
-    finder
-    for finder in sys.meta_path
-    if (getattr(finder, "__module__", "") or "").partition(".")[0]
-    in ("_frozen_importlib", "_frozen_importlib_external", "_distutils_hack", "_virtualenv")
-]
+def plain(path):
+    return os.path.normcase(os.path.normpath(path))
+
+
+def within(path):
+    return plain(os.path.realpath(path)).startswith(plain(os.path.realpath(packages)) + os.sep)
+
+
+sys.path.append(packages)
+for entry in sorted(os.listdir(packages)):
+    if entry.endswith(".pth"):
+        with open(os.path.join(packages, entry), encoding="utf-8-sig", errors="replace") as handle:
+            lines = [line.rstrip() for line in handle if line.strip() and not line.startswith(("#", "import ", "import\t"))]
+        named = [os.path.normpath(os.path.join(packages, line)) for line in lines]
+        sys.path += [path for path in named if os.path.isdir(path) and within(path)]
 
 
 def check(name, locked, here, taken_for):
@@ -1465,8 +1538,21 @@ def check(name, locked, here, taken_for):
         return "lock_branch", found[0], version
     if version != applies[0]:
         return "version", found[0], version
+    files = {plain(os.path.join(packages, str(file))) for file in metadata.distribution(found[0]).files or ()}
+    parts = name.split(".")
     try:
-        importlib.import_module(name)
+        for end in range(1, len(parts) + 1):
+            part = ".".join(parts[:end])
+            spec = importlib.util.find_spec(part)
+            if spec is None:
+                return "import_failed", found[0], version
+            if spec.has_location:
+                own = plain(spec.origin) in files
+            else:  # a folder that several packages share, or a module built into Python
+                own = all(within(folder) for folder in spec.submodule_search_locations or ["/"])
+            if not own:
+                return "other_module", found[0], version
+            importlib.import_module(part)
     except BaseException:
         return "import_failed", found[0], version
     return "imported", found[0], version

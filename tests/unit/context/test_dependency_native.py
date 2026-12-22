@@ -418,6 +418,19 @@ SOURCES = "<build><sourceDirectory>{}</sourceDirectory></build>"
         ("<build><filters><filter>${user.home}/f.properties</filter></filters></build>", True, False),
         (LIFECYCLE.format("compiler", "<arg>-Akey=/opt/x</arg><arg>-Xlint:all</arg>"), True, False),
         (LIFECYCLE.format("compiler", "<release>${java.version}</release><arg>-XepExcludedPaths:.*/gen/.*</arg>"), True, True),
+        # what the build's own folders are said to be, and a name that is free text
+        ("<build><directory>.</directory><sourceDirectory>${project.build.directory}/../r</sourceDirectory></build>", True, False),
+        ("<build><directory>out/a</directory><sourceDirectory>${project.build.outputDirectory}/../r</sourceDirectory></build>", True, True),
+        (SOURCES.format("${project.name}/src") + "<name>/opt/x</name>", True, False),
+        (SOURCES.format("${project.name}/src"), True, True),  # its artifact's
+        (SOURCES.format("lib/${project.version}/src"), True, True),
+        # several words, one of which a property holds; a file of further arguments
+        (LIFECYCLE.format("compiler", "<arg>${more}</arg>") + "<properties><more>-Xlint -Akey=/opt/x</more></properties>", True, False),
+        (LIFECYCLE.format("compiler", "<arg>@/opt/company/javac.args</arg>"), True, False),
+        (LIFECYCLE.format("compiler", "<arg>${more}</arg>") + "<properties><more>@javac.args</more></properties>", True, False),
+        (LIFECYCLE.format("compiler", "<arg>-J-XX:VMOptionsFile=jvm.options</arg>"), True, False),
+        (LIFECYCLE.format("compiler", "<arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>"), True, True),
+        (LIFECYCLE.format("resources", "<delimiter>@</delimiter><delimiter>${*}</delimiter><delimiter>@*@</delimiter>"), True, True),
         (LIFECYCLE.format("resources", "<outputDirectory>/srv/x</outputDirectory>"), True, False),
         (LIFECYCLE.format("site", "<outputDirectory>/srv/x</outputDirectory>"), True, True),  # another plugin's own: the card says so
     ],
@@ -456,6 +469,74 @@ def test_a_path_counts_from_the_module_that_inherits_it(fake: Fake, line: str, p
         assert fake.bound(line).binding
     else:
         assert refused(fake, line) == "outside_maven"
+
+
+@pytest.mark.parametrize(("value", "reason"), [("21", ""), ("/opt/src", "outside_maven")])
+@pytest.mark.parametrize("own", ["", "<properties><company.x>1</company.x></properties>"])
+def test_a_property_of_the_settings_counts_in_the_build(fake: Fake, value: str, reason: str, own: str) -> None:
+    said = f"<properties><company.x>{value}</company.x></properties>"
+    fake.put(fake.home / ".m2/settings.xml", f"<settings><profiles><profile><id>c</id>{said}</profile></profiles></settings>")
+    more = LIFECYCLE.format("compiler", "<release>${company.x}</release>") + own
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{more}</project>"))
+    if reason:
+        assert refused(fake, BUILD) == reason
+    else:
+        assert fake.bound(BUILD).binding
+
+
+BROUGHT = "<dependencies><dependency><groupId>v</groupId><artifactId>preview</artifactId><version>1</version></dependency></dependencies>"
+
+
+@pytest.mark.parametrize("line", [MAVEN, BUILD])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+@pytest.mark.parametrize(
+    ("more", "marker"),
+    [
+        (ON_A_FILE.format("${user.home}/.company/preview").replace("</activation>", f"</activation>{BROUGHT}"), "home/.company/preview"),
+        (ON_A_FILE.format("${env.JAVA_HOME}/../x").replace("</activation>", f"</activation>{BROUGHT}"), "tools/x"),
+        (ON_A_FILE.format("../x").replace("</activation>", f"</activation>{BROUGHT}"), "x"),
+        (
+            ON_A_FILE.format("${where}/x").replace("</activation>", "</activation><properties><where>${user.home}</where></properties>"),
+            "home/x",
+        ),
+        (SDK.format("${user.home}/sdk.jar"), "home/sdk.jar"),
+    ],
+)
+def test_a_file_that_the_pom_of_a_dependency_looks_for_must_be_absent(
+    fake: Fake, tmp_path: Path, line: str, more: str, marker: str, encoding: str
+) -> None:
+    pom = tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom"
+    plain = fake.bound(line).binding
+    fake.put(pom, "")
+    pom.write_bytes(POM.encode(encoding))
+    without = fake.bound(line).binding
+    pom.write_bytes(POM.replace("</project>", f"{more}</project>").encode(encoding))
+    assert len({plain, without, fake.bound(line).binding}) == 3
+    fake.put(tmp_path / marker, "")
+    assert refused(fake, line) == "outside_maven"
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        ON_A_FILE.format("${user.home}/there"),  # it changes nothing of what the POM brings
+        ON_A_FILE.format("${basedir}/../there").replace("</activation>", f"</activation>{BROUGHT}"),  # such a POM has no folder
+        ON_A_FILE.format("${nobody.sets}/there").replace("</activation>", f"</activation>{BROUGHT}"),
+        ON_A_FILE.format("${java.home}/release").replace("</activation>", f"</activation>{BROUGHT}"),  # looked at in full
+    ],
+)
+def test_a_file_that_cannot_change_a_dependency_does_not_refuse(fake: Fake, tmp_path: Path, more: str) -> None:
+    fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
+    for folder in (tmp_path, fake.home):
+        fake.put(folder / "there", "")
+    assert fake.bound(MAVEN).binding
+
+
+def test_a_marker_that_appears_during_the_run_withholds_the_result(fake: Fake, tmp_path: Path) -> None:
+    more = ON_A_FILE.format("${user.home}/late").replace("</activation>", f"</activation>{BROUGHT}")
+    fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
+    fake.during = lambda: fake.put(fake.home / "late", "")
+    assert fake.run(fake.bound(MAVEN)).state == "unresolved"
 
 
 def test_a_profile_of_the_settings_that_a_file_switches_on_refuses(fake: Fake) -> None:

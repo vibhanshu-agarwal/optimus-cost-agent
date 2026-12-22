@@ -579,6 +579,32 @@ def test_an_editable_install_is_not_the_locked_package(python_project: Session, 
     assert result.reason == ("other_source" if how == "direct_url" else "import_failed")
 
 
+def test_nothing_of_the_environment_runs_before_the_import(python_project: Session, tmp_path: Path) -> None:
+    """Neither when uv asks for the version nor when Python starts; a folder of packages that a path file names is still found."""
+    site, ran = python_project.site, tmp_path / "ran"  # type: ignore[attr-defined]
+    touch = f"open({str(ran)!r}, 'w').close()"
+    (site / "startup.pth").write_text(f"# a note\nimport os; {touch}\nextra\n")
+    (site / "sitecustomize.py").write_text(f"{touch}\n")
+    (site / "extra").mkdir()
+    (site / "tiny_pkg/__init__.py").rename(site / "extra/tiny_more.py")
+    (site / "tiny_pkg-1.0.dist-info/RECORD").write_text("extra/tiny_more.py,,\n")
+    (site / "tiny_pkg-1.0.dist-info/top_level.txt").write_text("tiny_more\n")
+    python_project.put("uv.lock", _lock("1.0"))
+    summary, result = python_project.run("uv-import module=. import=tiny_more")
+    assert result is not None and (result.state, ran.exists()) == ("imported", False), summary
+
+
+@pytest.mark.parametrize("name", ["typing", "sys", "colorsys"])
+def test_a_module_of_python_itself_is_not_the_locked_package(python_project: Session, name: str) -> None:
+    site = python_project.site  # type: ignore[attr-defined]
+    (site / f"{name}.py").write_text("")
+    (site / "tiny_pkg-1.0.dist-info/RECORD").write_text(f"{name}.py,,\n")
+    (site / "tiny_pkg-1.0.dist-info/top_level.txt").write_text(f"{name}\n")
+    python_project.put("uv.lock", _lock("1.0"))
+    _, result = python_project.run(f"uv-import module=. import={name}")
+    assert result is not None and (result.state, result.reason) == ("unresolved", "other_module")
+
+
 @pytest.mark.parametrize(
     ("locked", "name", "state", "reason"),
     [
