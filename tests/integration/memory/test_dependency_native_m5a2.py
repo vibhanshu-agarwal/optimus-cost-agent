@@ -595,13 +595,18 @@ def test_nothing_of_the_environment_runs_before_the_import(python_project: Sessi
     assert result is not None and (result.state, ran.exists()) == ("imported", False), summary
 
 
-@pytest.mark.parametrize("which", ["package", "module", "part"])
+@pytest.mark.parametrize("which", ["package", "module", "part", "every package"])
 def test_an_installed_file_that_is_a_link_to_a_checkout_is_not_run(python_project: Session, tmp_path: Path, which: str) -> None:
     site, ran = python_project.site, tmp_path / "ran"  # type: ignore[attr-defined]
     live = tmp_path / "checkout"
     shutil.copytree(site / "tiny_pkg", live)
     touch = f"open({str(ran)!r}, 'w').close()\n"
-    if which == "package":
+    if which == "every package":  # their folder is one that several projects share
+        shutil.copytree(site, tmp_path / "shared")
+        (tmp_path / "shared/tiny_pkg/__init__.py").write_text(touch)
+        shutil.rmtree(site)
+        _link(site, tmp_path / "shared")
+    elif which == "package":
         (live / "__init__.py").write_text(touch)
         shutil.rmtree(site / "tiny_pkg")
         _link(site / "tiny_pkg", live)

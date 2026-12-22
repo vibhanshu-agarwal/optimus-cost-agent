@@ -52,6 +52,7 @@ from context_engine.native_reports import (
     pom_sources,
     reject_outside,
     switches_on_a_file,
+    without_paths,
 )
 from context_engine.uv_dependency import UvRejected, parse_uv_lock, target_environment, versions_for
 from optimus.guardrails.file_policy import POLICY_VERSION, FilePolicy, reachable_path
@@ -113,6 +114,9 @@ _BUILD_INPUTS: Final = {
     ),
     UV_IMPORT: ("uv.lock",),
 }
+_POM_PARENT: Final = re.compile(rb"<(?:\w+:)?parent\b[^>]*>(?:(?!</(?:\w+:)?parent\b).)*?artifactId\s*>\s*([^<\s]+)", re.S)
+# a path with a property that a child can set
+_POM_OPEN: Final = re.compile(rb"(?:systemPath|exists|missing)\s*>[^<]*\$\{(?!(?:project\.)?basedir\}|java\.home\}|user\.home\}|env\.)")
 _POM_PATH: Final = re.compile(rb"systemPath|exists|missing")
 _MAVEN_OPTION: Final = re.compile(
     r"-P[A-Za-z0-9_.,!?+-]+|-T[0-9.]+C?|-B|--batch-mode|-ntp|--no-transfer-progress|-D(?:revision|sha1|changelist)=[A-Za-z0-9_.-]*"
@@ -262,7 +266,7 @@ class NativeChecks:
         self._root = workspace_root.resolve()
         self._environ = {key.upper(): value for key, value in environ.items()} if sys.platform == "win32" else dict(environ)
         self._store = store
-        self._plain_poms: dict[str, tuple[int, int]] = {}  # the same, for a POM that names no path
+        self._plain_poms: dict[str, tuple[int, int, bytes]] = {}  # the same, for a POM that names no path
         self._seen: dict[str, tuple[int, int, str]] = {}  # an answer's check only: (size, mtime) for a file already read in full
 
     @property
@@ -780,48 +784,100 @@ class NativeChecks:
             raise NativeUnavailable("pom_unread") from None
 
     def _elsewhere(self, repository: Path, jdk: Path, maven: Path, check: Callable[[], None], *, trust_times: bool) -> str:
-        """The files outside the copy that Maven looks for because a POM of its repository names them. Each must be absent, and that
-        counts for the approval: one that is there could change under it, and which POMs take part is known only once Maven has run."""
+        """The files outside the copy that Maven would look for because a POM of its repository names them. Each must be absent, which
+        counts for the approval; `_keep_absent` holds the run to it."""
+        known, bound = self._folders(jdk, maven)
+        found: set[str] = set()
+        if not trust_times:
+            self._plain_poms.clear()
+        for _file, data in self._poms(repository, check, self._plain_poms):
+            found |= _read_pom(paths_elsewhere, data, _released(repository), known, bound)
+        absent = [_full(path) for path in sorted(found)]
+        if any(map(os.path.lexists, absent)):
+            raise NativeUnavailable("outside_maven")
+        return _canonical(absent)
 
-        def names_a_path(file: str) -> bool:
-            check()
-            facts = os.stat(file)
-            state = facts.st_size, facts.st_mtime_ns
-            if trust_times and self._plain_poms.get(file) == state:
-                return False
-            if _POM_PATH.search(_contents(Path(file)).replace(b"\0", b"")):  # in UTF-16 too
-                return True
-            self._plain_poms[file] = state
-            return False
+    def _keep_absent(self, tool: _Tool, scratch: Path, check: Callable[[], None]) -> None:
+        """In the run's own repository those POMs name a path in its scratch folder instead: whatever appears meanwhile where they
+        looked, Maven goes on as approved."""
+        known, bound = self._folders(Path(tool.program).parent.parent.resolve(), Path(tool.home).resolve())
+        repository = Path(reachable_path(scratch / "repo", room=0))
+        found = self._poms(repository, check, {})
+        nowhere = (scratch / "none").as_posix()
+        kept = [(file, data, _read_pom(without_paths, data, _released(repository), known, bound, nowhere)) for file, data in found]
+        changed = [(file, new) for file, data, new in kept if new is not data]
+        for file, data in changed:  # once all are read: a parent counts for its children as it was
+            os.unlink(file)  # a link to the person's own file
+            with _new(Path(file)) as own:
+                own.write(data)
 
+    def _folders(self, jdk: Path, maven: Path) -> tuple[dict[str, str], Callable[[str], bool]]:
+        """What a POM can name of this computer's folders, and whether a path is in one of those looked at in full."""
         known = {"java.home": jdk.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "maven.home": maven.as_posix()}
         known["user.home"] = self._home.as_posix()  # the run has an empty one, but a file there would change the person's own build
         known["env.USERPROFILE" if sys.platform == "win32" else "env.HOME"] = self._home.as_posix()
-        found: set[str] = set()
+        return known, lambda path: any(Path(os.path.realpath(_full(path))).is_relative_to(tool) for tool in (jdk, maven))
+
+    def _poms(self, repository: Path, check: Callable[[], None], plain: dict[str, tuple[int, int, bytes]]) -> list[tuple[str, bytes]]:
+        """Every POM of a repository that may name a file, itself or through a parent, whose properties it can change. `plain` holds,
+        and gets, those that name none themselves, with the parent's artifact."""
+
+        def read(file: str) -> bytes | None:
+            check()
+            facts = os.stat(file)
+            state = facts.st_size, facts.st_mtime_ns
+            if plain.get(file, ())[:2] == state:
+                return None
+            data = _contents(Path(file))
+            text = data.replace(b"\0", b"")  # in UTF-16 too
+            if _POM_PATH.search(text):
+                return data
+            parent = _POM_PARENT.search(text)
+            plain[file] = *state, parent.group(1) if parent else b""
+            return None
+
+        def refuse(_error: OSError) -> None:
+            raise NativeUnavailable("tool_unreadable")
+
+        def artifact(file: str) -> bytes:
+            return Path(file).parent.parent.name.encode()
+
+        files: list[str] = []
         try:
-            files = [
-                os.path.join(parent, name)
-                for parent, _folders, names in os.walk(reachable_path(repository))
-                for name in names
-                if name.endswith(".pom")
-            ]
+            # the links that `_listing` follows too
+            for parent, _folders, names in os.walk(reachable_path(repository), onerror=refuse, followlinks=True):
+                check()
+                files += [os.path.join(parent, name) for name in names if name.endswith(".pom")]
+                if len(files) > _MAX_CACHED:
+                    raise NativeUnavailable("tool_unreadable")
             with ThreadPoolExecutor(8) as pool:
-                for file, names in zip(files, pool.map(names_a_path, files), strict=True):
-                    if names:
-                        found |= paths_elsewhere(_contents(Path(file)), _released(repository), known)
-        except ReportRefused as refused:
-            raise NativeUnavailable(refused.reason) from None
+                found = {file: data for file, data in zip(files, pool.map(read, files), strict=True) if data is not None}
+            children: dict[bytes, list[str]] = {}
+            for file in files:
+                if file not in found and plain[file][2]:
+                    children.setdefault(plain[file][2], []).append(file)
+            waiting = [artifact(file) for file, data in found.items() if _POM_OPEN.search(data.replace(b"\0", b""))]
+            while waiting:
+                for file in children.pop(waiting.pop(), ()):
+                    found[file] = _contents(Path(file))
+                    waiting.append(artifact(file))
+            return list(found.items())
         except OSError:
             raise NativeUnavailable("tool_unreadable") from None
-        absent = []
-        for path in sorted(found):
-            full = os.path.join(tempfile.gettempdir(), path)  # one without a drive is on that of the copy, where Maven runs
-            if any(Path(os.path.realpath(full)).is_relative_to(tool) for tool in (jdk, maven)):  # looked at in full
-                continue
-            if os.path.lexists(full):
-                raise NativeUnavailable("outside_maven")
-            absent.append(full)
-        return _canonical(absent)
+
+    def _bare(self, tool: _Tool, folder: Path) -> None:
+        """The project's environment without a package in it, for uv: it starts the Python it is given to learn its version."""
+        python = Path(tool.home)
+        own = folder / python.parent.name / python.name
+        own.parent.mkdir(parents=True)
+        config = _contents(python.parent.parent / "pyvenv.cfg")
+        (folder / "pyvenv.cfg").write_bytes(config)
+        if python.is_symlink():
+            own.symlink_to(python.resolve())
+        else:
+            shutil.copy(python, own)
+        if (_sha(config), self._file_digest(own, trust_times=False)) != (tool.digests["config"], tool.digests["python"]):
+            raise NativeUnavailable("environment_changed")
 
     def _plugin(self, repository: Path) -> str:
         """Every JAR the reviewed plugin loads, by content; read in full each time."""
@@ -951,12 +1007,14 @@ class NativeChecks:
             prepared = self._with_caches(self._prepare(recipe, planned={}, sink=copy, check=check), check, scratch)
             if recipe.name != UV_IMPORT:
                 self._own_files(prepared, scratch)
+            if recipe.name in (MAVEN_TREE, COMPILE):
+                self._keep_absent(prepared.tool, scratch, check)
             for name, text in _HOST_FILES.items():
                 (scratch / "host" / name).write_text(text, encoding="utf-8", newline="\n")
             if recipe.name == UV_IMPORT:
                 locked = _locked(work / _under(prepared.invocation.root, "uv.lock"), prepared.tool.version)
                 (scratch / "host" / "lock.json").write_text(json.dumps(locked), encoding="utf-8")
-                _bare(Path(prepared.tool.home), scratch / "host" / "venv")
+                self._bare(prepared.tool, scratch / "host" / "venv")
             log = open(scratch / "out" / "log", "xb")  # noqa: SIM115 - closed below, once the tool has ended
         except NativeUnavailable as refused:
             raise CommandStopped("not_started", str(refused)) from refused
@@ -1149,6 +1207,20 @@ def _listing(
     return _sha("\n".join(sorted(found)).encode("utf-8", "surrogatepass"))
 
 
+def _read_pom[**P, T](read: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    try:
+        return read(*args, **kwargs)
+    except ReportRefused as refused:
+        raise NativeUnavailable(refused.reason) from None
+    except OSError:
+        raise NativeUnavailable("tool_unreadable") from None
+
+
+def _full(path: str) -> str:
+    """One without a drive is on that of the copy, where Maven runs."""
+    return os.path.join(tempfile.gettempdir(), path)
+
+
 def _released(repository: Path) -> Callable[[str, str, str], bytes | None]:
     def read(group: str, artifact: str, version: str) -> bytes | None:
         coordinate(group, artifact, version)
@@ -1317,17 +1389,6 @@ def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
         parts.append(f"It runs your own {scripts} script{'s' if scripts > 1 else ''} in init.d")
     parts.append(f"It uses a copy of the caches in {tool.reads}, and takes the released artifacts there as unchanged")
     return ". ".join(parts) + "."
-
-
-def _bare(python: Path, folder: Path) -> None:
-    """The project's environment without a package in it, for uv: it starts the Python it is given to learn its version."""
-    own = folder / python.parent.name / python.name
-    own.parent.mkdir(parents=True)
-    shutil.copyfile(python.parent.parent / "pyvenv.cfg", folder / "pyvenv.cfg")
-    if python.is_symlink():
-        own.symlink_to(python.resolve())
-    else:
-        shutil.copy(python, own)
 
 
 def _locked(lock: Path, python: str) -> dict[str, Any]:
@@ -1519,7 +1580,9 @@ def plain(path):
 
 
 def within(path):
-    return plain(os.path.realpath(path)).startswith(plain(os.path.realpath(packages)) + os.sep)
+    root = plain(os.path.realpath(packages)) + os.sep
+    # the folder itself can be a link to one that several projects share
+    return root.startswith(plain(os.path.realpath(top)) + os.sep) and plain(os.path.realpath(path)).startswith(root)
 
 
 elsewhere = []
@@ -1553,6 +1616,8 @@ def check(name, locked, here, taken_for):
     if found[0] not in locked:
         return "not_locked", found[0], version
     if metadata.distribution(found[0]).read_text("direct_url.json") is not None:
+        return "other_source", found[0], version
+    if not within(os.path.join(packages, found[0])):
         return "other_source", found[0], version
     if version not in locked[found[0]]:
         return "version", found[0], version

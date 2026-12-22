@@ -8537,6 +8537,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.context.dependency_native:NativeChecks._keep_absent:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes a published POM of the run's own Maven repository back into it, with a path in the run's scratch folder for each outside file it names; not a log, and removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_the_run_goes_on_as_if_the_file_were_absent_whatever_appears",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.context.dependency_native:NativeChecks._own_files:text_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): writes the person's own Maven settings, or Gradle properties and init scripts, unchanged into the scratch folder of one run; not a log, and removed when the run ends.",

@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from html.entities import name2codepoint
 from typing import Any, Final
 
 from defusedxml import ElementTree
@@ -396,6 +397,8 @@ _DEFAULTS: Final = {
 }
 _MAX_SPELLINGS: Final = 1_000
 _NO_PATH: Final = re.compile(r"(?:java|os|maven)\.(?:specification\.)?(?:version|name|arch)")
+# no variable of this name reaches the tool, so Maven leaves it as it is and finds nothing there
+_UNSET: Final = re.compile(r"\$\{env\.(?!SYSTEM|WINDIR|TE?MP|PATH|PROCESSOR|LC_|JAVA_HOME|HOME|USERPROFILE)", re.I)
 _SHAPES: Final = {"dependencies", "dependencyManagement", "properties", "distributionManagement", "repositories"}
 Released = Callable[[str, str, str], bytes | None]
 
@@ -417,30 +420,62 @@ def reject_outside(pom: str, files: Mapping[str, bytes], released: Released, set
                     raise ReportRefused("outside_maven")
 
 
-def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str]) -> set[str]:
+def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str], bound: Callable[[str], bool]) -> set[str]:
     """The paths outside the workspace copy that Maven looks at because the POM of a dependency, a BOM or a plugin says so: the file of a
     system dependency, and one that switches on a profile which can change what the POM brings. `known` holds the folders of this
-    computer that a POM can name. Refuses one that climbs out of the build's root, or whose text does not settle where it leads."""
+    computer that a POM can name, and `bound` says whether a path is in a tool that is compared in full. Refuses a path that climbs out
+    of the build's root, or whose text does not settle where it leads."""
     chain = _with_parents(None, data, {}, released)
+    # a path that only a child's property leads out is one among several: refused, since `without_paths` would not see it
+    return {path for document in chain for paths in _named_elsewhere(chain, document, known, bound).values() for path in paths}
+
+
+def without_paths(data: bytes, released: Released, known: Mapping[str, str], bound: Callable[[str], bool], nowhere: str) -> bytes:
+    """The same POM with `nowhere`, a path where nothing ever is, for each path of `paths_elsewhere` that it names itself."""
+    chain = _with_parents(None, data, {}, released)
+    named = _named_elsewhere(chain, chain[0], known, bound)
+    if not named:
+        return data
+    for element in named:
+        element.text = nowhere
+    for element in chain[0].iter():  # Maven's reader knows no prefixes
+        element.tag = _tag(element)
+        for name in [name for name in element.attrib if name.startswith("{")]:
+            del element.attrib[name]
+    return bytes(ElementTree.tostring(chain[0]))
+
+
+def _named_elsewhere(chain: list[Any], document: Any, known: Mapping[str, str], bound: Callable[[str], bool]) -> dict[Any, set[str]]:
+    """The elements of one POM of a chain that name such a path, with every path each can stand for."""
     values = _values(chain)
     for name, folder in known.items():
         values.setdefault(name, set()).add(folder)
-    found: set[str] = set()
-    for document in chain:
-        for element in document.iter():
-            shapes = _tag(element) == "profile" and not _SHAPES.isdisjoint(map(_tag, element))
-            for item in element.iter() if shapes else (element,):
-                if _tag(item) != "systemPath" and not (shapes and _tag(item) in ("exists", "missing")):
+    named: dict[Any, set[str]] = {}
+    for element in document.iter():
+        shapes = _tag(element) == "profile" and not _SHAPES.isdisjoint(map(_tag, element))
+        for item in element.iter() if shapes else (element,):
+            if _tag(item) != "systemPath" and not (shapes and _tag(item) in ("exists", "missing")):
+                continue
+            paths, others = set[str](), False
+            for one in _spelled((item.text or "").strip(), values):
+                if one.startswith(_MODULE) or _UNSET.search(one):  # such a POM has no folder: Maven looks nowhere
+                    others = True
                     continue
-                for one in _spelled((item.text or "").strip(), values):
-                    if one.startswith(_MODULE):  # such a POM has no folder: Maven looks nowhere
-                        continue
-                    one = one[1:].lstrip("\\/") if one.startswith(_ROOT) else one
-                    if re.match(r"[\\/]|[A-Za-z]:[\\/]", one) and not any(sign in one for sign in ("${", _ROOT, _MODULE, _NO_PLACE)):
-                        found.add(one)
-                    elif _NO_PLACE in one or _leaves(one, 0):
-                        raise ReportRefused("outside_maven")
-    return found
+                one = one[1:].lstrip("\\/") if one.startswith(_ROOT) else one
+                if re.match(r"[\\/]|[A-Za-z]:[\\/]", one) and not any(sign in one for sign in ("${", _ROOT, _MODULE, _NO_PLACE)):
+                    if bound(one):
+                        others = True
+                    else:
+                        paths.add(one)
+                elif _NO_PLACE in one or _leaves(one, 0):
+                    raise ReportRefused("outside_maven")
+                else:
+                    others = True
+            if paths and others:
+                raise ReportRefused("outside_maven")
+            if paths:
+                named[item] = paths
+    return named
 
 
 def _with_parents(pom: str | None, data: bytes | None, files: Mapping[str, bytes], released: Released) -> list[Any]:
@@ -596,8 +631,12 @@ def compiler_risk(
 
 
 def _xml(data: bytes) -> Any:
+    def character(found: re.Match[bytes]) -> bytes:  # Maven reads HTML's names too, and old POMs have them
+        code = name2codepoint.get(found.group(1).decode())
+        return found.group(0) if code is None else b"&#%d;" % code
+
     try:
-        return ElementTree.fromstring(data, forbid_dtd=True)
+        return ElementTree.fromstring(re.sub(rb"&([A-Za-z0-9]+);", character, data), forbid_dtd=True)
     except ElementTree.ParseError, DefusedXmlException, ValueError, LookupError:
         raise ReportRefused("pom_unread") from None
 

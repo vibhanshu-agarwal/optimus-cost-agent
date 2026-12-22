@@ -527,6 +527,9 @@ def test_a_file_that_the_pom_of_a_dependency_looks_for_must_be_absent(
         ON_A_FILE.format("${basedir}/../there").replace("</activation>", f"</activation>{BROUGHT}"),  # such a POM has no folder
         ON_A_FILE.format("${maven.home}/bin/mvn").replace("</activation>", f"</activation>{BROUGHT}"),
         ON_A_FILE.format("src/there").replace("</activation>", f"</activation>{BROUGHT}"),
+        ON_A_FILE.format("${env.COMPANY_PREVIEW}/there").replace(
+            "</activation>", f"</activation>{BROUGHT}"
+        ),  # no such variable is passed on
         ON_A_FILE.format("${java.home}/release").replace("</activation>", f"</activation>{BROUGHT}"),  # looked at in full
     ],
 )
@@ -543,6 +546,68 @@ def test_a_file_that_cannot_change_a_dependency_does_not_refuse(fake: Fake, tmp_
 def test_a_dependency_that_does_not_say_plainly_where_it_looks_refuses(fake: Fake, tmp_path: Path, path: str) -> None:
     more = ON_A_FILE.format(path).replace("</activation>", f"</activation>{BROUGHT}")
     fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
+def test_the_run_goes_on_as_if_the_file_were_absent_whatever_appears(fake: Fake, tmp_path: Path) -> None:
+    """Its own repository's POM looks into its scratch folder; the person's POM, and a path in the JDK, stay as they are."""
+    gone, kept = (tmp_path / "opt/use-preview").as_posix(), "${java.home}/release"
+    files = "".join(f"<file><{kind}>{path}</{kind}></file>" for kind, path in (("exists", gone), ("missing", kept)))
+    said = "".join(
+        f"<profile><id>p{n}</id><activation>{part}</activation>{BROUGHT}</profile>"
+        for n, part in enumerate(files.replace("</file><file>", "</file>|<file>").split("|"))
+    )
+    head = (
+        '<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="a b">'
+    )
+    text = POM.replace("<project>", head).replace("</project>", f"{SDK.format(gone)}<profiles>{said}</profiles></project>")
+    pom = tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom"
+    fake.put(pom, text)
+    seen: list[str] = []
+
+    def appear() -> None:
+        fake.put(Path(gone), "")
+        seen.append(Path(fake.runs[-1][0].scratch, "repo/org/y/lib/1/lib-1.pom").read_text(encoding="utf-8"))
+
+    fake.during = appear
+    assert fake.run(fake.bound(MAVEN)).state == "unresolved"  # the person's own build would now differ
+    nowhere = f"{fake.runs[-1][0].scratch}/none"
+    plain = text.replace(head, "<project>")
+    assert seen == [plain.replace(gone, nowhere)] and pom.read_text(encoding="utf-8") == text
+
+
+def test_a_parents_path_that_only_a_childs_property_leads_out_refuses(fake: Fake, tmp_path: Path) -> None:
+    repository = tmp_path / "home/.m2/repository/org/y"
+    more = SDK.format("${where}/x.jar") + "<properties><where>${java.home}</where></properties>"
+    fake.put(repository / "top/1/top-1.pom", POM.replace("</project>", f"{more}</project>"))
+    assert fake.bound(MAVEN).binding
+    child = CHILD + "<properties><where>/opt</where></properties>"
+    fake.put(repository / "lib/1/lib-1.pom", POM.replace("</project>", f"{child}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
+def test_an_old_pom_with_a_name_of_html_is_read_as_maven_reads_it(fake: Fake, tmp_path: Path) -> None:
+    more = "<name>S&oslash;r &amp; co</name>" + SDK.format("${user.home}/&oslash;.jar")
+    fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
+    assert fake.bound(MAVEN).binding
+    fake.put(fake.home / "\u00f8.jar", "")
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
+def test_a_linked_folder_of_the_repository_is_looked_at_as_it_is_copied(fake: Fake, tmp_path: Path) -> None:
+    more = ON_A_FILE.format("/opt/x").replace("</activation>", f"</activation>{BROUGHT}")
+    fake.put(tmp_path / "shared/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
+    link = tmp_path / "home/.m2/repository/com/vendor"
+    link.parent.mkdir(parents=True)
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tmp_path / "shared")], check=True, capture_output=True, timeout=30)
+    else:
+        link.symlink_to(tmp_path / "shared")
+    seen: list[str] = []
+    fake.during = lambda: seen.append(Path(fake.runs[-1][0].scratch, "repo/com/vendor/lib/1/lib-1.pom").read_text(encoding="utf-8"))
+    fake.run(fake.bound(MAVEN))
+    assert seen and "/opt/x" not in seen[0]
+    fake.put(tmp_path / "shared/lib/1/lib-1.pom", POM.replace("</project>", f"{more.replace('/opt/x', '${user.name}/x')}</project>"))
     assert refused(fake, MAVEN) == "outside_maven"
 
 
@@ -923,6 +988,20 @@ def python(fake: Fake, tmp_path: Path) -> Path:
         (fake.root / ".venv/bin/python").symlink_to(base / program)
     fake.checks = NativeChecks(workspace_root=fake.root, environ=fake.environ)
     return base / library
+
+
+@pytest.mark.parametrize("changed", ["pyvenv.cfg", "python"])
+def test_uv_is_given_the_environment_that_was_approved(fake: Fake, python: Path, tmp_path: Path, changed: str) -> None:
+    recipe = parse_recipe(("recipe", *UV.split()))
+    assert recipe is not None
+    tool = fake.checks.current(recipe).tool
+    fake.checks._bare(tool, tmp_path / "bare")
+    assert (tmp_path / "bare/pyvenv.cfg").read_bytes() == (fake.root / ".venv/pyvenv.cfg").read_bytes()
+    file = fake.root / ".venv/pyvenv.cfg" if changed == "pyvenv.cfg" else Path(tool.home)
+    fake.put(file, file.read_text(encoding="utf-8") + "include-system-site-packages = true\n")
+    with pytest.raises(dependency_native.NativeUnavailable) as raised:
+        fake.checks._bare(tool, tmp_path / "again")
+    assert raised.value.reason == "environment_changed"
 
 
 def test_an_import_is_bound_to_the_python_the_environment_was_made_from(fake: Fake, python: Path) -> None:
