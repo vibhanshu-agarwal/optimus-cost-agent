@@ -503,18 +503,19 @@ _CASE3: Final = _rules(
         "scored",
         "release_note",
         "the advice's `release note` rows",
-        "group:artifact:version. One entry for each org.springframework.boot `spring-boot-starter*` the module declares whose"
-        " POM at the baseline Boot version was not read, or says `deprecated in favor of` in its description; a POM that says"
-        " nothing has no entry. Entries are sorted by starter.",
+        "group:artifact:version. One entry for each org.springframework.boot `spring-boot-starter*` the module declares, at the"
+        " version it has there, whose POM was not read or whose description cannot be read or holds `deprecat` in any case; a POM"
+        " that says nothing has no entry. Entries are sorted by starter. At most 16 starters are read, and an entry the 8 KiB"
+        " answer has no room for is left out from the end.",
     ),
     (
         "release_notes[].verdict",
         "scored",
         "release_note",
         "the row's verdict",
-        "words:note_verdict. `deprecated` only when the description says the phrase once and ends with `(deprecated in favor of"
+        "words:note_verdict. `deprecated` only when the description says `deprecat` once and ends with `(deprecated in favor of"
         " <artifactId>)`, the POM was observed under 24 hours ago, the artifactId is in the coordinate grammar and is not the"
-        " starter, and that artifact's POM at the same version verifies on Central and does not say it is deprecated; else"
+        " starter, and that artifact's POM at the same version verifies on Central with a readable description, or none, that does not hold `deprecat`; else"
         " `unknown`.",
     ),
     ("release_notes[].replacement", "scored", "release_note", "the proven replacement", "group:artifact:version; empty when unknown"),

@@ -8361,6 +8361,30 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a2_depsdev:_bounded:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: opens one capture file read-only, to read at most the reply cap; nothing is logged or written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_reads_each_capture_file_once_and_never_past_its_cap",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates the comparison report named by --report, exclusively; it holds public package coordinates and versions, no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_reads_each_capture_file_once_and_never_past_its_cap",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the comparison report to the file just created exclusively for --report; it holds public package coordinates and versions, no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_reads_each_capture_file_once_and_never_past_its_cap",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m5a2_depsdev:refuse:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: serializes one of the fixed refusal reasons; no input value is included.",

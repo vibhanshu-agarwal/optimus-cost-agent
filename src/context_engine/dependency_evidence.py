@@ -919,6 +919,11 @@ def pypi_lookup_result(name: str, observed: Observed, *, allow_prerelease: bool 
     )
 
 
+def fits(result: OperationResult, max_bytes: int) -> bool:
+    """Whether `render` shows every row and every frontier line within ``max_bytes``."""
+    return {*result.rows, *result.frontier} <= set(render(result, max_bytes).splitlines())
+
+
 def render(result: OperationResult, max_bytes: int) -> str:
     """The result as text within ``max_bytes`` (UTF-8): whole rows only, with room reserved for "N of M shown", the
     frontier and the citations, so a cut never hides that it is a cut."""

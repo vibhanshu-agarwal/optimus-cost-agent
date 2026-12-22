@@ -1110,12 +1110,12 @@ def _observe_support(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any
 
 
 _NOTE_ROW: Final = re.compile(
-    r"release note: (\S+): (?:deprecated in favor of \S+ \(POM sha256 ([0-9a-f]{64}), observed \S+\); (\S+) verified on Central"
+    r"release note: (\S+): (?:deprecated in favor of (\S+) \(POM sha256 ([0-9a-f]{64}), observed \S+\); (\S+) verified on Central"
     r"|unknown: .+) \[basis: ([^\]]+)\]"
 )
 
 
-def _project3(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+def _note_rows(loaded: Verified, form: Mapping[str, Any]) -> list[str]:
     """The advice's `release note` rows, over the form's controls or its corpus workspace."""
     if _corpus_root(form) is None:
         opened = mirror_session(loaded, m5a1.mirror_controls(form), shared=frozenset({BOOT_GROUP}))
@@ -1123,14 +1123,18 @@ def _project3(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
         opened = _graph_session(loaded, form)
     with opened as (session, _record):
         result = session.advice(phase="explicit")
+    return [row for row in result.rows if row.startswith("release note: ")]
+
+
+def _note_claims(rows: Sequence[str]) -> dict[str, Any]:
     claims = []
-    for row in result.rows:
-        if not row.startswith("release note: "):
-            continue
+    for row in rows:
         match = _NOTE_ROW.fullmatch(row)
         if match is None:
             raise Unprojected("a release-note row outside its form")
-        starter, digest, replacement, basis = match.groups()
+        starter, shown, digest, replacement, basis = match.groups()
+        if digest and replacement != f"{BOOT_GROUP}:{shown}:{starter.rsplit(':', 1)[1]}":
+            raise Unprojected("a release-note row names one replacement and proves another")
         claims.append(
             {
                 "starter": starter,
@@ -1152,7 +1156,7 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
     if kind not in MIRROR_OPERATIONS:
         raise Unprojected(f"no mirror projection for case {kind}")
     if kind == "3":
-        return _project3(loaded, form)
+        return _note_claims(_note_rows(loaded, form))
     if kind == "gradle-inventory":
         return gradle_record(*_observe_gradle(loaded, form))
     if kind == "uv-inventory":
@@ -1332,7 +1336,12 @@ def _note_replays(loaded: Verified, form: Mapping[str, Any], base: Mapping[str, 
         }
         return functools.partial(project_form, dataclasses.replace(loaded, controls=controls), form, {})
 
+    def renamed() -> dict[str, Any]:
+        shown = str(claim["replacement"]).split(":")[1]
+        return _note_claims([row.replace(f"in favor of {shown} ", "in favor of incorrect-starter ") for row in _note_rows(loaded, form)])
+
     return [
+        ("displayed-name-changed", renamed, "unprojected"),
         ("replacement-missing", ask({successor: {"status": 404, "reply_body": ""}}), "release_note"),
         ("note-withdrawn", ask(withdrawn), "release_note"),
     ]

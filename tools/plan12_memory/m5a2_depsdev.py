@@ -37,10 +37,10 @@ from optimus_gateway.dependency_fetch import (
 from optimus_gateway.dependency_fixture import FixtureTransport
 from optimus_security.dependency_attestation import format_utc
 
-TOOL_VERSION: Final = "plan12-memory-m5a2.depsdev/1"
+TOOL_VERSION: Final = "plan12-memory-m5a2.depsdev/2"
 CAPTURE_SCHEMA: Final = "plan12-memory-m5a2.depsdev-capture.v1"
 REHEARSAL_SCHEMA: Final = "plan12-memory-m5a2.depsdev-rehearsal.v1"
-REPORT_SCHEMA: Final = "plan12-memory-m5a2.depsdev-report.v1"
+REPORT_SCHEMA: Final = "plan12-memory-m5a2.depsdev-report.v2"
 HOST: Final = "api.deps.dev"
 MAX_REPLY_BYTES: Final = MAX_DOCUMENT_BYTES
 MAX_SENDS: Final = 24  # 12 URLs; a transient URL takes up to 3 of these
@@ -98,9 +98,16 @@ def rehearsal_transport(replies: Path) -> FixtureTransport:
     return FixtureTransport.controls(rows, label="deps.dev rehearsal")
 
 
+def _released(release: str | None) -> bool:
+    return release is not None and bool(release.strip()) and _RELEASE.fullmatch(release) is not None
+
+
 def capture(out: Path, transport: Any, *, release: str | None, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
-    """Fetch the fixed URLs into a new folder. ``release`` names the operator's release of a live capture; None marks a
-    rehearsal. An existing capture is never overwritten."""
+    """Fetch the fixed URLs into a new folder. Only a fixture transport runs without ``release``, the operator's release of a
+    live capture, and only a fixture is recorded as a rehearsal. An existing capture is never overwritten."""
+    rehearsal = isinstance(transport, FixtureTransport)
+    if not rehearsal and not _released(release):
+        raise ValueError("a live capture needs the name of its release")
     out.mkdir(parents=True, exist_ok=False)
     (out / "replies").mkdir()
     rows: list[dict[str, Any]] = []
@@ -132,7 +139,7 @@ def capture(out: Path, transport: Any, *, release: str | None, clock: Callable[[
     manifest = {
         "schema": CAPTURE_SCHEMA,
         "tool_version": TOOL_VERSION,
-        "mode": "rehearsal" if release is None else "live",
+        "mode": "rehearsal" if rehearsal else "live",
         "release": release,
         "captured_utc": _now(),
         "rows": rows,
@@ -141,29 +148,49 @@ def capture(out: Path, transport: Any, *, release: str | None, clock: Callable[[
     return manifest
 
 
-def verify(out: Path) -> list[str]:
-    """Why the capture is not what its manifest records; empty when every reply re-hashes."""
+def _bounded(path: Path) -> bytes | None:
+    """A capture file's bytes, read once and never past the reply cap; None when it is missing or larger."""
     try:
-        manifest = json.loads((out / "manifest.json").read_bytes())
+        with path.open("rb") as file:
+            data = file.read(MAX_REPLY_BYTES + 1)
+    except OSError:
+        return None
+    return data if len(data) <= MAX_REPLY_BYTES else None
+
+
+Loaded = tuple[list[str], dict[str, Any], list[bytes | None]]
+
+
+def load(out: Path) -> Loaded:
+    """Why the capture is not what its manifest records (empty when every reply re-hashes), the manifest, and the very reply
+    bytes that were checked, in `_all_urls` order."""
+    data = _bounded(out / "manifest.json")
+    try:
+        manifest = json.loads(data or b"")
         if manifest["schema"] != CAPTURE_SCHEMA or [row["url"] for row in manifest["rows"]] != _all_urls():
-            return ["the manifest does not list the fixed URLs"]
-    except OSError, ValueError, KeyError, TypeError:
-        return ["no readable manifest"]
-    problems = []
+            return ["the manifest does not list the fixed URLs"], {}, []
+    except ValueError, KeyError, TypeError, RecursionError:
+        return ["no readable manifest"], {}, []
+    manifest["sha256"] = _hex(data or b"")
+    problems: list[str] = []
+    bodies: list[bytes | None] = []
     for index, row in enumerate(manifest["rows"]):
-        digest = row.get("sha256")
+        digest, body = row.get("sha256"), None
         if digest is None:
             if row.get("status") is not None:
                 problems.append(f"row {index}: a status with no digest: {row['url']}")
-            continue
-        if not isinstance(digest, str) or not _SHA.fullmatch(digest):  # also keeps the file name inside `replies/`
+        elif not isinstance(digest, str) or not _SHA.fullmatch(digest):  # also keeps the file name inside `replies/`
             problems.append(f"row {index}: not a digest: {row['url']}")
-            continue
-        path = out / "replies" / digest[4:]
-        body = path.read_bytes() if path.is_file() else None
-        if body is None or len(body) != row.get("bytes") or _hex(body) != digest:
-            problems.append(f"row {index}: reply bytes differ: {row['url']}")
-    return problems
+        else:
+            body = _bounded(out / "replies" / digest[4:])
+            if body is None or len(body) != row.get("bytes") or _hex(body) != digest:
+                problems.append(f"row {index}: reply bytes differ: {row['url']}")
+        bodies.append(body)
+    return problems, manifest, bodies
+
+
+def verify(out: Path) -> list[str]:
+    return load(out)[0]
 
 
 def _token(value: object) -> str | None:
@@ -194,17 +221,37 @@ def _key(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
     return _token(key.get("name")), _token(key.get("version"))
 
 
-def _reply(out: Path, row: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
-    """One captured reply as (coverage, JSON object). The capture has already been verified."""
+def _reply(kind: str, system: str, name: str, version: str, row: Mapping[str, Any], body: bytes | None) -> tuple[str, dict[str, Any]]:
+    """One verified reply as (coverage, JSON object). Only a reply of the documented shape about the version asked for is ``ok``:
+    anything else is no evidence, never an empty answer."""
     if row["status"] == 404:
         return "not_found", {}
     if row["status"] != 200:
         return row["reason"] or f"status_{row['status']}", {}
     try:
-        value = json.loads((out / "replies" / row["sha256"][4:]).read_bytes())
+        value = json.loads(body or b"")
     except ValueError, RecursionError:
         return "unreadable", {}
-    return ("ok", value) if isinstance(value, dict) else ("unreadable", {})
+    if not isinstance(value, dict):
+        return "malformed", {}
+
+    def asked(entry: Mapping[str, Any]) -> bool:
+        found, at = _key(entry)
+        return found == name and _same(system, version, at)
+
+    def whole(rows: object) -> bool:
+        return isinstance(rows, list) and bool(rows) and all(isinstance(r, dict) and None not in _key(r) for r in rows)
+
+    if kind == "package":
+        good = value.get("packageKey") == {"system": system, "name": name} and whole(value.get("versions"))
+    elif kind == "version":
+        advisories = value.get("advisoryKeys")
+        good = asked(value) and isinstance(value.get("isDeprecated"), bool) and isinstance(advisories, list)
+        good = good and all(isinstance(entry, dict) and _token(entry.get("id")) for entry in advisories or [])
+    else:
+        nodes = value.get("nodes")
+        good = whole(nodes) and [asked(node) for node in nodes or [] if node.get("relation") == "SELF"] == [True]
+    return ("ok", value) if good else ("malformed", {})
 
 
 def _lock_evidence(lock: Mapping[str, Any], name: str, version: str) -> dict[str, Any] | None:
@@ -264,8 +311,6 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
             differs("version_not_listed", None, version, None)
         elif version not in spelled:
             differs("version_spelling", None, version, spelled[0])
-    if coverage["version"] == "ok" and not (_key(one)[0] == name and _same(system, version, _key(one)[1])):
-        differs("identity", None, f"{name}:{version}", ":".join(str(part) for part in _key(one)))
     if system == "PYPI" and ours and ours["ours_utc"] and published:
         try:
             apart = abs((datetime.fromisoformat(published) - datetime.fromisoformat(ours["ours_utc"])).total_seconds())
@@ -274,7 +319,8 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
         if apart is None or apart > 86_400:
             differs("published_time", None, ours["ours_utc"], _token(published))
     nodes = _objects(graph.get("nodes"))
-    if coverage["dependencies"] == "ok" and ours is not None:
+    compared = coverage["dependencies"] == "ok" and ours is not None
+    if compared and ours is not None:
         clean = _pypi_name if system == "PYPI" else str
         theirs = {clean(n): v for row in nodes if row.get("relation") == "DIRECT" for n, v in [_key(row)] if n}
         mine = ours["direct"]
@@ -291,6 +337,7 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
         "name": name,
         "version": version,
         "coverage": coverage,
+        "compared": compared,  # with no comparison, an empty discrepancy list says nothing
         "freshness": {
             "ours_utc": ours["ours_utc"] if ours else None,
             "ours_is": ours["ours_is"] if ours else None,
@@ -299,20 +346,23 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
         },
         "discrepancies": discrepancies,
         "conditional_dependencies": ours["conditional"] if ours else [],
-        "depsdev_deprecated": one.get("isDeprecated") is True,
-        "depsdev_advisory_ids": [i for i in (_token(row.get("id")) for row in _objects(one.get("advisoryKeys"))) if i],
-        "depsdev_graph_errors": sum(bool(row.get("errors")) for row in nodes) + bool(graph.get("error")),
+        "depsdev_deprecated": one.get("isDeprecated"),
+        "depsdev_advisory_ids": [row["id"] for row in one["advisoryKeys"]] if one else None,
+        "depsdev_graph_errors": sum(bool(row.get("errors")) for row in nodes) + bool(graph.get("error")) if graph else None,
     }
 
 
-def compare(out: Path, *, lock: Path, corpora: list[FixtureTransport]) -> dict[str, Any]:
+def compare(capture: Path | Loaded, *, lock: Path, corpora: list[FixtureTransport]) -> dict[str, Any]:
     """The capture beside our own evidence: uv.lock for PyPI, the version's Central POM for Maven."""
-    manifest = json.loads((out / "manifest.json").read_bytes())
-    lock_data = tomllib.loads(lock.read_text(encoding="utf-8"))
-    rows = iter(manifest["rows"])
+    problems, manifest, bodies = load(capture) if isinstance(capture, Path) else capture
+    if problems:
+        raise ValueError("the capture does not verify")
+    locked = lock.read_bytes()
+    lock_data = tomllib.loads(locked.decode("utf-8"))
+    rows = zip(manifest["rows"], bodies, strict=True)
     items = []
     for system, name, version, _ in COHORT:
-        replies = [_reply(out, next(rows)) for _ in _KINDS]
+        replies = [_reply(kind, system, name, version, *next(rows)) for kind in _KINDS]
         ours = _lock_evidence(lock_data, name, version) if system == "PYPI" else _pom_evidence(corpora, name, version)
         items.append(_item(system, name, version, replies, ours))
     return {
@@ -320,9 +370,9 @@ def compare(out: Path, *, lock: Path, corpora: list[FixtureTransport]) -> dict[s
         "tool_version": TOOL_VERSION,
         "capture": {
             **{field: manifest[field] for field in ("mode", "release", "captured_utc")},
-            "manifest_sha256": _hex((out / "manifest.json").read_bytes()),
+            "manifest_sha256": manifest["sha256"],
         },
-        "lock_sha256": _hex(lock.read_bytes()),
+        "lock_sha256": _hex(locked),
         "items": items,
         "assumptions": list(ASSUMPTIONS),
         # left for a person: the #235 owner decides on adoption
@@ -358,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.capture is not None:
-        if args.released is not None and not (args.released.strip() and _RELEASE.fullmatch(args.released)):
+        if args.released is not None and not _released(args.released):
             return refuse("--released must name the release")
         if args.released is None and args.replies is None:
             return refuse("a live capture needs --released; a rehearsal needs --replies")
@@ -367,16 +417,20 @@ def main(argv: list[str] | None = None) -> int:
         transport = HttpsTransport() if args.released is not None else rehearsal_transport(args.replies)
         capture(args.capture, transport, release=args.released)
         return 0
-    folder = args.verify or args.compare
-    problems = verify(folder)
+    loaded = load(args.verify or args.compare)
+    problems = loaded[0]
     print(json.dumps({"event": "depsdev_verify", "problems": problems}))
     if problems:
         return 1
     if args.compare is not None:
-        if args.report is None or args.report.exists():
+        if args.report is None:
             return refuse("--compare needs --report naming a new file")
-        report = compare(folder, lock=args.lock, corpora=[_corpus(text) for text in args.corpus])
-        args.report.write_bytes((json.dumps(report, indent=1, sort_keys=True) + "\n").encode())
+        report = compare(loaded, lock=args.lock, corpora=[_corpus(text) for text in args.corpus])
+        try:
+            with args.report.open("xb") as file:  # created here or not at all: never over a file, nor through a link
+                file.write((json.dumps(report, indent=1, sort_keys=True) + "\n").encode())
+        except FileExistsError:
+            return refuse("--compare needs --report naming a new file")
     return 0
 
 

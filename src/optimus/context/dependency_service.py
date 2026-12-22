@@ -37,7 +37,9 @@ from packaging.specifiers import SpecifierSet
 from context_engine.archive_facts import ArchiveFacts, ArchiveRejected, load_facts
 from context_engine.dependency import ClosureResult, ClosureSession, FrontierStop, Inventory, ModelUnavailable, candidate_change
 from context_engine.dependency_evidence import (
+    BOOT_BOM,
     BOOT_GROUP,
+    BOOT_PARENT,
     CLOUD_BOM,
     CLOUD_GROUP,
     PROJECT_FILES,
@@ -61,6 +63,7 @@ from context_engine.dependency_evidence import (
     diff_result,
     facts_result,
     failed,
+    fits,
     inventory_result,
     load_support,
     lookup_result,
@@ -139,8 +142,8 @@ from context_engine.uv_dependency import (
     uv_why_result,
 )
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
-from optimus.context.dependency_release_notes import MAX_STARTERS, NoteRead, eligible, release_notes
-from optimus.context.dependency_turn import PYPI_LOOKUP_SELECTOR, DependencyTurn, receipt_id, verify_receipt
+from optimus.context.dependency_release_notes import MAX_STARTERS, Note, NoteRead, eligible, release_notes
+from optimus.context.dependency_turn import PYPI_LOOKUP_SELECTOR, RESULT_MAX_BYTES, DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_GROUP, PYPI_ROUTE, reserved_for_pypi
@@ -1059,42 +1062,68 @@ class DependencySession:
             out = replace(out, labels=tuple(GRADLE_LABEL if label == STATIC_LABEL else label for label in out.labels))
         if isinstance(self._support, str):
             out = replace(out, frontier=(*out.frontier, f"support snapshot unavailable ({self._support})"))
-        # Boot releases all its artifacts together, so moving any one of them asks about that Boot version
-        noted = target.version if target is not None and target.group == BOOT_GROUP else base.boot
-        if operation == "advice" and noted:
-            out = self._with_release_notes(out, estimate, noted, phase)
         if operation == "advice" and target is None and result.status == "recommended" and isinstance(estimate, Estimate) and base.cloud:
             target = result.candidate if result.candidate and result.candidate.version != base.cloud else None
-        return out if target is None else self._with_impact(out, estimate, target, phase)
+        if target is not None:
+            out = self._with_impact(out, estimate, target, phase)
+        # the notes come last: they spend and show only what the advice and its impact left (Codex Task 8 review 1)
+        return self._with_release_notes(out, estimate, base, target, phase) if operation == "advice" else out
 
     # --- release notes (Plan 12.18 Task 8, case 3) -----------------------------------------------------------------
 
-    def _with_release_notes(self, out: OperationResult, estimate: Estimate | GradleEstimate, boot: str, phase: Phase) -> OperationResult:
-        """``out`` with what the declared Boot starters' own POMs at ``boot`` say about their deprecation."""
+    def _with_release_notes(
+        self, out: OperationResult, estimate: Estimate | GradleEstimate, base: Baseline, target: Coordinate | None, phase: Phase
+    ) -> OperationResult:
+        """``out`` with what the declared Boot starters' own POMs say about their deprecation, as far as there is room."""
+        starters, unversioned = self._note_starters(estimate, base, target)
+        notes = release_notes(starters[:MAX_STARTERS], lambda wanted: self._note_reads(wanted, phase), self.run.now_ms())
+        limits = [f"release notes: {unversioned} starter(s) without a readable version were not read"] if unversioned else []
+        if len(starters) > MAX_STARTERS:
+            limits.append(f"release notes: only the first {MAX_STARTERS} of {len(starters)} starter POMs were read")
+
+        def shown(kept: list[Note]) -> OperationResult:
+            left = len(notes) - len(kept)
+            room = [f"release notes: {left} of {len(notes)} left out: the answer has no room for them"] if left else []
+            return replace(
+                out,
+                status="partial" if limits or room else out.status,
+                rows=(*out.rows, *(note.row for note in kept)),
+                citations=merged_citations((*out.citations, *(source for note in kept for source in note.citations))),
+                frontier=(*out.frontier, *limits, *room),
+                extra_models={**out.extra_models, **{name: sha for note in kept for name, sha in note.models}},
+            )
+
+        kept = list(notes)
+        while kept and not fits(shown(kept), RESULT_MAX_BYTES):
+            kept.pop()
+        return shown(kept)
+
+    def _note_starters(
+        self, estimate: Estimate | GradleEstimate, base: Baseline, target: Coordinate | None
+    ) -> tuple[list[Coordinate], int]:
+        """The declared Boot starters at the version an asked change gives them, then at the version in use; and how many have no
+        readable version. A move of the Boot parent or BOM moves the starters that state no version of their own."""
         if isinstance(estimate, GradleEstimate):
-            declared = [(item.group, item.artifact) for item in estimate.scan.declarations]
+            declared = [(item.group, item.artifact, item.version, item.version is None) for item in estimate.scan.declarations]
         else:
             assert isinstance(estimate.inventory, Inventory)
-            declared = [(item.group, item.artifact) for item in estimate.inventory.declarations if item.stop is None]
-        starters = sorted({artifact for group, artifact in declared if eligible(group, artifact)})
-        if not starters:
-            return out
-        models: dict[str, str] = {}  # every POM a note was read from, for the approval receipt
-
-        def read(wanted: list[Coordinate]) -> dict[Coordinate, NoteRead | str]:
-            found = self._note_reads(wanted, phase)
-            models.update({str(identity): note.sha256 for identity, note in found.items() if isinstance(note, NoteRead)})
-            return found
-
-        rows, citations = release_notes(starters[:MAX_STARTERS], boot, read, self.run.now_ms())
-        limits = (f"release notes: only the first {MAX_STARTERS} starters were read",) if len(starters) > MAX_STARTERS else ()
-        return replace(
-            out,
-            rows=(*out.rows, *rows),
-            citations=merged_citations((*out.citations, *citations)),
-            frontier=(*out.frontier, *limits),
-            extra_models={**out.extra_models, **models},
-        )
+            items = [item for item in estimate.inventory.declarations if item.stop is None]
+            declared = [(item.group, item.artifact, item.version, item.declared_version is None) for item in items]
+        asked: set[Coordinate] = set()
+        used: set[Coordinate] = set()
+        unversioned: set[str] = set()
+        for group, artifact, version, follows in declared:
+            if not eligible(group, artifact):
+                continue
+            moves = {(BOOT_GROUP, artifact)} | ({(BOOT_GROUP, BOOT_PARENT), (BOOT_GROUP, BOOT_BOM)} if follows else set())
+            try:
+                if target is not None and target.key in moves:
+                    asked.add(coordinate(BOOT_GROUP, artifact, target.version))
+                # another Boot baseline the caller asked about stands in for the module's own
+                used.add(coordinate(BOOT_GROUP, artifact, (base.boot if follows and base.alternate else version or base.boot) or ""))
+            except CoordinateRejected:
+                unversioned.add(artifact)
+        return [*sorted(asked), *sorted(used - asked)], len(unversioned)
 
     def _note_reads(self, wanted: list[Coordinate], phase: Phase) -> dict[Coordinate, NoteRead | str]:
         wave = {}
@@ -1109,7 +1138,7 @@ class DependencySession:
         for identity in wanted:
             if identity in self._reads.verified:
                 model, sha256, _source = self._reads.verified[identity]
-                out[identity] = NoteRead(model.description, sha256, self._reads.observed[identity])
+                out[identity] = NoteRead(model.description, model.description_unusable, sha256, self._reads.observed[identity])
             else:
                 out[identity] = self._reads.failed.get(identity, NOT_LOOKED_UP)
         return out

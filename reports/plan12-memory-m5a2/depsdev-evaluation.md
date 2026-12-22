@@ -7,9 +7,10 @@ Evaluation only: Optimus has no deps.dev route.
 
 - **Dependency graphs are the part Optimus could use, and that endpoint is being retired.** deps.dev documents
   `GetDependencies` as deprecated, stopping on 2027-05-20.
-- **Coverage lags.** deps.dev had no graph for `spring-core` 7.0.11 (404), 33 days after that version was published.
-- **It resolves a generic install, not the project.** For `requests` 2.34.2 it lists the newest allowed `idna` and
-  `charset-normalizer`, where this repository's `uv.lock` pins older ones. Neither is wrong, but only the lock describes the project.
+- **A graph can be missing.** When captured, deps.dev had none for `spring-core` 7.0.11 (404), published 33 days earlier. One case does
+  not show how common that is.
+- **It resolves a generic install, not the project.** For `requests` 2.34.2 it lists newer `idna` and `charset-normalizer` versions
+  than this repository's `uv.lock` pins. Neither is wrong, but only the lock describes the project.
 - **The rest overlaps with sources Optimus already reads.** Versions come from Central and PyPI, advisories from OSV.
 
 Look again if deps.dev documents a replacement for the graph endpoint.

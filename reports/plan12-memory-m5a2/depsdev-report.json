@@ -14,6 +14,7 @@
  },
  "items": [
   {
+   "compared": false,
    "conditional_dependencies": [],
    "coverage": {
     "dependencies": "not_found",
@@ -23,7 +24,7 @@
    },
    "depsdev_advisory_ids": [],
    "depsdev_deprecated": false,
-   "depsdev_graph_errors": 0,
+   "depsdev_graph_errors": null,
    "discrepancies": [],
    "freshness": {
     "depsdev_default_version": "7.1.1",
@@ -36,6 +37,7 @@
    "version": "7.0.11"
   },
   {
+   "compared": true,
    "conditional_dependencies": [],
    "coverage": {
     "dependencies": "ok",
@@ -74,6 +76,7 @@
    "version": "2.12.2"
   },
   {
+   "compared": true,
    "conditional_dependencies": [],
    "coverage": {
     "dependencies": "ok",
@@ -103,6 +106,7 @@
    "version": "26.3"
   },
   {
+   "compared": true,
    "conditional_dependencies": [],
    "coverage": {
     "dependencies": "ok",
@@ -146,6 +150,6 @@
   "owner": "#235",
   "rationale": ""
  },
- "schema": "plan12-memory-m5a2.depsdev-report.v1",
- "tool_version": "plan12-memory-m5a2.depsdev/1"
+ "schema": "plan12-memory-m5a2.depsdev-report.v2",
+ "tool_version": "plan12-memory-m5a2.depsdev/2"
 }

@@ -167,6 +167,7 @@ class PomModel:
     declares_repositories: bool  # top-level <repositories>; pluginRepositories resolve plugins, never project dependencies
     relocated: bool  # distributionManagement/relocation: the artifact moved, so it is no complete leaf
     description: str | None = None  # untrusted prose; only the release-note reader matches it (Plan 12.18 Task 8)
+    description_unusable: bool = False  # there is one, but it cannot be read as plain text: never the same as none
 
 
 def _decode_check(data: bytes) -> bytes:
@@ -358,6 +359,7 @@ def project_pom(data: bytes) -> PomModel:
             relative_path=reader.text(parent_element, "relativePath"),
         )
     repositories = reader.single(root, "repositories") is not None
+    description, unusable = _description(reader, root)
     return PomModel(
         group=reader.identity(root, "groupId", required=False),
         artifact=reader.identity(root, "artifactId", required=True),  # type: ignore[arg-type]
@@ -371,17 +373,20 @@ def project_pom(data: bytes) -> PomModel:
         profiles=tuple(_profile(reader, item) for item in reader.items(root, "profiles", "profile")),
         declares_repositories=repositories,
         relocated=_relocated(reader, root),
-        description=_description(reader, root),
+        description=description,
+        description_unusable=unusable,
     )
 
 
-def _description(reader: _Reader, root: object) -> str | None:
-    """The one plain `<description>`, else None: unusable prose never rejects a POM that otherwise reads."""
+def _description(reader: _Reader, root: object) -> tuple[str | None, bool]:
+    """The one plain `<description>`, and whether there is one that cannot be read: it never rejects a POM that otherwise reads."""
     found = [child for name, child in reader.children(root) if name == "description"]
-    if len(found) != 1 or len(found[0]):  # type: ignore[arg-type]
-        return None
+    if not found:
+        return None, False
     value = (getattr(found[0], "text", None) or "").strip()
-    return value if value and len(value) <= MAX_TEXT_CHARS else None
+    if len(found) > 1 or len(found[0]) or len(value) > MAX_TEXT_CHARS:  # type: ignore[arg-type]
+        return None, True
+    return value or None, False
 
 
 def _relocated(reader: _Reader, root: object) -> bool:

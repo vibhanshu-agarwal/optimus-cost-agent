@@ -781,7 +781,7 @@ RENDERERS = {
 }
 # Task 8: the release-note rows carry their own basis, outside the frozen table: case 3's `basis` leaf is its one carrier
 # (no cell is judged for it), so the table and the pinned forms bound to it stay as they were.
-CASE_BASES = {("src/optimus/context/dependency_release_notes.py", "release_notes"): "release-note"}
+CASE_BASES = {("src/optimus/context/dependency_release_notes.py", "_note"): "release-note"}
 # advisories_result takes its basis from the caller: Maven's estimate (its default) or a lock (Gradle, uv)
 ADVISORY_BASES = {"maven": "estimate", "gradle": "lock", "uv": "lock"}
 
@@ -1761,8 +1761,10 @@ def _depsdev_replies() -> dict[str, dict[str, Any]]:
     for system, name, version, _source in depsdev.COHORT:
         package, one, dependencies = depsdev.urls(system, name, version)
         published = "2026-05-14T19:25:26Z"
-        replies[package] = {"status": 200, "body": {"versions": [{"versionKey": key(system, name, version), "publishedAt": published}]}}
-        replies[one] = {"status": 200, "body": {"versionKey": key(system, name, version), "publishedAt": published, "advisoryKeys": []}}
+        listed = {"packageKey": {"system": system, "name": name}, "versions": [{"versionKey": key(system, name, version)}]}
+        replies[package] = {"status": 200, "body": listed}
+        page = {"versionKey": key(system, name, version), "publishedAt": published, "isDeprecated": False, "advisoryKeys": []}
+        replies[one] = {"status": 200, "body": page}
         replies[dependencies] = {"status": 200, "body": {"nodes": [{"versionKey": key(system, name, version), "relation": "SELF"}]}}
     for url in [url for url in replies if "spring-core" in url]:
         replies[url] = {"status": 404, "body": "not found"}
@@ -1825,7 +1827,14 @@ def test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_th
 
     out = tmp_path / "capture"
     transport = depsdev.rehearsal_transport(_rehearsal(tmp_path, _depsdev_replies()))
-    manifest = depsdev.capture(out, transport, release="operator 2026-12-22 deps.dev")
+    rehearsed = depsdev.capture(tmp_path / "rehearsed", transport, release="operator 2026-12-22 deps.dev")
+    assert rehearsed["mode"] == "rehearsal"  # a replayed file is never recorded as a live capture
+
+    class Live:
+        def exchange(self, destination: Any, *, deadline: float) -> Any:
+            return transport.exchange(destination, deadline=deadline)
+
+    manifest = depsdev.capture(out, Live(), release="operator 2026-12-22 deps.dev")
     assert (manifest["mode"], manifest["release"], manifest["tool_version"]) == (
         "live",
         "operator 2026-12-22 deps.dev",
@@ -1844,6 +1853,90 @@ def test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_th
     escaped = {**manifest, "rows": [{**manifest["rows"][0], "sha256": "hex:../../manifest.json"}, *manifest["rows"][1:]]}
     (out / "manifest.json").write_text(json.dumps(escaped), encoding="utf-8")
     assert depsdev.verify(out) == [f"row 0: not a digest: {manifest['rows'][0]['url']}"]
+
+
+def test_depsdev_capture_itself_refuses_a_live_send_without_a_release(tmp_path: Path) -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    class Live:
+        def exchange(self, destination: Any, *, deadline: float) -> Any:
+            raise AssertionError("sent without a release")
+
+    for release in (None, "", " ", "a\nb"):
+        with pytest.raises(ValueError, match="release"):
+            depsdev.capture(tmp_path / "live", Live(), release=release)
+    assert not (tmp_path / "live").exists()
+
+
+def test_depsdev_reads_each_capture_file_once_and_never_past_its_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    out = tmp_path / "capture"
+    manifest = depsdev.capture(out, depsdev.rehearsal_transport(_rehearsal(tmp_path, _depsdev_replies())), release=None)
+    row = manifest["rows"][4]
+    path = out / "replies" / row["sha256"][4:]
+    good = path.read_bytes()
+    opened: list[str] = []
+    real = depsdev._bounded
+    monkeypatch.setattr(depsdev, "_bounded", lambda p: opened.append(p.name) or real(p))
+    problems, _manifest, bodies = depsdev.load(out)
+    assert problems == [] and bodies[4] == good and len(opened) == 13  # the manifest and twelve replies
+    path.write_bytes(b"x" * (depsdev.MAX_REPLY_BYTES + 1))
+    assert real(path) is None
+    assert depsdev.verify(out) == [f"row 4: reply bytes differ: {row['url']}"]
+    path.write_bytes(good)
+    # a report is only ever created
+    lock, report = tmp_path / "uv.lock", tmp_path / "report.json"
+    lock.write_text("", encoding="utf-8")
+    report.write_text("mine", encoding="utf-8")
+    assert depsdev.main(["--compare", str(out), "--lock", str(lock), "--report", str(report)]) == 2
+    assert report.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize(
+    ("kind", "body", "state"),
+    [
+        (2, {}, "malformed"),
+        (2, {"nodes": []}, "malformed"),
+        (2, {"nodes": [{"versionKey": {"system": "PYPI", "name": "other", "version": "26.3"}, "relation": "SELF"}]}, "malformed"),
+        (
+            2,
+            {
+                "nodes": [
+                    {"versionKey": {"system": "PYPI", "name": "packaging", "version": "26.3"}, "relation": "SELF"},
+                    {"versionKey": {"system": "PYPI", "name": "bad name", "version": "1"}, "relation": "DIRECT"},
+                ]
+            },
+            "malformed",
+        ),
+        (1, {}, "malformed"),
+        (
+            1,
+            {"versionKey": {"system": "PYPI", "name": "packaging", "version": "9"}, "isDeprecated": False, "advisoryKeys": []},
+            "malformed",
+        ),
+        (0, {"versions": []}, "malformed"),
+        (1, None, "not_found"),
+        (2, None, "not_found"),
+    ],
+)
+def test_depsdev_missing_or_unusable_evidence_is_never_agreement(tmp_path: Path, kind: int, body: Any, state: str) -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    replies = _depsdev_replies()
+    url = depsdev.urls("PYPI", "packaging", "26.3")[kind]
+    replies[url] = {"status": 404, "body": "x"} if body is None else {"status": 200, "body": body}
+    lock = tmp_path / "uv.lock"
+    lock.write_text('[[package]]\nname = "packaging"\nversion = "26.3"\n', encoding="utf-8")
+    out = tmp_path / "capture"
+    depsdev.capture(out, depsdev.rehearsal_transport(_rehearsal(tmp_path, replies)), release=None)
+    (item,) = [i for i in depsdev.compare(out, lock=lock, corpora=[])["items"] if i["name"] == "packaging"]
+    assert item["coverage"][("package", "version", "dependencies")[kind]] == state
+    assert item["compared"] == (kind != 2)  # an empty discrepancy list means agreement only where the graphs were compared
+    unknown = {1: ("depsdev_deprecated", "depsdev_advisory_ids"), 2: ("depsdev_graph_errors",)}.get(kind, ())
+    assert all(item[field] is None for field in unknown)
+    whole = [i for i in depsdev.compare(out, lock=lock, corpora=[])["items"] if i["name"] == "requests"][0]
+    assert whole["depsdev_deprecated"] is False and whole["depsdev_advisory_ids"] == [] and whole["depsdev_graph_errors"] == 0
 
 
 def test_depsdev_bounds_every_reply_and_every_send(tmp_path: Path) -> None:
@@ -1877,9 +1970,9 @@ def test_depsdev_compare_reads_a_pypi_version_by_value_not_by_spelling(tmp_path:
     replies = _depsdev_replies()
     package, one, graph = depsdev.urls("PYPI", "packaging", "26.3")
     key = {"system": "PYPI", "name": "packaging", "version": "26.3.0"}
-    replies[package]["body"] = {"versions": [{"versionKey": key, "isDefault": True}]}
-    replies[one]["body"] = {"versionKey": key}
-    nodes = [{"versionKey": {**key, "name": "idna", "version": v}, "relation": "DIRECT", "errors": []} for v in ("3.18.0",)]
+    replies[package]["body"] = {"packageKey": {"system": "PYPI", "name": "packaging"}, "versions": [{"versionKey": key}]}
+    replies[one]["body"] = {"versionKey": key, "isDeprecated": False, "advisoryKeys": []}
+    nodes = [{"versionKey": key, "relation": "SELF"}, {"versionKey": {**key, "name": "idna", "version": "3.18.0"}, "relation": "DIRECT"}]
     replies[graph]["body"] = {"nodes": nodes, "edges": [], "error": ""}
     lock = tmp_path / "uv.lock"
     lock.write_text(
@@ -2060,6 +2153,7 @@ def test_case_3_regression_controls_each_fail_the_scorer(tmp_path: Path) -> None
             "basis-called-published",
             "replacement-missing",
             "note-withdrawn",
+            "displayed-name-changed",
         )
     }
     assert set(controls.values()) == {"PASS"}, controls
@@ -2077,5 +2171,5 @@ def test_a_case_3_form_with_nothing_proven_has_no_proof_to_withdraw(tmp_path: Pa
     form = {**FORM, "mirrors": "3"}
     form.update(ev2.project_form(loaded, form, {}))
     controls = ev2.regression_controls(loaded, {"c3": form})
-    assert not {"c3:replacement-missing", "c3:note-withdrawn"} & set(controls)
+    assert not {"c3:replacement-missing", "c3:note-withdrawn", "c3:displayed-name-changed"} & set(controls)
     assert set(controls.values()) == {"PASS"}, controls
