@@ -428,6 +428,7 @@ def test_a_file_still_being_written_is_not_read_in_part(tmp_path: Path, monkeypa
     [
         (BUILD, ".m2/repository/com/acme/rules/1.0-SNAPSHOT/rules-1.0-SNAPSHOT.jar", True),
         (BUILD, ".m2/repository/com/acme/rules/1.0/rules-1.0.jar", False),
+        (BUILD, ".m2/repository/com/acme/rules/maven-metadata-company.xml", False),  # which version `[1,2)` is
         (GRADLE, ".gradle/caches/modules-2/metadata-2.107/module-versions.bin", False),
     ],
 )
@@ -453,6 +454,14 @@ def test_a_large_cached_file_can_be_given_up_while_it_is_read(tmp_path: Path) ->
 
     with pytest.raises(CommandStopped):
         dependency_native._listing(tmp_path, check, lambda *_: True)
+
+
+def test_a_fetched_release_is_not_read_through(tmp_path: Path) -> None:
+    folder = tmp_path / "rules" / "1.0"
+    folder.mkdir(parents=True)
+    (folder / "_remote.repositories").write_text("rules-1.0.jar>central=\n")
+    (folder / "rules-1.0.jar").write_bytes(b"")
+    assert not dependency_native._changeable(folder, [str(folder / "rules-1.0.jar")], lambda: None)
 
 
 def test_a_fetched_parent_of_compile_is_compared_by_content(fake: Fake) -> None:
@@ -936,6 +945,28 @@ class _Agent:
     def approve(self, planned: Any) -> Any:
         approval = AgentApproval(approved=True, approval_id="a", plan_hash=planned.plan_hash, record_version=planned.record_version)
         return self.runner.run(self.request.model_copy(update={"approval": approval}))
+
+
+def test_a_turn_cancelled_while_its_check_is_bound_offers_no_plan(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.put(fake.home / ".m2/repository/a/large-1-SNAPSHOT.jar", "x")
+    agent, halted = _Agent(fake, f"TEST recipe {BUILD}\n", monkeypatch), []
+    real = dependency_native._listing
+
+    def listing(*args: Any) -> str:
+        halted.append(True)  # the person cancels while the caches are looked through
+        return real(*args)
+
+    monkeypatch.setattr(dependency_native, "_listing", listing)
+    control = SimpleNamespace(
+        halt_requested=lambda: bool(halted),
+        transport_abandoned=lambda: False,
+        register_operations=lambda _: None,
+        try_start=lambda *_: SimpleNamespace(granted=True),
+        complete_directive=lambda *_, **__: None,
+    )
+    result = agent.runner.run(agent.request, operation_control=control)
+    assert (result.status, result.stop_reason, result.plan_hash) == (AgentRunStatus.TERMINATED, "cancelled", None)
+    assert halted and "binding=" not in result.output_text and fake.runs == []
 
 
 def test_the_approved_plan_runs_its_recipe_after_the_write_it_checks(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:

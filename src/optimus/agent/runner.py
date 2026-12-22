@@ -1027,7 +1027,18 @@ class AgentRunner:
                 # Plan 12.18: what each native check runs on and with is bound the same way, after the WRITE it may follow
                 refusal = ""
                 try:
-                    output_text = self._bind_recipes(output_text, request.workspace_root)
+                    output_text = self._bind_recipes(output_text, request.workspace_root, operation_control)
+                except CommandStopped:
+                    return self._cancelled_execution_result(
+                        request=request,
+                        plan_text=output_text,
+                        tool_calls=tool_calls,
+                        mutation_count=0,
+                        total_cost_usd=total_cost_usd,
+                        plan_hash=None,
+                        cost_complete=cost_complete,
+                        unknown_cost_attempt_count=unknown_cost_attempt_count,
+                    )
                 except AgentDirectiveParseError:
                     refusal = "the plan's TEST recipe line could not be bound"
                 except NativeUnavailable as unavailable:
@@ -1746,12 +1757,16 @@ class AgentRunner:
             return "dependency.verifier_unavailable"
         return self._dependency_verifier(record.dependency_receipt)
 
-    def _bind_recipes(self, plan_text: str, workspace_root: Path) -> str:
+    def _bind_recipes(self, plan_text: str, workspace_root: Path, control: TurnOperationControl | None) -> str:
+        def check() -> None:  # it looks through whole caches
+            if control is not None and control.halt_requested():
+                raise CommandStopped("cancelled", "cancelled")
+
         if self._native_checks is None:
             raise NativeUnavailable("unavailable")
         write = parse_agent_plan(plan_text).write
         planned = {} if write is None else {Path(write.path).as_posix(): _bytes_after(write, workspace_root)}
-        return bind_recipes(plan_text, partial(self._native_checks.bind, planned=planned))
+        return bind_recipes(plan_text, partial(self._native_checks.bind, planned=planned, check=check))
 
     def _dependency_evidence_result(
         self,

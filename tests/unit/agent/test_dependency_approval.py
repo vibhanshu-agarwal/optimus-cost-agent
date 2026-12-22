@@ -394,6 +394,6 @@ def test_a_plan_that_only_asks_for_a_native_check_is_offered_with_its_binding(on
 
 
 class _Bound:
-    def bind(self, recipe: Any, *, planned: Any) -> tuple[str, str]:
+    def bind(self, recipe: Any, *, planned: Any, check: Any) -> tuple[str, str]:
         assert planned == {}
         return "e" * 64, "Maven, offline"

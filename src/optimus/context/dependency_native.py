@@ -259,9 +259,11 @@ class NativeChecks:
 
     # what a recipe rests on -------------------------------------------------------------------------------------------------------
 
-    def bind(self, recipe: Recipe, *, planned: Mapping[str, bytes] | None = None) -> tuple[str, str]:
+    def bind(
+        self, recipe: Recipe, *, planned: Mapping[str, bytes] | None = None, check: Callable[[], None] = lambda: None
+    ) -> tuple[str, str]:
         """The binding and the line of facts for the plan. `planned` is what the same plan's WRITE or EDIT will leave, by path."""
-        prepared = self._with_caches(self._prepare(replace(recipe, binding=None), planned=planned or {}))
+        prepared = self._with_caches(self._prepare(replace(recipe, binding=None), planned=planned or {}, check=check), check)
         return prepared.approval, prepared.facts
 
     def current(self, recipe: Recipe, check: Callable[[], None] = lambda: None) -> Prepared:
@@ -438,14 +440,14 @@ class NativeChecks:
             recipe, input_manifest(recipe, files), _canonical(environment), invocation, env, _facts(recipe, tool, len(files)), tool, kept
         )
 
-    def _with_caches(self, prepared: Prepared, check: Callable[[], None] = lambda: None) -> Prepared:
+    def _with_caches(self, prepared: Prepared, check: Callable[[], None]) -> Prepared:
         if prepared.recipe.name == UV_IMPORT:
             return prepared
         listed = [_listing(Path(prepared.tool.repository), check, _changeable)] if prepared.tool.repository else []
         if prepared.recipe.name == GRADLE_RESOLUTION:  # its files, and its own record of which version a moving request selects
             modules = self._gradle_user_home() / "caches" / "modules-2"
             fetched = modules / "files-2.1"  # there a file's own path holds its hash
-            listed.append(_listing(modules, check, lambda folder, _: not folder.is_relative_to(fetched)))
+            listed.append(_listing(modules, check, lambda folder, *_: not folder.is_relative_to(fetched)))
         return replace(prepared, caches=_canonical(listed))
 
     def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
@@ -956,12 +958,14 @@ def _contents(file: Path) -> bytes:
     return data
 
 
-def _changeable(folder: Path, check: Callable[[], None]) -> bool:
-    """Whether what lies in this folder of Maven's repository can change under its name."""
-    return folder.name.upper().endswith("SNAPSHOT") or _put_here(folder.parent, folder.name, check)
+def _changeable(folder: Path, files: list[str], check: Callable[[], None]) -> bool:
+    """Whether what lies in this folder of Maven's repository can change under its name. Only a release that was fetched cannot; Maven's
+    lists of the versions there are, say, can."""
+    release = any(os.path.basename(file).startswith(f"{folder.parent.name}-{folder.name}") for file in files)
+    return not release or folder.name.upper().endswith("SNAPSHOT") or _put_here(folder.parent, folder.name, check)
 
 
-def _listing(folder: Path, check: Callable[[], None], read: Callable[[Path, Callable[[], None]], bool]) -> str:
+def _listing(folder: Path, check: Callable[[], None], read: Callable[[Path, list[str], Callable[[], None]], bool]) -> str:
     """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. Those of the folders
     that `read` names go by content too."""
     found: list[str] = []
@@ -981,7 +985,7 @@ def _listing(folder: Path, check: Callable[[], None], read: Callable[[Path, Call
                         facts = entry.stat()
                         found.append(f"{entry.path}\0{facts.st_size}\0{facts.st_mtime_ns}")
                         files.append(entry.path)
-            for file in files if files and read(here, check) else ():
+            for file in files if files and read(here, files, check) else ():
                 digest = hashlib.sha256()
                 with _plain(Path(file)) as handle:
                     while data := handle.read(1 << 20):  # in parts: one may be gigabytes
