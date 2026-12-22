@@ -30,7 +30,7 @@
     }
   },
   "matrix": {
-    "maven": {"version": "3.9.6", "home": "C:/maven/apache-maven-3.9.6", "maven_core_jar_sha256": "sha256:c1327590398759da1918dbf356eb6d63f8fce7192a805cb3c8e336fbb1155dc0", "java_on_path": "25.0.3"},
+    "maven": {"version": "3.9.6", "home": "C:/maven/apache-maven-3.9.6", "maven_core_jar_sha256": "sha256:c1327590398759da1918dbf356eb6d63f8fce7192a805cb3c8e336fbb1155dc0", "java_on_path": "25.0.3", "completeness_gaps": "Task 7 disposition: every note still degrades completeness. With real Maven 3.9.6 a default and a conditional profile of a dependency did change the graph; only an inactive profile could be relaxed, and it is left as it is"},
     "dependency_plugin": {"pinned": "3.11.0", "basis": "Central maven-metadata.xml release 3.11.0 (lastUpdated 20260528072318); tree JSON output needs 3.7.0 or newer", "local": ["3.2.0", "3.6.1"], "status": "fetched 2026-12-22 from Maven Central alone under the operator's release, now used: 81 files, 4.3 MB", "jar_sha256": "sha256:e37a8fc9ff47435cc6bda257a4501cf79626c8115610ba33c77775ce23b4c3b7"},
     "gradle": {
       "pinned": "9.4.1",
@@ -67,8 +67,6 @@
     {"row": "Optional keyring write", "finding": "no task needs a keyring write", "disposition": "not applicable"}
   ],
   "needs_operator": [
-    "release: download maven-dependency-plugin 3.11.0 into the local Maven repository (Task 7)",
-    "release: Central JAR capture (Task 8); the one cold fetch of Task 5 was released and done on 2026-12-21",
     "name the executor for case 8's independent native runs (Task 10)"
   ]
 }

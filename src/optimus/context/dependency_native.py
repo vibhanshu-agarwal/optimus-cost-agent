@@ -57,7 +57,6 @@ _log = logging.getLogger(__name__)
 
 MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
-_MAX_TOOL_FILES: Final = 20_000
 _SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
 _CLEANUP_SECONDS: Final = 5.0
 _KEY: Final = "odeps:v1:native:"
@@ -99,7 +98,8 @@ REASONS: Final = {
     "local_repository": "Maven's settings name a local repository this recipe cannot read",
     "gradle_jdk": "the Gradle build names its own JDK",
     "no_jdk": "no JDK was found; set JAVA_HOME to one",
-    "no_maven": "no Maven was found on PATH",
+    "no_settings": "the Gradle build has no settings file; Gradle would look for one above the workspace",
+    "no_maven": "no Maven 3 was found on PATH",
     "no_gradle": "no installed Gradle matches the project's wrapper",
     "no_uv": "uv was not found on PATH",
     "no_environment": "the project has no .venv",
@@ -107,6 +107,7 @@ REASONS: Final = {
     "plugin_missing": "the reviewed Maven dependency plugin is not in the local repository",
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
     "filtered": "the project's own plugin settings filter the report",
+    "parent_unread": "a parent POM the project names is hidden, above the workspace, or not named pom.xml",
     "pom_unread": "the module's POM cannot be read",
     "workspace_module": "another module of this workspace would come from the local repository",
     "snapshot": "a version involved can change under the same name",
@@ -121,6 +122,8 @@ REASONS: Final = {
     "import_failed": "the package is installed at its locked version, but importing it failed",
     "environment_changed": "the tool or its settings changed while it ran",
     "copy_failed": "the workspace copy could not be made",
+    "store_unread": "the store could not be read",
+    "store_damaged": "it is damaged",
 }
 CHANGED: Final = "what was approved has changed since; plan again"
 
@@ -175,7 +178,7 @@ class NativeResult:
 
     @property
     def text(self) -> str:
-        return f"{self.state} ({REASONS[self.reason]})" if self.reason else f"{self.state}{self.note}"
+        return f"{self.state}{f' ({REASONS[self.reason]})' if self.reason else ''}{self.note}"
 
 
 class ReportStore(Protocol):
@@ -236,14 +239,15 @@ class NativeChecks:
         return True
 
     def report(self, recipe: Recipe, check: Callable[[], None]) -> NativeReport | None:
-        """The kept report for this target, only when everything it was made on and with is the same now. `check` may raise to stop."""
+        """The kept report for this target, only when everything it was made on and with is the same now. `check` may raise to stop.
+        Raises `store_unread` or `store_damaged` when one may be there and cannot be used."""
         if self._store is None:
             return None
         try:
             value = self._store.read(self._key(recipe))
-        except Exception as error:  # noqa: BLE001 - without its store an answer falls back to its own weaker basis
+        except Exception as error:
             _log.warning("the native reports could not be read: %s", type(error).__name__)
-            return None
+            raise NativeUnavailable("store_unread") from error
         if value is None:
             return None
         digest, _, body = value.partition(":")
@@ -252,9 +256,15 @@ class NativeChecks:
                 raise ReportRefused("malformed")
             kept = json.loads(body)
             graph, observed = graph_from_json(kept["graph"]), kept["observed_utc"]
-            if not _UTC.fullmatch(observed) or kept["binding"] != self.current(recipe, check).binding:
+            if not (_UTC.fullmatch(observed) and isinstance(kept["binding"], str)):
+                raise ReportRefused("malformed")
+        except (ReportRefused, ValueError, KeyError, TypeError) as error:
+            _log.warning("a kept native report is damaged: %s", type(error).__name__)
+            raise NativeUnavailable("store_damaged") from error
+        try:
+            if kept["binding"] != self.current(recipe, check).binding:
                 return None
-        except ReportRefused, NativeUnavailable, ValueError, KeyError, TypeError:
+        except NativeUnavailable:  # what it rested on is no longer there, so it is not this module's report now
             return None
         chosen = dict(recipe.selectors).get("configuration", "")
         return NativeReport(" ".join(replace(recipe, binding=None).command), kept["binding"], observed, graph, chosen)
@@ -290,7 +300,7 @@ class NativeChecks:
         admits = policy.name_admitter()
         listed = sorted({*names, *(path for path in planned if admits(path))})
         root = self._build_root(recipe, frozenset(listed))
-        self._reject_hidden(recipe, root, frozenset(listed))
+        self._reject_hidden(recipe, frozenset(listed))
         if recipe.name == UV_IMPORT:  # an installed package is imported: only the lock is this project's say in it
             listed = [_under(root, "uv.lock")]
         if len(listed) > MAX_FILES:
@@ -323,7 +333,10 @@ class NativeChecks:
         root, files, kept = self._admitted(recipe, planned=planned, sink=sink, check=check)
         tool = self._tool(recipe, root, kept, check=check, trust_times=trust_times)
         if recipe.name == MAVEN_TREE:
-            _judged(lambda: maven_project_risk(_under(recipe["module"], "pom.xml"), _poms(kept)))
+            try:
+                self._maven_risk(recipe, kept)
+            except ReportRefused as refused:
+                raise NativeUnavailable(refused.reason) from None
         invocation = Invocation(
             recipe=recipe,
             program=tool.program,
@@ -362,20 +375,24 @@ class NativeChecks:
             if not any(_under(module, name) in files for name in (*_GRADLE_BUILD, *_GRADLE_ROOT)):
                 raise NativeUnavailable("module_missing")
             roots = [folder for folder in _ancestors(module) if any(_under(folder, name) in files for name in _GRADLE_ROOT)]
-            return roots[0] if roots else module
+            if not roots:
+                raise NativeUnavailable("no_settings")
+            return roots[0]
         roots = [folder for folder in _ancestors(module) if _under(folder, "uv.lock") in files]
         if not roots:
             raise NativeUnavailable("module_missing")
         return roots[0]
 
-    def _reject_hidden(self, recipe: Recipe, root: str, files: frozenset[str]) -> None:
+    def _reject_hidden(self, recipe: Recipe, files: frozenset[str]) -> None:
         for folder in _ancestors(recipe["module"]):
             for name in _BUILD_INPUTS[recipe.name]:
                 path = _under(folder, name)
                 if path not in files and os.path.lexists(self._root / path):
                     raise NativeUnavailable("hidden_input")
-            if folder == root:
-                break
+
+    def _maven_risk(self, recipe: Recipe, kept: Mapping[str, bytes]) -> Callable[[NativeGraph], None]:
+        poms = {path: data for path, data in kept.items() if path.rsplit("/", 1)[-1] == "pom.xml"}
+        return maven_project_risk(_under(recipe["module"], "pom.xml"), poms, lambda path: os.path.lexists(self._root / path))
 
     # the installed tools ----------------------------------------------------------------------------------------------------------
 
@@ -440,7 +457,8 @@ class NativeChecks:
             home = Path(found).resolve().parent.parent
             boot, core = sorted((home / "boot").glob("plexus-classworlds-*.jar")), sorted((home / "lib").glob("maven-core-*.jar"))
             version = core[0].stem.removeprefix("maven-core-") if len(core) == 1 else ""
-            if len(boot) == 1 and _VERSION.fullmatch(version) and (home / "bin" / "m2.conf").is_file():
+            # Maven 4 reads settings and extension files this check does not bind
+            if len(boot) == 1 and version.startswith("3.") and _VERSION.fullmatch(version) and (home / "bin" / "m2.conf").is_file():
                 return home, version, boot[0]
         raise NativeUnavailable("no_maven")
 
@@ -560,7 +578,7 @@ class NativeChecks:
         files: list[Path] = []
         for parent, _folders, names in os.walk(folder, onerror=refuse, followlinks=True):
             files.extend(Path(parent, name) for name in names)
-            if len(files) > _MAX_TOOL_FILES:
+            if len(files) > MAX_FILES:
                 raise NativeUnavailable("tool_unreadable")
         whole = hashlib.sha256()
         for file in sorted(files):
@@ -614,24 +632,29 @@ class NativeChecks:
             scratch = Path(tempfile.mkdtemp(prefix="optimus-native-")).resolve()
         except OSError as error:
             raise CommandStopped("not_started", REASONS["copy_failed"]) from error
+        left = ""
         try:
-            return self._run_in(scratch, recipe, execute, check=check, cancelled=cancelled)
-        finally:
-            _remove(scratch)
+            try:
+                result = self._run_in(scratch, recipe, execute, check=check, cancelled=cancelled)
+            finally:
+                if not _remove(scratch):
+                    left = f"; its copy of the workspace could not be removed from the temporary folder: {scratch.name}"
+        except CommandStopped as stopped:
+            if left:
+                raise CommandStopped(stopped.outcome, f"{stopped}{left}") from stopped
+            raise
+        return replace(result, note=f"{result.note}{left}")
 
     def _run_in(
         self, scratch: Path, recipe: Recipe, execute: Execute, *, check: Callable[[], None], cancelled: Callable[[], bool]
     ) -> NativeResult:
         work = scratch / "work"
-        poms: dict[str, bytes] = {}
 
         def copy(path: str, data: bytes) -> None:
             target = reachable_path(work.joinpath(*path.split("/")))
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "xb") as handle:
                 handle.write(data)
-            if path.rsplit("/", 1)[-1] == "pom.xml":
-                poms[path] = data
 
         try:
             for name in ("work", "host", "out", "temp", "cache"):
@@ -654,8 +677,9 @@ class NativeChecks:
         env = {name: value.replace(_SCRATCH, str(scratch) if name != "PATH" else here) for name, value in prepared.env.items()}
         finished = execute(invocation, env)
         try:
-            result = self._result(recipe, finished, scratch, poms)
-            if self._tool(recipe, invocation.root, prepared.build_files, check=check, trust_times=True) != prepared.tool:
+            result = self._result(recipe, finished, scratch, prepared.build_files)
+            # it has run: `check` would say that nothing did
+            if self._tool(recipe, invocation.root, prepared.build_files, check=lambda: None, trust_times=True) != prepared.tool:
                 raise NativeUnavailable("environment_changed")
         except (NativeUnavailable, ReportRefused) as refused:
             return NativeResult("unresolved", refused.reason)
@@ -665,7 +689,7 @@ class NativeChecks:
             return replace(result, note=f"{result.note}; the report could not be kept for later answers")
         return result
 
-    def _result(self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, poms: Mapping[str, bytes]) -> NativeResult:
+    def _result(self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, kept: Mapping[str, bytes]) -> NativeResult:
         report = scratch / "out" / "report.json"
         if finished.returncode != 0:
             raise NativeUnavailable("unresolved")
@@ -679,7 +703,7 @@ class NativeChecks:
         if recipe.name == UV_IMPORT:
             return _import_result(data)
         if recipe.name == MAVEN_TREE:
-            judge = maven_project_risk(_under(recipe["module"], "pom.xml"), poms)
+            judge = self._maven_risk(recipe, kept)
             check_maven_log(finished.stdout or "", realm=frozenset(_pins()), output=report.as_posix())
             graph = maven_graph(data)
             judge(graph)
@@ -689,17 +713,6 @@ class NativeChecks:
 
 
 _KEPT: Final = frozenset(path.rsplit("/", 1)[-1] for paths in _BUILD_INPUTS.values() for path in paths)
-
-
-def _judged(judge: Callable[[], object]) -> None:
-    try:
-        judge()
-    except ReportRefused as refused:
-        raise NativeUnavailable(refused.reason) from None
-
-
-def _poms(files: Mapping[str, bytes]) -> dict[str, bytes]:
-    return {path: data for path, data in files.items() if path.rsplit("/", 1)[-1] == "pom.xml"}
 
 
 def _under(folder: str, name: str) -> str:
@@ -793,21 +806,21 @@ def _import_result(data: bytes) -> NativeResult:
     return NativeResult("imported", note=f" from {name}=={version}, its locked version")
 
 
-def _remove(scratch: Path) -> None:
-    """The copy holds the person's source: it goes in every case, and a copy that would not go is said in the log."""
+def _remove(scratch: Path) -> bool:
+    """The copy holds the person's source: it goes in every case, and one that would not go is logged and said."""
     until = time.monotonic() + _CLEANUP_SECONDS
     while True:
         try:
             shutil.rmtree(reachable_path(scratch))
-            return
+            return True
         except FileNotFoundError:
-            return
+            return True
         except OSError as error:  # a file still open for a moment after its process ended
             if time.monotonic() >= until:
                 _log.warning(
                     "a native check's copy could not be removed: %s errno=%s folder=%s", type(error).__name__, error.errno, scratch.name
                 )
-                return
+                return False
             time.sleep(0.2)
 
 

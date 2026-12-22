@@ -240,9 +240,10 @@ def check_maven_log(text: str, *, realm: frozenset[str], output: str) -> None:
         raise ReportRefused("filtered")
 
 
-def maven_project_risk(module_pom: str, files: Mapping[str, bytes]) -> Callable[[NativeGraph], None]:
+def maven_project_risk(module_pom: str, files: Mapping[str, bytes], exists: Callable[[str], bool]) -> Callable[[NativeGraph], None]:
     """What of a module's own POM chain may come from the local repository instead of this workspace, or change under one name. Raises
-    for the chain at once; the result judges a finished tree. `files` holds every POM of the workspace copy."""
+    for the chain at once; the result judges a finished tree. `files` holds every POM of the workspace copy; `exists` says whether a path
+    is on disk in the real workspace, or just above it as `../<name>`."""
     models: dict[str, PomModel] = {}
     unread: set[str] = set()
     for path, data in files.items():
@@ -264,6 +265,8 @@ def maven_project_risk(module_pom: str, files: Mapping[str, bytes]) -> Callable[
     chain, path = [models[module_pom]], module_pom
     while (parent := chain[-1].parent) is not None:
         beside = _parent_path(path, parent.relative_path)
+        if beside is not None and beside not in files and (beside.startswith("../../") or exists(beside)):
+            raise ReportRefused("parent_unread")  # the project's own Maven would read it; in the copy the repository's would stand in
         found = models.get(beside) if beside is not None else None
         if beside is not None and found is not None and key_of(found) == (parent.group, parent.artifact) and len(chain) <= len(models):
             chain.append(found)
@@ -299,15 +302,16 @@ def _filled(text: str, properties: Mapping[str, str]) -> str:
 
 
 def _parent_path(path: str, relative: str | None) -> str | None:
-    """The workspace path of the POM a `<relativePath>` names, or None when it names none here."""
+    """The path of the POM a `<relativePath>` names, from the workspace's root, or None when the project says to use the repository."""
     if relative == "":
         return None
     parts = path.split("/")[:-1]
     for part in (relative or "../pom.xml").replace("\\", "/").split("/"):
         if part == "..":
-            if not parts:
-                return None
-            parts.pop()
+            if parts and parts[-1] != "..":
+                parts.pop()
+            else:
+                parts.append(part)
         elif part not in ("", "."):
             parts.append(part)
     found = "/".join(parts)

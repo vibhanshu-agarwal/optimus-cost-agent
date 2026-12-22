@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:736ff45a25dfafecc4eda73cf157c2aec9e134dbe3385eebc31f9b6dbb714f68",
+  "source_sha256": "sha256:41a2061becdb7029d0c4340ea804731a6292992a8d4f8107a0417b53bb9ba76a",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -6392,7 +6392,7 @@
       "path": "src/optimus/context/dependency_native.py",
       "symbol": "optimus.context.dependency_native.NativeChecks._publish",
       "kind": "except",
-      "line": 233,
+      "line": 236,
       "column": 9,
       "fingerprint": "sha256:0cefb5af7ff1841462655b1d7694aee068a2767f4ba9ec631b2b04db7ac16805",
       "occurrence": 1,
@@ -6409,33 +6409,28 @@
       "owning_issue": 875,
       "behavior_owner": "a finished native check whose report the store refuses",
       "rationale": "The check itself succeeded and its result is returned; only the kept copy is lost. The result's own text says the report could not be kept, and one warning names the exception's type.",
-      "evidence": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report",
+      "evidence": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_and_answers_nothing",
       "disposition": "report",
       "test_scope": "The named test drives a store that raises on read and on write."
     },
     {
-      "key": "sha256:d769b47ea7457307804d38b313b501b0e7942c5bf247b4c341353d87f92b433c",
+      "key": "sha256:0c1cfadea4e11db10bf20e8ea7499aa86ea05ff34f291f9160f9709e010454dc",
       "path": "src/optimus/context/dependency_native.py",
       "symbol": "optimus.context.dependency_native.NativeChecks.report",
       "kind": "except",
-      "line": 244,
+      "line": 248,
       "column": 9,
-      "fingerprint": "sha256:715354f7f9210e4fee091a67190c4ef20e85433a94fe3601e700300fac29b6fb",
+      "fingerprint": "sha256:667c528ac2377ad6bcd8653fd2df0e66f09fe471b4dc6e898bb42c550d400813",
       "occurrence": 1,
       "caught": "Exception",
       "unresolved": false,
-      "lint": [
-        {
-          "code": "BLE001",
-          "effective": false
-        }
-      ],
+      "lint": [],
       "review_state": "source_reviewed",
       "source_review_status": "source-reviewed",
       "owning_issue": 875,
       "behavior_owner": "an answer whose kept native report cannot be read",
-      "rationale": "The answer falls back to its own weaker basis and labels it so, as if no report existed; nothing is claimed from the unreadable store. One warning names the exception's type.",
-      "evidence": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report",
+      "rationale": "Raised on as `store_unread`: the answer keeps its own weaker basis and says that a kept report could not be used. One warning names the exception's type.",
+      "evidence": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_and_answers_nothing",
       "disposition": "report",
       "test_scope": "The named test drives a store that raises on read and on write."
     },

@@ -8549,7 +8549,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when a report could not be kept, with the exception's type name only; never its text, a key or a coordinate.",
       "sanitizer": "constant diagnostic",
-      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_and_answers_nothing",
       "evidence_tier": "unit"
     },
     {
@@ -8605,7 +8605,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when the kept reports could not be read, with the exception's type name only.",
       "sanitizer": "constant diagnostic",
-      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_and_answers_nothing",
       "evidence_tier": "unit"
     },
     {
@@ -8621,7 +8621,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when a run's scratch folder could not be removed: the exception's type name, its error number and that folder's own random name; no workspace path or file name.",
       "sanitizer": "constant diagnostic",
-      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_copy_that_cannot_be_removed_is_said",
       "evidence_tier": "unit"
     },
     {

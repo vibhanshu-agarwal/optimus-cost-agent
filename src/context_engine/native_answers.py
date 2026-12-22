@@ -90,9 +90,12 @@ def _slot(node: NativeNode) -> tuple[str, str, str, str]:
 
 
 def maven_conflicts(closure: ClosureResult, report: NativeReport) -> OperationResult:
-    """The competing requests are the estimate's; the winner is Maven's."""
-    winners: dict[tuple[str, str], str] = {node.key: node.version for node in report.graph.nodes if node.id != report.graph.root}
-    result = conflicts_result(closure, winners)
+    """The competing requests are the estimate's; the winner is Maven's, or the winners when it selected variants at several versions."""
+    selected: dict[tuple[str, str], set[str]] = {}
+    for node in report.graph.nodes:
+        if node.id != report.graph.root:
+            selected.setdefault(node.key, set()).add(node.version)
+    result = conflicts_result(closure, {key: ", ".join(sorted(versions)) for key, versions in selected.items()})
     return resting(result, [report], result.labels)
 
 
@@ -139,6 +142,7 @@ def gradle_conflicts(reports: Sequence[NativeReport]) -> OperationResult:
     """What was requested at another version than the one Gradle selected, with Gradle's own causes."""
     rows: list[str] = []
     for report in reports:
+        before = len(rows)
         asked: dict[str, set[str]] = {}
         for edge in report.graph.edges:
             if edge.requested:
@@ -152,7 +156,7 @@ def gradle_conflicts(reports: Sequence[NativeReport]) -> OperationResult:
             rows.append(
                 based(f"conflict {name} in {report.configuration}: requested {requested}; winner {node.version} ({causes})", "native")
             )
-        if not any(f" in {report.configuration}: requested" in row for row in rows):
+        if len(rows) == before:
             rows.append(based(f"no version conflict in {report.configuration}", "native"))
     return resting(OperationResult("conflicts", "partial", tuple(rows), frontier=(graph_coverage(reports),)), reports, (GRADLE_LABEL,))
 

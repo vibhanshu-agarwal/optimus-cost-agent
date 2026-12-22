@@ -187,6 +187,7 @@ def test_a_projects_own_plugin_settings_cannot_shorten_the_tree(session: Session
 def test_an_artifact_that_is_not_here_is_unresolved_and_not_fetched(session: Session, line: str) -> None:
     session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("dev.fixture.absent", "nothing", "9.9")))
     session.put("src/main/java/A.java", "class A {}\n")
+    session.put("settings.gradle", "")
     session.put(
         "build.gradle", "plugins { id 'java' }\nrepositories { mavenLocal() }\ndependencies { implementation 'dev.fixture.absent:n:9' }\n"
     )
@@ -228,6 +229,7 @@ def test_the_gradle_resolution_is_the_real_selection_per_configuration(session: 
 
 
 def test_a_dynamic_gradle_request_is_not_a_fixed_result(session: Session) -> None:
+    session.put("settings.gradle", "")
     session.put("build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.+'"))
     _, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
     assert result is not None and result.state == "unresolved"
@@ -341,6 +343,7 @@ def test_real_maven_names_the_winner_the_estimate_leaves_open(session: Session, 
 
 
 def test_gradle_answers_come_from_its_own_report(session: Session, product: Callable[[], DependencySession]) -> None:
+    session.put("settings.gradle", "")
     session.put(
         "build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.36'; implementation 'ch.qos.logback:logback-classic:1.5.18'")
     )

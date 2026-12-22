@@ -1060,53 +1060,58 @@ def test_case_8s_native_comparison_equals_nothing_without_an_independent_report(
         assert "actual_native_comparison" in result["differs"], result
 
 
-def _native(tmp: Path, pom: bytes, **change: Any) -> tuple[ev2.Verified, dict[str, Any]]:
-    """Case 8 beside one independent run on the static workspace: gear and cog direct, cog bringing gear too."""
-    text = pom.decode()
+DEP_A, DEP_B = f"{BOOT}:dep-a:1.0.0", f"{BOOT}:dep-b:1.0.0"
+CAPTURED = {"c4": {"mirrors": "4", "conventions_sha256": BOUND, "inputs": {"corpus_root": ROOT}}}
+
+
+def _native(tmp: Path, **change: Any) -> tuple[ev2.Verified, dict[str, Any]]:
+    """Case 8 beside one independent run on a captured workspace: dep-a and dep-b direct, dep-b bringing dep-a too."""
+    rows = [*_served(ROOT, (DEP_A, DEP_B)), *_served(DEP_A), *_served(DEP_B, (DEP_A,))]
     report = {
         "schema": ev2.NATIVE_SCHEMA,
-        "workspace": {"controls": ["static", "models"]},
+        "workspace": {"corpus_root": ROOT},
         "recipe": ev2.NATIVE_RECIPE,
-        "files": {"pom.xml": hashlib.sha256(pom).hexdigest()},
-        "root": WS,
-        "nodes": [[GEAR, "compile"], [COG, "compile"]],
-        "edges": [[WS, GEAR], [WS, COG]],
+        "files": {"pom.xml": hashlib.sha256(_pom(ROOT, (DEP_A, DEP_B))).hexdigest()},
+        "root": ROOT,
+        "nodes": [[DEP_A, "compile"], [DEP_B, "compile"]],
+        "edges": [[ROOT, DEP_A], [ROOT, DEP_B]],
         "tool": "maven 3.9.6, maven-dependency-plugin 3.11.0",
         "executor": "a person who is not this product",
         "observed_utc": AT,
         **change,
     }
-    readers = {"static": {"pom.xml": text}, "native": {"pom.xml": text, "extra.txt": "x"}}
-    controls = _controls_for(readers, {GEAR: (), COG: (GEAR,)})
-    bare = {name: {"pom.xml": _pom(WS).decode()} for name in ("static-8",)}
-    bare["native-8"] = {**bare["static-8"], "extra.txt": "x"}
-    controls.update({name: control for name, control in _controls_for(bare, {}).items() if name != "models"})
+    bare = {"pom.xml": _pom(WS).decode()}
+    controls = _controls_for({"static-8": bare, "native-8": {**bare, "extra.txt": "x"}}, {})
     entry = {"kit_path": "kit/native/run.json", **_write(tmp / "kit" / "native" / "run.json", ev1.canonical(report))}
-    repo, kit, _ = _world(tmp, control_files=controls, native_reports={"run": entry})
+    repo, kit, _ = _world(tmp, rows=rows, control_files=controls, native_reports={"run": entry})
     loaded = _load(repo, kit)
     loaded = dataclasses.replace(loaded, contract={**loaded.contract, "cases": {"8": {"mode": "synthetic_only"}}})
     return loaded, {"mirrors": "8", "inputs": {"controls": ["static-8", "native-8"]}, "conventions_sha256": BOUND}
 
 
 def test_case_8_is_supported_only_by_an_independent_run_that_agrees(tmp_path: Path) -> None:
-    loaded, form = _native(tmp_path, _pom(WS, (GEAR, COG)))
+    loaded, form = _native(tmp_path)
     assert loaded.custody["native report run"] == "PASS"
-    record = ev2.project_form(loaded, form, {})
+    record = ev2.project_form(loaded, form, CAPTURED)
     assert record["actual_native_comparison"] == "supported"
-    assert ev2.evaluate_form(loaded, "c8", {**form, **record}, {})["status"] == "PASS"
-    report = ev2.regression_controls(loaded, {"c8": form})
+    assert ev2.evaluate_form(loaded, "c8", {**form, **record}, CAPTURED)["status"] == "PASS"
+    report = ev2.regression_controls(loaded, {**CAPTURED, "c8": form})
     assert set(report.values()) == {"PASS"}, report
-    assert {f"c8:native-{fault}-in-run" for fault in ("file-changed", "file-added", "node-dropped", "edge-moved", "scope-flipped")} <= set(
-        report
-    )
-    captured = {"c4": {"mirrors": "4", "inputs": {"corpus_root": "org.y:app:1"}}}
-    assert ev2.native_word(loaded, captured) == ev1._NO_WORD  # a captured graph nobody ran natively is not supported
+    faults = ("file-changed", "file-added", "node-dropped", "node-doubled", "edge-dropped", "edge-moved", "scope-flipped")
+    assert {f"c8:native-{fault}-in-run" for fault in faults} <= set(report)
+    for name, faulty in ev2._native_faults(loaded):
+        assert ev2.native_word(faulty, CAPTURED) == ev1._NO_WORD, name
+    unrun = {**CAPTURED, "c5": {"mirrors": "5", "inputs": {"corpus_root": "org.y:app:1"}}}
+    assert ev2.native_word(loaded, unrun) == ev1._NO_WORD  # a captured graph nobody ran natively is not supported
+    assert ev2.native_word(loaded, {}) == ev1._NO_WORD  # nor is a run no form's claim rests on
 
 
 def test_a_trees_test_part_is_outside_the_graph_it_is_compared_with(tmp_path: Path) -> None:
-    tested = {"nodes": [[GEAR, "compile"], [COG, "compile"], ["org.t:t:1", "test"]], "edges": [[WS, GEAR], [WS, COG], [WS, "org.t:t:1"]]}
-    loaded, form = _native(tmp_path, _pom(WS, (GEAR, COG)), **tested)
-    assert ev2.native_word(loaded, {}) == "supported"
+    tested = {
+        "nodes": [[DEP_A, "compile"], [DEP_B, "compile"], ["org.t:t:1", "test"]],
+        "edges": [[ROOT, DEP_A], [ROOT, DEP_B], [ROOT, "org.t:t:1"]],
+    }
+    assert ev2.native_word(_native(tmp_path, **tested)[0], CAPTURED) == "supported"
 
 
 @pytest.mark.parametrize(
@@ -1123,7 +1128,7 @@ def test_a_trees_test_part_is_outside_the_graph_it_is_compared_with(tmp_path: Pa
 )
 def test_a_malformed_native_report_is_refused(tmp_path: Path, change: dict[str, Any]) -> None:
     with pytest.raises(ev2.Refused, match="native report run"):
-        _native(tmp_path, _pom(WS, (GEAR, COG)), **change)
+        _native(tmp_path, **change)
 
 
 def test_case_8_variants_whose_notes_differ_fail_notes() -> None:

@@ -939,15 +939,15 @@ def _native_recipe() -> Any:
 
 
 def native_word(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]) -> str:
-    """`supported` when there is an independent run, all of them agree, and each captured workspace a sibling graph form asks about has
-    one. A synthetic mirror is not asked for: no repository serves its artifacts, though a run may cover one."""
+    """`supported` when the sibling graph forms ask about captured workspaces, each has an independent run, and every run agrees. A
+    synthetic mirror supports nothing here: no repository serves its artifacts."""
     import tempfile
 
     from optimus.context.dependency_native import NativeChecks
 
     asked = {_corpus_root(form) for form in forms.values() if form.get("mirrors") in ("4", "5")} - {None}
     ran = {_corpus_root({"inputs": report["workspace"]}) for report in loaded.native.values()}
-    agreed = bool(loaded.native) and asked <= ran
+    agreed = bool(asked) and asked <= ran
     for _name, report in sorted(loaded.native.items()):
         with _graph_session(loaded, {"inputs": report["workspace"]}) as (session, record):
             closure = session.estimate(phase="explicit").closure
@@ -1502,6 +1502,8 @@ def _native_faults(loaded: Verified) -> list[tuple[str, Verified]]:
             "file-changed": {"files": {path: "0" * 64 for path in report["files"]}},
             "file-added": {"files": {**report["files"], "added.txt": "0" * 64}},
             "node-dropped": {"nodes": report["nodes"][1:], "edges": [e for e in report["edges"] if report["nodes"][0][0] not in e]},
+            "node-doubled": {"nodes": [*report["nodes"], *report["nodes"][:1]]},
+            "edge-dropped": {"edges": [e for e in report["edges"] if e[1] != report["nodes"][0][0]]},
             "edge-moved": {"edges": [[target, source] for source, target in report["edges"]]},
             "scope-flipped": {"nodes": [[n, "runtime" if scope == "compile" else "compile"] for n, scope in report["nodes"]]},
         }

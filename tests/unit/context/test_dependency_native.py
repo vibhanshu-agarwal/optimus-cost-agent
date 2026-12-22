@@ -13,17 +13,20 @@ from dataclasses import replace
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from context_engine.dependency_evidence import STATIC_LABEL
+from context_engine.native_answers import NativeReport, maven_conflicts
 from context_engine.native_reports import graph_from_json, maven_graph
 from optimus.agent.directives import AgentDirectiveParseError, bind_edit_base, bind_recipes, parse_agent_plan
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus, AgentToolCall
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import InMemoryAgentStateStore
 from optimus.context import dependency_native, memory_learning
+from optimus.context.dependency_client import DependencyStop
 from optimus.context.dependency_native import NativeChecks, NativeUnavailable
 from optimus.context.dependency_service import DependencySession
 from optimus.gateway.models import GatewayResponse, GatewayUsage
@@ -140,6 +143,7 @@ class Fake:
             (self.tools / name).chmod(0o755)
         self.put(self.root / "pom.xml", POM)
         self.put(self.root / "build.gradle", "plugins { id 'java' }\n")
+        self.put(self.root / "settings.gradle", "")
         self.environ = {
             "USERPROFILE": str(self.home),
             "HOME": str(self.home),
@@ -233,7 +237,7 @@ def test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards(fake: Fake, tmp_p
     result = fake.run(fake.bound(MAVEN))
     assert result.text == "resolved: 1 selected components"
     ((invocation, env, copied),) = fake.runs
-    assert set(copied) == {"pom.xml", "build.gradle", "data.bin", "empty.txt", ".gitignore"}
+    assert set(copied) == {"pom.xml", "build.gradle", "settings.gradle", "data.bin", "empty.txt", ".gitignore"}
     assert not Path(invocation.scratch).exists() and list((tmp_path / "scratch").iterdir()) == []
     assert str(fake.root) not in " ".join(invocation.argv)
     assert not {"MAVEN_OPTS", "JDK_JAVA_OPTIONS", "UNLISTED"} & set(env)
@@ -289,10 +293,19 @@ def test_an_unbound_recipe_never_runs(fake: Fake) -> None:
         ("w/gradle/wrapper/gradle-wrapper.properties", "distributionUrl=https\\://x/custom.zip", GRADLE, "no_gradle"),
         ("w/.gitignore", "pom.xml", MAVEN, "module_missing"),
         ("w/.gitignore", "gradle.properties", GRADLE, "hidden_input"),
+        ("tools/mvn/lib/maven-core-3.9.6.jar", None, MAVEN, "no_maven"),
+        ("w/settings.gradle", None, GRADLE, "no_settings"),
     ],
 )
-def test_an_input_the_recipe_has_not_reviewed_refuses(fake: Fake, tmp_path: Path, path: str, text: str, line: str, reason: str) -> None:
-    fake.put(tmp_path / path, text)
+def test_an_input_the_recipe_has_not_reviewed_refuses(
+    fake: Fake, tmp_path: Path, path: str, text: str | None, line: str, reason: str
+) -> None:
+    if text is None:
+        (tmp_path / path).unlink()
+    else:
+        fake.put(tmp_path / path, text)
+    if reason == "no_maven":  # its defaults and extension files are not the reviewed ones
+        fake.put(tmp_path / "tools/mvn/lib/maven-core-4.0.0.jar", "jar")
     if reason == "hidden_input":
         fake.put(fake.root / "gradle.properties", "x=1")
     assert refused(fake, line) == reason
@@ -334,6 +347,27 @@ def test_a_cancellation_while_it_ran_leaves_no_result(fake: Fake) -> None:
     with pytest.raises(CommandStopped) as cancelled:
         fake.run(fake.bound(MAVEN), cancelled=lambda: bool(stop))
     assert cancelled.value.outcome == "cancelled"
+
+
+def test_a_deadline_that_passes_as_the_tool_ends_does_not_say_nothing_ran(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    recipe, now = fake.bound(MAVEN), time.monotonic()
+    fake.during = lambda: monkeypatch.setattr("time.monotonic", lambda: now + 120)
+    assert fake.run(recipe, deadline=now + 60).state == "resolved"
+
+
+def test_a_copy_that_cannot_be_removed_is_said(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    def held(_path: object) -> None:
+        raise PermissionError(13, "held")
+
+    recipe = fake.bound(MAVEN)
+    monkeypatch.setattr("shutil.rmtree", held)
+    monkeypatch.setattr(dependency_native, "_CLEANUP_SECONDS", 0)
+    left = "; its copy of the workspace could not be removed from the temporary folder: optimus-native-"
+    assert fake.run(recipe).text.startswith(f"resolved: 1 selected components{left}")
+    fake.exit = 1
+    assert left in fake.run(recipe).text
+    with pytest.raises(CommandStopped, match="could not be removed"):
+        fake.run(recipe, cancelled=lambda: True)
 
 
 def test_settings_that_change_while_it_runs_leave_no_result(fake: Fake) -> None:
@@ -393,6 +427,41 @@ def test_a_parent_or_bom_that_can_change_refuses_before_anything_runs(fake: Fake
     fake.put(fake.root / "lib/pom.xml", POM.replace("app", "lib"))
     fake.put(fake.root / "pom.xml", POM.replace("</project>", more.replace("{bom}", bom) + "</project>"))
     assert refused(fake, MAVEN) == reason
+
+
+PARENT = "<parent><groupId>p</groupId><artifactId>p</artifactId><version>1</version>{0}</parent>"
+
+
+@pytest.mark.parametrize(
+    ("relative", "parent", "reason"),
+    [
+        ("", "w/pom.xml", "hidden_input"),  # Maven's default, `../pom.xml`, here hidden by an ignore rule
+        ("<relativePath>../up/pom.xml</relativePath>", "w/up/pom.xml", "parent_unread"),  # hidden, and not above the module
+        ("<relativePath>../up</relativePath>", "w/up/pom.xml", "parent_unread"),
+        ("<relativePath>../base.xml</relativePath>", "w/base.xml", "parent_unread"),  # copied, but not a file this check reads
+        ("<relativePath>../../pom.xml</relativePath>", "pom.xml", "parent_unread"),  # above the workspace
+        ("<relativePath>../../../x/pom.xml</relativePath>", None, "parent_unread"),
+        ("", None, ""),  # the usual released parent, which only the repository has
+        ("<relativePath/>", None, ""),
+    ],
+)
+def test_a_parent_the_copy_does_not_hold_refuses(fake: Fake, tmp_path: Path, relative: str, parent: str | None, reason: str) -> None:
+    (fake.root / "pom.xml").unlink()
+    fake.put(fake.root / "sub/pom.xml", POM.replace("</project>", PARENT.format(relative) + "</project>"))
+    fake.put(fake.root / ".gitignore", "/pom.xml\n/up/\n")
+    if parent is not None:
+        fake.put(tmp_path / parent, POM.replace("<groupId>g<", "<groupId>p<").replace("app", "p").replace("1-SNAPSHOT", "1"))
+    if reason:
+        assert refused(fake, "maven-tree module=sub") == reason
+    else:
+        assert fake.bound("maven-tree module=sub").binding
+
+
+def test_a_hidden_maven_folder_above_the_module_refuses(fake: Fake) -> None:
+    fake.put(fake.root / "sub/pom.xml", POM.replace("app", "sub"))
+    fake.put(fake.root / ".mvn/maven.config", "-Pdev")
+    fake.put(fake.root / ".gitignore", ".mvn/\n")
+    assert refused(fake, "maven-tree module=sub") == "hidden_input"
 
 
 def _gradle(**changes: Any) -> dict[str, Any]:
@@ -612,7 +681,8 @@ def rig() -> Iterator[World]:
 def kept(fake: Fake) -> Fake:
     fake.store = Store()  # type: ignore[attr-defined]
     fake.checks = NativeChecks(workspace_root=fake.root, environ=fake.environ, store=fake.store)  # type: ignore[attr-defined]
-    (fake.root / "build.gradle").unlink()
+    for name in ("build.gradle", "settings.gradle"):
+        (fake.root / name).unlink()
     (fake.root / "pom.xml").write_bytes(SKEWED)
     fake.report = SKEW_TREE
     return fake
@@ -704,7 +774,7 @@ def test_only_a_whole_attributable_run_is_kept(kept: Fake) -> None:
     assert len(kept.store.values) == 1  # type: ignore[attr-defined]
 
 
-def test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report(rig: World, kept: Fake) -> None:
+def test_a_damaged_or_unreachable_store_is_said_and_answers_nothing(rig: World, kept: Fake, caplog: pytest.LogCaptureFixture) -> None:
     kept.run(kept.bound(MAVEN))
     store: Store = kept.store  # type: ignore[attr-defined]
     ((key, whole),) = store.values.items()
@@ -714,12 +784,44 @@ def test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report(rig: World
     damaged = (whole[:-5], f"{digest}:{swapped}", "", f"{hashlib.sha256(unread.encode()).hexdigest()}:{unread}")
     for value in damaged:
         store.values[key] = value
-        assert "native" not in answers(rig, kept).inventory(phase="explicit").bases
+        caplog.clear()
+        session = answers(rig, kept)
+        for result in (
+            session.inventory(phase="explicit"),
+            session.why("org.x", "z", phase="explicit"),
+            session.conflicts(phase="explicit"),
+        ):
+            assert "native" not in result.bases
+            assert result.frontier[-1] == "a kept native report was not used: it is damaged"
+        assert "a kept native report is damaged" in caplog.text
     store.values[key], store.down = whole, True
-    assert "native" not in answers(rig, kept).inventory(phase="explicit").bases
+    down = answers(rig, kept).inventory(phase="explicit")
+    assert "native" not in down.bases and down.frontier[-1] == "a kept native report was not used: the store could not be read"
     assert kept.run(kept.bound(MAVEN)).text == "resolved: 4 selected components; the report could not be kept for later answers"
     store.down = False
-    assert "native" in answers(rig, kept).inventory(phase="explicit").bases
+    good = answers(rig, kept).inventory(phase="explicit")
+    assert "native" in good.bases and good.frontier == ()
+
+
+def test_a_report_there_was_no_time_to_check_is_said(rig: World, kept: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept.run(kept.bound(MAVEN))
+
+    def late(*_args: object) -> None:
+        raise DependencyStop("dependency.deadline")
+
+    session = answers(rig, kept)
+    assert session.native is not None
+    with monkeypatch.context() as patched:
+        patched.setattr(session.native, "report", late)
+        assert session.inventory(phase="explicit").frontier[-1] == "a kept native report was not used: there was no time to check it"
+    assert "native" in session.inventory(phase="explicit").bases  # not remembered: a later question looks again
+
+
+def test_a_tree_with_nothing_to_query_is_still_mavens_answer(rig: World, kept: Fake) -> None:
+    kept.report = node("com.acme:skew:1", node("org.x:t:1", scope="test"), scope="")
+    kept.run(kept.bound(MAVEN))
+    advisories = answers(rig, kept).advisories(phase="explicit")
+    assert advisories.bases == ("native",) and advisories.rows == ("Advisories (OSV): 0 matched, 0 no match. [basis: native]",)
 
 
 def test_a_compile_keeps_no_report(kept: Fake) -> None:
@@ -745,7 +847,7 @@ def test_the_approval_check_reads_again_what_a_native_answer_rests_on(rig: World
 
 def test_matching_gradle_reports_answer_for_their_own_configurations(rig: World, kept: Fake) -> None:
     (kept.root / "pom.xml").unlink()
-    workspace(kept.root, GRADLE_FILES)
+    workspace(kept.root, {"settings.gradle": b"rootProject.name = 'app'\n", **GRADLE_FILES})
     names = {":": True, ":lib": True, "org.x:a:1": False, "org.x:lib:2": False, "org.x:only-native:1": False, "org.x:b:1": False}
     causes = {"org.x:lib:2": ["CONFLICT_RESOLUTION", "REQUESTED"]}
     edges = [
@@ -795,3 +897,12 @@ def test_a_classifier_is_its_own_component() -> None:
     assert [item.id for item in graph.nodes] == ["g:app:1", "org.x:n:1", "org.x:n:1||linux", "org.x:w:1|war|"]
     assert {item.variant for item in graph.nodes if item.key == ("org.x", "n")} == {("", ""), ("", "linux")}
     assert graph_from_json(json.loads(json.dumps(graph.as_json()))) == graph
+
+
+def test_variants_selected_at_two_versions_are_both_the_winner() -> None:
+    closure = SimpleNamespace(
+        conflicts=[SimpleNamespace(key=("g", "a"), versions=("1", "2", "3"), paths=[])], frontier=(), notes=(), nodes=(), edges=()
+    )
+    graph = maven_graph(json.dumps(node("g:app:1", node("g:a:1"), node("g:a:2", classifier="linux"), scope="")).encode())
+    result = maven_conflicts(closure, NativeReport("recipe", "b", "2026-12-22T00:00:00Z", graph))  # type: ignore[arg-type]
+    assert "  winner 1, 2 [basis: native]" in result.rows

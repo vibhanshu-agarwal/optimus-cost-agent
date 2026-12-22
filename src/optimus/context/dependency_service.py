@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import hashlib
 import os
 import posixpath
@@ -30,7 +31,7 @@ from datetime import UTC, date, datetime
 from fnmatch import fnmatchcase
 from importlib import resources
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Concatenate, Literal
 
 from packaging.specifiers import SpecifierSet
 
@@ -156,7 +157,7 @@ from context_engine.uv_dependency import (
     uv_why_result,
 )
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
-from optimus.context.dependency_native import NativeChecks
+from optimus.context.dependency_native import NativeChecks, NativeUnavailable
 from optimus.context.dependency_release_notes import MAX_STARTERS, Note, NoteRead, eligible, release_notes
 from optimus.context.dependency_turn import PYPI_LOOKUP_SELECTOR, RESULT_MAX_BYTES, DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
@@ -521,6 +522,22 @@ class DependencyService:
         return reason
 
 
+def _with_reports[**P](
+    operation: Callable[Concatenate[DependencySession, P], OperationResult],
+) -> Callable[Concatenate[DependencySession, P], OperationResult]:
+    """An operation whose answer says when a kept native report may exist and could not be used, so nobody runs the check again for it."""
+
+    @functools.wraps(operation)
+    def answer(self: DependencySession, *args: P.args, **kwargs: P.kwargs) -> OperationResult:
+        self._report_unused = ""
+        result = operation(self, *args, **kwargs)
+        if not self._report_unused:
+            return result
+        return replace(result, frontier=(*result.frontier, f"a kept native report was not used: {self._report_unused}"))
+
+    return answer
+
+
 class DependencySession:
     """One run's operations. Estimates are kept per module selector and profile set for the run's lifetime."""
 
@@ -545,7 +562,8 @@ class DependencySession:
         # the policy's files, and how many folders it could not list; the argument is called often and may raise to stop
         self.files: Callable[[Callable[[], None]], tuple[tuple[str, ...], int]] = lambda check: ((), 0)
         self.native: NativeChecks | None = None  # the kept native reports (Plan 12.18 Task 7)
-        self._reports: dict[tuple[str, str], tuple[NativeReport, ...]] = {}
+        self._reports: dict[tuple[str, str], tuple[tuple[NativeReport, ...], str]] = {}
+        self._report_unused = ""  # why the answer being made could not use a kept report
         self._archives: dict[Coordinate, tuple[ArchiveFacts, str, bool] | str] = {}
         self.folders: Callable[[str], tuple[str, ...] | None] = lambda folder: None  # what a uv member pattern matches against
         # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
@@ -970,7 +988,8 @@ class DependencySession:
         return learned
 
     def _native_reports(self, estimate: Estimate | GradleEstimate, phase: Phase) -> tuple[NativeReport, ...]:
-        """The module's kept native reports that match it as it is now: one for Maven, one for each Gradle configuration."""
+        """The module's kept native reports that match it as it is now: one for Maven, one for each Gradle configuration. One that could
+        not be read or checked leaves its reason in `_report_unused`; one that no longer matches is simply not this module's."""
         if self.native is None:
             return ()
         if isinstance(estimate, Estimate):
@@ -984,16 +1003,30 @@ class DependencySession:
         if (name, module) not in self._reports:
             words: tuple[str, ...] = ("recipe", name, f"module={module or '.'}")
             commands = [(*words, f"configuration={item}") for item in wanted] or [words]
+            found, unused = [], ""
             try:
                 with self.run.charged(phase) as check:
-                    found = [self.native.report(recipe, check) for recipe in map(parse_recipe, commands) if recipe is not None]
+                    for recipe in map(parse_recipe, commands):
+                        assert recipe is not None
+                        try:
+                            report = self.native.report(recipe, check)
+                        except NativeUnavailable as refused:
+                            unused = str(refused)
+                            if refused.reason == "store_unread":
+                                break  # each try would wait for it again
+                            continue
+                        if report is not None:
+                            found.append(report)
             except DependencyStop:
-                return ()  # out of time: this answer keeps its own basis, and a later phase may look again
-            self._reports[name, module] = tuple(report for report in found if report is not None)
-        return self._reports[name, module]
+                self._report_unused = "there was no time to check it"  # not remembered: a later phase may look again
+                return ()
+            self._reports[name, module] = tuple(found), unused
+        reports, self._report_unused = self._reports[name, module]
+        return reports
 
     # --- the eight operations ---------------------------------------------------------------------------------------
 
+    @_with_reports
     def inventory(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
@@ -1013,6 +1046,7 @@ class DependencySession:
             result = maven_inventory(result, estimate.inventory, report)
         return _with_stops(result, estimate.selection)
 
+    @_with_reports
     def why(self, group: str, artifact: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
@@ -1029,6 +1063,7 @@ class DependencySession:
             result = maven_why(result, report, group, artifact)
         return result
 
+    @_with_reports
     def conflicts(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
@@ -1557,6 +1592,7 @@ class DependencySession:
             self._archives[identity] = found
         return found
 
+    @_with_reports
     def advisories(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
         """OSV coverage for the estimate's runtime components: admitted identities, sorted, in batches of 24; every other
         component is counted as not queried, so the coverage gap stays visible."""
@@ -1570,7 +1606,7 @@ class DependencySession:
         for report in self._native_reports(estimate, phase):
             chosen = [node for node in report.graph.nodes if node.id != report.graph.root]
             running = [node for node in chosen if node.scope in ("compile", "runtime")]
-            result = self._osv_native(running, [], (), phase)
+            result = self._osv_native(running, [], (), phase, "native")
             left = len(chosen) - len(running)
             frontier = (f"graph coverage native; {left} component(s) of other scopes are not queried",) if left else ()
             return resting(replace(result, frontier=(*result.frontier, *frontier)), [report], ())
@@ -1597,11 +1633,16 @@ class DependencySession:
         return replace(result, frontier=(*result.frontier, NATIVE_ONLY_GRAPH), labels=(GRADLE_LABEL,))
 
     def _osv_native(
-        self, chosen: Iterable[NativeNode], locked: Iterable[Coordinate], unsent: tuple[AdvisoryOutcome, ...], phase: Phase
+        self,
+        chosen: Iterable[NativeNode],
+        locked: Iterable[Coordinate],
+        unsent: tuple[AdvisoryOutcome, ...],
+        phase: Phase,
+        basis: Basis = "lock",
     ) -> OperationResult:
         """OSV coverage for what a native report selected, beside a lock's identities when there is one."""
         native = {coordinate(*node.coordinate.split(":", 2)) for node in chosen}
-        return self._osv(sorted(native | set(locked)), phase, unsent, "lock", frozenset(map(str, native)))
+        return self._osv(sorted(native | set(locked)), phase, unsent, basis, frozenset(map(str, native)))
 
     def _uv_advisories(self, estimate: UvEstimate, phase: Phase) -> OperationResult:
         """OSV coverage for a uv lock's PyPI identities (Plan 12.18 Task 3). A node from any other source is not queried,
