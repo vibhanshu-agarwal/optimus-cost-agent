@@ -769,11 +769,6 @@ _SETTINGS_FILES = ("settings.gradle", "settings.gradle.kts")
 _BUILD_FILES = ("build.gradle", "build.gradle.kts", *_SETTINGS_FILES)
 _FOLDER = r"(?:(?:rootProject|project|settings)\s*\.\s*)?(?:rootDir|projectDir|settingsDir)"
 _OWNER = r"rootProject|project|settings|layout"
-# a quick look first: most build scripts hold none of these
-_MAY_REACH = re.compile(
-    r"""\bfrom\b|includeBuild|includeFlat|rojectDir|uildFileName|gitRepository|\.\.|arentFile|Dir\s*\.\s*(?:parent|getParent)"""
-    r"""|\\|file:|['"$]/|['"][A-Za-z]:"""
-)
 _TAKES = re.compile(r"(?:\bapply\b.*?\bfrom\b\s*[:=]?|\bincludeBuild\b|\bprojectDir\s*=(?!=)|\bsetProjectDir\b)\s*", re.S)
 _APPLY_BLOCKS = ("apply", "project.apply", "rootProject.apply")
 _BLOCK_FROM = re.compile(r"from\b\s*[=:]?\s*(.*)$", re.S)
@@ -791,26 +786,30 @@ _BUILD_FILE_NAME = re.compile(
 _ELSEWHERE = re.compile(
     r"\b(?:rootProject|rootDir|settingsDirectory|parent|allprojects|subprojects|childProjects)\b|\bproject\s*\("
 )  # than this script's folder
-_ABOVE_ROOT = re.compile(
-    r"\b(?:rootDir|settingsDir)(?:ectory\s*\.\s*asFile)?\s*\.\s*(?:parent|getParent)|\bgitRepository\b"
-    r"|(?:^|[\s(\[=,:])/(?:\\/|[A-Za-z]:|file:|\.\.)|\\/\.\."  # Groovy's literal between slashes
-)
+_ABOVE_ROOT = re.compile(r"\b(?:rootDir|settingsDir)(?:ectory\s*\.\s*asFile)?\s*\.\s*(?:parent|getParent)|\bgitRepository\b")
+_PROCESS_FOLDER = re.compile(r"""\bFile\s*\(\s*['"]|\bPaths?\s*(?:\.\s*(?:of|get)\s*)?\(""")  # where Java itself starts a path
 _UP = r"(?:\s*\.\s*(?:asFile|parentFile|parent|getParentFile\s*\(\s*\)|getParent\s*\(\s*\)))"
 _CLIMB = re.compile(rf"\bprojectDir(?:ectory)?\b{_UP}+")
-_BASE = re.compile(r"\bprojectDir(?:ectory)?\b")
+_BASE = re.compile(r"\b(?:project|settings|root)Dir(?:ectory)?\b")
 _CHAINED = re.compile(r"\)\s*\.\s*(?:dir|file|resolve)\s*\(")
-# a path from the file system's root, whatever takes it: a pattern such as '\\d+' is none
-_ROOTED = re.compile(r"/+[^/\s]|(?:\\\\)+\w(?:[\w-]|[\w.-]*\\\\\w)|[A-Za-z]:[\\/]|(?:[a-z]+:)*file:")
-_BARE = re.compile(r"/+|(?:\\\\)+|[A-Za-z]:[^:]*")  # a root or a drive alone: a path, unless a text is put together or taken apart with it
-_TEXT_CALL = re.compile(
-    r"\.\s*(?:join\w*|split|tokenize|replace\w*|starts\w*|ends\w*|contains|equals|(?:last)?[iI]ndexOf|substring\w*|remove\w*|trim\w*)\s*\([^()]*$"
+# what a path from a file system's root, or from a drive's own folder, starts with, whatever takes it
+_ROOTED = re.compile(r"/+[^/]|\\\\(?:\\\\)*[^\\]|[A-Za-z]:[\\/]|(?i:(?:[a-z][a-z0-9+.-]*:)*file:)")
+_ROOTED_TEXT = re.compile(r"""['"](?:[\\/]|[A-Za-z]:[\\/]|(?i:file:))""")
+_ROOTED_INSIDE = re.compile(r"""\$\{[^}]{0,200}['"](?:/+[^/'"]|[A-Za-z]:[\\/]|(?i:file:))""")  # a text within a text
+_BARE = re.compile(r"/+|(?:\\\\)+|[A-Za-z]:[^:]*")  # a root or a drive alone: a path, unless a text is put together with it
+_TEXT_WORDS = (
+    r"(?:\.\s*(?:join\w*|split|tokenize|replace\w*|starts\w*|ends\w*|contains|equals|matches|find\w*|(?:last)?[iI]ndexOf|substring\w*"
+    r"|remove\w*|trim\w*)|\bRegex|\bPattern\s*\.\s*compile)\s*\("
 )
-_DOLLAR = re.compile(r"[\s(\[=,:]\$/")  # Groovy's literal between $/ and /$, which is not read here
+_TEXT_CALL = re.compile(rf"{_TEXT_WORDS}[^()]*$|~\s*$")
+_NO_INPUT = re.compile(r"(?:\w+\.)*(?:excludes?|into|contextPath|description)\s*[(=]?\s*'_*'(?:\s*,\s*'_*')*\s*\)?")  # as `code` has it
+# Groovy's text between slashes, where one can start; used as a pattern it is no path, and any other is not read here
+_SLASHY = r"/(?![/*])(?:\\.|[^/\\\n])*/"
+_PATTERN = re.compile(rf"(~\s*|{_TEXT_WORDS}\s*){_SLASHY}")
+_SLASHY_START = re.compile(r"(?:^|[(\[{,=:?~&|!+*<>;%-]|\b(?:return|in|case|assert)\b)\s*/(?![/*])")
+_QUOTE_IN_SLASHY = re.compile(rf"""{_SLASHY_START.pattern}[^/\n]*['"]""", re.M)
 # a character of a path that is written as a number: \u002F, or \57 in Groovy
 _ESCAPE = re.compile(r"\\(?:u+([0-9A-Fa-f]{4})|([0-3]?[0-7]{1,2})|.)", re.S)
-_ROOTED_TEXT = re.compile(r"""['"](?:[\\/]|[A-Za-z]:[\\/]|file:)""")
-_NO_INPUT = re.compile(r"(?:\w+\.)*(?:excludes?|into|contextPath|description)\s*[(=]?\s*'_*'(?:\s*,\s*'_*')*\s*\)?")  # as `code` has it
-_PATTERN = re.compile(r"""[=(,~\[]\s*/(?![/*])[^/\n]*['"]""")  # Groovy's own, with a quote in it
 
 
 def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
@@ -822,17 +821,16 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
     text = data.decode("utf-8-sig", "replace")
     if any(" " < chr(int(found[1] or found[2], 16 if found[1] else 8)) <= "~" for found in _ESCAPE.finditer(text) if found[1] or found[2]):
         return True
-    if _DOLLAR.search(text) is not None:
+    text = _PATTERN.sub(r"\1''", text)
+    if "$/" in text:  # Groovy's text between $/ and /$, which is not read here
         return True
-    if _MAY_REACH.search(text) is None:
-        return False
     folder, _, name = path.rpartition("/")
     settings = name in _SETTINGS_FILES
     # where a string may not end where this reader thinks, its text is read as code too
     exact = (
         "'''" not in text
         and '"""' not in text
-        and _PATTERN.search(text) is None
+        and _QUOTE_IN_SLASHY.search(text) is None
         and not any("\n" in literal for literal in _LITERAL_TEXT.findall(text))
     )
 
@@ -845,10 +843,18 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
                 return True
         return False
 
-    def bare(found: re.Match[str], code: str) -> bool:
-        before, after = code[: found.start()].rstrip(), code[found.end() :].lstrip()
-        joined = before.endswith(("+", "==", "!=")) or after.startswith(("+", "==", "!=")) or _TEXT_CALL.search(before)
-        return not joined and _BARE.fullmatch(found[0][1:-1]) is not None
+    def rooted(found: re.Match[str], code: str) -> bool:
+        near = max(0, found.start() - 200)  # a longer way back to the call refuses
+        before, after, written = code[near : found.start()].rstrip(), code[found.end() : found.end() + 20].lstrip(), found[0][1:-1]
+        if _TEXT_CALL.search(before) or after.startswith(".toRegex"):
+            return False
+        joined = before.endswith(("+", "==", "!=")) or after.startswith(("+", "==", "!="))
+        return (
+            _ROOTED.match(written) is not None
+            or _ROOTED_INSIDE.search(written) is not None
+            or not joined
+            and _BARE.fullmatch(written) is not None
+        )
 
     def taken(argument: str, script: bool) -> bool:
         found = _TAKEN.match(argument)
@@ -863,17 +869,18 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
         own = owner in (None, "settings") and base.removeprefix("settings.") in ("", "rootDir", "settingsDir")
         return not leaves(written) and (own or not settings)  # a build script's own base is judged below, with its literals
 
-    blocks: list[str] = []
+    blocks = [("", False)]  # each open one, and whether it or one around it is about another folder
     for kind, segment in _continued(_segments(text)):
         if kind == "close":
-            del blocks[-1:]
+            del blocks[max(1, len(blocks) - 1) :]
             continue
         code = _LITERAL_TEXT.sub(lambda found: f"'{'_' * (len(found[0]) - 2)}'", segment) if exact else segment
-        elsewhere = any(map(_ELSEWHERE.search, (*blocks, segment)))
-        arguments = [(segment[found.end() :], found[0].startswith("apply")) for found in _TAKES.finditer(code)]
-        if blocks and blocks[-1] in _APPLY_BLOCKS and (found := _BLOCK_FROM.match(segment)):
-            arguments.append((found[1], True))
-        if not all(taken(argument, script) for argument, script in arguments) or _ABOVE_ROOT.search(code):
+        elsewhere = blocks[-1][1] or _ELSEWHERE.search(segment) is not None
+        if blocks[-1][0] in _APPLY_BLOCKS and (found := _BLOCK_FROM.match(segment)) and not taken(found[1], True):
+            return True
+        if not all(taken(segment[found.end() :], found[0].startswith("apply")) for found in _TAKES.finditer(code)):
+            return True
+        if _ABOVE_ROOT.search(code):
             return True
         named = [_BUILD_FILE_NAME.match(segment, found.start()) for found in _BUILD_FILE_NAME.finditer(code)]
         if any(found is None or found["plain"] is None for found in named):
@@ -882,10 +889,11 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
             names = [_QUOTED.fullmatch(item.strip()) for item in segment[flat.start(1) : flat.end(1)].split(",")]
             if not settings or any(item is None or leaves(f"../{item[2]}") for item in names):  # beside the root's folder
                 return True
-        literals = [literal[1:-1] for literal in _LITERAL_TEXT.findall(segment)]
-        if not _NO_INPUT.fullmatch(code) and (any(map(_ROOTED.match, literals)) or not exact and _ROOTED_TEXT.search(segment)):
+        if _SLASHY_START.search(code):
             return True
-        if not _NO_INPUT.fullmatch(code) and any(bare(found, code) for found in _LITERAL_TEXT.finditer(segment)):
+        if not _NO_INPUT.fullmatch(code) and (
+            any(rooted(found, code) for found in _LITERAL_TEXT.finditer(segment)) or not exact and _ROOTED_TEXT.search(segment)
+        ):
             return True
         starts = [0, *(found.start() for found in _BASE.finditer(code)), len(code)]
         for start, end in pairwise(starts):  # one path each, which may climb in several steps
@@ -893,10 +901,10 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
             above = "../" * max((found[0].count("arent") for found in _CLIMB.finditer(code[start:end])), default=0)
             if above or _CHAINED.search(code[start:end]):
                 climbs.append(above + "/".join(climbs))
-            if any(map(leaves, climbs)) or any(climbs) and elsewhere and not settings:
+            if any(map(leaves, climbs)) or any(climbs) and (elsewhere and not settings or _PROCESS_FOLDER.search(code)):
                 return True
         if kind == "open":
-            blocks.append(segment)
+            blocks.append((segment, elsewhere))
     return False
 
 

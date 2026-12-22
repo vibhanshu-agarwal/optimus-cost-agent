@@ -1192,35 +1192,47 @@ def _may_be(package: LockPackage, specifier: str, reference: str) -> bool:
 
 
 def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
-    """The versions of each registry package the lock can put in an environment of its projects on ``target``, with any of their extras
-    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out, and so
-    is one a workspace's own group asks for when the lock does not say which it takes."""
+    """The registry packages the lock surely puts in an environment of its projects on ``target``, with any of their extras and
+    groups, each with every version it may put there: more than one where a marker cannot be decided, or where the lock does not say
+    which package a workspace's own group takes, and what that would bring disagrees."""
     supported = [_decide(_marker(text), target) for text in _list(lock.settings.get("environments", []))]
     python = lock.requires_python
     if supported and not any(supported) or python is not None and not python.contains(target["python_full_version"], prereleases=True):
         return {}
-    found: dict[str, list[str]] = {}
-    done: set[tuple[int, str]] = set()
     projects = [package for package in lock.packages if package.source == "workspace" and package.name in lock.inside]
-    queue = [(package, extra) for package in projects for extra in ("", *package.optional)]
-    grouped = [edge for package in projects for edges in package.groups.values() for edge in edges]
-    for name, extras, specifier, marker, _extra, reference in (key for keys in lock.root_groups.values() for key in keys):
-        if _decide(_marker(marker) if marker else None, target):
-            rows = [package for package in lock.rows.get(name, {}).values() if _may_be(package, specifier, reference)]
-            queue += [(package, extra) for package in rows if len(rows) == 1 for extra in ("", *filter(None, extras.split(",")))]
-    while queue or grouped:
-        edges: Iterable[LockEdge] = grouped
-        if not grouped:
-            package, extra = queue.pop()
-            if (id(package), extra) in done:
-                continue
-            done.add((id(package), extra))
-            if not extra and package.indexed and package.version:
-                found.setdefault(package.name, []).append(package.version)
-            edges = package.optional.get(extra, ()) if extra else package.dependencies
-        queue += [(lock.package(edge), extra) for edge in edges if _decide(edge.marker, target) for extra in ("", *edge.extras)]
-        grouped = []
-    return found
+    asked = [key for keys in lock.root_groups.values() for key in keys]
+
+    def reached(*, sure: bool) -> dict[str, list[str]]:
+        def applies(marker: Marker | None) -> bool:
+            decided = _decide(marker, target)
+            return decided is True or decided is None and not sure
+
+        found: dict[str, list[str]] = {}
+        done: set[tuple[int, str]] = set()
+        queue = [(package, extra) for package in projects for extra in ("", *package.optional)]
+        grouped = [edge for package in projects for edges in package.groups.values() for edge in edges]
+        for name, extras, specifier, marker, _extra, reference in asked:
+            if applies(_marker(marker) if marker else None):
+                named = [*lock.rows.get(name, {}).values()]
+                rows = [package for package in named if _may_be(package, specifier, reference)]
+                rows = rows if len(rows) == 1 else [] if sure else rows or named
+                queue += [(package, extra) for package in rows for extra in ("", *filter(None, extras.split(",")))]
+        while queue or grouped:
+            edges: Iterable[LockEdge] = grouped
+            if not grouped:
+                package, extra = queue.pop()
+                if (id(package), extra) in done:
+                    continue
+                done.add((id(package), extra))
+                if not extra and package.indexed and package.version:
+                    found.setdefault(package.name, []).append(package.version)
+                edges = package.optional.get(extra, ()) if extra else package.dependencies
+            queue += [(lock.package(edge), extra) for edge in edges if applies(edge.marker) for extra in ("", *edge.extras)]
+            grouped = []
+        return found
+
+    may = reached(sure=False)
+    return {name: may[name] for name in reached(sure=True)}
 
 
 def _root(lock: UvLock, member: str) -> LockPackage:

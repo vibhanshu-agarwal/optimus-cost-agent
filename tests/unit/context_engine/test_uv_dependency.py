@@ -1985,6 +1985,29 @@ dependencies = [{ name = "idna" }]
     assert _here(lock) == {"tool": ["2.0"], "mine": ["1.0"]}
 
 
+def test_what_an_unsettled_group_may_bring_makes_a_version_unsure() -> None:
+    lock = """[manifest]
+[manifest.dependency-groups]
+dev = [{ name = "tool", specifier = "==1.0" }, { name = "ruff", specifier = "==1.0" }, { name = "helper" }]
+"""
+    lock += "".join(_ROW.format(*row.split()) for row in ("tool 1.0", "tool 2.0", "ruff 1.0", "helper 1.0"))
+    lock += (
+        _ROW.format("helper", "2.0")
+        + 'dependencies = [{ name = "tool", version = "2.0", source = { registry = "https://pypi.org/simple" } }]\n'
+    )
+    here = _here(lock)
+    assert {name: sorted(found) for name, found in here.items()} == {"tool": ["1.0", "2.0"], "ruff": ["1.0"]}
+
+
+def test_what_an_undecided_marker_may_bring_makes_a_version_unsure() -> None:
+    index = 'source = { registry = "https://pypi.org/simple" }'
+    app = '[[package]]\nname = "app"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [\n'
+    app += f'{{ name = "tool", version = "1.0", {index} }},\n'
+    app += f"""{{ name = "tool", version = "2.0", {index}, marker = "platform_release == '6'" }},\n]\n"""
+    here = _here(app + _ROW.format("tool", "1.0") + _ROW.format("tool", "2.0"))
+    assert sorted(here["tool"]) == ["1.0", "2.0"]
+
+
 COMMIT = "0" * 40
 
 

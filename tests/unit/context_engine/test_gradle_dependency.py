@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -657,6 +658,19 @@ def test_a_byte_order_mark_hides_no_statement() -> None:
         ("build.gradle", "dependencies { implementation files(new File(rootDir.parentFile, 'a.jar')) }", True),
         ("sub/settings.gradle", "includeBuild(new File(rootProject.projectDir, '../logic'))", True),  # a folder the script may move
         ("settings.gradle", "includeFlat 'shared'", True),
+        ("settings.gradle.kts", 'x { from(files(File(java.net.URI("FILE:/opt/libs.versions.toml")))) }', True),
+        ("build.gradle.kts", 'repositories { flatDir { dirs("\\\\x") } }', True),
+        ("build.gradle.kts", 'repositories { flatDir { dirs("\\\\-shared\\\\jars") } }', True),
+        ("build.gradle", 'repositories { flatDir { dirs("/ shared/jars") } }', True),
+        ("build.gradle", "repositories { flatDir { dirs(/D:shared/) } }", True),
+        ("build.gradle", "def a = files({$//opt/shared/a.jar/$})", True),
+        ("build.gradle", "def a = b ?: /lib/", True),
+        ("build.gradle", "def a = files(\"${'/opt'}/a.jar\")", True),
+        ("app/build.gradle", "def a = files(new File('../a.jar'))", True),
+        ("app/settings.gradle", "def a = java.nio.file.Path.of('../a.jar')", True),
+        ("app/settings.gradle.kts", 'x(layout.settingsDirectory.dir("..").file("a"), layout.settingsDirectory.dir("..").file("b"))', False),
+        ("build.gradle", "def a = b.split(/\\/|'/) + (c ==~ /^[0-9]+$/) + \"${d.replace(':', '/')}\" + 4 / 2 / 1", False),
+        ("build.gradle", "def a = b.matches('\\\\d+') || b.startsWith('/api')", False),
         ("settings.gradle.kts", 'versionCatalogs { create("x") { from(files("\\u002Fopt/libs.versions.toml")) } }', True),
         ("build.gradle", "def a = files('\\57opt/a.jar')", True),
         ("build.gradle", "def a = files('\\u002e./a.jar')", True),
@@ -730,6 +744,15 @@ def test_what_a_build_script_names_outside_the_workspace(path: str, text: str, o
 
 def test_a_build_script_too_long_to_read_counts_as_reaching_outside() -> None:
     assert reaches_outside("build.gradle", b"x" * (MAX_BUILD_BYTES + 1))
+
+
+@pytest.mark.parametrize(
+    "piece", ["'a'+", "${", "apply{", "'a", "= /", "a.split(", "'/'+", "projectDir.", "(~ ", "\\\\", "/*", "{'a'", "b.c="]
+)
+def test_a_long_build_script_is_read_in_time(piece: str) -> None:
+    started = time.monotonic()
+    reaches_outside("build.gradle", (piece * (200_000 // len(piece))).encode())
+    assert time.monotonic() - started < 10
 
 
 def test_a_persons_own_script_has_no_neighbours_in_the_workspace() -> None:
