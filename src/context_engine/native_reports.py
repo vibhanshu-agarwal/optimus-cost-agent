@@ -11,6 +11,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
+
 from context_engine.maven_model import CoordinateRejected, PomModel, PomRejected, coordinate, is_release, project_pom
 
 MAX_REPORT_BYTES: Final = 4 * 1024 * 1024
@@ -313,9 +316,9 @@ def maven_project_risk(module_pom: str, files: Mapping[str, bytes], exists: Call
     return judge
 
 
-def pom_sources(data: bytes) -> tuple[tuple[str, str], tuple[tuple[str, str, str], ...]]:
-    """A POM's own group and artifact, and the parent and imported BOMs its model is made from, any profile's too. A part that needs a
-    property of another POM still holds its `${`. Raises `PomRejected`."""
+def pom_sources(data: bytes) -> tuple[tuple[str, str, str], ...]:
+    """The imported BOMs a POM's model is made from, any profile's too, and last its parent. A part that needs a property of another POM
+    still holds its `${`. Raises `PomRejected`."""
     model = project_pom(data)
     group = model.group or (model.parent.group if model.parent else "")
     version = model.version or (model.parent.version if model.parent else "")
@@ -326,7 +329,77 @@ def pom_sources(data: bytes) -> tuple[tuple[str, str], tuple[tuple[str, str, str
     sources = [(item.group, item.artifact, item.version or "${") for item in managed if item.scope == "import"]
     if model.parent:
         sources.append((model.parent.group, model.parent.artifact, model.parent.version))
-    return (group, model.artifact), tuple((_filled(g, properties), _filled(a, properties), _filled(v, properties)) for g, a, v in sources)
+    return tuple((_filled(g, properties), _filled(a, properties), _filled(v, properties)) for g, a, v in sources)
+
+
+def module_sources(module_pom: str, files: Mapping[str, bytes]) -> list[tuple[str, str, str]]:
+    """The same for a module of the workspace with each parent beside it, those parents left out. Raises `PomRejected`."""
+    sources: list[tuple[str, str, str]] = []
+    path, seen = module_pom, set[str]()
+    while path not in seen:
+        seen.add(path)
+        parent = project_pom(files[path]).parent
+        sources += pom_sources(files[path])
+        beside = _parent_path(path, parent.relative_path) if parent else None
+        if parent is None or beside is None or beside not in files or project_pom(files[beside]).artifact != parent.artifact:
+            break
+        sources.pop()
+        path = beside
+    return sources
+
+
+def names_compiler(data: bytes) -> bool:
+    """Whether a POM or a settings file names a compiler program, or a JDK to compile with. Raises `ReportRefused`."""
+    return any(_chooses_jdk(element) for element in _xml(data).iter())
+
+
+def compiler_risk(root_pom: str, files: Mapping[str, bytes], released: Callable[[str, str, str], bytes | None]) -> None:
+    """Refuses a reactor of which any POM names a compiler of its own, a parent from the local repository included: `released` reads one."""
+    paths, parents, seen = [root_pom], list[tuple[str, str, str]](), set[object]()
+    while paths or parents:
+        source = paths.pop() if paths else parents.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        data = files.get(source) if isinstance(source, str) else released(*source)
+        if data is None:  # Maven stops there itself
+            continue
+        if names_compiler(data):
+            raise ReportRefused("other_jdk")
+        document = _xml(data)
+        beside = []
+        for element in document:
+            if _tag(element) == "parent":
+                named = {_tag(item): (item.text or "").strip() for item in element}
+                beside.append(named.get("relativePath"))
+                parents.append((named.get("groupId", ""), named.get("artifactId", ""), named.get("version", "")))
+        if isinstance(source, str):
+            beside += [(element.text or "").strip() for element in document.iter() if _tag(element) == "module"]
+            for path in (_parent_path(source, relative) for relative in beside):
+                if path is not None and ("${" in path or not path.endswith("pom.xml")):
+                    raise ReportRefused("pom_unread")
+                paths += [path] if path else []
+
+
+def _xml(data: bytes) -> Any:
+    try:
+        return ElementTree.fromstring(data, forbid_dtd=True)
+    except ElementTree.ParseError, DefusedXmlException, ValueError, LookupError:
+        raise ReportRefused("pom_unread") from None
+
+
+def _tag(element: Any) -> str:
+    return str(element.tag).rpartition("}")[2]
+
+
+def _chooses_jdk(element: Any) -> bool:
+    tag = _tag(element)
+    if tag == "plugin":
+        name = next(((item.text or "").strip() for item in element if _tag(item) == "artifactId"), "")
+        return name == "maven-toolchains-plugin" or (
+            name == "maven-compiler-plugin" and any(_tag(item) == "executable" for item in element.iter())
+        )
+    return tag in ("jdkToolchain", "maven.compiler.executable") or tag.lower().endswith("jdkhome")  # the last is Kotlin's
 
 
 def _filled(text: str, properties: Mapping[str, str]) -> str:

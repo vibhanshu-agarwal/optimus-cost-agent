@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -232,17 +233,55 @@ def test_the_gradle_resolution_is_the_real_selection_per_configuration(session: 
     assert {edge.requested for edge in runtime.graph.edges if edge.target == chosen.id} == {"1.7.36", "2.0.17"}
 
 
-def test_a_build_that_needs_a_jdk_the_check_did_not_name_stops(session: Session) -> None:
+def test_a_build_that_needs_a_jdk_the_check_did_not_name_stops(session: Session, tools: dict[str, str]) -> None:
+    home = Path(tools["java_home"])
+    installed = {
+        found[1]: folder
+        for folder in home.parent.iterdir()
+        if (folder / "release").is_file()
+        and (found := re.search(r'^JAVA_VERSION="([0-9]+)', (folder / "release").read_text(encoding="utf-8"), re.M)) is not None
+    }
+    own = re.search(r'^JAVA_VERSION="([0-9]+)', (home / "release").read_text(encoding="utf-8"), re.M)
+    assert own is not None
+    other = next((version for version in installed if version != own[1]), None)
+    if other is None:
+        pytest.skip("needs a second JDK beside the first")
+    line = "gradle-resolution module=. configuration=runtimeClasspath"
     session.put("settings.gradle", "")
-    # as a person may point to one; no JDK has this version, so the answer is the same on every machine
-    session.put("gradle.properties", "org.gradle.java.installations.auto-detect=true\n")
-    session.put("build.gradle", GRADLE.format(SLF4J_GRADLE) + "java { toolchain { languageVersion = JavaLanguageVersion.of(99) } }\n")
-    _, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
-    assert result is not None and (result.state, result.reason) == ("unresolved", "unresolved")
-    session.put(
-        "build.gradle", GRADLE.format(SLF4J_GRADLE) + "println 'known ' + javaToolchains.launcherFor { }.get().metadata.languageVersion\n"
-    )
-    assert ids(session.run("gradle-resolution module=. configuration=runtimeClasspath")[1]) == {"org.slf4j:slf4j-api:1.7.36"}
+    session.put("gradle.properties", f"org.gradle.java.installations.paths={installed[other].as_posix()}\n")
+    for version, state in ((other, "unresolved"), (own[1], "resolved")):
+        toolchain = f"java {{ toolchain {{ languageVersion = JavaLanguageVersion.of({version}) }} }}\n"
+        session.put("build.gradle", GRADLE.format(SLF4J_GRADLE) + toolchain)
+        _, result = session.run(line)
+        assert result is not None and result.state == state
+
+
+@pytest.mark.parametrize(
+    ("settings", "more", "kept"),
+    [
+        ("", {}, True),
+        ("pluginManagement { repositories { mavenLocal() } }", {}, False),
+        ("dependencyResolutionManagement { repositories { mavenLocal() } }", {}, True),  # the graph itself says what comes from there
+        (
+            "dependencyResolutionManagement { repositories { mavenLocal() }\nversionCatalogs { create('deps') { version('abc', '1') } } }",
+            {},
+            False,
+        ),
+        ("dependencyResolutionManagement { versionCatalogs { create('deps') { version('abc', '1') } } }", {}, True),
+        ("", {"buildSrc/build.gradle": "repositories { mavenLocal() }"}, False),
+        ("", {"buildSrc/build.gradle": "repositories { flatDir { dirs 'libs' } }"}, True),  # a folder of the workspace
+    ],
+)
+def test_a_report_whose_build_can_take_a_plugin_or_catalog_from_this_computer_is_not_kept(
+    session: Session, settings: str, more: dict[str, str], kept: bool
+) -> None:
+    session.put("settings.gradle", settings)
+    session.put("build.gradle", GRADLE.format(SLF4J_GRADLE))
+    for path, text in more.items():
+        session.put(path, text)
+    summary, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
+    assert ("not kept for later answers" not in summary) is kept
 
 
 HOST_TASK = "gradle-resolution module=app configuration=runtimeClasspath"

@@ -305,12 +305,10 @@ def test_an_unbound_recipe_never_runs(fake: Fake) -> None:
         ("w/gradle/gradle-daemon-jvm.properties", "toolchainVersion=17", GRADLE, "gradle_jdk"),
         ("w/gradle.properties", "systemProp.maven.repo.local=/x", GRADLE, "local_repository"),
         ("home/.gradle/gradle.properties", "systemProp.user.home=/x", GRADLE, "local_repository"),
-        ("home/.m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>", GRADLE, "local_repository"),
         (".mvn/maven.config", "-Pcompany", MAVEN, "maven_above"),
         (".mvn/maven.config", "-Pcompany", BUILD, "maven_above"),
-        ("home/.m2/toolchains.xml", "<toolchains/>", BUILD, "other_jdk"),
-        ("w/sub/pom.xml", "<project><jdkToolchain/></project>", BUILD, "other_jdk"),
-        ("w/sub/pom.xml", "<plugin>maven-compiler-plugin <executable>/j/javac</executable></plugin>", BUILD, "other_jdk"),
+        ("home/.m2/settings.xml", "<settings><maven.compiler.executable>x</maven.compiler.executable></settings>", BUILD, "other_jdk"),
+        ("tools/mvn/conf/settings.xml", "<settings><maven.compiler.executable/></settings>", BUILD, "other_jdk"),
         ("home/.gradle/gradle.properties", " org.gradle.java.home = /x", GRADLE, "gradle_jdk"),
         ("home/.m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>", MAVEN, "local_repository"),
         ("home/.m2/settings.xml", "<!DOCTYPE x [<!ENTITY a 'b'>]><settings/>", MAVEN, "local_repository"),
@@ -352,6 +350,43 @@ def test_the_nearest_maven_folder_is_the_one_that_counts(fake: Fake, tmp_path: P
     assert fake.bound(MAVEN).binding and fake.bound(BUILD).binding
 
 
+COMPILER = (
+    "<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><executable >/j/javac</executable>"
+    "</configuration></plugin></plugins></build>"
+)
+CHILD = "<parent><groupId>org.y</groupId><artifactId>top</artifactId><version>1</version><relativePath/></parent>"
+
+
+@pytest.mark.parametrize(
+    ("poms", "reason"),
+    [
+        ({"w/pom.xml": COMPILER}, "other_jdk"),
+        ({"w/pom.xml": COMPILER.replace("compiler", "exec")}, ""),  # another plugin's own program
+        ({"w/pom.xml": "<!-- Java toolchain documentation -->"}, ""),
+        ({"w/pom.xml": "<jdkToolchain/>"}, "other_jdk"),
+        ({"w/pom.xml": "<configuration><jdkHome>/j</jdkHome></configuration>"}, "other_jdk"),
+        ({"w/pom.xml": "<plugin><artifactId>maven-toolchains-plugin</artifactId></plugin>"}, "other_jdk"),
+        ({"w/pom.xml": "<modules><module>sub</module></modules>", "w/sub/pom.xml": COMPILER}, "other_jdk"),
+        ({"w/pom.xml": "<modules><module>${where}</module></modules>"}, "pom_unread"),
+        ({"w/pom.xml": "<modules><module>sub/other.xml</module></modules>"}, "pom_unread"),
+        ({"w/sub/pom.xml": COMPILER}, ""),  # no module of this build
+        ({"w/pom.xml": CHILD}, ""),  # its parent is not here; Maven says so
+        ({"w/pom.xml": CHILD, "home/.m2/repository/org/y/top/1/top-1.pom": COMPILER}, "other_jdk"),
+        ({"w/pom.xml": CHILD, "home/.m2/repository/org/y/top/1/top-1.pom": "<"}, "pom_unread"),
+        ({"w/pom.xml": CHILD.replace(">1<", ">../1<")}, "pom_unread"),
+    ],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_compile_refuses_a_compiler_it_does_not_name(fake: Fake, tmp_path: Path, poms: dict[str, str], reason: str, encoding: str) -> None:
+    for path, more in poms.items():
+        fake.put(tmp_path / path, "")
+        (tmp_path / path).write_bytes(POM.replace("</project>", f"{more}</project>").encode(encoding))
+    if reason:
+        assert refused(fake, BUILD) == reason
+    else:
+        assert fake.bound(BUILD).binding
+
+
 def test_gradle_is_told_of_no_other_jdk(fake: Fake) -> None:
     fake.report = None
     fake.run(fake.bound(GRADLE))
@@ -386,7 +421,7 @@ def test_a_file_from_outside_is_read_only_when_plain_and_of_a_sane_size(fake: Fa
     assert refused(fake, GRADLE) in ("tool_unreadable", "local_repository")
 
 
-UV = "uv-import module=. import=a"
+UV, NO_SYSTEM = "uv-import module=. import=a", "include-system-site-packages = false\n"
 
 
 @pytest.fixture
@@ -399,7 +434,7 @@ def python(fake: Fake, tmp_path: Path) -> Path:
     base = fake.tools / "python"
     fake.put(base / program, "x")
     fake.put(base / library, "x")
-    fake.put(fake.root / ".venv/pyvenv.cfg", f"home = {(base / program).parent}\nversion_info = 3.14.4\n")
+    fake.put(fake.root / ".venv/pyvenv.cfg", f"home = {(base / program).parent}\nversion_info = 3.14.4\n{NO_SYSTEM}")
     (fake.root / ".venv" / ("Lib" if windows else "lib/python3.14") / "site-packages").mkdir(parents=True)
     fake.put(fake.tools / "uv/uv.exe" if windows else fake.tools / "uv/uv", "x")
     fake.environ["PATH"] = str(fake.tools / "uv")
@@ -420,14 +455,22 @@ def test_an_import_is_bound_to_the_python_the_environment_was_made_from(fake: Fa
     site = fake.root / ".venv" / ("Lib" if sys.platform == "win32" else "lib/python3.14") / "site-packages"
     fake.put(site / "sitecustomize.py", "")
     assert len({before, after, fake.bound(UV).binding}) == 3
+    if sys.platform != "win32":  # a copy, as `venv --copies` makes one, still loads that Python's library
+        (fake.root / ".venv/bin/python").unlink()
+        fake.put(fake.root / ".venv/bin/python", "copy")
+        before = fake.bound(UV).binding
+        fake.put(python, "again")
+        assert fake.bound(UV).binding != before
     config = fake.root / ".venv/pyvenv.cfg"
-    fake.put(config, config.read_text(encoding="utf-8") + "include-system-site-packages = true\n")
-    assert refused(fake, UV) == "system_packages"
+    written = config.read_text(encoding="utf-8")
+    for line in (" Include-System-Site-Packages=TRUE\n", "\n"):
+        fake.put(config, written.replace(NO_SYSTEM, line))
+        assert refused(fake, UV) == "system_packages"
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere the environment's own python leads to it")
-def test_an_environment_whose_python_is_gone_refuses(fake: Fake, python: Path) -> None:
-    fake.put(fake.root / ".venv/pyvenv.cfg", "home = C:/gone\n")
+@pytest.mark.parametrize("home", ["home = {0}/gone\n", "home = {0}\n", ""])
+def test_an_environment_whose_python_is_gone_refuses(fake: Fake, tmp_path: Path, python: Path, home: str) -> None:
+    fake.put(fake.root / ".venv/pyvenv.cfg", home.format(tmp_path) + NO_SYSTEM)
     assert refused(fake, UV) == "no_environment"
 
 
@@ -1061,6 +1104,70 @@ def test_a_report_on_something_installed_here_is_not_kept(
     assert (kept.checks.report(recipe, lambda: None) is not None) is keeps  # the binding is the same: only this tells
     result = kept.run(recipe)
     assert (result.state, "not kept for later answers" in result.text) == ("resolved", not keeps)
+
+
+def test_only_the_modules_own_poms_decide_whether_its_report_is_kept(kept: Fake) -> None:
+    stored(kept, "org.y:bom:3", origin="")
+    kept.put(kept.root / "tools/pom.xml", IMPORTING.replace(b"<artifactId>p<", b"<artifactId>tools<").decode())
+    assert "not kept" not in kept.run(kept.bound(MAVEN)).text
+
+
+def test_a_parent_of_the_workspace_that_was_installed_too_is_no_input(kept: Fake) -> None:
+    stored(kept, "com.acme:top:1", origin="")
+    parent = "<parent><groupId>com.acme</groupId><artifactId>top</artifactId><version>1</version></parent>"
+    top = pom("com.acme:top:1").decode()
+    kept.put(kept.root / "pom.xml", top)
+    kept.put(kept.root / "sub/pom.xml", SKEWED.decode().replace("</project>", f"{parent}</project>"))
+    assert "not kept" not in kept.run(kept.bound("maven-tree module=sub")).text
+    stored(kept, "org.y:bom:3", origin="")
+    bom = IMPORTING.decode().partition("</modelVersion>")[2].partition("<properties>")
+    kept.put(kept.root / "pom.xml", top.replace("</project>", bom[1] + bom[2]))
+    assert "not kept" in kept.run(kept.bound("maven-tree module=sub")).text  # its parent beside it imports that one
+
+
+GRAPH = {
+    "root": ":",
+    "unresolved": 0,
+    "changing": False,
+    "nodes": [{"id": ":", "project": True, "causes": ["ROOT"]}, {"id": "org.x:p:1", "project": False, "causes": ["REQUESTED"]}],
+    "edges": [{"from": ":", "to": "org.x:p:1", "module": "org.x:p", "requested": "1", "constraint": False}],
+}
+
+
+@pytest.mark.parametrize("why", ["", "local_inputs", "settings"])
+def test_a_gradle_report_is_kept_only_when_its_build_inputs_cannot_change(kept: Fake, why: str) -> None:
+    kept.put(kept.root / "settings.gradle", "")
+    kept.put(kept.root / "build.gradle", "")
+    kept.report = GRAPH
+    if why == "settings":  # where mavenLocal() lies is not known; a build that does not use it can still be checked
+        kept.put(kept.home / ".m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>")
+    if why == "local_inputs":  # what the host's own script leaves
+        kept.during = lambda: Path(kept.runs[-1][0].scratch, "out", why).touch()
+    result = kept.run(kept.bound(GRADLE))
+    assert (result.state, "not kept" in result.text) == ("resolved", bool(why))
+
+
+def test_a_late_or_cancelled_check_of_the_origins_keeps_nothing(kept: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    stored(kept, "org.x:p:1", origin="central", pom_text=IMPORTING.replace(b"<v>3</v>", b""))
+    for version in range(20):
+        stored(kept, f"org.y:bom:{version}", origin="central")
+    recipe, now, real = kept.bound(MAVEN), [0.0], time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: real() + now[0])
+    seen: list[str] = []
+    look = dependency_native._put_here
+
+    def slow(folder: Path, version: str) -> bool:
+        seen.append(version)
+        now[0] = 1000.0
+        return look(folder, version)
+
+    monkeypatch.setattr(dependency_native, "_put_here", slow)
+    result = kept.run(recipe)
+    assert result.state == "resolved" and "no time left" in result.text and len(seen) == 1
+    now[0] = 0.0
+    with pytest.raises(CommandStopped) as stopped:
+        kept.run(recipe, deadline=real() + 9000, cancelled=lambda: len(seen) > 1)
+    assert stopped.value.outcome == "cancelled" and len(seen) == 2 and not kept.store.values  # type: ignore[attr-defined]
 
 
 def test_a_damaged_or_unreachable_store_is_said_and_answers_nothing(rig: World, kept: Fake, caplog: pytest.LogCaptureFixture) -> None:
