@@ -407,7 +407,7 @@ def test_nothing_starts_once_a_cached_artifact_has_changed(fake: Fake, line: str
     with pytest.raises(CommandStopped, match="has changed since"):
         fake.run(recipe)
     recipe = fake.bound(line)
-    fake.put((fake.home / path).with_name("_remote.repositories"), "what the tool notes for itself")
+    fake.put((fake.home / path).with_name("resolver-status.properties"), "what the tool notes for itself")
     fake.report = None
     fake.run(recipe)
     assert len(fake.runs) == 1
@@ -429,6 +429,7 @@ def test_a_file_still_being_written_is_not_read_in_part(tmp_path: Path, monkeypa
         (BUILD, ".m2/repository/com/acme/rules/1.0-SNAPSHOT/rules-1.0-SNAPSHOT.jar", True),
         (BUILD, ".m2/repository/com/acme/rules/1.0/rules-1.0.jar", False),
         (BUILD, ".m2/repository/com/acme/rules/maven-metadata-company.xml", False),  # which version `[1,2)` is
+        (BUILD, ".m2/repository/com/acme/maven/metadata/maven-metadata-company.xml", False),
         (GRADLE, ".gradle/caches/modules-2/metadata-2.107/module-versions.bin", False),
     ],
 )
@@ -441,6 +442,50 @@ def test_what_can_change_in_a_cache_is_compared_by_content(fake: Fake, line: str
     fake.put(file, "two")
     os.utime(file, ns=(facts.st_atime_ns, facts.st_mtime_ns))  # as a restore that keeps times leaves it
     assert fake.bound(line).binding != before
+
+
+def test_what_a_cached_file_is_available_to_counts_and_not_when_it_was_noted(fake: Fake) -> None:
+    folder = fake.home / ".m2/repository/com/acme/rules/1.0"
+    fake.put(folder / "rules-1.0.jar", "one")
+    seen = []
+    for noted in (
+        "#Mon\nrules-1.0.jar>central=\n",
+        "#Tue\nrules-1.0.jar>central=\n",
+        "#Tue\nrules-1.0.jar>central=\nrules-1.0.jar>mirror=\n",
+    ):
+        fake.put(folder / "_remote.repositories", noted)
+        seen.append(fake.bound(BUILD).binding)
+    assert seen[0] == seen[1] != seen[2]
+
+
+@pytest.mark.parametrize("line", [MAVEN, BUILD, GRADLE])
+def test_a_cache_that_changes_during_the_run_leaves_no_result(kept: Fake, line: str) -> None:
+    if line == GRADLE:
+        kept.put(kept.root / "settings.gradle", "")
+        kept.put(kept.root / "build.gradle", "")
+        kept.report = GRAPH
+    kept.put(kept.home / f".m2/repository/{PLUGIN}", "one")
+    recipe = kept.bound(line)
+    kept.during = lambda: kept.put(kept.home / f".m2/repository/{PLUGIN}", "two")  # as another build that installs
+    result = kept.run(recipe)
+    assert (result.state, result.reason, kept.store.values) == ("unresolved", "environment_changed", {})  # type: ignore[attr-defined]
+
+
+def test_what_gradle_records_itself_during_the_run_leaves_its_result(kept: Fake) -> None:
+    kept.put(kept.root / "settings.gradle", "")
+    kept.put(kept.root / "build.gradle", "")
+    kept.report = GRAPH
+    recipe = kept.bound(GRADLE)
+    modules = kept.home / ".gradle/caches/modules-2"
+    kept.during = lambda: kept.put(modules / "metadata-2.107/module-metadata.bin", "as Gradle 9.4.1 does for a local repository")
+    assert kept.run(recipe).state == "resolved"
+    before = kept.bound(GRADLE).binding
+    for name in ("modules-2.lock", "gc.properties"):  # what its first run leaves
+        kept.put(modules / name, "")
+    (modules / "resources-2.1").mkdir()
+    assert kept.bound(GRADLE).binding == before
+    kept.during = lambda: kept.put(modules / "files-2.1/com.acme/rules/1.0/0a1b/rules-1.0.jar", "another build's")
+    assert kept.run(kept.bound(GRADLE)).reason == "environment_changed"
 
 
 def test_a_large_cached_file_can_be_given_up_while_it_is_read(tmp_path: Path) -> None:
@@ -1309,7 +1354,8 @@ def test_a_late_or_cancelled_check_of_the_origins_keeps_nothing(kept: Fake, monk
         return look(folder, version, lambda: None)
 
     monkeypatch.setattr(dependency_native, "_put_here", slow)
-    kept.during = lambda: ran.append(True)
+    origins = kept.checks._made_here
+    monkeypatch.setattr(kept.checks, "_made_here", lambda *args: ran.append(True) or origins(*args))
     result = kept.run(recipe)
     assert result.state == "resolved" and "no time left" in result.text and len(seen) == 1
     now[0] = 0.0

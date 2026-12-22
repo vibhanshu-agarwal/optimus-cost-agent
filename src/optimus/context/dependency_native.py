@@ -68,8 +68,8 @@ MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _MAX_OUTSIDE: Final = 64 * 1024 * 1024  # one file read whole from outside the workspace
 _MAX_CACHED: Final = 1_000_000  # files and folders of a tool's caches
+_ORIGINS: Final = "_remote.repositories"
 _BOOKKEEPING: Final = (
-    "_remote.repositories",
     "resolver-status.properties",
     ".lastUpdated",
     ".lock",
@@ -158,7 +158,7 @@ REASONS: Final = {
     "version": "the installed version is not the locked one",
     "lock_branch": "uv.lock does not say that exactly one version of it applies to this environment",
     "import_failed": "the package is installed at its locked version, but importing it failed",
-    "environment_changed": "the tool or its settings changed while it ran",
+    "environment_changed": "the tool, its settings or its caches changed while it ran",
     "copy_failed": "the workspace copy could not be made",
     "store_unread": "the store could not be read",
     "store_damaged": "it is damaged",
@@ -201,7 +201,8 @@ class Prepared:
     facts: str
     tool: _Tool
     build_files: Mapping[str, bytes]
-    caches: str = ""
+    caches: str = ""  # the artifacts
+    records: str = ""  # Gradle's own of them, which a run writes to
 
     @property
     def binding(self) -> str:
@@ -211,7 +212,7 @@ class Prepared:
     @property
     def approval(self) -> str:
         """The same and the caches as they lie now: what the tool loads from there, a snapshot plugin say, is what was approved."""
-        return _sha(f"{self.binding}\0{self.caches}".encode())
+        return _sha(f"{self.binding}\0{self.caches}\0{self.records}".encode())
 
 
 @dataclass(frozen=True)
@@ -443,12 +444,15 @@ class NativeChecks:
     def _with_caches(self, prepared: Prepared, check: Callable[[], None]) -> Prepared:
         if prepared.recipe.name == UV_IMPORT:
             return prepared
+        records = ""
         listed = [_listing(Path(prepared.tool.repository), check, _changeable)] if prepared.tool.repository else []
-        if prepared.recipe.name == GRADLE_RESOLUTION:  # its files, and its own record of which version a moving request selects
+        if prepared.recipe.name == GRADLE_RESOLUTION:
             modules = self._gradle_user_home() / "caches" / "modules-2"
             fetched = modules / "files-2.1"  # there a file's own path holds its hash
-            listed.append(_listing(modules, check, lambda folder, *_: not folder.is_relative_to(fetched)))
-        return replace(prepared, caches=_canonical(listed))
+            listed.append(_listing(fetched, check, lambda *_: False))
+            # the others say, among the rest, which version a moving request selects
+            records = _listing(modules, check, lambda *_: True, skip=fetched)
+        return replace(prepared, caches=_canonical(listed), records=records)
 
     def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
         module = recipe["module"]
@@ -872,17 +876,22 @@ class NativeChecks:
             invocation = replace(prepared.invocation, scratch=here)
             env = {name: value.replace(_SCRATCH, str(scratch) if name != "PATH" else here) for name, value in prepared.env.items()}
             finished = execute(invocation, env, log)
+
+        def unless_cancelled() -> None:  # it has run: `check` would say that nothing did
+            if cancelled():
+                raise CommandStopped("cancelled", "cancelled")
+
         try:
             result = self._result(recipe, finished, scratch, prepared.build_files)
-            # it has run: `check` would say that nothing did
-            if self._tool(recipe, invocation.root, prepared.build_files, check=lambda: None, trust_times=True) != prepared.tool:
+            after = self._tool(recipe, invocation.root, prepared.build_files, check=unless_cancelled, trust_times=True)
+            # the tools read their live caches: another build may have installed there since the look before the start
+            if after != prepared.tool or self._with_caches(prepared, unless_cancelled).caches != prepared.caches:
                 raise NativeUnavailable("environment_changed")
         except (NativeUnavailable, ReportRefused) as refused:
             return NativeResult("unresolved", refused.reason)
 
         def still() -> None:  # its result stands by now; only keeping it can still be given up
-            if cancelled():
-                raise CommandStopped("cancelled", "cancelled")
+            unless_cancelled()
             if time.monotonic() >= deadline:
                 raise _Late
 
@@ -965,7 +974,9 @@ def _changeable(folder: Path, files: list[str], check: Callable[[], None]) -> bo
     return not release or folder.name.upper().endswith("SNAPSHOT") or _put_here(folder.parent, folder.name, check)
 
 
-def _listing(folder: Path, check: Callable[[], None], read: Callable[[Path, list[str], Callable[[], None]], bool]) -> str:
+def _listing(
+    folder: Path, check: Callable[[], None], read: Callable[[Path, list[str], Callable[[], None]], bool], skip: Path | None = None
+) -> str:
     """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. Those of the folders
     that `read` names go by content too."""
     found: list[str] = []
@@ -980,12 +991,18 @@ def _listing(folder: Path, check: Callable[[], None], read: Callable[[Path, list
                     if seen > _MAX_CACHED:
                         raise NativeUnavailable("tool_unreadable")
                     if entry.is_dir():
-                        waiting.append(entry.path)
+                        if skip is None or Path(entry.path) != skip:
+                            waiting.append(entry.path)
+                    elif entry.name == _ORIGINS:  # says to which repositories a file is available, and when it was written
+                        found.append("\0".join([entry.path, *sorted(_origins(here))]))
                     elif not entry.name.endswith(_BOOKKEEPING):
                         facts = entry.stat()
                         found.append(f"{entry.path}\0{facts.st_size}\0{facts.st_mtime_ns}")
                         files.append(entry.path)
-            for file in files if files and read(here, files, check) else ():
+            whole = bool(files) and read(here, files, check)
+            for file in files:
+                if not whole and not os.path.basename(file).startswith("maven-metadata"):  # Maven's list of versions, wherever it lies
+                    continue
                 digest = hashlib.sha256()
                 with _plain(Path(file)) as handle:
                     while data := handle.read(1 << 20):  # in parts: one may be gigabytes
@@ -1000,6 +1017,13 @@ def _listing(folder: Path, check: Callable[[], None], read: Callable[[Path, list
 def _places(*folders: Path) -> str:
     """Where these folders really lie: one that leads elsewhere now holds other artifacts."""
     return _canonical([os.path.realpath(folder) for folder in folders])
+
+
+def _origins(folder: Path) -> list[str]:
+    """What Maven notes of the files of a version: `<file>><repository>=` a line."""
+    record = folder / _ORIGINS
+    lines = _contents(record).decode("utf-8", "replace").splitlines() if record.is_file() else []
+    return [line for line in lines if not line.startswith("#")]
 
 
 def _put_here(artifact: Path, version: str, check: Callable[[], None]) -> bool:
@@ -1019,9 +1043,7 @@ def _put_here(artifact: Path, version: str, check: Callable[[], None]) -> bool:
                     files.append(file.name)
     if not files:
         return False
-    record = folder / "_remote.repositories"
-    lines = _contents(record).decode("utf-8", "replace").splitlines() if record.is_file() else []
-    origins = [line.removesuffix("=").rpartition(">") for line in lines if not line.startswith("#")]
+    origins = [line.removesuffix("=").rpartition(">") for line in _origins(folder)]
     return any(not origin for name, _, origin in origins if name) or not set(files) <= {name for name, _, _ in origins}
 
 
