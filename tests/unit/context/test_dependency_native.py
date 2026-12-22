@@ -524,18 +524,77 @@ def test_gradle_gets_a_home_of_its_own(fake: Fake) -> None:
     assert fake.bound(GRADLE).binding == recipe.binding  # so another check that waits for approval still stands
 
 
-def test_a_script_of_the_person_that_changes_as_it_is_copied_starts_nothing(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake.put(fake.home / ".gradle/init.gradle", "// mine")
-    recipe, real = fake.bound(GRADLE), NativeChecks._own_gradle_files
+@pytest.mark.parametrize("said", ["<settings><offline>true</offline></settings>", None])
+def test_maven_gets_the_settings_that_were_approved(fake: Fake, said: str | None) -> None:
+    live, held = fake.home / ".m2/settings.xml", []
+    if said is not None:
+        fake.put(live, said)
+
+    def during() -> None:
+        fake.put(live, "<settings><offline>false</offline></settings>")
+        argv = fake.runs[-1][0].argv
+        held.extend(Path(argv[argv.index(option) + 1]).read_text() for option in ("--settings", "--toolchains"))
+        held.append(next(part for part in argv if part.startswith("-Dsettings.security=")).partition("=")[2])
+
+    fake.during = during
+    assert fake.run(fake.bound(MAVEN)).reason == "environment_changed"
+    assert held == [said or "<settings/>", "<toolchains/>", f"{fake.runs[-1][0].scratch}/host/settings-security.xml"]
+
+
+@pytest.mark.parametrize(
+    ("line", "file", "now", "ends"),
+    [
+        (GRADLE, ".gradle/init.d/company.gradle", "// another", "changed"),
+        (GRADLE, ".gradle/init.d/company.gradle", None, "could not be made"),
+        (GRADLE, ".gradle/init.d/new.gradle", "// new", ""),
+        (MAVEN, ".m2/settings.xml", "<settings><offline>true</offline></settings>", "changed"),
+        (MAVEN, ".m2/settings.xml", None, "could not be made"),
+        (MAVEN, ".m2/toolchains.xml", "<toolchains><toolchain/></toolchains>", ""),
+    ],
+)
+def test_a_file_of_the_person_that_changes_as_it_is_copied_is_not_used(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch, line: str, file: str, now: str | None, ends: str
+) -> None:
+    fake.put(fake.home / ".gradle/init.d/company.gradle", "// ours")
+    fake.put(fake.home / ".m2/settings.xml", "<settings/>")
+    fake.report = GRAPH if line == GRADLE else TREE
+    recipe, real, held = fake.bound(line), NativeChecks._own_files, []
 
     def late(*args: Any) -> None:
-        fake.put(fake.home / ".gradle/init.gradle", "// another")
+        if now is None:
+            (fake.home / file).unlink()
+        else:
+            fake.put(fake.home / file, now)
         real(*args)
 
-    monkeypatch.setattr(NativeChecks, "_own_gradle_files", late)
-    with pytest.raises(CommandStopped, match="changed"):
-        fake.run(recipe)
-    assert not fake.runs
+    monkeypatch.setattr(NativeChecks, "_own_files", late)
+    fake.during = lambda: held.append(now in {**in_the_runs_own(fake, "home"), **in_the_runs_own(fake, "host")}.values())
+    if ends:
+        with pytest.raises(CommandStopped, match=ends):
+            fake.run(recipe)
+        assert not fake.runs
+    else:  # it was not there when this was approved, so the tool does not see it
+        assert (fake.run(recipe).reason, held) == ("environment_changed", [False])
+
+
+def test_a_copy_from_another_drive_can_be_given_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "live/files-2.1"
+    folder.mkdir(parents=True)
+    (folder / "large.jar").write_bytes(bytes(3 << 20))
+    copying: list[int] = []
+
+    def link(*_: object) -> None:
+        copying.append(1)
+        raise OSError("another drive")
+
+    def check() -> None:
+        if copying:
+            raise CommandStopped("cancelled", "cancelled")
+
+    monkeypatch.setattr(os, "link", link)
+    with pytest.raises(CommandStopped):
+        dependency_native._listing(tmp_path / "live", check, dependency_native._is_record, tmp_path / "own")
+    assert (tmp_path / "own/files-2.1/large.jar").stat().st_size == 0
 
 
 @pytest.mark.parametrize("why", ["read only", "another drive", "replaced"])
@@ -1323,7 +1382,9 @@ def stored(fake: Fake, gav: str, *, origin: str | None, pom_text: bytes | None =
 
 
 @pytest.mark.parametrize("place", ["dependency", "managed", "property", "workspace"])
-@pytest.mark.parametrize(("version", "keeps"), [("[1,2)", False), ("(,2]", False), ("LATEST", False), ("1.0", True)])
+@pytest.mark.parametrize(
+    ("version", "keeps"), [("[1,2)", False), ("(,2]", False), ("[v1.0,v2.0)", False), ("LATEST", False), ("1.0", True)]
+)
 def test_a_tree_whose_versions_a_list_can_move_is_not_kept(kept: Fake, place: str, version: str, keeps: bool) -> None:
     asked = f"<dependencies><dependency><groupId>org.x</groupId><artifactId>q</artifactId><version>{version}</version></dependency></dependencies>"
     said = {"managed": f"<dependencyManagement>{asked}</dependencyManagement>", "property": f"<properties><q>{version}</q></properties>"}
@@ -1332,6 +1393,14 @@ def test_a_tree_whose_versions_a_list_can_move_is_not_kept(kept: Fake, place: st
         kept.put(kept.root / "pom.xml", POM.replace("</project>", f"{text}</project>"))
     else:
         stored(kept, "org.x:p:1", origin="central", pom_text=pom("org.x:p:1").replace(b"</project>", f"{text}</project>".encode()))
+    result = kept.run(kept.bound(MAVEN))
+    assert (result.state, "not kept for later answers" in result.text) == ("resolved", not keeps)
+
+
+@pytest.mark.parametrize(("value", "keeps"), [("[v1,v2)", False), ("(requires Java 8)", True)])
+def test_a_tree_is_not_kept_when_the_settings_name_a_range(kept: Fake, value: str, keeps: bool) -> None:
+    profile = f"<profiles><profile><id>p</id><properties><q>{value}</q></properties></profile></profiles>"
+    kept.put(kept.home / ".m2/settings.xml", f"<settings>{profile}</settings>")
     result = kept.run(kept.bound(MAVEN))
     assert (result.state, "not kept for later answers" in result.text) == ("resolved", not keeps)
 

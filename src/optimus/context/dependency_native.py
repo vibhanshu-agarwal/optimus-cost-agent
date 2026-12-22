@@ -46,6 +46,7 @@ from context_engine.native_reports import (
     maven_graph,
     maven_project_risk,
     module_sources,
+    names_a_list,
     names_compiler,
     pom_sources,
 )
@@ -87,6 +88,8 @@ _KEY: Final = "odeps:v1:native:"
 _UTC: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 _MAVEN_SETTINGS: Final = ("settings.xml", "toolchains.xml", "settings-security.xml")
+_EMPTY: Final = {"settings.xml": b"<settings/>", "toolchains.xml": b"<toolchains/>"}
+_GRADLES_MAVEN: Final = "Maven settings.xml"  # looked at for Gradle, which is told where the repository lies instead
 _GRADLE_BUILD: Final = ("build.gradle", "build.gradle.kts")
 _GRADLE_ROOT: Final = ("settings.gradle", "settings.gradle.kts")
 # Files that decide a build and that an ignore rule or the file policy could hide from the copy: the run would then not be this build.
@@ -189,7 +192,7 @@ class _Tool:
     digests: Mapping[str, str]
     reads: str
     settings: Mapping[str, str]
-    changing: bool = False  # a Gradle script speaks of changing modules
+    changing: bool = False  # a Gradle script speaks of changing modules, or Maven's settings of a range
     repository: str = ""  # Maven's local one; empty when a Gradle check cannot tell where it is
 
 
@@ -457,17 +460,23 @@ class NativeChecks:
             listed.append(_listing(modules, check, _is_record, into / "home" / "caches" / "modules-2" if into else None))
         return replace(prepared, caches=_canonical(listed))
 
-    def _own_gradle_files(self, prepared: Prepared, home: Path) -> None:
-        """The person's properties and scripts, for the Gradle home of this run."""
-        user = self._gradle_user_home()
-        for file in (user / "gradle.properties", *_user_scripts(user)):
-            name = file.relative_to(user).as_posix()
-            if prepared.tool.settings[name] != "absent":
-                data = _contents(file)
-                if _sha(data) != prepared.tool.settings[name]:
+    def _own_files(self, prepared: Prepared, scratch: Path) -> None:
+        """The person's settings and scripts for this run, as they were approved: the tool does not look at theirs."""
+        maven = prepared.recipe.name in (MAVEN_TREE, COMPILE)
+        theirs, own = (self._home / ".m2", scratch / "host") if maven else (self._gradle_user_home(), scratch / "home")
+        for name, digest in prepared.tool.settings.items():
+            if name == _GRADLES_MAVEN:
+                continue
+            if digest != "absent":
+                data = _contents(theirs / name)
+                if _sha(data) != digest:
                     raise NativeUnavailable("environment_changed")
-                with _new(home / name) as copy:
-                    copy.write(data)
+            elif name in _EMPTY:  # Maven refuses a path that leads nowhere
+                data = _EMPTY[name]
+            else:
+                continue
+            with _new(own / name) as copy:
+                copy.write(data)
 
     def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
         module = recipe["module"]
@@ -539,7 +548,7 @@ class NativeChecks:
             outside = [user / "gradle.properties", *scripts]
             settings = {file.relative_to(user).as_posix(): self._outside(file) for file in outside}
             # says where a build's mavenLocal() lies; Maven's global one is found by a variable that is not passed on
-            settings["Maven settings.xml"] = self._outside(self._home / ".m2" / "settings.xml")
+            settings[_GRADLES_MAVEN] = self._outside(self._home / ".m2" / "settings.xml")
             if (user / "gradle.properties").is_file():
                 _reject_moved(_bytes(user / "gradle.properties"))
             try:
@@ -550,11 +559,15 @@ class NativeChecks:
             name, reads = "Gradle", self._shown(user)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": places}
         else:
-            changing = False
             home, version, entry = self._maven()
             self._check_mvn_folder(root, kept)
             repository = self._local_repository(home)
             settings = {name: self._outside(self._home / ".m2" / name) for name in _MAVEN_SETTINGS}
+            try:
+                named = [file for file in (self._home / ".m2" / "settings.xml", home / "conf" / "settings.xml") if file.is_file()]
+                changing = any(names_a_list(_contents(file)) for file in named)  # a profile's property can be a dependency's version
+            except OSError, ReportRefused:
+                raise NativeUnavailable("local_repository") from None
             name, reads = "Maven", self._shown(repository)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             if recipe.name == COMPILE:
@@ -873,8 +886,8 @@ class NativeChecks:
             for name in ("work", "repo", "home", "host", "out", "temp", "cache"):
                 (scratch / name).mkdir()
             prepared = self._with_caches(self._prepare(recipe, planned={}, sink=copy, check=check), check, scratch)
-            if recipe.name == GRADLE_RESOLUTION:
-                self._own_gradle_files(prepared, scratch / "home")
+            if recipe.name != UV_IMPORT:
+                self._own_files(prepared, scratch)
             for name, text in _HOST_FILES.items():
                 (scratch / "host" / name).write_text(text, encoding="utf-8", newline="\n")
             if recipe.name == UV_IMPORT:
@@ -988,6 +1001,18 @@ def _new(file: Path) -> BufferedWriter:
     return open(reachable_path(file), "xb")
 
 
+def _read_through(file: str, own: Path | None, check: Callable[[], None]) -> str:
+    """The hash of a file, and a copy of the same bytes."""
+    digest = hashlib.sha256()
+    with _plain(Path(reachable_path(file))) as handle, _new(own) if own else nullcontext() as copy:
+        while data := handle.read(1 << 20):  # in parts: one may be gigabytes
+            check()
+            digest.update(data)
+            if copy is not None:
+                copy.write(data)
+    return digest.hexdigest()
+
+
 def _changeable(folder: Path, files: list[str], check: Callable[[], None]) -> bool:
     """Whether what lies in this folder of Maven's repository can change under its name. Only a release that was fetched cannot; Maven's
     lists of the versions there are, say, can."""
@@ -1010,6 +1035,7 @@ def _listing(
     waiting, seen = [str(folder)] if folder.is_dir() else [], 0
 
     def link(entry: tuple[str, os.stat_result]) -> None:
+        check()  # of those that wait, none starts once the run is given up
         (file, facts), target = entry, reachable_path(cast(Path, into) / Path(entry[0]).relative_to(folder))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         try:
@@ -1017,7 +1043,7 @@ def _listing(
                 raise OSError
             os.link(reachable_path(file), target)
         except OSError:  # another drive, say
-            shutil.copyfile(reachable_path(file), target)
+            _read_through(file, cast(Path, into) / Path(file).relative_to(folder), check)
         now = os.stat(reachable_path(file))
         if (now.st_size, now.st_mtime_ns) != (facts.st_size, facts.st_mtime_ns):
             raise OSError("replaced")
@@ -1048,15 +1074,8 @@ def _listing(
                 if not whole and not os.path.basename(file).startswith("maven-metadata"):  # Maven's list of versions, wherever it lies
                     links.append((file, facts))
                     continue
-                digest = hashlib.sha256()
-                target = nullcontext() if into is None else _new(into / Path(file).relative_to(folder))
-                with _plain(Path(reachable_path(file))) as handle, target as own:
-                    while data := handle.read(1 << 20):  # in parts: one may be gigabytes
-                        check()
-                        digest.update(data)
-                        if own is not None:
-                            own.write(data)
-                found.append(f"{file}\0{digest.hexdigest()}")
+                own = into / Path(file).relative_to(folder) if into else None
+                found.append(f"{file}\0{_read_through(file, own, check)}")
         if into is not None:
             with ThreadPoolExecutor(8) as pool:  # there are thousands, and each waits for the disk
                 for _ in pool.map(link, links):

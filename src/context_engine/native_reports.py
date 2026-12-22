@@ -315,7 +315,12 @@ def _is_parent(beside: PomModel, parent: Parent) -> bool:
     return (beside.group or group or "", beside.artifact, beside.version or version) == (parent.group, parent.artifact, parent.version)
 
 
-_CHOSEN: Final = re.compile(r"[\[(]\s*[0-9,]|(?:LATEST|RELEASE)$")
+_CHOSEN: Final = re.compile(r"[\[(]\s*[^\s,()\[\]]*\s*[,)\]]|(?:LATEST|RELEASE)$")
+
+
+def names_a_list(data: bytes) -> bool:
+    """Whether a settings file has a value that would choose a version from a list. Raises `ReportRefused`."""
+    return any(_CHOSEN.match((element.text or "").strip()) for element in _xml(data).iter())
 
 
 def pom_sources(data: bytes) -> tuple[tuple[str, str, str], ...]:

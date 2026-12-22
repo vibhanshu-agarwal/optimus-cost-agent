@@ -109,6 +109,11 @@ class Invocation:
             "--offline",
             "--batch-mode",
             f"-Dmaven.repo.local={self.scratch}/repo",
+            "--settings",
+            f"{self.scratch}/host/settings.xml",
+            "--toolchains",
+            f"{self.scratch}/host/toolchains.xml",
+            f"-Dsettings.security={self.scratch}/host/settings-security.xml",
         )
         if self.recipe.name == MAVEN_TREE:
             report = ("-DoutputType=json", f"-DoutputFile={self.scratch}/out/report.json")

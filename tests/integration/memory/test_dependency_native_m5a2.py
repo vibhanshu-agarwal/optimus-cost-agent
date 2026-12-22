@@ -360,6 +360,40 @@ def test_a_plugin_from_a_folder_elsewhere_is_refused_before_it_is_loaded(session
     assert result is not None and (result.reason, (tmp_path / "ran").exists()) == ("changing_build", False)
 
 
+def test_maven_reads_the_settings_that_were_approved(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both versions are in the repository; an edit that comes as the check starts does not decide which one is taken."""
+    settings = tmp_path / "person/.m2/settings.xml"
+    settings.parent.mkdir(parents=True)
+    repository, real = session.checks._local_repository().as_posix(), NativeChecks._own_files
+
+    def says(version: str) -> None:
+        profile = f"<profile><id>p</id><properties><slf4j>{version}</slf4j></properties></profile>"
+        active = "<activeProfiles><activeProfile>p</activeProfile></activeProfiles>"
+        settings.write_text(
+            f"<settings><localRepository>{repository}</localRepository><profiles>{profile}</profiles>{active}</settings>", encoding="utf-8"
+        )
+
+    def then_edited(*args) -> None:
+        real(*args)
+        says("2.0.17")
+
+    says("1.7.36")
+    session.environ |= {"USERPROFILE": str(tmp_path / "person"), "HOME": str(tmp_path / "person")}
+    session.checks = _Kept(workspace_root=session.root, environ=session.environ, store=Store())
+    ran: list[bytes] = []
+    result = NativeChecks._result
+    monkeypatch.setattr(NativeChecks, "_own_files", then_edited)
+    monkeypatch.setattr(
+        NativeChecks,
+        "_result",
+        lambda self, r, f, scratch, k: ran.append((scratch / "out/report.json").read_bytes()) or result(self, r, f, scratch, k),
+    )
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("org.slf4j", "slf4j-api", "${slf4j}")))
+    _, after = session.run("maven-tree module=.")
+    assert after is not None and after.reason == "environment_changed"
+    assert b'"1.7.36"' in ran[0] and b"2.0.17" not in ran[0]
+
+
 def test_a_check_leaves_the_approval_of_the_next_one_standing(session: Session) -> None:
     session.put("settings.gradle", "")
     session.put("build.gradle", GRADLE.format(SLF4J_GRADLE))
