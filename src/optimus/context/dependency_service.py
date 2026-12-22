@@ -318,7 +318,8 @@ def _gradle_starters(estimate: GradleEstimate) -> list[_Starter]:
             found = next(iter(named)) if readable and len(named) == 1 else None
             versions.add(found)
             if found is not None:
-                setters = everywhere | limited.get(artifact, set())
+                # a changed inheritance may cut a platform off from the starter
+                setters = set() if scan.inheritance_rules else everywhere | limited.get(artifact, set())
                 applies = all(literal or any(reach(configuration) <= setter for setter in setters) for configuration, literal in places)
                 basis = "stated" if applies else "assumed"
         out.append((artifact, versions, follows, basis))

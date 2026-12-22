@@ -101,7 +101,7 @@ _VERSION_RULE = re.compile(
     r"\b(?:resolutionStrategy|dependencySubstitution|dependencyManagement|eachDependency|force|useVersion|useTarget|strictly)\b"
     r"|\bapply\s*\(?\s*from\b"
 )
-_VERSION_PROPERTY = re.compile(r"""(['"])spring-boot\.version\1""")
+_VERSION_PROPERTY = "spring-boot.version"
 # extending a configuration only adds to it; these can take away what the standard ones reach
 _INHERITANCE_RULE = re.compile(r"\b(?:setExtendsFrom|getExtendsFrom)\b|\bextendsFrom\s*(?:=|-=|\.)")
 _LITERAL_TEXT = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""", re.S)
@@ -756,7 +756,8 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
         tuple(scanner.unresolved),
         scanner.truncated,
         tuple(scanner.facts),
-        version_rules=any(map(_VERSION_RULE.search, code)) or any(_VERSION_PROPERTY.search(segment) for _kind, segment, _line in segments),
+        version_rules=any(map(_VERSION_RULE.search, code))
+        or any(text[1:-1] == _VERSION_PROPERTY for _kind, segment, _line in segments for text in _LITERAL_TEXT.findall(segment)),
         inheritance_rules=any(map(_INHERITANCE_RULE.search, code)),
     )
 

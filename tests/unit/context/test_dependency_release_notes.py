@@ -193,6 +193,7 @@ GRADLE_WEB = "    implementation 'org.springframework.boot:spring-boot-starter-w
 
 
 STATED = "release notes: without a lock entry, a starter is read at the version the build file states; Gradle may select another"
+CUT_OFF = "}\nconfigurations.testImplementation.setExtendsFrom([])\next {\n"
 ASSUMED = (
     "release notes: the build file gives a starter no version; it is read at the Boot version the file names, "
     "as an example of that release and not as the version in use"
@@ -275,8 +276,16 @@ def test_a_configuration_the_lock_leaves_out_is_not_called_locked(tmp_path: Path
         ("    implementation platform('org.springframework.boot:spring-boot-dependencies:4.0.0')\n" + GRADLE_WEB, STATED),
         (GRADLE_WEB.replace("web'", "web:4.0.0'"), STATED),
         (GRADLE_WEB.replace("web'", "web:4.0.0'") + "}\ndescription = 'Sales force metrics, see dependencyManagement'\next {\n", STATED),
+        (GRADLE_WEB.replace("web'", "web:4.0.0'") + "}\ndescription = \"Configure the 'spring-boot.version' property.\"\next {\n", STATED),
+        (
+            "    implementation platform('org.springframework.boot:spring-boot-dependencies:4.0.0')\n"
+            + GRADLE_WEB.replace("implementation", "testImplementation")
+            + CUT_OFF,
+            ASSUMED,  # the BOM no longer reaches the starter
+        ),
+        (GRADLE_WEB.replace("web'", "web:4.0.0'") + CUT_OFF, STATED),
     ],
-    ids=["plugin-only", "bom-elsewhere", "bom", "literal", "prose"],
+    ids=["plugin-only", "bom-elsewhere", "bom", "literal", "prose", "quoted-prose", "bom-disconnected", "literal-disconnected"],
 )
 def test_an_unlocked_gradle_note_says_what_its_version_rests_on(lines: str, limit: str, tmp_path: Path) -> None:
     build = "plugins { id 'org.springframework.boot' version '4.0.0' }\ndependencies {\n" + lines + "}\n"
