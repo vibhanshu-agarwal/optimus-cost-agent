@@ -788,8 +788,10 @@ _ELSEWHERE = re.compile(
 )  # than this script's folder
 _ABOVE_ROOT = re.compile(r"\b(?:rootDir|settingsDir)(?:ectory\s*\.\s*asFile)?\s*\.\s*(?:parent|getParent)|\bgitRepository\b")
 _PROCESS_FOLDER = re.compile(r"""\bFile\s*\(\s*['"]|\bPaths?\s*(?:\.\s*(?:of|get)\s*)?\(""")  # where Java itself starts a path
-_UP = r"(?:\s*\.\s*(?:asFile|parentFile|parent|getParentFile\s*\(\s*\)|getParent\s*\(\s*\)))"
-_CLIMB = re.compile(rf"\bprojectDir(?:ectory)?\b{_UP}+")
+_GETTER = re.compile(r"\bget([A-Z])(\w*)\s*\(\s*\)")  # Java's spelling of a property: getProjectDir()
+_UP = re.compile(r"\.\s*(?:parent(?:File)?\b|resolveSibling\b)")  # however the steps between two of them are spelled
+_FILE_BASE = re.compile(r"\b(?:file|File)\s*\(|\b(?:build|settings|source)File\b")
+_CATALOG = re.compile(r"\bfrom\b(?!\s*[:=])\s*\(?(?!\s*[('])\s*(?:(?:layout|settings|rootProject)\s*\.\s*)?(?:files\s*\(\s*)?")
 _BASE = re.compile(r"\b(?:project|settings|root)Dir(?:ectory)?\b")
 _OTHER_OWNER = re.compile(r"(?:(?<!\w)(?!(?:project|layout|this)\b)\w+|[)\]])\s*\??\.\s*$")  # of a folder: not this script's project
 _ASSIGNED = re.compile(r"projectDir\s*=(?!=)")
@@ -824,6 +826,7 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
     if any(" " < chr(int(found[1] or found[2], 16 if found[1] else 8)) <= "~" for found in _ESCAPE.finditer(text) if found[1] or found[2]):
         return True
     text = _PATTERN.sub(r"\1''", text)
+    text = _GETTER.sub(lambda found: found[1].lower() + found[2], text)
     if "$/" in text:  # Groovy's text between $/ and /$, which is not read here
         return True
     folder, _, name = path.rpartition("/")
@@ -884,6 +887,9 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
             return True
         if _ABOVE_ROOT.search(code):
             return True
+        found = _CATALOG.search(code) if settings and blocks[-1][0] not in _APPLY_BLOCKS else None
+        if found is not None and not taken(segment[found.end() :], False):
+            return True  # a version catalog, from a place not named plainly
         named = [_BUILD_FILE_NAME.match(segment, found.start()) for found in _BUILD_FILE_NAME.finditer(code)]
         if any(found is None or found["plain"] is None for found in named):
             return True
@@ -900,7 +906,12 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
         starts = [0, *(found.start() for found in _BASE.finditer(code)), len(code)]
         for start, end in pairwise(starts):  # one path each, which may climb in several steps
             climbs = [text[1:-1] for text in _LITERAL_TEXT.findall(segment[start:end]) if ".." in re.split(r"[\\/:]", text[1:-1])]
-            above = "../" * max((found[0].count("arent") for found in _CLIMB.finditer(code[start:end])), default=0)
+            ups = len(_UP.findall(code, start, end))
+            based = _BASE.match(code, start) is not None
+            if ups and not based and _FILE_BASE.search(code, start, end):
+                named_here = [text[1:-1] for text in _LITERAL_TEXT.findall(segment[start:end])] or ["_"]
+                climbs.extend(f"{text}{'/..' * ups}" for text in named_here)
+            above = "../" * ups if based else ""
             if above or _CHAINED.search(code[start:end]):
                 climbs.append(above + "/".join(climbs))
             placed = climbs and code.startswith("projectDir", start) and not _ASSIGNED.match(code, start)

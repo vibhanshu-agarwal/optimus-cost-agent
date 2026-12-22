@@ -303,6 +303,14 @@ def test_an_unbound_recipe_never_runs(fake: Fake) -> None:
         ("home/.gradle/init.d/a.gradle.kts", 'apply(from = "more.gradle.kts")', GRADLE, "outside_build"),
         ("tools/gradle/init.d/a.gradle", "apply from: new File(initscript.sourceFile.parentFile, 'b')", GRADLE, "outside_build"),
         ("w/gradle/gradle-daemon-jvm.properties", "toolchainVersion=17", GRADLE, "gradle_jdk"),
+        ("w/gradle.properties", "systemProp.maven.repo.local=/x", GRADLE, "local_repository"),
+        ("home/.gradle/gradle.properties", "systemProp.user.home=/x", GRADLE, "local_repository"),
+        ("home/.m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>", GRADLE, "local_repository"),
+        (".mvn/maven.config", "-Pcompany", MAVEN, "maven_above"),
+        (".mvn/maven.config", "-Pcompany", BUILD, "maven_above"),
+        ("home/.m2/toolchains.xml", "<toolchains/>", BUILD, "other_jdk"),
+        ("w/sub/pom.xml", "<project><jdkToolchain/></project>", BUILD, "other_jdk"),
+        ("w/sub/pom.xml", "<plugin>maven-compiler-plugin <executable>/j/javac</executable></plugin>", BUILD, "other_jdk"),
         ("home/.gradle/gradle.properties", " org.gradle.java.home = /x", GRADLE, "gradle_jdk"),
         ("home/.m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>", MAVEN, "local_repository"),
         ("home/.m2/settings.xml", "<!DOCTYPE x [<!ENTITY a 'b'>]><settings/>", MAVEN, "local_repository"),
@@ -310,6 +318,7 @@ def test_an_unbound_recipe_never_runs(fake: Fake) -> None:
         ("w/gradle/wrapper/gradle-wrapper.properties", "distributionUrl=https\\://x/custom.zip", GRADLE, "no_gradle"),
         ("w/.gitignore", "pom.xml", MAVEN, "module_missing"),
         ("w/.gitignore", "gradle.properties", GRADLE, "hidden_input"),
+        ("w/.gitignore", "verification-metadata.xml", GRADLE, "hidden_input"),
         ("tools/mvn/lib/maven-core-3.9.6.jar", None, MAVEN, "no_maven"),
         ("w/settings.gradle", None, GRADLE, "no_settings"),
     ],
@@ -324,8 +333,102 @@ def test_an_input_the_recipe_has_not_reviewed_refuses(
     if reason == "no_maven":  # its defaults and extension files are not the reviewed ones
         fake.put(tmp_path / "tools/mvn/lib/maven-core-4.0.0.jar", "jar")
     if reason == "hidden_input":
-        fake.put(fake.root / "gradle.properties", "x=1")
+        fake.put(fake.root / "gradle.properties" if text == "gradle.properties" else fake.root / "gradle" / text, "x=1")
     assert refused(fake, line) == reason
+
+
+@pytest.mark.parametrize("folder", ["buildSrc", "logic"])
+def test_a_hidden_file_of_a_build_that_takes_part_refuses(fake: Fake, folder: str) -> None:
+    fake.put(fake.root / folder / ("settings.gradle" if folder == "logic" else "src/A.java"), "")
+    assert fake.bound(GRADLE).binding
+    fake.put(fake.root / ".gitignore", "verification-metadata.xml")
+    fake.put(fake.root / folder / "gradle/verification-metadata.xml", "<x/>")
+    assert refused(fake, GRADLE) == "hidden_input"
+
+
+def test_the_nearest_maven_folder_is_the_one_that_counts(fake: Fake, tmp_path: Path) -> None:
+    fake.put(tmp_path / ".mvn/maven.config", "-Pcompany")
+    fake.put(fake.root / ".mvn/maven.config", "-Pdev")
+    assert fake.bound(MAVEN).binding and fake.bound(BUILD).binding
+
+
+def test_gradle_is_told_of_no_other_jdk(fake: Fake) -> None:
+    fake.report = None
+    fake.run(fake.bound(GRADLE))
+    for kind in "DP":
+        assert f"-{kind}org.gradle.java.installations.auto-detect=false" in fake.runs[0][0].argv
+
+
+def test_an_update_of_the_system_changes_the_binding(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = fake.bound(MAVEN).binding
+    monkeypatch.setattr(platform, "release", lambda: "another")
+    assert fake.bound(MAVEN).binding != before
+
+
+@pytest.mark.parametrize("line", [MAVEN, GRADLE])
+def test_a_repository_that_leads_elsewhere_changes_the_binding(fake: Fake, monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    before, real = fake.bound(line).binding, os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda path, **more: real(path, **more) + ("2" if Path(path).name == "repository" else ""))
+    assert fake.bound(line).binding != before
+
+
+def test_a_file_from_outside_is_read_only_when_plain_and_of_a_sane_size(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    (fake.home / ".m2/settings.xml").mkdir()
+    assert refused(fake, GRADLE) == "tool_unreadable"
+    (fake.home / ".m2/settings.xml").rmdir()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(fake.home / ".m2/settings.xml")
+        assert refused(fake, GRADLE) == "tool_unreadable"
+        (fake.home / ".m2/settings.xml").unlink()
+    fake.put(fake.home / ".m2/settings.xml", "<settings/>")
+    assert fake.bound(GRADLE).binding
+    monkeypatch.setattr(dependency_native, "_MAX_OUTSIDE", 10)
+    assert refused(fake, GRADLE) in ("tool_unreadable", "local_repository")
+
+
+UV = "uv-import module=. import=a"
+
+
+@pytest.fixture
+def python(fake: Fake, tmp_path: Path) -> Path:
+    """An environment made from a Python that lies outside the workspace; returns that Python's library."""
+    windows = sys.platform == "win32"
+    fake.put(fake.root / "uv.lock", 'version = 1\nrequires-python = ">=3.12"\n')
+    fake.put(fake.root / ".gitignore", ".venv/\n")
+    program, library = ("python.exe", "python314.dll") if windows else ("bin/python3", "lib/libpython3.14.so")
+    base = fake.tools / "python"
+    fake.put(base / program, "x")
+    fake.put(base / library, "x")
+    fake.put(fake.root / ".venv/pyvenv.cfg", f"home = {(base / program).parent}\nversion_info = 3.14.4\n")
+    (fake.root / ".venv" / ("Lib" if windows else "lib/python3.14") / "site-packages").mkdir(parents=True)
+    fake.put(fake.tools / "uv/uv.exe" if windows else fake.tools / "uv/uv", "x")
+    fake.environ["PATH"] = str(fake.tools / "uv")
+    if windows:
+        fake.put(fake.root / ".venv/Scripts/python.exe", "launcher")
+    else:
+        (fake.tools / "uv/uv").chmod(0o755)
+        (fake.root / ".venv/bin").mkdir()
+        (fake.root / ".venv/bin/python").symlink_to(base / program)
+    fake.checks = NativeChecks(workspace_root=fake.root, environ=fake.environ)
+    return base / library
+
+
+def test_an_import_is_bound_to_the_python_the_environment_was_made_from(fake: Fake, python: Path) -> None:
+    before = fake.bound(UV).binding
+    fake.put(python, "updated")
+    after = fake.bound(UV).binding
+    site = next(fake.root.glob(".venv/**/site-packages"))
+    fake.put(site / "sitecustomize.py", "")
+    assert len({before, after, fake.bound(UV).binding}) == 3
+    config = fake.root / ".venv/pyvenv.cfg"
+    fake.put(config, config.read_text(encoding="utf-8") + "include-system-site-packages = true\n")
+    assert refused(fake, UV) == "system_packages"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere the environment's own python leads to it")
+def test_an_environment_whose_python_is_gone_refuses(fake: Fake, python: Path) -> None:
+    fake.put(fake.root / ".venv/pyvenv.cfg", "home = C:/gone\n")
+    assert refused(fake, UV) == "no_environment"
 
 
 def test_a_property_whose_value_only_looks_like_a_jdk_is_accepted(fake: Fake) -> None:
@@ -908,6 +1011,56 @@ def test_only_a_whole_attributable_run_is_kept(kept: Fake) -> None:
     kept.during = lambda: None
     assert kept.run(recipe).text == "resolved: 4 selected components"
     assert len(kept.store.values) == 1  # type: ignore[attr-defined]
+
+
+def stored(fake: Fake, gav: str, *, origin: str | None, pom_text: bytes | None = None) -> None:
+    """One version in the local repository, with Maven's record of where it came from, when it has one."""
+    group, artifact, version = gav.split(":")
+    folder = fake.home / ".m2/repository" / group.replace(".", "/") / artifact / version
+    fake.put(folder / f"{artifact}-{version}.pom", (pom_text or pom(gav)).decode())
+    if origin is not None:
+        fake.put(folder / "_remote.repositories", f"#NOTE\n{artifact}-{version}.pom>{origin}=\n")
+
+
+PARENTED = pom("org.x:p:1").replace(
+    b"</project>", b"<parent><groupId>org.y</groupId><artifactId>top</artifactId><version>1</version></parent></project>"
+)
+IMPORTING = pom("org.x:p:1").replace(
+    b"</project>",
+    b"<properties><v>3</v></properties><dependencyManagement><dependencies><dependency><groupId>org.y</groupId>"
+    b"<artifactId>bom</artifactId><version>${v}</version><type>pom</type><scope>import</scope></dependency></dependencies>"
+    b"</dependencyManagement></project>",
+)
+
+
+@pytest.mark.parametrize(
+    ("gav", "origin", "text", "listed", "keeps"),
+    [
+        ("org.x:p:1", "central", None, False, True),
+        ("org.x:p:1", "", None, False, False),  # mvn install
+        ("org.x:p:1", None, None, False, False),  # put there by something that keeps no record
+        ("org.x:p:1", "central", None, True, False),  # published over a fetched one, as Gradle does
+        ("org.y:top:1", "", PARENTED, False, False),
+        ("org.y:bom:3", "", IMPORTING, False, False),
+        ("org.y:bom:2", "", IMPORTING, False, True),  # another version than it imports
+        ("org.y:bom:2", "", IMPORTING.replace(b"<v>3</v>", b""), False, False),  # which one is not known
+        ("org.x:unused:1", "", None, False, True),
+    ],
+)
+def test_a_report_on_something_installed_here_is_not_kept(
+    kept: Fake, gav: str, origin: str | None, text: bytes | None, listed: bool, keeps: bool
+) -> None:
+    if text is not None:
+        stored(kept, "org.x:p:1", origin="central", pom_text=text)
+    recipe = kept.bound(MAVEN)
+    assert "not kept" not in kept.run(recipe).text  # nothing was installed yet
+    stored(kept, gav, origin=origin)
+    if listed:
+        folder = kept.home / ".m2/repository/org/x/p"
+        kept.put(folder / "maven-metadata-local.xml", "<metadata><version>1</version></metadata>")
+    assert (kept.checks.report(recipe, lambda: None) is not None) is keeps  # the binding is the same: only this tells
+    result = kept.run(recipe)
+    assert (result.state, "not kept for later answers" in result.text) == ("resolved", not keeps)
 
 
 def test_a_damaged_or_unreachable_store_is_said_and_answers_nothing(rig: World, kept: Fake, caplog: pytest.LogCaptureFixture) -> None:

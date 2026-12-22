@@ -8537,14 +8537,6 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus.context.dependency_native:NativeChecks._file_digest:file_open",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection (Plan 12.18 Task 7): reads one tool, settings or plugin file in binary to hash it; its text is kept nowhere.",
-      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/context/test_dependency_native.py::test_a_changed_tool_or_plugin_does_not_start",
-      "evidence_tier": "unit"
-    },
-    {
       "key": "optimus.context.dependency_native:NativeChecks._publish:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): serializes one closed report (coordinates, versions, scopes, digests and a UTC time) that the projection's grammar has already checked; no path, tool output or message.",
@@ -8633,9 +8625,9 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus.context.dependency_native:_read_whole:file_open",
+      "key": "optimus.context.dependency_native:_plain:file_open",
       "policy": "safe-by-construction",
-      "rationale": "Inspection (Plan 12.18 Task 7): opens the tool's report or log in the run's scratch folder for one bounded read; its text is parsed, never shown or logged.",
+      "rationale": "Inspection (Plan 12.18 Task 7): the one place this module opens a file to read it: the tool's report or log in the run's scratch folder, or a tool or settings file. It is hashed or parsed under a size limit, never shown or logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context/test_dependency_native.py::test_a_report_that_grows_after_it_was_looked_at_is_still_cut",
       "evidence_tier": "unit"

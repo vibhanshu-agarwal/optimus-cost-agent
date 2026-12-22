@@ -313,6 +313,22 @@ def maven_project_risk(module_pom: str, files: Mapping[str, bytes], exists: Call
     return judge
 
 
+def pom_sources(data: bytes) -> tuple[tuple[str, str], tuple[tuple[str, str, str], ...]]:
+    """A POM's own group and artifact, and the parent and imported BOMs its model is made from, any profile's too. A part that needs a
+    property of another POM still holds its `${`. Raises `PomRejected`."""
+    model = project_pom(data)
+    group = model.group or (model.parent.group if model.parent else "")
+    version = model.version or (model.parent.version if model.parent else "")
+    properties = {**dict(model.properties), "project.groupId": group, "project.version": version}
+    if model.parent:
+        properties |= {"project.parent.groupId": model.parent.group, "project.parent.version": model.parent.version}
+    managed = (*model.dependency_management, *(item for profile in model.profiles for item in profile.dependency_management))
+    sources = [(item.group, item.artifact, item.version or "${") for item in managed if item.scope == "import"]
+    if model.parent:
+        sources.append((model.parent.group, model.parent.artifact, model.parent.version))
+    return (group, model.artifact), tuple((_filled(g, properties), _filled(a, properties), _filled(v, properties)) for g, a, v in sources)
+
+
 def _filled(text: str, properties: Mapping[str, str]) -> str:
     for _ in range(8):
         text = _EXPRESSION.sub(lambda found: properties.get(found.group(1), found.group(0)), text)

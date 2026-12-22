@@ -210,6 +210,9 @@ dependencies {{ {0} }}
 """
 
 
+SLF4J_GRADLE = "implementation 'org.slf4j:slf4j-api:1.7.36'"
+
+
 def test_the_gradle_resolution_is_the_real_selection_per_configuration(session: Session) -> None:
     session.put("settings.gradle", "rootProject.name = 'top'\ninclude 'app', 'lib'\n")
     session.put("lib/build.gradle", GRADLE.format("implementation 'ch.qos.logback:logback-classic:1.5.18'"))
@@ -227,6 +230,19 @@ def test_the_gradle_resolution_is_the_real_selection_per_configuration(session: 
     chosen = next(node for node in runtime.graph.nodes if node.id == "org.slf4j:slf4j-api:2.0.17")
     assert "CONFLICT_RESOLUTION" in chosen.causes
     assert {edge.requested for edge in runtime.graph.edges if edge.target == chosen.id} == {"1.7.36", "2.0.17"}
+
+
+def test_a_build_that_needs_a_jdk_the_check_did_not_name_stops(session: Session) -> None:
+    session.put("settings.gradle", "")
+    # as a person may point to one; no JDK has this version, so the answer is the same on every machine
+    session.put("gradle.properties", "org.gradle.java.installations.auto-detect=true\n")
+    session.put("build.gradle", GRADLE.format(SLF4J_GRADLE) + "java { toolchain { languageVersion = JavaLanguageVersion.of(99) } }\n")
+    _, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    assert result is not None and (result.state, result.reason) == ("unresolved", "unresolved")
+    session.put(
+        "build.gradle", GRADLE.format(SLF4J_GRADLE) + "println 'known ' + javaToolchains.launcherFor { }.get().metadata.languageVersion\n"
+    )
+    assert ids(session.run("gradle-resolution module=. configuration=runtimeClasspath")[1]) == {"org.slf4j:slf4j-api:1.7.36"}
 
 
 HOST_TASK = "gradle-resolution module=app configuration=runtimeClasspath"

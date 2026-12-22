@@ -126,6 +126,12 @@ class Invocation:
                 "--no-daemon",
                 "--no-configuration-cache",
                 f"-Dorg.gradle.java.home={self.program.rsplit('/', 2)[0]}",  # over whatever a properties file says
+                # no JDK but this one: any other would not be bound. Gradle before 9 takes these as project properties only
+                *(
+                    f"-{kind}org.gradle.java.installations.{setting}"
+                    for kind in "DP"
+                    for setting in ("auto-detect=false", "auto-download=false", "paths=", "fromEnv=")
+                ),
                 "--project-cache-dir",
                 f"{self.scratch}/cache",
                 "--init-script",
