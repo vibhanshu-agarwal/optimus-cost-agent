@@ -23,7 +23,7 @@ import pytest
 
 from context_engine.dependency_evidence import STATIC_LABEL
 from context_engine.native_answers import NativeReport, gradle_conflicts, maven_conflicts
-from context_engine.native_reports import ReportRefused, graph_from_json, maven_graph, paths_elsewhere, without_paths
+from context_engine.native_reports import ReportRefused, compiler_risk, graph_from_json, maven_graph, paths_elsewhere, without_paths
 from optimus.agent.directives import AgentDirectiveParseError, bind_edit_base, bind_recipes, parse_agent_plan
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus, AgentToolCall
 from optimus.agent.runner import AgentRunner, _failure_terminal
@@ -724,7 +724,58 @@ def test_a_pom_with_very_many_paths_or_parents_refuses(fake: Fake, tmp_path: Pat
     for place in range(1, 40):
         above = CHILD.replace("<version>1<", f"<version>{place + 1}<")
         fake.put(repository / f"top/{place}/top-{place}.pom", POM.replace("</project>", f"{above}</project>"))
-    assert refused(fake, MAVEN) == "tool_unreadable"
+    assert refused(fake, MAVEN) == "pom_unread"
+    fake.put(repository / "lib/1/lib-1.pom", POM)
+    assert fake.bound(MAVEN).binding
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{CHILD}</project>"))
+    assert [refused(fake, line) for line in (MAVEN, BUILD)] == ["pom_unread"] * 2
+
+
+def test_no_more_parents_are_read_than_the_limit() -> None:
+    read: list[int] = []
+
+    def released(_group: str, _artifact: str, version: str) -> bytes | None:
+        read.append(int(version))
+        above = CHILD.replace("<version>1<", f"<version>{int(version) + 1}<")
+        return POM.replace("</project>", f"{above}</project>").encode() if int(version) < 200 else None
+
+    app = {"pom.xml": POM.replace("</project>", f"{CHILD}</project>").encode()}
+    with pytest.raises(ReportRefused, match="pom_unread"):
+        compiler_risk("pom.xml", app, released, lambda _: False)
+    assert len(read) < 40
+
+
+def test_a_link_as_java_home_is_followed_once(fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    jdk = _jdk(fake)
+    _folder_link(tmp_path / "latest", jdk)
+    monkeypatch.setattr(fake.checks, "_environ", {**fake.checks._environ, "JAVA_HOME": str(tmp_path / "latest")})
+    assert _jdk(fake) == jdk.resolve()
+
+
+def test_java_8_names_the_folder_inside_the_jdk(fake: Fake, tmp_path: Path) -> None:
+    more = ON_A_FILE.format("${java.home}/lib/rt.jar").replace("</activation>", f"</activation>{BROUGHT}")
+    text = POM.replace("</project>", f"{SDK.format('${java.home}/../lib/tools.jar')}{more}</project>")
+    fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", text)
+    fake.put(_jdk(fake) / "jre/lib/rt.jar", "")
+    fake.put(_jdk(fake) / "lib/tools.jar", "")
+    seen: list[str] = []
+    fake.during = lambda: seen.append(Path(fake.runs[-1][0].scratch, "repo/org/y/lib/1/lib-1.pom").read_text(encoding="utf-8"))
+    fake.run(fake.bound(MAVEN))
+    assert seen == [text]
+
+
+@pytest.mark.parametrize("by", ["${user.home}", "${env.USERPROFILE}" if sys.platform == "win32" else "${env.HOME}"])
+def test_a_jdk_in_the_persons_home_is_not_in_the_runs(fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str) -> None:
+    """Maven gets an empty home, so a file of that JDK is there by its full name only."""
+    jdk = fake.home / ".jdks/21"
+    for file in ("release", f"bin/{'java.exe' if sys.platform == 'win32' else 'java'}"):
+        fake.put(jdk / file, (_jdk(fake) / file).read_text(encoding="utf-8"))
+    monkeypatch.setattr(fake.checks, "_environ", {**fake.checks._environ, "JAVA_HOME": str(jdk)})
+    pom = tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom"
+    fake.put(pom, POM.replace("</project>", f"{SDK.format(f'{(jdk / "release").as_posix()}')}</project>"))
+    assert fake.bound(MAVEN).binding
+    fake.put(pom, POM.replace("</project>", f"{SDK.format(f'{by}/.jdks/21/release')}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
 
 
 def _jdk(fake: Fake) -> Path:

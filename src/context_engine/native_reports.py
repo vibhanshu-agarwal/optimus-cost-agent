@@ -397,6 +397,7 @@ _DEFAULTS: Final = {
     "*": _NO_PLACE,  # in a delimiter of the resources plugin
 }
 _MAX_SPELLINGS: Final = 1_000
+_MAX_PARENTS: Final = 32
 _NO_PATH: Final = re.compile(r"(?:java|os|maven)\.(?:specification\.)?(?:version|name|arch)")
 # no variable of this name reaches the tool, so Maven leaves it as it is and finds nothing there
 _UNSET: Final = re.compile(r"\$\{env\.(?!SYSTEM|WINDIR|TE?MP|PATH|PROCESSOR|LC_|JAVA_HOME|HOME|USERPROFILE)", re.I)
@@ -555,6 +556,8 @@ def _with_parents(pom: str | None, data: bytes | None, files: Mapping[str, bytes
         if data is None or source in seen:
             continue
         seen.add(source)
+        if len(seen) > _MAX_PARENTS:
+            raise ReportRefused("pom_unread")
         document = _xml(data)
         chain.append(document)
         for element in document:
@@ -675,6 +678,8 @@ def compiler_risk(
             raise ReportRefused("other_jdk")
         if not isinstance(source, str):
             outside[":".join(source)] = data
+            if len(outside) > _MAX_PARENTS:
+                raise ReportRefused("pom_unread")
         document = _xml(data)
         beside = []
         for element in document:

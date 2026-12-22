@@ -74,7 +74,6 @@ _log = logging.getLogger(__name__)
 MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _MAX_OUTSIDE: Final = 64 * 1024 * 1024  # one file read whole from outside the workspace
-_MAX_PARENTS: Final = 32  # of one POM
 _MAX_CACHED: Final = 1_000_000  # files and folders of a tool's caches
 _ORIGINS: Final = "_remote.repositories"
 _BOOKKEEPING: Final = (
@@ -586,11 +585,11 @@ class NativeChecks:
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             digests["elsewhere"] = self._elsewhere(repository, jdk.resolve(), home.resolve(), check, trust_times=trust_times)
             if recipe.name == COMPILE:
-                digests["parents"] = self._outside_parents(root, kept, repository, said)
+                digests["parents"] = self._outside_parents(root, kept, repository, said, check)
             if recipe.name == MAVEN_TREE:
                 digests["plugin"] = self._plugin(repository)
                 try:
-                    reject_outside(_under(recipe["module"], "pom.xml"), kept, _released(repository), said, compiles=False)
+                    reject_outside(_under(recipe["module"], "pom.xml"), kept, _released(repository, check), said, compiles=False)
                 except ReportRefused as refused:
                     raise NativeUnavailable(refused.reason) from None
                 except OSError:
@@ -611,7 +610,7 @@ class NativeChecks:
 
     def _jdk(self) -> tuple[Path, Path, str]:
         name = "java.exe" if sys.platform == "win32" else "java"
-        candidates = [Path(self._environ["JAVA_HOME"])] if self._environ.get("JAVA_HOME") else []
+        candidates = [Path(self._environ["JAVA_HOME"]).resolve()] if self._environ.get("JAVA_HOME") else []  # a link can be led elsewhere
         if not candidates and (found := shutil.which("java", path=self._environ.get("PATH", ""))):
             candidates = [Path(found).resolve().parent.parent]
         for home in candidates:
@@ -766,14 +765,16 @@ class NativeChecks:
             return True
         return False
 
-    def _outside_parents(self, root: str, kept: Mapping[str, bytes], repository: Path, settings: list[bytes]) -> str:
+    def _outside_parents(
+        self, root: str, kept: Mapping[str, bytes], repository: Path, settings: list[bytes], check: Callable[[], None]
+    ) -> str:
         """The parents `compile` takes from the local repository, by content. It answers for one JDK, so nothing it is made from may name
         another, or a compiler program."""
         try:
             if any(map(names_compiler, settings)):
                 raise NativeUnavailable("other_jdk")
             found = compiler_risk(
-                _under(root, "pom.xml"), kept, _released(repository), lambda path: os.path.lexists(self._root / path), settings
+                _under(root, "pom.xml"), kept, _released(repository, check), lambda path: os.path.lexists(self._root / path), settings
             )
             return _canonical({name: _sha(data) for name, data in found.items()})
         except ReportRefused as refused:
@@ -827,12 +828,17 @@ class NativeChecks:
 
     def _folders(self, jdk: Path, maven: Path, check: Callable[[], None]) -> tuple[dict[str, str], Callable[[str], bool]]:
         """What a POM can name of this computer's folders, and whether a path is in one of those looked at in full."""
-        known = {"java.home": jdk.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "maven.home": maven.as_posix()}
-        known["user.home"] = self._home.as_posix()  # the run has an empty one, but a file there would change the person's own build
-        known["env.USERPROFILE" if sys.platform == "win32" else "env.HOME"] = self._home.as_posix()
+        java = jdk / "jre" if (jdk / "jre" / "lib" / "rt.jar").is_file() else jdk  # so Java 8 names its own folder
+        known = {"java.home": java.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "maven.home": maven.as_posix()}
+        # the run has an empty home, but a file in the person's would change their own build. Spelled so that what a POM reaches through it
+        # is told from the same folder named in full: a JDK that lies in the home is not in the run's
+        home = f"{self._home.parent.as_posix().rstrip('/')}/./{self._home.name}"
+        known |= {"user.home": home, "env.USERPROFILE" if sys.platform == "win32" else "env.HOME": home}
 
         def bound(path: str) -> bool:  # as it is spelled too: a link to the tool from elsewhere can come to lead elsewhere
             check()
+            if "/./" in path:
+                return False
             places = Path(os.path.normpath(_full(path))), Path(os.path.realpath(_full(path)))
             # one that is not there is kept absent, as anywhere else
             return os.path.exists(_full(path)) and any(all(place.is_relative_to(tool) for place in places) for tool in (jdk, maven))
@@ -1241,19 +1247,11 @@ def _full(path: str) -> str:
     return os.path.join(tempfile.gettempdir(), path)
 
 
-def _released(repository: Path, check: Callable[[], None] | None = None) -> Callable[[str, str, str], bytes | None]:
-    """The POMs of a repository by their names. With `check`, for the parents of one POM: only so many, and within the deadline."""
-    left = _MAX_PARENTS
-
+def _released(repository: Path, check: Callable[[], None]) -> Callable[[str, str, str], bytes | None]:
     def read(group: str, artifact: str, version: str) -> bytes | None:
+        check()
         coordinate(group, artifact, version)
         pom = repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
-        if check is not None:
-            nonlocal left
-            check()
-            left -= 1
-            if left < 0:
-                raise OSError("too many parents")
         return _contents(pom, MAX_POM_BYTES) if pom.is_file() else None
 
     return read
