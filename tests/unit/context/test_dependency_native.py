@@ -389,14 +389,39 @@ def test_compile_refuses_a_compiler_it_does_not_name(fake: Fake, tmp_path: Path,
         assert fake.bound(BUILD).binding
 
 
-def test_compile_is_bound_to_the_parents_it_takes_from_the_repository(fake: Fake) -> None:
-    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{CHILD}</project>"))
-    parent = fake.home / ".m2/repository/org/y/top/1/top-1.pom"
-    fake.put(parent, POM)
-    recipe = fake.bound(BUILD)
-    fake.put(parent, POM.replace("</project>", "<name>installed again</name></project>"))
+PLUGIN = "com/acme/build-rules/1.0-SNAPSHOT/build-rules-1.0-SNAPSHOT.jar"
+
+
+@pytest.mark.parametrize(
+    ("line", "path"),
+    [
+        *((line, f".m2/repository/{PLUGIN}") for line in (MAVEN, BUILD, GRADLE)),
+        (GRADLE, ".gradle/caches/modules-2/files-2.1/com.acme/build-rules/1.0-SNAPSHOT/0a1b/build-rules-1.0-SNAPSHOT.jar"),
+    ],
+)
+def test_nothing_starts_once_a_cached_artifact_has_changed(fake: Fake, line: str, path: str) -> None:
+    fake.put(fake.home / path, "one")
+    recipe = fake.bound(line)
+    fake.put(fake.home / path, "another")  # as another build does that fetches or installs it again
     with pytest.raises(CommandStopped, match="has changed since"):
         fake.run(recipe)
+    recipe = fake.bound(line)
+    fake.put((fake.home / path).with_name("_remote.repositories"), "what the tool notes for itself")
+    fake.report = None
+    fake.run(recipe)
+    assert len(fake.runs) == 1
+
+
+def test_caches_too_large_to_list_refuse(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dependency_native, "_MAX_CACHED", 1)
+    assert refused(fake, MAVEN) == "tool_unreadable"
+
+
+def test_a_kept_report_outlives_an_unrelated_install(kept: Fake) -> None:
+    recipe = kept.bound(MAVEN)
+    kept.run(recipe)
+    stored(kept, "org.unrelated:thing:1-SNAPSHOT", origin="")
+    assert kept.checks.report(recipe, lambda: None) is not None
 
 
 def test_gradle_is_told_of_no_other_jdk(fake: Fake) -> None:
@@ -1016,7 +1041,7 @@ def test_a_matching_maven_report_upgrades_what_it_says(rig: World, kept: Fake) -
     assert session.diff("org.x", "p", "1", phase="explicit").bases.count("native") == 0  # a candidate has no report
     for result in (inventory, why, conflicts, advisories):
         ((key, bound),) = result.extra_inputs.items()
-        assert key == f"//native/recipe {MAVEN}" and bound.startswith(f"{kept.bound(MAVEN).binding}:")
+        assert key == f"//native/recipe {MAVEN}" and bound.startswith(f"{kept.checks.current(kept.bound(MAVEN)).binding}:")
 
 
 def test_what_the_report_does_not_select_says_so(rig: World, kept: Fake) -> None:
@@ -1114,7 +1139,7 @@ def test_a_report_on_something_installed_here_is_not_kept(
         folder = kept.home / ".m2/repository/org/x/p"
         kept.put(folder / "maven-metadata-local.xml", "<metadata><version>1</version></metadata>")
     assert (kept.checks.report(recipe, lambda: None) is not None) is keeps  # the binding is the same: only this tells
-    result = kept.run(recipe)
+    result = kept.run(kept.bound(MAVEN))
     assert (result.state, "not kept for later answers" in result.text) == ("resolved", not keeps)
 
 
@@ -1163,13 +1188,17 @@ def test_a_version_folder_too_wide_to_look_through_is_not_relied_on(kept: Fake, 
     assert "not kept" in kept.run(recipe).text
 
 
-@pytest.mark.parametrize("why", ["", "moving_inputs", "settings"])
+@pytest.mark.parametrize("why", ["", "moving_inputs", "settings", "rule", "own rule"])
 def test_a_gradle_report_is_kept_only_when_its_build_inputs_cannot_change(kept: Fake, why: str) -> None:
     kept.put(kept.root / "settings.gradle", "")
     kept.put(kept.root / "build.gradle", "")
     kept.report = GRAPH
     if why == "settings":  # where mavenLocal() lies is not known; a build that does not use it can still be checked
         kept.put(kept.home / ".m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>")
+    if why == "rule":  # a component metadata rule can call a released version changing
+        kept.put(kept.root / "buildSrc/build.gradle", "dependencies { components.all { it.changing = true } }")
+    if why == "own rule":
+        kept.put(kept.home / ".gradle/init.gradle", "allprojects { dependencies { components.all { setChanging(true) } } }")
     if why == "moving_inputs":  # what the host's own script leaves
         kept.during = lambda: Path(kept.runs[-1][0].scratch, "out", why).touch()
     result = kept.run(kept.bound(GRADLE))

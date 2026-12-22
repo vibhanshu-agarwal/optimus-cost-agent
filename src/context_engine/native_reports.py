@@ -354,10 +354,9 @@ def names_compiler(data: bytes) -> bool:
 
 def compiler_risk(
     root_pom: str, files: Mapping[str, bytes], released: Callable[[str, str, str], bytes | None], exists: Callable[[str], bool]
-) -> dict[str, bytes]:
+) -> None:
     """Refuses a reactor of which any POM names a compiler of its own, a parent from the local repository included: `released` reads one.
-    Returns those parents. `exists` is `maven_project_risk`'s."""
-    outside: dict[str, bytes] = {}
+    `exists` is `maven_project_risk`'s."""
     paths, parents, seen = [root_pom], list[tuple[str, str, str]](), set[object]()
     while paths or parents:
         source = paths.pop() if paths else parents.pop()
@@ -369,8 +368,6 @@ def compiler_risk(
             continue
         if names_compiler(data):
             raise ReportRefused("other_jdk")
-        if not isinstance(source, str):
-            outside[":".join(source)] = data
         document = _xml(data)
         beside = []
         for element in document:
@@ -388,7 +385,6 @@ def compiler_risk(
                 if path not in files and (path.startswith("../../") or exists(path)):
                     raise ReportRefused("parent_unread")  # Maven itself would read it; the copy does not hold it
                 paths.append(path)
-    return outside
 
 
 def _xml(data: bytes) -> Any:

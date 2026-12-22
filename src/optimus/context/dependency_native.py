@@ -67,6 +67,15 @@ _log = logging.getLogger(__name__)
 MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _MAX_OUTSIDE: Final = 64 * 1024 * 1024  # one file read whole from outside the workspace
+_MAX_CACHED: Final = 1_000_000  # files and folders of a tool's caches
+_BOOKKEEPING: Final = (
+    "_remote.repositories",
+    "resolver-status.properties",
+    ".lastUpdated",
+    ".lock",
+    ".part",
+)  # says nothing of an artifact
+_CHANGING: Final = re.compile(rb"\b(?:is|set)?[cC]hanging\b")  # a Gradle rule can say that of a released version
 _MAX_VERSION_FILES: Final = 1_000  # of one version in the local repository
 _SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
 _CLEANUP_SECONDS: Final = 5.0
@@ -175,6 +184,7 @@ class _Tool:
     digests: Mapping[str, str]
     writes: str
     settings: Mapping[str, str]
+    changing: bool = False  # a Gradle script speaks of changing modules
     repository: str = ""  # Maven's local one; empty when a Gradle check cannot tell where it is
 
 
@@ -190,10 +200,17 @@ class Prepared:
     facts: str
     tool: _Tool
     build_files: Mapping[str, bytes]
+    caches: str = ""
 
     @property
     def binding(self) -> str:
+        """What a kept report rests on."""
         return _sha(f"plan12-native/v1\0{self.inputs}\0{self.environment}".encode())
+
+    @property
+    def approval(self) -> str:
+        """The same and the caches as they lie now: what the tool loads from there, a snapshot plugin say, is what was approved."""
+        return _sha(f"{self.binding}\0{self.caches}".encode())
 
 
 @dataclass(frozen=True)
@@ -243,8 +260,8 @@ class NativeChecks:
 
     def bind(self, recipe: Recipe, *, planned: Mapping[str, bytes] | None = None) -> tuple[str, str]:
         """The binding and the line of facts for the plan. `planned` is what the same plan's WRITE or EDIT will leave, by path."""
-        prepared = self._prepare(replace(recipe, binding=None), planned=planned or {})
-        return prepared.binding, prepared.facts
+        prepared = self._with_caches(self._prepare(replace(recipe, binding=None), planned=planned or {}))
+        return prepared.approval, prepared.facts
 
     def current(self, recipe: Recipe, check: Callable[[], None] = lambda: None) -> Prepared:
         """What the recipe would rest on now, for an answer: a tool file already read is taken as unchanged by its size and time."""
@@ -420,6 +437,14 @@ class NativeChecks:
             recipe, input_manifest(recipe, files), _canonical(environment), invocation, env, _facts(recipe, tool, len(files)), tool, kept
         )
 
+    def _with_caches(self, prepared: Prepared, check: Callable[[], None] = lambda: None) -> Prepared:
+        if prepared.recipe.name == UV_IMPORT:
+            return prepared
+        folders = [Path(prepared.tool.repository)] if prepared.tool.repository else []
+        if prepared.recipe.name == GRADLE_RESOLUTION:
+            folders.append(self._gradle_user_home() / "caches" / "modules-2" / "files-2.1")
+        return replace(prepared, caches=_canonical([_listing(folder, check) for folder in folders]))
+
     def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
         module = recipe["module"]
         if recipe.name in (MAVEN_TREE, COMPILE):
@@ -467,6 +492,7 @@ class NativeChecks:
             return self._uv(root, trust_times=trust_times)
         java, jdk, java_version = self._jdk()
         if recipe.name == GRADLE_RESOLUTION:
+            changing = any(_GRADLE_SCRIPT.search(path) and _CHANGING.search(data) for path, data in kept.items())
             for path, data in kept.items():
                 check()
                 if _GRADLE_SCRIPT.search(path) and reaches_outside(path, data):
@@ -483,6 +509,7 @@ class NativeChecks:
                 for file in (*scripts, *_scripts_in(home / "init.d"))
             ):
                 raise NativeUnavailable("outside_build")
+            changing = changing or any(file.is_file() and _CHANGING.search(_bytes(file)) for file in scripts)
             outside = [user / "gradle.properties", *scripts]
             settings = {file.relative_to(user).as_posix(): self._outside(file) for file in outside}
             # says where a build's mavenLocal() lies; Maven's global one is found by a variable that is not passed on
@@ -497,6 +524,7 @@ class NativeChecks:
             name, writes = "Gradle", self._shown(user)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": places}
         else:
+            changing = False
             home, version, entry = self._maven()
             self._check_mvn_folder(root, kept)
             repository = self._local_repository(home)
@@ -504,7 +532,7 @@ class NativeChecks:
             name, writes = "Maven", self._shown(repository)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             if recipe.name == COMPILE:
-                digests["parents"] = self._outside_parents(root, kept, repository, home)
+                self._reject_other_compiler(root, kept, repository, home)
             if recipe.name == MAVEN_TREE:
                 digests["plugin"] = self._plugin(repository)
         return _Tool(
@@ -517,7 +545,8 @@ class NativeChecks:
             digests,
             writes,
             settings,
-            repository.as_posix() if repository else "",
+            changing=changing,
+            repository=repository.as_posix() if repository else "",
         )
 
     def _jdk(self) -> tuple[Path, Path, str]:
@@ -644,7 +673,7 @@ class NativeChecks:
     def _made_here(self, prepared: Prepared, graph: NativeGraph, check: Callable[[], None]) -> bool:
         """Whether anything the graph was made from may have been put in the local repository on this computer, by `mvn install`, say:
         that can change under the same version, so no kept report may rest on it. Where a file came from is Maven's own record."""
-        if not prepared.tool.repository:
+        if not prepared.tool.repository or prepared.tool.changing:
             return True
         repository = Path(prepared.tool.repository)
         waiting = [tuple(node.coordinate.split(":", 2)) for node in graph.nodes if node.id != graph.root and not node.project]
@@ -674,9 +703,8 @@ class NativeChecks:
             return True
         return False
 
-    def _outside_parents(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> str:
-        """The parents `compile` takes from the local repository, by content: one installed again there compiles another way. It answers
-        for one JDK, so nothing it is made from may name another, or a compiler program."""
+    def _reject_other_compiler(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> None:
+        """`compile` answers for one JDK: nothing it is made from may name another, or a compiler program."""
 
         def released(group: str, artifact: str, version: str) -> bytes | None:
             coordinate(group, artifact, version)
@@ -687,8 +715,7 @@ class NativeChecks:
             for settings in (self._home / ".m2" / "settings.xml", maven / "conf" / "settings.xml"):
                 if settings.is_file() and names_compiler(_contents(settings)):
                     raise NativeUnavailable("other_jdk")
-            found = compiler_risk(_under(root, "pom.xml"), kept, released, lambda path: os.path.lexists(self._root / path))
-            return _canonical({name: _sha(data) for name, data in found.items()})
+            compiler_risk(_under(root, "pom.xml"), kept, released, lambda path: os.path.lexists(self._root / path))
         except ReportRefused as refused:
             raise NativeUnavailable(refused.reason) from None
         except OSError, CoordinateRejected:
@@ -817,7 +844,7 @@ class NativeChecks:
         try:
             for name in ("work", "host", "out", "temp", "cache"):
                 (scratch / name).mkdir()
-            prepared = self._prepare(recipe, planned={}, sink=copy, check=check)
+            prepared = self._with_caches(self._prepare(recipe, planned={}, sink=copy, check=check), check)
             for name, text in _HOST_FILES.items():
                 (scratch / "host" / name).write_text(text, encoding="utf-8", newline="\n")
             if recipe.name == UV_IMPORT:
@@ -829,7 +856,7 @@ class NativeChecks:
         except OSError as error:
             raise CommandStopped("not_started", REASONS["copy_failed"]) from error
         with log:
-            if prepared.binding != recipe.binding:
+            if prepared.approval != recipe.binding:
                 raise CommandStopped("not_started", CHANGED)
             check()
             here = scratch.as_posix()
@@ -921,6 +948,28 @@ def _contents(file: Path) -> bytes:
     return data
 
 
+def _listing(folder: Path, check: Callable[[], None]) -> str:
+    """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. Nothing is read."""
+    found: list[str] = []
+    waiting, seen = [str(folder)] if folder.is_dir() else [], 0
+    try:
+        while waiting:
+            with os.scandir(waiting.pop()) as entries:
+                for entry in entries:
+                    check()
+                    seen += 1
+                    if seen > _MAX_CACHED:
+                        raise NativeUnavailable("tool_unreadable")
+                    if entry.is_dir():
+                        waiting.append(entry.path)
+                    elif not entry.name.endswith(_BOOKKEEPING):
+                        facts = entry.stat()
+                        found.append(f"{entry.path}\0{facts.st_size}\0{facts.st_mtime_ns}")
+    except OSError:
+        raise NativeUnavailable("tool_unreadable") from None
+    return _sha("\n".join(sorted(found)).encode("utf-8", "surrogatepass"))
+
+
 def _places(*folders: Path) -> str:
     """Where these folders really lie: one that leads elsewhere now holds other artifacts."""
     return _canonical([os.path.realpath(folder) for folder in folders])
@@ -933,12 +982,14 @@ def _put_here(artifact: Path, version: str, check: Callable[[], None]) -> bool:
         return True
     folder = artifact / version
     files = []
-    for count, file in enumerate(folder.iterdir() if folder.is_dir() else ()):
-        check()
-        if count >= _MAX_VERSION_FILES:
-            return True
-        if file.suffix in (".pom", ".jar", ".module"):
-            files.append(file.name)
+    if folder.is_dir():
+        with os.scandir(folder) as entries:  # one at a time, however many there are
+            for count, file in enumerate(entries):
+                check()
+                if count >= _MAX_VERSION_FILES:
+                    return True
+                if file.name.endswith((".pom", ".jar", ".module")):
+                    files.append(file.name)
     if not files:
         return False
     record = folder / "_remote.repositories"
