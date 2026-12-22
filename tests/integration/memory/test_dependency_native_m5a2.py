@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -592,6 +593,37 @@ def test_nothing_of_the_environment_runs_before_the_import(python_project: Sessi
     python_project.put("uv.lock", _lock("1.0"))
     summary, result = python_project.run("uv-import module=. import=tiny_more")
     assert result is not None and (result.state, ran.exists()) == ("imported", False), summary
+
+
+@pytest.mark.parametrize("which", ["package", "module", "part"])
+def test_an_installed_file_that_is_a_link_to_a_checkout_is_not_run(python_project: Session, tmp_path: Path, which: str) -> None:
+    site, ran = python_project.site, tmp_path / "ran"  # type: ignore[attr-defined]
+    live = tmp_path / "checkout"
+    shutil.copytree(site / "tiny_pkg", live)
+    touch = f"open({str(ran)!r}, 'w').close()\n"
+    if which == "package":
+        (live / "__init__.py").write_text(touch)
+        shutil.rmtree(site / "tiny_pkg")
+        _link(site / "tiny_pkg", live)
+    else:
+        name = "__init__.py" if which == "module" else "part.py"
+        (live / name).write_text(touch)
+        (site / "tiny_pkg" / name).unlink(missing_ok=True)
+        _link(site / "tiny_pkg" / name, live / name)
+        if which == "part":  # which the package runs itself, and can do without
+            (site / "tiny_pkg/__init__.py").write_text("try:\n    from tiny_pkg import part\nexcept ImportError:\n    pass\n")
+    python_project.put("uv.lock", _lock("1.0"))
+    _, result = python_project.run("uv-import module=. import=tiny_pkg")
+    assert result is not None and (result.state, result.reason, ran.exists()) == ("unresolved", "other_source", False)
+
+
+def _link(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        if not target.is_dir():
+            pytest.skip("this account may not make links to files")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True, timeout=30)
 
 
 @pytest.mark.parametrize("name", ["typing", "sys", "colorsys"])

@@ -582,7 +582,7 @@ class NativeChecks:
                 raise NativeUnavailable("local_repository") from None
             name, reads = "Maven", self._shown(repository)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
-            digests["elsewhere"] = self._elsewhere(repository, jdk.resolve(), root, check, trust_times=trust_times)
+            digests["elsewhere"] = self._elsewhere(repository, jdk.resolve(), home.resolve(), check, trust_times=trust_times)
             if recipe.name == COMPILE:
                 digests["parents"] = self._outside_parents(root, kept, repository, said)
             if recipe.name == MAVEN_TREE:
@@ -683,29 +683,26 @@ class NativeChecks:
             raise NativeUnavailable("system_packages")
         packages = [venv / "Lib" / "site-packages"] if sys.platform == "win32" else sorted((venv / "lib").glob("python*/site-packages"))
         base = Path(stated.get("home", ""))
-        bound = _base_python(python, stated.get("home", ""))
-        asked = python.resolve()  # which uv starts to learn its version, with all that Python runs at its start: not the project's
-        if asked.is_relative_to(venv.resolve()):  # a copy
-            asked = base / ("python.exe" if sys.platform == "win32" else "python3")
-        if not asked.is_file():
-            raise NativeUnavailable("no_environment")
-        theirs = [base / "Lib" / "site-packages"] if sys.platform == "win32" else sorted(base.parent.glob("lib/python*/*-packages"))
+        # what that Python itself runs when uv asks it for its version
+        own = [base / "Lib"] if sys.platform == "win32" else sorted(base.parent.glob("lib/python*"))
         names = [
             f"{entry.name}:{self._outside(entry) if entry.suffix in ('.pth', '.py') else ''}"
-            for folder in (*packages, *(folder for folder in theirs if folder.is_dir()))
+            for folder in packages
             for entry in _entries(folder)
-        ]
+        ] + [self._outside(folder / "sitecustomize.py") for folder in own]
         digests = {
             "uv": self._file_digest(Path(found).resolve(), trust_times=trust_times),
             "python": self._file_digest(python, trust_times=trust_times),
-            "base": _sha("".join(self._file_digest(file, trust_times=trust_times) for file in bound).encode()),
+            "base": _sha(
+                "".join(self._file_digest(file, trust_times=trust_times) for file in _base_python(python, stated.get("home", ""))).encode()
+            ),
             "config": self._outside(config),
             "packages": _sha("\n".join(names).encode()),
         }
         version = re.search(r"^version(?:_info)?\s*=\s*([0-9]+\.[0-9]+\.[0-9]+)", written, re.M)
         exact = version.group(1) if version else ""
         label = f"uv with the project's Python {exact}" if exact else "uv with the project's Python"
-        return _Tool(label, exact, Path(found).resolve().as_posix(), python.as_posix(), asked.as_posix(), root, digests, "", {})
+        return _Tool(label, exact, Path(found).resolve().as_posix(), python.as_posix(), "", root, digests, "", {})
 
     def _check_mvn_folder(self, root: str, kept: Mapping[str, bytes]) -> None:
         start = self._root / root
@@ -782,7 +779,7 @@ class NativeChecks:
         except OSError, CoordinateRejected:
             raise NativeUnavailable("pom_unread") from None
 
-    def _elsewhere(self, repository: Path, jdk: Path, root: str, check: Callable[[], None], *, trust_times: bool) -> str:
+    def _elsewhere(self, repository: Path, jdk: Path, maven: Path, check: Callable[[], None], *, trust_times: bool) -> str:
         """The files outside the copy that Maven looks for because a POM of its repository names them. Each must be absent, and that
         counts for the approval: one that is there could change under it, and which POMs take part is known only once Maven has run."""
 
@@ -797,7 +794,8 @@ class NativeChecks:
             self._plain_poms[file] = state
             return False
 
-        known = {"java.home": jdk.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "user.home": self._home.as_posix()}
+        known = {"java.home": jdk.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "maven.home": maven.as_posix()}
+        known["user.home"] = self._home.as_posix()  # the run has an empty one, but a file there would change the person's own build
         known["env.USERPROFILE" if sys.platform == "win32" else "env.HOME"] = self._home.as_posix()
         found: set[str] = set()
         try:
@@ -810,18 +808,15 @@ class NativeChecks:
             with ThreadPoolExecutor(8) as pool:
                 for file, names in zip(files, pool.map(names_a_path, files), strict=True):
                     if names:
-                        found |= paths_elsewhere(
-                            _contents(Path(file)), _released(repository), known, 0 if root == "." else root.count("/") + 1
-                        )
+                        found |= paths_elsewhere(_contents(Path(file)), _released(repository), known)
         except ReportRefused as refused:
             raise NativeUnavailable(refused.reason) from None
         except OSError:
             raise NativeUnavailable("tool_unreadable") from None
         absent = []
         for path in sorted(found):
-            # one without a drive is on the drive Maven runs on, which is that of the copy
-            full = os.path.join(tempfile.gettempdir() if path[0] in "\\/" else self._root / root, path)
-            if Path(os.path.realpath(full)).is_relative_to(jdk):  # looked at in full
+            full = os.path.join(tempfile.gettempdir(), path)  # one without a drive is on that of the copy, where Maven runs
+            if any(Path(os.path.realpath(full)).is_relative_to(tool) for tool in (jdk, maven)):  # looked at in full
                 continue
             if os.path.lexists(full):
                 raise NativeUnavailable("outside_maven")
@@ -896,6 +891,8 @@ class NativeChecks:
             path.insert(0, str(java))
         if recipe.name == GRADLE_RESOLUTION:
             env["GRADLE_USER_HOME"] = f"{scratch}/home"
+        elif recipe.name != UV_IMPORT:
+            env["USERPROFILE" if sys.platform == "win32" else "HOME"] = f"{scratch}/home"
         return {**env, "PATH": os.pathsep.join(path)}
 
     def _shown(self, path: Path) -> str:
@@ -959,6 +956,7 @@ class NativeChecks:
             if recipe.name == UV_IMPORT:
                 locked = _locked(work / _under(prepared.invocation.root, "uv.lock"), prepared.tool.version)
                 (scratch / "host" / "lock.json").write_text(json.dumps(locked), encoding="utf-8")
+                _bare(Path(prepared.tool.home), scratch / "host" / "venv")
             log = open(scratch / "out" / "log", "xb")  # noqa: SIM115 - closed below, once the tool has ended
         except NativeUnavailable as refused:
             raise CommandStopped("not_started", str(refused)) from refused
@@ -1321,6 +1319,17 @@ def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
     return ". ".join(parts) + "."
 
 
+def _bare(python: Path, folder: Path) -> None:
+    """The project's environment without a package in it, for uv: it starts the Python it is given to learn its version."""
+    own = folder / python.parent.name / python.name
+    own.parent.mkdir(parents=True)
+    shutil.copyfile(python.parent.parent / "pyvenv.cfg", folder / "pyvenv.cfg")
+    if python.is_symlink():
+        own.symlink_to(python.resolve())
+    else:
+        shutil.copy(python, own)
+
+
 def _locked(lock: Path, python: str) -> dict[str, Any]:
     """Every registry version the lock holds, and those that apply to the environment this host takes the project's to be; the import
     script compares that with the Python it runs in."""
@@ -1489,6 +1498,7 @@ gradle.allprojects { project ->
 """,
     "import_check.py": """\
 import importlib
+import importlib.machinery
 import importlib.metadata as metadata
 import importlib.util
 import json
@@ -1512,6 +1522,20 @@ def within(path):
     return plain(os.path.realpath(path)).startswith(plain(os.path.realpath(packages)) + os.sep)
 
 
+elsewhere = []
+
+
+class Installed(importlib.machinery.PathFinder):
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        spec = super().find_spec(name, path, target)
+        if spec is not None and spec.has_location and plain(spec.origin).startswith(plain(packages) + os.sep) and not within(spec.origin):
+            elsewhere.append(name)  # a link, to a checkout perhaps
+            raise ImportError(name)
+        return spec
+
+
+sys.meta_path[:] = [Installed if finder is importlib.machinery.PathFinder else finder for finder in sys.meta_path]
 sys.path.append(packages)
 for entry in sorted(os.listdir(packages)):
     if entry.endswith(".pth"):
@@ -1554,8 +1578,8 @@ def check(name, locked, here, taken_for):
                 return "other_module", found[0], version
             importlib.import_module(part)
     except BaseException:
-        return "import_failed", found[0], version
-    return "imported", found[0], version
+        return ("other_source" if elsewhere else "import_failed"), found[0], version
+    return ("other_source" if elsewhere else "imported"), found[0], version
 
 
 with open(sys.argv[2], encoding="utf-8") as handle:

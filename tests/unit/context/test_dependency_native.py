@@ -428,6 +428,8 @@ SOURCES = "<build><sourceDirectory>{}</sourceDirectory></build>"
         (LIFECYCLE.format("compiler", "<arg>${more}</arg>") + "<properties><more>-Xlint -Akey=/opt/x</more></properties>", True, False),
         (LIFECYCLE.format("compiler", "<arg>@/opt/company/javac.args</arg>"), True, False),
         (LIFECYCLE.format("compiler", "<arg>${more}</arg>") + "<properties><more>@javac.args</more></properties>", True, False),
+        (LIFECYCLE.format("compiler", "<arg>-processorpath</arg><arg>D:vendor\\p.jar</arg>"), True, False),  # that drive's own folder
+        (LIFECYCLE.format("compiler", "<arg>-Akey='/opt/a b'</arg>"), True, False),
         (LIFECYCLE.format("compiler", "<arg>-J-XX:VMOptionsFile=jvm.options</arg>"), True, False),
         (LIFECYCLE.format("compiler", "<arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>"), True, True),
         (LIFECYCLE.format("resources", "<delimiter>@</delimiter><delimiter>${*}</delimiter><delimiter>@*@</delimiter>"), True, True),
@@ -484,6 +486,7 @@ def test_a_property_of_the_settings_counts_in_the_build(fake: Fake, value: str, 
         assert fake.bound(BUILD).binding
 
 
+REPOSITORY = "<repositories><repository><id>r</id><url>https://r.example</url></repository></repositories>"
 BROUGHT = "<dependencies><dependency><groupId>v</groupId><artifactId>preview</artifactId><version>1</version></dependency></dependencies>"
 
 
@@ -494,7 +497,8 @@ BROUGHT = "<dependencies><dependency><groupId>v</groupId><artifactId>preview</ar
     [
         (ON_A_FILE.format("${user.home}/.company/preview").replace("</activation>", f"</activation>{BROUGHT}"), "home/.company/preview"),
         (ON_A_FILE.format("${env.JAVA_HOME}/../x").replace("</activation>", f"</activation>{BROUGHT}"), "tools/x"),
-        (ON_A_FILE.format("../x").replace("</activation>", f"</activation>{BROUGHT}"), "x"),
+        (ON_A_FILE.format("${maven.home}/../x").replace("</activation>", f"</activation>{BROUGHT}"), "tools/x"),
+        (ON_A_FILE.format("${user.home}/r").replace("</activation>", f"</activation>{REPOSITORY}"), "home/r"),
         (
             ON_A_FILE.format("${where}/x").replace("</activation>", "</activation><properties><where>${user.home}</where></properties>"),
             "home/x",
@@ -521,7 +525,8 @@ def test_a_file_that_the_pom_of_a_dependency_looks_for_must_be_absent(
     [
         ON_A_FILE.format("${user.home}/there"),  # it changes nothing of what the POM brings
         ON_A_FILE.format("${basedir}/../there").replace("</activation>", f"</activation>{BROUGHT}"),  # such a POM has no folder
-        ON_A_FILE.format("${nobody.sets}/there").replace("</activation>", f"</activation>{BROUGHT}"),
+        ON_A_FILE.format("${maven.home}/bin/mvn").replace("</activation>", f"</activation>{BROUGHT}"),
+        ON_A_FILE.format("src/there").replace("</activation>", f"</activation>{BROUGHT}"),
         ON_A_FILE.format("${java.home}/release").replace("</activation>", f"</activation>{BROUGHT}"),  # looked at in full
     ],
 )
@@ -530,6 +535,30 @@ def test_a_file_that_cannot_change_a_dependency_does_not_refuse(fake: Fake, tmp_
     for folder in (tmp_path, fake.home):
         fake.put(folder / "there", "")
     assert fake.bound(MAVEN).binding
+
+
+@pytest.mark.parametrize(
+    "path", ["${maven.multiModuleProjectDirectory}/../x", "../x", "${nobody.sets}/x", "${user.name}/x", "D:x", "/opt/${java.version}/x"]
+)
+def test_a_dependency_that_does_not_say_plainly_where_it_looks_refuses(fake: Fake, tmp_path: Path, path: str) -> None:
+    more = ON_A_FILE.format(path).replace("</activation>", f"</activation>{BROUGHT}")
+    fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
+def test_maven_runs_with_an_empty_home(fake: Fake) -> None:
+    fake.put(fake.home / "mine", "")
+    seen: list[tuple[bool, bool]] = []
+
+    def look() -> None:
+        invocation, env, _ = fake.runs[-1]
+        home = Path(next(part for part in invocation.argv if part.startswith("-Duser.home=")).partition("=")[2])
+        named = env["USERPROFILE" if sys.platform == "win32" else "HOME"]
+        seen.append((Path(named) == home, home.is_dir() and not list(home.iterdir())))
+
+    fake.during = look
+    fake.run(fake.bound(MAVEN))
+    assert seen == [(True, True)]
 
 
 def test_a_marker_that_appears_during_the_run_withholds_the_result(fake: Fake, tmp_path: Path) -> None:

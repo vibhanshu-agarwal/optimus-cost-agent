@@ -396,10 +396,7 @@ _DEFAULTS: Final = {
 }
 _MAX_SPELLINGS: Final = 1_000
 _NO_PATH: Final = re.compile(r"(?:java|os|maven)\.(?:specification\.)?(?:version|name|arch)")
-_OF_THIS_RUN: Final = re.compile(
-    r"\$\{(?:(?:java|jdk|os|user|file|path|line|sun|native)\.|env\.(?:SYSTEM|WINDIR|TE?MP|PATH|PROCESSOR|LC_))"
-)
-_SHAPES: Final = {"dependencies", "dependencyManagement", "properties", "distributionManagement"}
+_SHAPES: Final = {"dependencies", "dependencyManagement", "properties", "distributionManagement", "repositories"}
 Released = Callable[[str, str, str], bytes | None]
 
 
@@ -414,16 +411,16 @@ def reject_outside(pom: str, files: Mapping[str, bytes], released: Released, set
     for document in chain:
         for text, several in _maven_paths(document, compiles=compiles):
             for one in _spelled(text, values):
-                # an argument can hold a path, or several
-                parts = [word for word in re.split(r"[\s=,;:]+", one) if word.strip("\\/")] if several else [one]
-                if any(_leaves(part, depth) for part in parts):
+                # an argument can hold a path, or several; one that starts with a drive leads there
+                parts = [word for word in re.split(r"[\s=,;:\"']+", one) if word.strip("\\/")] if several else [one]
+                if (several and re.search(r"(?:^|[\s=,;:\"'])[A-Za-z]:", one)) or any(_leaves(part, depth) for part in parts):
                     raise ReportRefused("outside_maven")
 
 
-def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str], depth: int) -> set[str]:
+def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str]) -> set[str]:
     """The paths outside the workspace copy that Maven looks at because the POM of a dependency, a BOM or a plugin says so: the file of a
     system dependency, and one that switches on a profile which can change what the POM brings. `known` holds the folders of this
-    computer that a POM can name; a relative path counts from the build's root, which lies `depth` below the workspace."""
+    computer that a POM can name. Refuses one that climbs out of the build's root, or whose text does not settle where it leads."""
     chain = _with_parents(None, data, {}, released)
     values = _values(chain)
     for name, folder in known.items():
@@ -439,10 +436,10 @@ def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str], d
                     if one.startswith(_MODULE):  # such a POM has no folder: Maven looks nowhere
                         continue
                     one = one[1:].lstrip("\\/") if one.startswith(_ROOT) else one
-                    if _OF_THIS_RUN.search(one) or any(sign in one for sign in (_ROOT, _MODULE, _NO_PLACE)):
-                        raise ReportRefused("outside_maven")
-                    if "${" not in one and _leaves(one, depth):  # one that nobody sets stays as it is, and names no file
+                    if re.match(r"[\\/]|[A-Za-z]:[\\/]", one) and not any(sign in one for sign in ("${", _ROOT, _MODULE, _NO_PLACE)):
                         found.add(one)
+                    elif _NO_PLACE in one or _leaves(one, 0):
+                        raise ReportRefused("outside_maven")
     return found
 
 

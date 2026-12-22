@@ -81,7 +81,7 @@ class Invocation:
     recipe: Recipe
     program: str  # the JDK's java, or uv
     tool: str  # the Maven or Gradle home, or the virtual environment's interpreter
-    entry: str  # the launcher JAR; for uv, the Python the environment was made from
+    entry: str  # the launcher JAR; empty for uv
     home: str
     root: str  # the build's root folder in the workspace, "." for the workspace itself
     scratch: str
@@ -95,7 +95,8 @@ class Invocation:
 
     @property
     def argv(self) -> tuple[str, ...]:
-        module, java = self.recipe["module"], (self.program, f"-Djava.io.tmpdir={self.scratch}/temp", f"-Duser.home={self.home}")
+        home = self.home if self.recipe.name == GRADLE_RESOLUTION else f"{self.scratch}/home"  # Maven's is an empty one
+        module, java = self.recipe["module"], (self.program, f"-Djava.io.tmpdir={self.scratch}/temp", f"-Duser.home={home}")
         below = module if self.root == "." else (module.removeprefix(self.root).removeprefix("/") or ".")
         folder = self.cwd if below == "." else f"{self.cwd}/{below}"
         maven = (
@@ -159,7 +160,7 @@ class Invocation:
             "--no-config",
             "--no-env-file",
             "--python",
-            self.entry,  # uv starts the one it is given, to learn its version
+            f"{self.scratch}/host/venv/{'/'.join(self.tool.rsplit('/', 2)[1:])}",  # uv starts it, to learn its version
             self.tool,
             "-S",  # nothing of the environment runs before the host's program
             f"{self.scratch}/host/import_check.py",
