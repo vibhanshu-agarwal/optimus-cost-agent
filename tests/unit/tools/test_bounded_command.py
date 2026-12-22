@@ -104,6 +104,21 @@ def test_a_command_that_fills_its_output_file_is_stopped(tmp_path, monkeypatch, 
     assert stopped.value.outcome == "output_limit"
 
 
+def test_what_is_written_while_the_tree_is_ended_counts_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(process_tree, "MAX_OUTPUT_FILE_BYTES", 1000)
+    real_kill = process_tree.kill_tree
+    with open(tmp_path / "log", "xb") as log, pytest.raises(CommandStopped) as stopped:
+
+        def kill(process):  # stands for a helper that still writes when the root has ended
+            log.write(b"x" * 2000)
+            log.flush()
+            real_kill(process)
+
+        monkeypatch.setattr(process_tree, "kill_tree", kill)
+        run_bounded([sys.executable, "-c", "pass"], deadline=time.monotonic() + 50, cancelled=_never, output=log, end_tree=True)
+    assert stopped.value.outcome == "output_limit"
+
+
 def test_output_can_go_to_a_file_and_not_to_memory(tmp_path):
     code = "import sys; print('out', flush=True); print('err', file=sys.stderr)"
     with open(tmp_path / "log", "xb") as log:

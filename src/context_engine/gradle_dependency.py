@@ -770,7 +770,7 @@ _FOLDER = r"(?:(?:rootProject|project|settings)\s*\.\s*)?(?:rootDir|projectDir|s
 _OWNER = r"rootProject|project|settings|layout"
 # a quick look first: most build scripts hold none of these
 _MAY_REACH = re.compile(
-    r"""\bfrom\b|includeBuild|includeFlat|rojectDir|uildFileName|gitRepository|\.\.|Dir\s*\.\s*(?:parent|getParent)"""
+    r"""\bfrom\b|includeBuild|includeFlat|rojectDir|uildFileName|gitRepository|\.\.|arentFile|Dir\s*\.\s*(?:parent|getParent)|/\\/"""
     r"""|['"](?:[A-Za-z]:|file:|[\\/])"""
 )
 _TAKES = re.compile(r"(?:\bapply\b.*?\bfrom\b\s*[:=]?|\bincludeBuild\b|\bprojectDir\s*=(?!=)|\bsetProjectDir\b)\s*", re.S)
@@ -788,14 +788,19 @@ _BUILD_FILE_NAME = re.compile(
     r"\b(?:buildFileName\s*=(?!=)|setBuildFileName\b)\s*(?P<plain>\(?\s*(['\"])(?:[^'\"$\\/]|\$\{\s*[\w.]*\bname\s*\})*\2)?"
 )
 _ELSEWHERE = re.compile(
-    r"\b(?:rootProject|rootDir|parent|allprojects|subprojects|childProjects)\b|\bproject\s*\("
+    r"\b(?:rootProject|rootDir|settingsDirectory|parent|allprojects|subprojects|childProjects)\b|\bproject\s*\("
 )  # than this script's folder
-_ABOVE_ROOT = re.compile(r"\b(?:rootDir|settingsDir)\s*\.\s*(?:parent|getParent)|\bgitRepository\b")
-_PLACES = re.compile(
-    rf"""\b(?:file|files|fileTree|uri|url|setUrl|File|dirs?|srcDirs?|from|get|of|resolve)\b\s*[(:=]?\s*\[?\s*((?:(?:{_LITERAL_TEXT.pattern})\s*,?\s*)+)""",
-    re.S,
+_ABOVE_ROOT = re.compile(
+    r"\b(?:rootDir|settingsDir)(?:ectory\s*\.\s*asFile)?\s*\.\s*(?:parent|getParent)|\bgitRepository\b|[(\[=,:]\s*/\\/"
 )
-_ABSOLUTE = re.compile(r"[A-Za-z]:[\\/]|file:")
+_UP = r"(?:\s*\.\s*(?:asFile|parentFile|parent|getParentFile\s*\(\s*\)|getParent\s*\(\s*\)))"
+_CLIMB = re.compile(rf"\bprojectDir(?:ectory)?\b{_UP}+")
+_CHAINED = re.compile(r"\)\s*\.\s*(?:dir|file|resolve)\s*\(")
+# a path from the file system's root, whatever takes it: a pattern such as '\\d+' is none
+_ROOTED = re.compile(r"/+[^/\s]|(?:\\\\)+\w(?:[\w-]|[\w.-]*\\\\\w)|[A-Za-z]:[\\/]|file:")
+_ROOTED_TEXT = re.compile(r"""['"](?:[\\/]|[A-Za-z]:[\\/]|file:)""")
+_NO_INPUT = re.compile(r"(?:\w+\.)*(?:excludes?|into|contextPath|description)\s*[(=]?\s*'_*'(?:\s*,\s*'_*')*\s*\)?")  # as `code` has it
+_PATTERN = re.compile(r"""[=(,~\[]\s*/(?![/*])[^/\n]*['"]""")  # Groovy's own, with a quote in it
 
 
 def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
@@ -810,7 +815,12 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
     folder, _, name = path.rpartition("/")
     settings = name in _SETTINGS_FILES
     # where a string may not end where this reader thinks, its text is read as code too
-    exact = "'''" not in text and '"""' not in text and not any("\n" in literal for literal in _LITERAL_TEXT.findall(text))
+    exact = (
+        "'''" not in text
+        and '"""' not in text
+        and _PATTERN.search(text) is None
+        and not any("\n" in literal for literal in _LITERAL_TEXT.findall(text))
+    )
 
     def leaves(written: str) -> bool:
         """Whether a path that starts from this script's own folder ends outside the workspace, or passes through there."""
@@ -846,17 +856,21 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
             arguments.append((found[1], True))
         if not all(taken(argument, script) for argument, script in arguments) or _ABOVE_ROOT.search(code):
             return True
-        if any(found["plain"] is None for found in _BUILD_FILE_NAME.finditer(segment)):
+        named = [_BUILD_FILE_NAME.match(segment, found.start()) for found in _BUILD_FILE_NAME.finditer(code)]
+        if any(found is None or found["plain"] is None for found in named):
             return True
         if (flat := _FLAT.search(code)) is not None:
             names = [_QUOTED.fullmatch(item.strip()) for item in segment[flat.start(1) : flat.end(1)].split(",")]
             if not settings or any(item is None or leaves(f"../{item[2]}") for item in names):  # beside the root's folder
                 return True
-        for literal in _LITERAL_TEXT.findall(segment):
-            climbs = ".." in re.split(r"[\\/:]", literal[1:-1])
-            if _ABSOLUTE.match(literal[1:-1]) or climbs and (leaves(literal[1:-1]) or elsewhere and not settings):
-                return True
-        if any(literal[1:2] in ("/", "\\") for found in _PLACES.finditer(segment) for literal in _LITERAL_TEXT.findall(found[1])):
+        literals = [literal[1:-1] for literal in _LITERAL_TEXT.findall(segment)]
+        if not _NO_INPUT.fullmatch(code) and (any(map(_ROOTED.match, literals)) or not exact and _ROOTED_TEXT.search(segment)):
+            return True
+        climbs = [literal for literal in literals if ".." in re.split(r"[\\/:]", literal)]
+        above = "../" * max((found[0].count("arent") for found in _CLIMB.finditer(code)), default=0)
+        if above or _CHAINED.search(code):  # one path in several steps
+            climbs.append(above + "/".join(climbs))
+        if any(map(leaves, climbs)) or any(climbs) and elsewhere and not settings:
             return True
         if kind == "open":
             blocks.append(segment)

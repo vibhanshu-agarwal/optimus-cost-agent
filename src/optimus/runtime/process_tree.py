@@ -153,7 +153,7 @@ def run_bounded(
             time.sleep(0.05)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CommandStopped("stop_unconfirmed", "stop unconfirmed: the command may still be running") from error
-    if finished is not None:
+    if finished is not None and not (overfull := filled()):  # what still ran may have written more
         return finished
     if overfull:
         raise CommandStopped("output_limit", f"wrote more than {MAX_OUTPUT_FILE_BYTES // 1024 // 1024} MiB of output")

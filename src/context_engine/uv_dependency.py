@@ -1180,9 +1180,17 @@ def _declared_key(requirement: Requirement, extra: str, sources: Mapping[str, st
     )
 
 
+def _may_be(package: LockPackage, specifier: str, reference: str) -> bool:
+    """Whether a locked package can be what a requirement asks for, by its range and its source."""
+    if reference and not reference.startswith("index "):
+        return not package.indexed
+    index = _index_reference(package.source_key.partition("=")[2])
+    return package.indexed and reference in ("", index) and _specifiers(specifier).contains(package.version or "", prereleases=True)
+
+
 def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
     """The versions of each registry package the lock can put in an environment of its projects on ``target``, with any of their extras
-    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out. Every version is
+    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out. None is
     given where the lock does not say which one a workspace's own group takes."""
     supported = [_decide(_marker(text), target) for text in _list(lock.settings.get("environments", []))]
     python = lock.requires_python
@@ -1193,9 +1201,12 @@ def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
     projects = [package for package in lock.packages if package.source == "workspace" and package.name in lock.inside]
     queue = [(package, extra) for package in projects for extra in ("", *package.optional)]
     grouped = [edge for package in projects for edges in package.groups.values() for edge in edges]
-    for name, extras, _specifier, marker, _extra, _reference in (key for keys in lock.root_groups.values() for key in keys):
+    for name, extras, specifier, marker, _extra, reference in (key for keys in lock.root_groups.values() for key in keys):
         if _decide(_marker(marker) if marker else None, target):
-            queue += [(package, extra) for package in lock.rows.get(name, {}).values() for extra in ("", *filter(None, extras.split(",")))]
+            rows = [package for package in lock.rows.get(name, {}).values() if _may_be(package, specifier, reference)]
+            if len(rows) != 1:
+                return {}
+            queue += [(rows[0], extra) for extra in ("", *filter(None, extras.split(",")))]
     while queue or grouped:
         edges: Iterable[LockEdge] = grouped
         if not grouped:

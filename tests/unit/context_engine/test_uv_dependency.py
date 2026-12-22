@@ -1962,7 +1962,27 @@ def test_a_root_that_is_no_project_has_its_groups_too() -> None:
     )
     rows = _ROW.format("ruff", "1.0") + _ROW.format("tool", "1.0")
     assert _here(groups + rows) == {"ruff": ["1.0"]}
-    assert sorted(_here(groups + rows + _ROW.format("ruff", "2.0"))["ruff"]) == ["1.0", "2.0"]  # the lock does not say which one
+    assert _here(groups + rows + _ROW.format("ruff", "2.0")) == {}  # the lock does not say which one
+
+
+def test_a_root_group_takes_the_version_and_the_source_it_asks_for() -> None:
+    lock = """[manifest]
+[manifest.dependency-groups]
+dev = [
+    { name = "tool", marker = "python_full_version < '3.12'", specifier = "==1.0" },
+    { name = "tool", marker = "python_full_version >= '3.12'", specifier = "==2.0" },
+    { name = "mine", marker = "python_full_version < '3.12'", directory = "../mine" },
+    { name = "mine", marker = "python_full_version >= '3.12'", specifier = ">=1" },
+]
+[[package]]
+name = "mine"
+version = "9"
+source = { directory = "../mine" }
+dependencies = [{ name = "idna" }]
+"""
+    lock += "".join(_ROW.format(*row.split()) for row in ("tool 1.0", "tool 2.0", "mine 1.0", "idna 3.7"))
+    assert _here(lock, python="3.11.9") == {"tool": ["1.0"], "idna": ["3.7"]}
+    assert _here(lock) == {"tool": ["2.0"], "mine": ["1.0"]}
 
 
 @pytest.mark.parametrize(
