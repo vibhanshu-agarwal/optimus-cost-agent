@@ -30,6 +30,7 @@ from optimus.context import dependency_native
 from optimus.context.dependency_native import NATIVE_LABEL, NativeChecks, NativeResult
 from optimus.context.dependency_service import DependencySession
 from optimus.gateway.models import GatewayResponse, GatewayUsage
+from optimus.guardrails.native_recipe import parse_recipe
 from optimus.runtime.modes import ExecutionMode
 from tests.unit.context.test_dependency_service import POLICY, central, world
 from tests.unit.context.test_dependency_turn import service
@@ -331,6 +332,18 @@ def test_a_report_whose_build_takes_a_moving_version_is_not_kept(
     summary, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
     assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
     assert ("not kept for later answers" not in summary) is kept
+
+
+def test_a_check_leaves_the_approval_of_the_next_one_standing(session: Session) -> None:
+    session.put("settings.gradle", "")
+    session.put("build.gradle", GRADLE.format(SLF4J_GRADLE))
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=SLF4J))
+    lines = ["gradle-resolution module=. configuration=runtimeClasspath", "maven-tree module=.", "compile module=."]
+    recipes = [parse_recipe(("recipe", *line.split())) for line in lines]
+    before = [session.checks.bind(recipe)[0] for recipe in recipes if recipe is not None]
+    for line in lines:
+        session.run(line)
+    assert [session.checks.bind(recipe)[0] for recipe in recipes if recipe is not None] == before
 
 
 HOST_TASK = "gradle-resolution module=app configuration=runtimeClasspath"

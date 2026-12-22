@@ -397,6 +397,7 @@ PLUGIN = "com/acme/build-rules/1.0-SNAPSHOT/build-rules-1.0-SNAPSHOT.jar"
     [
         *((line, f".m2/repository/{PLUGIN}") for line in (MAVEN, BUILD, GRADLE)),
         (GRADLE, ".gradle/caches/modules-2/files-2.1/com.acme/build-rules/1.0-SNAPSHOT/0a1b/build-rules-1.0-SNAPSHOT.jar"),
+        (GRADLE, ".gradle/caches/modules-2/metadata-2.107/module-versions.bin"),  # which version `1.+` is
     ],
 )
 def test_nothing_starts_once_a_cached_artifact_has_changed(fake: Fake, line: str, path: str) -> None:
@@ -410,6 +411,39 @@ def test_nothing_starts_once_a_cached_artifact_has_changed(fake: Fake, line: str
     fake.report = None
     fake.run(recipe)
     assert len(fake.runs) == 1
+
+
+def test_a_file_still_being_written_is_not_read_in_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = tmp_path / "a.pom"
+    file.write_bytes(b"four")
+    assert dependency_native._contents(file) == b"four"
+    mode = file.stat().st_mode
+    monkeypatch.setattr(os, "fstat", lambda _: SimpleNamespace(st_mode=mode, st_size=2))  # what it was a moment before
+    with pytest.raises(OSError, match="still being written"):
+        dependency_native._contents(file)
+
+
+@pytest.mark.parametrize("version", ["1.0-SNAPSHOT", "1.0"])
+def test_a_changeable_artifact_is_compared_by_content(fake: Fake, version: str) -> None:
+    jar = fake.home / f".m2/repository/com/acme/rules/{version}/rules-{version}.jar"
+    fake.put(jar, "one")
+    if version.endswith("SNAPSHOT"):  # fetched, not installed here
+        fake.put(jar.with_name("_remote.repositories"), f"{jar.name}>company=\n")
+    facts, before = jar.stat(), fake.bound(BUILD).binding
+    fake.put(jar, "two")
+    os.utime(jar, ns=(facts.st_atime_ns, facts.st_mtime_ns))  # as a restore that keeps times leaves it
+    assert fake.bound(BUILD).binding != before
+
+
+def test_a_fetched_parent_of_compile_is_compared_by_content(fake: Fake) -> None:
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{CHILD}</project>"))
+    parent = fake.home / ".m2/repository/org/y/top/1/top-1.pom"
+    fake.put(parent.with_name("_remote.repositories"), "top-1.pom>central=\n")
+    fake.put(parent, POM.replace("</project>", "<name>a</name></project>"))
+    facts, before = parent.stat(), fake.bound(BUILD).binding
+    fake.put(parent, POM.replace("</project>", "<name>b</name></project>"))
+    os.utime(parent, ns=(facts.st_atime_ns, facts.st_mtime_ns))
+    assert fake.bound(BUILD).binding != before
 
 
 def test_caches_too_large_to_list_refuse(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1185,10 +1219,10 @@ def test_a_version_folder_too_wide_to_look_through_is_not_relied_on(kept: Fake, 
     recipe = kept.bound(MAVEN)
     assert "not kept" not in kept.run(recipe).text
     monkeypatch.setattr(dependency_native, "_MAX_VERSION_FILES", 1)
-    assert "not kept" in kept.run(recipe).text
+    assert "not kept" in kept.run(kept.bound(MAVEN)).text
 
 
-@pytest.mark.parametrize("why", ["", "moving_inputs", "settings", "rule", "own rule"])
+@pytest.mark.parametrize("why", ["", "moving_inputs", "settings", "rule", "own rule", "distribution rule"])
 def test_a_gradle_report_is_kept_only_when_its_build_inputs_cannot_change(kept: Fake, why: str) -> None:
     kept.put(kept.root / "settings.gradle", "")
     kept.put(kept.root / "build.gradle", "")
@@ -1197,6 +1231,8 @@ def test_a_gradle_report_is_kept_only_when_its_build_inputs_cannot_change(kept: 
         kept.put(kept.home / ".m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>")
     if why == "rule":  # a component metadata rule can call a released version changing
         kept.put(kept.root / "buildSrc/build.gradle", "dependencies { components.all { it.changing = true } }")
+    if why == "distribution rule":
+        kept.put(kept.tools / "gradle/init.d/company.gradle", "allprojects { dependencies { components.all { it.changing = true } } }")
     if why == "own rule":
         kept.put(kept.home / ".gradle/init.gradle", "allprojects { dependencies { components.all { setChanging(true) } } }")
     if why == "moving_inputs":  # what the host's own script leaves
@@ -1212,17 +1248,21 @@ def test_a_late_or_cancelled_check_of_the_origins_keeps_nothing(kept: Fake, monk
     recipe, now, real = kept.bound(MAVEN), [0.0], time.monotonic
     monkeypatch.setattr(time, "monotonic", lambda: real() + now[0])
     seen: list[str] = []
+    ran: list[bool] = []  # the comparison before the start looks too, and is not what is slow here
     look = dependency_native._put_here
 
     def slow(folder: Path, version: str, check: Any) -> bool:
-        seen.append(version)
-        now[0] = 1000.0
+        if ran:
+            seen.append(version)
+            now[0] = 1000.0
         return look(folder, version, lambda: None)
 
     monkeypatch.setattr(dependency_native, "_put_here", slow)
+    kept.during = lambda: ran.append(True)
     result = kept.run(recipe)
     assert result.state == "resolved" and "no time left" in result.text and len(seen) == 1
     now[0] = 0.0
+    ran.clear()
     with pytest.raises(CommandStopped) as stopped:
         kept.run(recipe, deadline=real() + 9000, cancelled=lambda: len(seen) > 1)
     assert stopped.value.outcome == "cancelled" and len(seen) == 2 and not kept.store.values  # type: ignore[attr-defined]

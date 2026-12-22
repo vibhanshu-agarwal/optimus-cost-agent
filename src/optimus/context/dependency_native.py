@@ -74,6 +74,7 @@ _BOOKKEEPING: Final = (
     ".lastUpdated",
     ".lock",
     ".part",
+    "gc.properties",
 )  # says nothing of an artifact
 _CHANGING: Final = re.compile(rb"\b(?:is|set)?[cC]hanging\b")  # a Gradle rule can say that of a released version
 _MAX_VERSION_FILES: Final = 1_000  # of one version in the local repository
@@ -440,10 +441,10 @@ class NativeChecks:
     def _with_caches(self, prepared: Prepared, check: Callable[[], None] = lambda: None) -> Prepared:
         if prepared.recipe.name == UV_IMPORT:
             return prepared
-        folders = [Path(prepared.tool.repository)] if prepared.tool.repository else []
-        if prepared.recipe.name == GRADLE_RESOLUTION:
-            folders.append(self._gradle_user_home() / "caches" / "modules-2" / "files-2.1")
-        return replace(prepared, caches=_canonical([_listing(folder, check) for folder in folders]))
+        listed = [_listing(Path(prepared.tool.repository), check, maven=True)] if prepared.tool.repository else []
+        if prepared.recipe.name == GRADLE_RESOLUTION:  # its files, and its own record of which version a moving request selects
+            listed.append(_listing(self._gradle_user_home() / "caches" / "modules-2", check, maven=False))
+        return replace(prepared, caches=_canonical(listed))
 
     def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
         module = recipe["module"]
@@ -509,7 +510,9 @@ class NativeChecks:
                 for file in (*scripts, *_scripts_in(home / "init.d"))
             ):
                 raise NativeUnavailable("outside_build")
-            changing = changing or any(file.is_file() and _CHANGING.search(_bytes(file)) for file in scripts)
+            changing = changing or any(
+                file.is_file() and _CHANGING.search(_bytes(file)) for file in (*scripts, *_scripts_in(home / "init.d"))
+            )
             outside = [user / "gradle.properties", *scripts]
             settings = {file.relative_to(user).as_posix(): self._outside(file) for file in outside}
             # says where a build's mavenLocal() lies; Maven's global one is found by a variable that is not passed on
@@ -532,7 +535,7 @@ class NativeChecks:
             name, writes = "Maven", self._shown(repository)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             if recipe.name == COMPILE:
-                self._reject_other_compiler(root, kept, repository, home)
+                digests["parents"] = self._outside_parents(root, kept, repository, home)
             if recipe.name == MAVEN_TREE:
                 digests["plugin"] = self._plugin(repository)
         return _Tool(
@@ -703,8 +706,9 @@ class NativeChecks:
             return True
         return False
 
-    def _reject_other_compiler(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> None:
-        """`compile` answers for one JDK: nothing it is made from may name another, or a compiler program."""
+    def _outside_parents(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> str:
+        """The parents `compile` takes from the local repository, by content. It answers for one JDK, so nothing it is made from may name
+        another, or a compiler program."""
 
         def released(group: str, artifact: str, version: str) -> bytes | None:
             coordinate(group, artifact, version)
@@ -715,7 +719,8 @@ class NativeChecks:
             for settings in (self._home / ".m2" / "settings.xml", maven / "conf" / "settings.xml"):
                 if settings.is_file() and names_compiler(_contents(settings)):
                     raise NativeUnavailable("other_jdk")
-            compiler_risk(_under(root, "pom.xml"), kept, released, lambda path: os.path.lexists(self._root / path))
+            found = compiler_risk(_under(root, "pom.xml"), kept, released, lambda path: os.path.lexists(self._root / path))
+            return _canonical({name: _sha(data) for name, data in found.items()})
         except ReportRefused as refused:
             raise NativeUnavailable(refused.reason) from None
         except OSError, CoordinateRejected:
@@ -942,19 +947,22 @@ def _plain(path: Path) -> BufferedReader:
 
 def _contents(file: Path) -> bytes:
     with _plain(file) as handle:
-        data = handle.read(_MAX_OUTSIDE + 1)
-    if len(data) > _MAX_OUTSIDE:
-        raise OSError("too large")
+        size = os.fstat(handle.fileno()).st_size
+        data = b"" if size > _MAX_OUTSIDE else handle.read(size + 1)  # Python sets aside all it is asked for, thousands of times over
+    if size > _MAX_OUTSIDE or len(data) > size:
+        raise OSError("too large, or still being written")
     return data
 
 
-def _listing(folder: Path, check: Callable[[], None]) -> str:
-    """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. Nothing is read."""
+def _listing(folder: Path, check: Callable[[], None], *, maven: bool) -> str:
+    """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. In Maven's repository a
+    version that can change under its name is read too, by content."""
     found: list[str] = []
     waiting, seen = [str(folder)] if folder.is_dir() else [], 0
     try:
         while waiting:
-            with os.scandir(waiting.pop()) as entries:
+            here, files = Path(waiting.pop()), list[str]()
+            with os.scandir(here) as entries:
                 for entry in entries:
                     check()
                     seen += 1
@@ -965,6 +973,12 @@ def _listing(folder: Path, check: Callable[[], None]) -> str:
                     elif not entry.name.endswith(_BOOKKEEPING):
                         facts = entry.stat()
                         found.append(f"{entry.path}\0{facts.st_size}\0{facts.st_mtime_ns}")
+                        files.append(entry.path)
+            if maven and files and (here.name.upper().endswith("SNAPSHOT") or _put_here(here.parent, here.name, check)):
+                for file in files:
+                    check()
+                    with _plain(Path(file)) as handle:
+                        found.append(f"{file}\0{hashlib.file_digest(handle, 'sha256').hexdigest()}")
     except OSError:
         raise NativeUnavailable("tool_unreadable") from None
     return _sha("\n".join(sorted(found)).encode("utf-8", "surrogatepass"))
