@@ -1194,7 +1194,8 @@ def _may_be(package: LockPackage, specifier: str, reference: str) -> bool:
 def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
     """The registry packages the lock surely puts in an environment of its projects on ``target``, with any of their extras and
     groups, each with every version it may put there: more than one where a marker cannot be decided, or where the lock does not say
-    which package a workspace's own group takes, and what that would bring disagrees."""
+    which package a workspace's own group takes, and what that would bring disagrees. One that may come from elsewhere than a
+    registry is left out: its version does not say what it is."""
     supported = [_decide(_marker(text), target) for text in _list(lock.settings.get("environments", []))]
     python = lock.requires_python
     if supported and not any(supported) or python is not None and not python.contains(target["python_full_version"], prereleases=True):
@@ -1224,15 +1225,15 @@ def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
                 if (id(package), extra) in done:
                     continue
                 done.add((id(package), extra))
-                if not extra and package.indexed and package.version:
-                    found.setdefault(package.name, []).append(package.version)
+                if not extra:
+                    found.setdefault(package.name, []).append(package.version or "" if package.indexed else "")
                 edges = package.optional.get(extra, ()) if extra else package.dependencies
             queue += [(lock.package(edge), extra) for edge in edges if applies(edge.marker) for extra in ("", *edge.extras)]
             grouped = []
         return found
 
     may = reached(sure=False)
-    return {name: may[name] for name in reached(sure=True)}
+    return {name: may[name] for name in reached(sure=True) if "" not in may[name]}
 
 
 def _root(lock: UvLock, member: str) -> LockPackage:

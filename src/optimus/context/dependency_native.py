@@ -451,6 +451,8 @@ class NativeChecks:
                 raise NativeUnavailable("outside_build")
             outside = [user / "gradle.properties", *scripts]
             settings = {file.relative_to(user).as_posix(): self._outside(file) for file in outside}
+            # says where a build's mavenLocal() lies; Maven's global one is found by a variable that is not passed on
+            settings["Maven settings.xml"] = self._outside(self._home / ".m2" / "settings.xml")
             if (user / "gradle.properties").is_file() and _names_jdk(_bytes(user / "gradle.properties")):
                 raise NativeUnavailable("gradle_jdk")
             name, writes = "Gradle", self._shown(user)

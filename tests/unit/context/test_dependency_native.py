@@ -251,7 +251,7 @@ def test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards(fake: Fake, tmp_p
 @pytest.mark.parametrize("line", [MAVEN, GRADLE, BUILD])
 @pytest.mark.parametrize(
     "path",
-    ["w/new.txt", "w/pom.xml", "w/build.gradle", "tools/jdk/lib/extra", "home/settings"],
+    ["w/new.txt", "w/pom.xml", "w/build.gradle", "tools/jdk/lib/extra", "home/settings", "home/.m2/settings.xml"],
 )
 def test_nothing_starts_once_anything_bound_has_changed(fake: Fake, tmp_path: Path, line: str, path: str) -> None:
     recipe = fake.bound(line)

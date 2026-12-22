@@ -791,6 +791,8 @@ _PROCESS_FOLDER = re.compile(r"""\bFile\s*\(\s*['"]|\bPaths?\s*(?:\.\s*(?:of|get
 _UP = r"(?:\s*\.\s*(?:asFile|parentFile|parent|getParentFile\s*\(\s*\)|getParent\s*\(\s*\)))"
 _CLIMB = re.compile(rf"\bprojectDir(?:ectory)?\b{_UP}+")
 _BASE = re.compile(r"\b(?:project|settings|root)Dir(?:ectory)?\b")
+_OTHER_OWNER = re.compile(r"(?:(?<!\w)(?!(?:project|layout|this)\b)\w+|[)\]])\s*\??\.\s*$")  # of a folder: not this script's project
+_ASSIGNED = re.compile(r"projectDir\s*=(?!=)")
 _CHAINED = re.compile(r"\)\s*\.\s*(?:dir|file|resolve)\s*\(")
 # what a path from a file system's root, or from a drive's own folder, starts with, whatever takes it
 _ROOTED = re.compile(r"/+[^/]|\\\\(?:\\\\)*[^\\]|[A-Za-z]:[\\/]|(?i:(?:[a-z][a-z0-9+.-]*:)*file:)")
@@ -901,6 +903,9 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
             above = "../" * max((found[0].count("arent") for found in _CLIMB.finditer(code[start:end])), default=0)
             if above or _CHAINED.search(code[start:end]):
                 climbs.append(above + "/".join(climbs))
+            placed = climbs and code.startswith("projectDir", start) and not _ASSIGNED.match(code, start)
+            if placed and (settings or _OTHER_OWNER.search(code[max(0, start - 200) : start])):
+                return True  # that project may lie elsewhere than this script
             if any(map(leaves, climbs)) or any(climbs) and (elsewhere and not settings or _PROCESS_FOLDER.search(code)):
                 return True
         if kind == "open":

@@ -2008,6 +2008,19 @@ def test_what_an_undecided_marker_may_bring_makes_a_version_unsure() -> None:
     assert sorted(here["tool"]) == ["1.0", "2.0"]
 
 
+def test_a_package_that_may_come_from_a_folder_has_no_sure_version() -> None:
+    lock = """[manifest]
+[manifest.dependency-groups]
+one = [{ name = "tool", specifier = "==1.0" }, { name = "ruff", specifier = "==1.0" }]
+two = [{ name = "tool", directory = "../tool" }]
+[[package]]
+name = "tool"
+version = "2.0"
+source = { directory = "../tool" }
+"""
+    assert _here(lock + _ROW.format("tool", "1.0") + _ROW.format("ruff", "1.0")) == {"ruff": ["1.0"]}
+
+
 COMMIT = "0" * 40
 
 
