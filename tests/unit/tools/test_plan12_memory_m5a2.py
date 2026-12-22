@@ -1075,6 +1075,7 @@ def _native(tmp: Path, **change: Any) -> tuple[ev2.Verified, dict[str, Any]]:
         "root": ROOT,
         "nodes": [[DEP_A, "compile"], [DEP_B, "compile"]],
         "edges": [[ROOT, DEP_A], [ROOT, DEP_B]],
+        "unprinted": [[DEP_B, DEP_A, "compile"]],
         "tool": "maven 3.9.6, maven-dependency-plugin 3.11.0",
         "executor": "a person who is not this product",
         "observed_utc": AT,
@@ -1097,7 +1098,10 @@ def test_case_8_is_supported_only_by_an_independent_run_that_agrees(tmp_path: Pa
     assert ev2.evaluate_form(loaded, "c8", {**form, **record}, CAPTURED)["status"] == "PASS"
     report = ev2.regression_controls(loaded, {**CAPTURED, "c8": form})
     assert set(report.values()) == {"PASS"}, report
-    faults = ("file-changed", "file-added", "node-dropped", "node-doubled", "edge-dropped", "edge-moved", "scope-flipped")
+    faults = (
+        *("file-changed", "file-added", "node-dropped", "node-doubled", "edge-dropped", "edge-moved", "scope-flipped"),
+        *("path-unproven", "path-scope-flipped"),
+    )
     assert {f"c8:native-{fault}-in-run" for fault in faults} <= set(report)
     for name, faulty in ev2._native_faults(loaded):
         assert ev2.native_word(faulty, CAPTURED) == ev1._NO_WORD, name
@@ -1120,6 +1124,7 @@ def test_a_trees_test_part_is_outside_the_graph_it_is_compared_with(tmp_path: Pa
         {"extra": 1},
         {"recipe": "compile module=."},
         {"nodes": [["a"]]},
+        {"unprinted": [["a", "b"]]},
         {"workspace": {}},
         {"executor": ""},
         {"files": {"pom.xml": 1}},

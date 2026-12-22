@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ from datetime import UTC, datetime
 from functools import cache
 from importlib import resources
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import IO, Any, Final, Protocol
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
@@ -59,6 +60,7 @@ MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
 _CLEANUP_SECONDS: Final = 5.0
+_MAX_LOG_BYTES: Final = 64 * 1024 * 1024
 _KEY: Final = "odeps:v1:native:"
 _UTC: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
@@ -84,7 +86,7 @@ _MAVEN_OPTION: Final = re.compile(
     r"-P[A-Za-z0-9_.,!?+-]+|-T[0-9.]+C?|-B|--batch-mode|-ntp|--no-transfer-progress|-D(?:revision|sha1|changelist)=[A-Za-z0-9_.-]*"
 )
 _WRAPPER_VERSION: Final = re.compile(r"^distributionUrl\s*=.*?/gradle-([0-9][A-Za-z0-9.-]*?)-(?:bin|all)\.zip\s*$", re.M)
-_OTHER_JDK: Final = re.compile(r"^\s*org\.gradle\.java\.home\s*[=:]", re.M)
+_OTHER_JDK: Final = re.compile(r"^[ \t\f]*org\.gradle\.java\.home(?:[ \t\f=:]|$)", re.M)
 _VERSION: Final = re.compile(r"[0-9][A-Za-z0-9.+_-]{0,40}")
 
 REASONS: Final = {
@@ -106,6 +108,8 @@ REASONS: Final = {
     "tool_unreadable": "an installed tool could not be read in full",
     "plugin_missing": "the reviewed Maven dependency plugin is not in the local repository",
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
+    "outside_build": "the Gradle build takes in a folder outside the workspace",
+    "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
     "parent_unread": "a parent POM the project names is hidden, above the workspace, or not named pom.xml",
     "pom_unread": "the module's POM cannot be read",
@@ -114,11 +118,13 @@ REASONS: Final = {
     "dynamic": "a requested version is not one exact version",
     "unresolved": "an artifact is not available offline, or the build failed",
     "malformed": "the tool's report could not be read",
+    "report_too_large": "the tool's report or log is too large to read",
     "lock_unread": "uv.lock cannot be read",
     "not_installed": "nothing installed provides that name",
     "ambiguous": "more than one installed package provides that name",
     "not_locked": "the package that provides it is not a registry package of uv.lock",
     "version": "the installed version is not the locked one",
+    "lock_branch": "uv.lock has several versions of it for different environments, and this check cannot tell which applies here",
     "import_failed": "the package is installed at its locked version, but importing it failed",
     "environment_changed": "the tool or its settings changed while it ran",
     "copy_failed": "the workspace copy could not be made",
@@ -189,7 +195,7 @@ class ReportStore(Protocol):
     def write(self, key: str, value: str) -> None: ...
 
 
-Execute = Callable[[Invocation, Mapping[str, str]], subprocess.CompletedProcess[str]]
+Execute = Callable[[Invocation, Mapping[str, str], IO[bytes]], subprocess.CompletedProcess[str]]
 
 
 class NativeChecks:
@@ -225,18 +231,35 @@ class NativeChecks:
         return f"{_KEY}{_sha(target.encode())}"
 
     def _publish(self, prepared: Prepared, graph: NativeGraph) -> bool:
-        """One value in one write, so a reader finds a whole report or none."""
+        """One value in one write, so a reader finds a whole report or none. The last look at a cancellation comes before it: a report of
+        an approved check that is cancelled while it is written may still be kept, and is as good as any other."""
         assert self._store is not None
         observed = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        body = json.dumps(
-            {"binding": prepared.binding, "graph": graph.as_json(), "inputs": prepared.inputs, "observed_utc": observed}, sort_keys=True
-        )
+        body = json.dumps({"binding": prepared.binding, "graph": graph.as_json(), "observed_utc": observed}, sort_keys=True)
+        recipe = prepared.recipe
         try:
-            self._store.write(self._key(prepared.recipe), f"{_sha(body.encode())}:{body}")
+            self._store.write(self._key(recipe), f"{_sha(body.encode())}:{body}")
+            if recipe.name == GRADLE_RESOLUTION and recipe["configuration"] not in (known := self.configurations(recipe["module"])):
+                # shortcut: two checks that end together can lose one name here; running that check again restores it
+                self._store.write(self._names_key(recipe["module"]), json.dumps([*known, recipe["configuration"]]))
         except Exception as error:  # noqa: BLE001 - the check itself succeeded; only its report is not kept, and its result says so
             _log.warning("a native report could not be kept: %s", type(error).__name__)
             return False
         return True
+
+    def _names_key(self, module: str) -> str:
+        return self._key(Recipe(GRADLE_RESOLUTION, (("module", module),)))
+
+    def configurations(self, module: str) -> tuple[str, ...]:
+        """The Gradle configurations a report was kept for. Names only: each report is still read and checked by its own key."""
+        try:
+            names = json.loads((self._store.read(self._names_key(module)) if self._store else None) or "[]")
+        except ValueError:
+            return ()
+        except Exception as error:
+            _log.warning("the native reports could not be read: %s", type(error).__name__)
+            raise NativeUnavailable("store_unread") from error
+        return tuple(name for name in names if isinstance(name, str)) if isinstance(names, list) else ()
 
     def report(self, recipe: Recipe, check: Callable[[], None]) -> NativeReport | None:
         """The kept report for this target, only when everything it was made on and with is the same now. `check` may raise to stop.
@@ -270,12 +293,13 @@ class NativeChecks:
         return NativeReport(" ".join(replace(recipe, binding=None).command), kept["binding"], observed, graph, chosen)
 
     def verified(self, key: str, check: Callable[[], None]) -> str:
-        """What a receipt's `NATIVE_INPUT` stands for now."""
+        """What a receipt's `NATIVE_INPUT` stands for now: the kept report itself, if it still matches."""
         recipe = parse_recipe(tuple(key.removeprefix(NATIVE_INPUT).split(" ")))
         if recipe is None:
             return "reason:malformed"
         try:
-            return self.current(recipe, check).binding
+            report = self.report(recipe, check)
+            return "reason:absent" if report is None else report.receipt
         except NativeUnavailable as refused:
             return f"reason:{refused.reason}"
 
@@ -405,15 +429,14 @@ class NativeChecks:
         java, jdk, java_version = self._jdk()
         if recipe.name == GRADLE_RESOLUTION:
             for path, data in kept.items():
-                text = data.decode("utf-8", "replace")
-                if path.endswith("gradle-daemon-jvm.properties") or (path.endswith("gradle.properties") and _OTHER_JDK.search(text)):
+                if path.endswith("gradle-daemon-jvm.properties") or (path.endswith("gradle.properties") and _names_jdk(data)):
                     raise NativeUnavailable("gradle_jdk")
             home, version, entry = self._gradle(kept.get(_under(root, "gradle/wrapper/gradle-wrapper.properties")))
             user = self._gradle_user_home()
             scripts = sorted((user / "init.d").glob("*")) if (user / "init.d").is_dir() else []
             outside = [user / "gradle.properties", user / "init.gradle", user / "init.gradle.kts", *scripts]
             settings = {file.relative_to(user).as_posix(): self._outside(file) for file in outside}
-            if (user / "gradle.properties").is_file() and _OTHER_JDK.search(_text(user / "gradle.properties")):
+            if (user / "gradle.properties").is_file() and _names_jdk((user / "gradle.properties").read_bytes()):
                 raise NativeUnavailable("gradle_jdk")
             name, writes = "Gradle", self._shown(user)
             digests = {"tool": tree(home), "jdk": tree(jdk)}
@@ -641,7 +664,7 @@ class NativeChecks:
                     left = f"; its copy of the workspace could not be removed from the temporary folder: {scratch.name}"
         except CommandStopped as stopped:
             if left:
-                raise CommandStopped(stopped.outcome, f"{stopped}{left}") from stopped
+                raise CommandStopped(stopped.outcome, f"{stopped}{left}", left_files=True) from stopped
             raise
         return replace(result, note=f"{result.note}{left}")
 
@@ -665,17 +688,19 @@ class NativeChecks:
             if recipe.name == UV_IMPORT:
                 locked = _locked(work / _under(prepared.invocation.root, "uv.lock"))
                 (scratch / "host" / "lock.json").write_text(json.dumps(locked), encoding="utf-8")
+            log = open(scratch / "out" / "log", "xb")  # noqa: SIM115 - closed below, once the tool has ended
         except NativeUnavailable as refused:
             raise CommandStopped("not_started", str(refused)) from refused
         except OSError as error:
             raise CommandStopped("not_started", REASONS["copy_failed"]) from error
-        if prepared.binding != recipe.binding:
-            raise CommandStopped("not_started", CHANGED)
-        check()
-        here = scratch.as_posix()
-        invocation = replace(prepared.invocation, scratch=here)
-        env = {name: value.replace(_SCRATCH, str(scratch) if name != "PATH" else here) for name, value in prepared.env.items()}
-        finished = execute(invocation, env)
+        with log:
+            if prepared.binding != recipe.binding:
+                raise CommandStopped("not_started", CHANGED)
+            check()
+            here = scratch.as_posix()
+            invocation = replace(prepared.invocation, scratch=here)
+            env = {name: value.replace(_SCRATCH, str(scratch) if name != "PATH" else here) for name, value in prepared.env.items()}
+            finished = execute(invocation, env, log)
         try:
             result = self._result(recipe, finished, scratch, prepared.build_files)
             # it has run: `check` would say that nothing did
@@ -686,30 +711,52 @@ class NativeChecks:
         if cancelled():
             raise CommandStopped("cancelled", "cancelled")
         if result.graph is not None and self._store is not None and not self._publish(prepared, result.graph):
-            return replace(result, note=f"{result.note}; the report could not be kept for later answers")
+            return replace(result, note=f"{result.note}; the report may not have been kept for later answers")
         return result
 
     def _result(self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, kept: Mapping[str, bytes]) -> NativeResult:
         report = scratch / "out" / "report.json"
         if finished.returncode != 0:
+            for reason in ("outside_build", "other_tasks"):  # the host's own init script stopped the build
+                if recipe.name == GRADLE_RESOLUTION and (scratch / "out" / reason).exists():
+                    raise NativeUnavailable(reason)
             raise NativeUnavailable("unresolved")
         if recipe.name == COMPILE:
             return NativeResult("compiled")
-        try:
-            with open(report, "rb") as handle:
-                data = handle.read(MAX_REPORT_BYTES + 1)
-        except OSError:
-            raise NativeUnavailable("malformed") from None
+        data = _read_whole(report, MAX_REPORT_BYTES)
         if recipe.name == UV_IMPORT:
             return _import_result(data)
         if recipe.name == MAVEN_TREE:
             judge = self._maven_risk(recipe, kept)
-            check_maven_log(finished.stdout or "", realm=frozenset(_pins()), output=report.as_posix())
+            log = _read_whole(scratch / "out" / "log", _MAX_LOG_BYTES).decode("utf-8", "replace")
+            check_maven_log(log, realm=frozenset(_pins()), output=report.as_posix())
             graph = maven_graph(data)
             judge(graph)
         else:
             graph = gradle_graph(data)
         return NativeResult("resolved", note=f": {len(graph.nodes) - 1} selected components", graph=graph)
+
+
+def _read_whole(path: Path, limit: int) -> bytes:
+    """A file the tool wrote: a plain file of at most `limit` bytes, so nothing it left there can hold or fill this process."""
+    try:
+        facts = path.lstat()
+        if not stat.S_ISREG(facts.st_mode):
+            raise NativeUnavailable("malformed")
+        if facts.st_size > limit:
+            raise NativeUnavailable("report_too_large")
+        return path.read_bytes()
+    except OSError:
+        raise NativeUnavailable("malformed") from None
+
+
+def _names_jdk(properties: bytes) -> bool:
+    """Whether a Gradle properties file names a JDK, in any spelling Java's own reader takes."""
+    text = re.sub(r"\r\n?", "\n", properties.decode("latin-1"))
+    text = re.sub(r"^[ \t\f]*[#!].*$", "", text, flags=re.M)  # a comment does not go on past its line, even after a backslash
+    text = re.sub(r"(?<!\\)((?:\\\\)*)\\\n[ \t\f]*", r"\1", text)
+    text = re.sub(r"\\u([0-9A-Fa-f]{4})", lambda found: chr(int(found.group(1), 16)), text)
+    return _OTHER_JDK.search(text.replace("\\", "")) is not None
 
 
 _KEPT: Final = frozenset(path.rsplit("/", 1)[-1] for paths in _BUILD_INPUTS.values() for path in paths)
@@ -774,9 +821,13 @@ def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
         return ". ".join(parts) + "."
     parts.append(f"It runs on a copy of {count:,} workspace files, without those your ignore rules or the file policy hide")
     if recipe.name in (GRADLE_RESOLUTION, COMPILE):
-        parts.append("It runs this project's own build code and plugins")
+        parts.append("It runs this project's own build code and plugins, which can read files outside the copy")
     else:
         parts.append("It loads any build extension this project declares")
+    if used := [name for name, digest in tool.settings.items() if digest != "absent" and "/" not in name]:
+        parts.append(f"It uses your own {', '.join(used)}")
+    if scripts := sum("/" in name for name in tool.settings):
+        parts.append(f"It runs your own {scripts} script{'s' if scripts > 1 else ''} in init.d")
     parts.append(f"It may write to {tool.writes}, and takes the released artifacts there as unchanged")
     return ". ".join(parts) + "."
 
@@ -793,6 +844,9 @@ def _locked(lock: Path) -> dict[str, list[str]]:
     return found
 
 
+_IMPORT_REASONS: Final = ("not_installed", "ambiguous", "not_locked", "version", "lock_branch", "import_failed")
+
+
 def _import_result(data: bytes) -> NativeResult:
     try:
         report = json.loads(data)
@@ -800,7 +854,7 @@ def _import_result(data: bytes) -> NativeResult:
     except ValueError, KeyError, TypeError:
         raise NativeUnavailable("malformed") from None
     if state != "imported":
-        raise NativeUnavailable(state if state in ("not_installed", "ambiguous", "not_locked", "version", "import_failed") else "malformed")
+        raise NativeUnavailable(state if state in _IMPORT_REASONS else "malformed")
     if not (isinstance(name, str) and isinstance(version, str) and re.fullmatch(r"[a-z0-9-]+", name) and _VERSION.fullmatch(version)):
         raise NativeUnavailable("malformed")
     return NativeResult("imported", note=f" from {name}=={version}, its locked version")
@@ -836,6 +890,19 @@ import org.gradle.api.artifacts.result.ResolvedDependencyResult
 def wanted = new File(System.getProperty('optimus.module')).canonicalFile
 def named = System.getProperty('optimus.configuration')
 def output = new File(System.getProperty('optimus.report'))
+def work = new File(output.parentFile.parentFile, 'work').canonicalFile.toPath()
+def refuse = { reason ->
+    new File(output.parentFile, reason).text = ''
+    throw new GradleException(reason)
+}
+def inside = { folders -> if (!folders.every { it.canonicalFile.toPath().startsWith(work) }) refuse('outside_build') }
+
+// before an included build is evaluated, where this Gradle says so; checked again below by its public interface
+gradle.settingsEvaluated { settings -> if (settings.hasProperty('includedBuilds')) inside(settings.includedBuilds*.rootDir) }
+gradle.taskGraph.whenReady { graph ->
+    inside(gradle.includedBuilds*.projectDir + gradle.rootProject.allprojects*.projectDir)
+    if (gradle.parent == null && graph.allTasks*.name != ['optimusResolution']) refuse('other_tasks')
+}
 
 gradle.allprojects { project ->
     if (project.projectDir.canonicalFile == wanted) {
@@ -862,6 +929,7 @@ gradle.allprojects { project ->
                     edges: resolved.collect { [
                         from: label(it.from.id),
                         to: label(it.selected.id),
+                        module: it.requested instanceof ModuleComponentSelector ? "${it.requested.group}:${it.requested.module}".toString() : '',
                         requested: it.requested instanceof ModuleComponentSelector ? it.requested.version : '',
                         constraint: it.constraint,
                     ] },
@@ -888,6 +956,8 @@ def check(name, locked):
         return "not_locked", found[0], version
     if version not in locked[found[0]]:
         return "version", found[0], version
+    if len(set(locked[found[0]])) > 1:
+        return "lock_branch", found[0], version
     try:
         importlib.import_module(name)
     except BaseException:

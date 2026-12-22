@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Protocol, TypeVar
+from typing import IO, Protocol, TypeVar
 
 from optimus.guardrails.file_policy import FilePolicy
 from optimus.guardrails.native_recipe import Invocation
@@ -514,11 +514,12 @@ def shell_exec(
     cwd: str | Path | None = None,
     env: Mapping[str, str] | None = None,
     recipe: Invocation | None = None,
+    output: IO[bytes] | None = None,
 ) -> ShellResult | subprocess.CompletedProcess[str]:
     """Run `command` after the mutation gate and the guard allow it: contained, until it exits, `deadline`
     (a `time.monotonic()` value; default 15 minutes from now) or `cancelled()`. A stop raises `CommandStopped`.
     `cwd` and `env` default to this process's own. With `recipe` (Plan 12.18) the guard admits only that recipe's own command,
-    and whatever it leaves running is ended with it."""
+    and whatever it leaves running is ended with it. `output` takes both of its streams."""
     assert_mutation_allowed(context, MutationKind.SHELL_EXEC)
     command_tuple = tuple(command)
     active_guard = guard or PreToolGuard.for_workspace(workspace_root=Path.cwd(), allowed_network_hosts=())
@@ -547,6 +548,7 @@ def shell_exec(
         cwd=cwd,
         env=env,
         end_tree=recipe is not None,
+        output=output,
     )
 
 

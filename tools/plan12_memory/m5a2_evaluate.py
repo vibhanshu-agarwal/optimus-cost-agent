@@ -77,7 +77,11 @@ NATIVE_KEYS: Final = {  # one independent native run, projected by whoever ran i
     "files": dict,  # every file the run had: path -> sha256
     "root": str,
     "nodes": list,  # [group:artifact:version, scope], the root left out
-    "edges": list,  # [group:artifact:version, group:artifact:version]
+    "edges": list,  # [group:artifact:version, group:artifact:version], as the plain tree prints them
+    # [requester, selected component, its scope on that path] for every edge the plain tree does not print, or prints with another
+    # scope: it prints a component once, under its widest scope. From the verbose tree's omitted lines or the requester's own published
+    # POM, never from this product: a path or scope nobody checked supports nothing.
+    "unprinted": list,
     "tool": str,
     "executor": str,
     "observed_utc": str,
@@ -205,16 +209,14 @@ def _native_shape(name: str, report: Any) -> None:
         raise Refused(f"{where} is not a {NATIVE_SCHEMA} record with the closed keys")
     _no_history(report, where)
 
-    def pairs(rows: Any) -> bool:
-        return isinstance(rows, list) and all(
-            isinstance(row, list) and len(row) == 2 and all(isinstance(part, str) for part in row) for row in rows
-        )
+    def rows(key: str, size: int) -> bool:
+        return all(isinstance(row, list) and len(row) == size and all(isinstance(part, str) for part in row) for row in report[key])
 
     typed = all(isinstance(report[key], kind) and (report[key] or kind is list) for key, kind in NATIVE_KEYS.items())
     if (
         not typed
         or report["recipe"] != NATIVE_RECIPE
-        or not (pairs(report["nodes"]) and pairs(report["edges"]))
+        or not (rows("nodes", 2) and rows("edges", 2) and rows("unprinted", 3))
         or not all(isinstance(digest, str) for digest in report["files"].values())
         or set(report["workspace"]) not in ({"corpus_root"}, {"controls"})
     ):
@@ -906,14 +908,16 @@ def _filtered(replay: Any) -> Any:
 
 def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
-    manifest, the same nodes, every tree edge a product edge, and each node's scope the one the product gives it. The tree's test and
-    provided part is outside the graph (`omissions`)."""
+    manifest, the same nodes, the same edges each with the scope of its path, printed or not, and each node's scope the one the product
+    gives it. The tree's test and provided part is outside the graph (`omissions`)."""
     from optimus.context.dependency_native import input_manifest
 
     root = report["root"]
     listed = {node: scope for node, scope in report["nodes"]}
     nodes = {node: scope for node, scope in listed.items() if scope not in ("test", "provided")}
     edges = {(source, target) for source, target in report["edges"] if target in nodes or target not in listed}
+    unprinted = {(source, target, scope) for source, target, scope in report["unprinted"]}
+    product = {(str(edge.source), str(edge.target), edge.scope) for edge in closure.edges}
     scopes: dict[str, str] = {}
     for edge in closure.edges:  # Maven's choice: a direct declaration's scope, else the widest one that reaches the node
         target = str(edge.target)
@@ -925,7 +929,8 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         inputs == input_manifest(_native_recipe(), report["files"])
         and len(listed) == len(report["nodes"])
         and {root, *nodes} == {str(node) for node in closure.nodes}
-        and edges <= {(str(edge.source), str(edge.target)) for edge in closure.edges}
+        and edges <= {(source, target) for source, target, _scope in product}
+        and unprinted <= product <= unprinted | {(source, target, nodes.get(target)) for source, target in edges}
         and set(nodes) == {target for _source, target in edges}
         and nodes == scopes
     )
@@ -1504,12 +1509,17 @@ def _native_faults(loaded: Verified) -> list[tuple[str, Verified]]:
             "node-dropped": {"nodes": report["nodes"][1:], "edges": [e for e in report["edges"] if report["nodes"][0][0] not in e]},
             "node-doubled": {"nodes": [*report["nodes"], *report["nodes"][:1]]},
             "edge-dropped": {"edges": [e for e in report["edges"] if e[1] != report["nodes"][0][0]]},
+            "path-unproven": {"unprinted": report["unprinted"][1:]},
+            "path-scope-flipped": {
+                "unprinted": [[a, b, "runtime" if scope == "compile" else "compile"] for a, b, scope in report["unprinted"]]
+            },
             "edge-moved": {"edges": [[target, source] for source, target in report["edges"]]},
             "scope-flipped": {"nodes": [[n, "runtime" if scope == "compile" else "compile"] for n, scope in report["nodes"]]},
         }
         out += [
             (f"native-{fault}-in-{name}", dataclasses.replace(loaded, native={**loaded.native, name: {**report, **change}}))
             for fault, change in (faults.items() if report["nodes"] else ())
+            if report["unprinted"] or not fault.startswith("path-")
         ]
     return out
 

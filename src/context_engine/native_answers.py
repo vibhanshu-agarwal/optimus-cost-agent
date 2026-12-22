@@ -5,6 +5,8 @@ answer keeps its own basis, so a `native` row is never a guess beside a fact."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -16,7 +18,7 @@ from context_engine.gradle_dependency import GRADLE_LABEL
 from context_engine.native_reports import NativeEdge, NativeGraph, NativeNode
 
 NATIVE_LABEL: Final = "offline by tool flag, not an OS network block"
-# a receipt input that is no path: `//native/<the recipe's words>`, bound to what the report was made on and with
+# a receipt input that is no path: `//native/<the recipe's words>`, bound to `NativeReport.receipt`
 NATIVE_INPUT: Final = "//native/"
 
 
@@ -31,6 +33,12 @@ class NativeReport:
     configuration: str = ""  # Gradle
 
     @property
+    def receipt(self) -> str:
+        """What an approval binds: what the report was made on and with, and what it says."""
+        said = json.dumps(self.graph.as_json(), sort_keys=True).encode()
+        return f"{self.binding}:{hashlib.sha256(said).hexdigest()}"
+
+    @property
     def label(self) -> str:
         where = f" for {self.configuration}" if self.configuration else ""
         return f"native report{where} of {self.observed_utc}: {NATIVE_LABEL}"
@@ -38,7 +46,7 @@ class NativeReport:
 
 def resting(result: OperationResult, reports: Sequence[NativeReport], labels: tuple[str, ...]) -> OperationResult:
     """The answer, saying which reports it rests on and binding them for the approval receipt."""
-    inputs = {**result.extra_inputs, **{f"{NATIVE_INPUT}{report.source}": report.binding for report in reports}}
+    inputs = {**result.extra_inputs, **{f"{NATIVE_INPUT}{report.source}": report.receipt for report in reports}}
     return replace(result, labels=(*(report.label for report in reports), *labels), extra_inputs=inputs)
 
 
@@ -57,21 +65,26 @@ def _named(node: NativeNode) -> str:
 
 
 def maven_inventory(result: OperationResult, inventory: Inventory, report: NativeReport) -> OperationResult:
-    """Each declaration Maven selected with Maven's own version and scope, then what they bring. One it did not select stays an estimate."""
+    """Each declaration Maven selected with Maven's own version and scope, then what they bring. One it did not select stays an estimate,
+    and so does what the estimate adds about one it did: where its version is managed."""
     graph = report.graph
     nodes = {node.id: node for node in graph.nodes}
     direct = {_slot(nodes[edge.target]): nodes[edge.target] for edge in graph.edges if edge.source == graph.root}
-    rows, left = list(result.rows), False
-    first = len(rows) - len(inventory.declarations)
-    for index, item in enumerate(inventory.declarations, first):
+    first = len(result.rows) - len(inventory.declarations)
+    rows, left = list(result.rows[:first]), False
+    for estimated, item in zip(result.rows[first:], inventory.declarations, strict=True):
         kind = "" if item.type == "jar" else item.type
         node = None if item.stop else direct.pop((item.group, item.artifact, kind, item.classifier or ""), None)
         if node is None:
             left = True
+            rows.append(estimated)
             continue
-        same = (node.version, node.scope) == (item.version, item.scope)
-        how = declaration_how(item) if same else f"resolved; the estimate had {item.version or '?'} [{item.scope}]"
-        rows[index] = based(f"dep {declaration_name(item)}:{node.version}{_marks(node)} {how}", "native")
+        rows.append(based(f"dep {declaration_name(item)}:{node.version}{_marks(node)} resolved, declared", "native"))
+        same, how = (node.version, node.scope) == (item.version, item.scope), declaration_how(item)
+        if not same:
+            rows.append(based(f"  the estimate had {item.version or '?'} [{item.scope}] {how}", "estimate"))
+        elif how != "declared":
+            rows.append(based(f"  {how}", "estimate"))
     top = {edge.target for edge in graph.edges if edge.source == graph.root}
     rows += [based(f"dep {_named(node)}{_marks(node)} resolved, declared", "native") for node in direct.values()]
     rows += [
@@ -90,11 +103,12 @@ def _slot(node: NativeNode) -> tuple[str, str, str, str]:
 
 
 def maven_conflicts(closure: ClosureResult, report: NativeReport) -> OperationResult:
-    """The competing requests are the estimate's; the winner is Maven's, or the winners when it selected variants at several versions."""
+    """The competing requests are the estimate's; the winner is Maven's, each variant it selected with its own version."""
     selected: dict[tuple[str, str], set[str]] = {}
     for node in report.graph.nodes:
         if node.id != report.graph.root:
-            selected.setdefault(node.key, set()).add(node.version)
+            variant = ":".join(part for part in node.variant if part)
+            selected.setdefault(node.key, set()).add(f"{node.version}{f' ({variant})' if variant else ''}")
     result = conflicts_result(closure, {key: ", ".join(sorted(versions)) for key, versions in selected.items()})
     return resting(result, [report], result.labels)
 
@@ -139,7 +153,7 @@ def gradle_why(reports: Sequence[NativeReport], group: str, artifact: str) -> Op
 
 
 def gradle_conflicts(reports: Sequence[NativeReport]) -> OperationResult:
-    """What was requested at another version than the one Gradle selected, with Gradle's own causes."""
+    """What was requested at another version than the one Gradle selected, or as another module, with Gradle's own causes."""
     rows: list[str] = []
     for report in reports:
         before = len(rows)
@@ -153,8 +167,9 @@ def gradle_conflicts(reports: Sequence[NativeReport]) -> OperationResult:
             requested = ", ".join(sorted(asked.get(node.id, set()))) or "no version"
             causes = ", ".join(cause.lower().replace("_", " ") for cause in node.causes)
             name = ":".join(node.key)
+            kind = "substitution" if ":" in requested else "conflict"  # another module was asked for, and named whole
             rows.append(
-                based(f"conflict {name} in {report.configuration}: requested {requested}; winner {node.version} ({causes})", "native")
+                based(f"{kind} {name} in {report.configuration}: requested {requested}; winner {node.version} ({causes})", "native")
             )
         if len(rows) == before:
             rows.append(based(f"no version conflict in {report.configuration}", "native"))

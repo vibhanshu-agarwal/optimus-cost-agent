@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from optimus.agent.directives import IndexToolRequest, validate_mcp_name, windows_path_shape
 from optimus.agent.models import AgentMcpToolOutput, AgentToolCall
@@ -276,7 +276,7 @@ class AgentToolbox:
         until = time.monotonic() + DEFAULT_TEST_DEADLINE_SECONDS if deadline is None else deadline
         stop = cancelled or (lambda: False)
 
-        def execute(invocation: Invocation, env: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+        def execute(invocation: Invocation, env: Mapping[str, str], output: IO[bytes]) -> subprocess.CompletedProcess[str]:
             return shell_exec(
                 invocation.argv,
                 context=self._context,
@@ -286,6 +286,7 @@ class AgentToolbox:
                 cwd=invocation.cwd,
                 env=env,
                 recipe=invocation,
+                output=output,
             )
 
         result = self._native_checks.run(recipe, execute, deadline=until, cancelled=stop)

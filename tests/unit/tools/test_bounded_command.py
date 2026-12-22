@@ -80,6 +80,22 @@ def test_a_command_that_cannot_be_contained_is_refused(monkeypatch, tmp_path):
     assert not marker.exists()
 
 
+@pytest.mark.parametrize(("left", "stop", "outcome"), [(60, True, "cancelled"), (-1, False, "timed_out")])
+def test_a_command_already_stopped_is_never_launched(monkeypatch, left, stop, outcome):
+    monkeypatch.setattr(process_tree, "popen", lambda *_args, **_kwargs: pytest.fail("launched"))
+    with pytest.raises(CommandStopped, match="before it started") as stopped:
+        run_bounded([sys.executable, "-c", "pass"], deadline=time.monotonic() + left, cancelled=lambda: stop)
+    assert stopped.value.outcome == outcome
+
+
+def test_output_can_go_to_a_file_and_not_to_memory(tmp_path):
+    code = "import sys; print('out', flush=True); print('err', file=sys.stderr)"
+    with open(tmp_path / "log", "xb") as log:
+        result = run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never, output=log)
+    assert (result.returncode, result.stdout, result.stderr) == (0, None, None)
+    assert (tmp_path / "log").read_text().split() == ["out", "err"]
+
+
 def test_a_descendant_that_outlives_its_root_makes_the_stop_unconfirmed(monkeypatch):
     """Codex Checkpoint B, 2: the root exits and its pipes close while a descendant that redirected them runs on."""
     monkeypatch.setattr(process_tree, "_CLEANUP_SECONDS", 3.0)

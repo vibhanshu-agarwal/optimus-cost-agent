@@ -897,7 +897,16 @@ def test_anthropic_provider_selection_fails_before_agent_or_gateway_start(monkey
         return None
 
     def fake_build_configured_server(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
+        *,
+        environ,
+        workspace_root,
+        model,
+        system_environ,
+        ephemeral_hmac,
+        durable_capture=None,
+        memory_notice=None,
+        dependency_binding=None,
+        native_environ=None,
     ):
         agent_environ_seen.update(environ)
 
@@ -940,7 +949,16 @@ def test_openrouter_provider_key_reaches_gateway_child_but_not_agent_settings(mo
         return None
 
     def fake_build_configured_server(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
+        *,
+        environ,
+        workspace_root,
+        model,
+        system_environ,
+        ephemeral_hmac,
+        durable_capture=None,
+        memory_notice=None,
+        dependency_binding=None,
+        native_environ=None,
     ):
         agent_environ_seen.update(environ)
 
@@ -1334,7 +1352,16 @@ def test_no_gated_helper_reads_os_environ_after_capture(monkeypatch, tmp_path) -
         return result
 
     def fake_build_configured_server(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
+        *,
+        environ,
+        workspace_root,
+        model,
+        system_environ,
+        ephemeral_hmac,
+        durable_capture=None,
+        memory_notice=None,
+        dependency_binding=None,
+        native_environ=None,
     ):
         agent_environ_seen.update(environ)
 
@@ -1516,7 +1543,16 @@ def test_main_omits_gateway_timeout_override_when_flag_absent(monkeypatch, tmp_p
     captured_kwargs: dict[str, object] = {}
 
     def capturing_build(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
+        *,
+        environ,
+        workspace_root,
+        model,
+        system_environ,
+        ephemeral_hmac,
+        durable_capture=None,
+        memory_notice=None,
+        dependency_binding=None,
+        native_environ=None,
     ):
         captured_kwargs.update({"environ": environ, "workspace_root": workspace_root, "model": model})
 
@@ -1619,7 +1655,16 @@ def test_serve_with_phoenix_passes_otlp_endpoint_only_to_gateway(monkeypatch, tm
         return None
 
     def fake_server(
-        *, environ, workspace_root, model, system_environ, ephemeral_hmac, durable_capture=None, memory_notice=None, dependency_binding=None
+        *,
+        environ,
+        workspace_root,
+        model,
+        system_environ,
+        ephemeral_hmac,
+        durable_capture=None,
+        memory_notice=None,
+        dependency_binding=None,
+        native_environ=None,
     ):
         agent_environ_seen.update(environ)
 
@@ -2632,6 +2677,7 @@ def test_main_supplies_a_captured_system_view_and_not_the_agent_environ(monkeypa
         "durable_capture",
         "memory_notice",
         "dependency_binding",
+        "native_environ",
     }, sorted(captured)
     assert captured["dependency_binding"] == "dependency.disabled"  # no dependency policy in this environment
     view = captured["system_environ"]
@@ -2640,6 +2686,8 @@ def test_main_supplies_a_captured_system_view_and_not_the_agent_environ(monkeypa
     assert view.get("SYSTEMROOT") == r"C:\Windows"
     assert "OPTIMUS_API_KEY" not in view, "the Gateway credential must not cross in the system view"
     assert "test-key" not in repr(view)
+    native = captured["native_environ"]  # what a build tool is found by (Plan 12.18 Task 7)
+    assert native.get("PATH") == "/captured/bin" and "OPTIMUS_API_KEY" not in native and "test-key" not in repr(native)
     assert captured["environ"] is not view, "agent environ and system view must remain separate objects"
     assert captured["environ"]["OPTIMUS_API_KEY"] == "test-key", "the agent child keeps its own credential"  # pragma: allowlist secret
     assert captured["ephemeral_hmac"] is False

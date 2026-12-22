@@ -1,6 +1,8 @@
 """#555: turns that already succeed are unchanged. Every model input of these sequences equals main's byte for byte (sha256 after
 replacing the workspace root and session id), in both modes and on both history shapes. The original fixture is the #711 capture
-on 42170bd. The v2 fixture captures that same source with #721's planner versions and TEST example applied. Both captures hash
+on 42170bd. The v2 fixture captures that same source with #721's planner versions and TEST example applied. The v3 fixture holds the
+compared Agent cells that #258 changed (Plan 12.18 Task 6): with its planner versions, its WRITE rule and the `base_sha256=` it adds to a
+kept plan undone, each equals 45c3227's under the same test driver, apart from the approved plan's own hash. All captures hash
 the prompts as sent; the closed set of #555 exceptions and their per-turn facts use the historical behavior table."""
 
 from __future__ import annotations
@@ -209,17 +211,20 @@ PARAMS = [(name, shape, mode) for name in CASES for shape in SHAPES_FOR.get(name
 TABLE_PARAMS = [(name, shape, mode) for name, case in TABLE.items() for shape, mode in case["cells"]]
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "acp"
 HISTORICAL_MAIN = json.loads((FIXTURES / "p555-main-inputs.json").read_text(encoding="utf-8"))
-MAIN = json.loads((FIXTURES / "p555-main-inputs_v2.json").read_text(encoding="utf-8"))
+V2 = json.loads((FIXTURES / "p555-main-inputs_v2.json").read_text(encoding="utf-8"))
+V3 = json.loads((FIXTURES / "p555-main-inputs_v3.json").read_text(encoding="utf-8"))
+MAIN = {**V2, **V3}
 MAIN_FACTS = json.loads((FIXTURES / "p555-main-facts.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.skipif(bool(os.environ.get("P555_CAPTURE")), reason="capturing")
 def test_the_fixture_covers_every_case():
     assert sorted(MAIN) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in (*PARAMS, *TABLE_PARAMS))
-    assert MAIN.keys() == HISTORICAL_MAIN.keys()
-    assert {key for key in MAIN if MAIN[key] != HISTORICAL_MAIN[key]} == {
-        key for key, calls in HISTORICAL_MAIN.items() if calls and key.endswith("|agent")
-    }  # #721 only changes Agent planner inputs.
+    assert V2.keys() == HISTORICAL_MAIN.keys()
+    agent = {key for key, calls in HISTORICAL_MAIN.items() if calls and key.endswith("|agent")}
+    assert {key for key in V2 if V2[key] != HISTORICAL_MAIN[key]} == agent  # #721 only changes Agent planner inputs.
+    assert V3.keys() == agent - {"|".join(cell) for cell in EXCEPTIONS}  # so does #258
+    assert all(V3[key] != V2[key] for key in V3)
     assert set(EXCEPTIONS) <= set(TABLE_PARAMS)  # every exception is a compared cell of the table
     assert sorted(MAIN_FACTS) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in TABLE_PARAMS)
 

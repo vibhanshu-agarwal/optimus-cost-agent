@@ -75,7 +75,7 @@ class NativeNode:
 class NativeEdge:
     source: str
     target: str
-    requested: str = ""  # Gradle: the version this edge asked for, when it named one
+    requested: str = ""  # Gradle: the version this edge asked for, or what it named when that was another module
     constraint: bool = False
 
 
@@ -102,17 +102,19 @@ def graph_from_json(value: Any) -> NativeGraph:
         for node in nodes:
             _check_node(node)
         for edge in edges:
-            if edge.requested and not _is_version(edge.requested):
+            if edge.requested and not _is_request(edge.requested):
                 raise ReportRefused("malformed")
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise ReportRefused("malformed") from error
     return _closed(graph)
 
 
-def _is_version(text: str) -> bool:
+def _is_request(text: str) -> bool:
+    """`version`, or for another module `group:artifact` with or without its version."""
+    parts = text.split(":")
     try:
-        coordinate("g", "a", text)
-    except CoordinateRejected:
+        coordinate(*{1: ("g", "a", text), 2: (parts[0], parts[-1], "1")}.get(len(parts), parts))
+    except CoordinateRejected, TypeError:
         return False
     return True
 
@@ -138,7 +140,7 @@ def _closed(graph: NativeGraph) -> NativeGraph:
     """Bounded, and every edge joins two listed nodes."""
     ids = {node.id for node in graph.nodes}
     if len(graph.nodes) > MAX_NODES or len(graph.edges) > MAX_EDGES:
-        raise ReportRefused("too_large")
+        raise ReportRefused("report_too_large")
     if graph.root not in ids or any(edge.source not in ids or edge.target not in ids for edge in graph.edges):
         raise ReportRefused("malformed")
     return graph
@@ -146,7 +148,7 @@ def _closed(graph: NativeGraph) -> NativeGraph:
 
 def _load(data: bytes) -> Any:
     if len(data) > MAX_REPORT_BYTES:
-        raise ReportRefused("too_large")
+        raise ReportRefused("report_too_large")
     try:
         return json.loads(data.decode("utf-8"))
     except ValueError, RecursionError:
@@ -185,7 +187,7 @@ def maven_graph(data: bytes) -> NativeGraph:
         else:
             top = identity
         if len(nodes) > MAX_NODES:
-            raise ReportRefused("too_large")
+            raise ReportRefused("report_too_large")
     return _closed(NativeGraph(top, tuple(nodes), tuple(edges)))
 
 
@@ -196,21 +198,30 @@ def gradle_graph(data: bytes) -> NativeGraph:
         if report["unresolved"] or report["changing"]:
             raise ReportRefused("unresolved" if report["unresolved"] else "snapshot")
         nodes = tuple(NativeNode(n["id"], project=n["project"] is True, causes=tuple(sorted(set(n["causes"])))) for n in report["nodes"])
-        edges = tuple(sorted({NativeEdge(e["from"], e["to"], e["requested"], e["constraint"] is True) for e in report["edges"]}))
+        edges = tuple(sorted({NativeEdge(e["from"], e["to"], _asked(e), e["constraint"] is True) for e in report["edges"]}))
         for node in nodes:
             _check_node(node)
             if not node.project and not is_release(node.version):
                 raise ReportRefused("snapshot")
         for edge in edges:
             # a range or a moving name: the same request may select another version from a later listing
-            if edge.requested and (not _is_version(edge.requested) or "+" in edge.requested or edge.requested.startswith("latest.")):
+            version = edge.requested.rpartition(":")[2]
+            if edge.requested and (not _is_request(edge.requested) or "+" in version or version.startswith("latest.")):
                 raise ReportRefused("dynamic")
         root = report["root"]
         if not isinstance(root, str):
             raise ReportRefused("malformed")
-    except KeyError, TypeError, AttributeError:
+    except KeyError, TypeError, AttributeError, CoordinateRejected:
         raise ReportRefused("malformed") from None
     return _closed(NativeGraph(root, tuple(sorted(nodes)), edges))
+
+
+def _asked(edge: Mapping[str, Any]) -> str:
+    """What an edge asked for: the version alone when it got the module it named, else the whole coordinate."""
+    module, version, target = edge["module"], edge["requested"], edge["to"]
+    if not module or target.startswith(":") or target.rpartition(":")[0] == module:
+        return version
+    return f"{module}:{version}" if version else module
 
 
 def check_maven_log(text: str, *, realm: frozenset[str], output: str) -> None:
@@ -268,7 +279,14 @@ def maven_project_risk(module_pom: str, files: Mapping[str, bytes], exists: Call
         if beside is not None and beside not in files and (beside.startswith("../../") or exists(beside)):
             raise ReportRefused("parent_unread")  # the project's own Maven would read it; in the copy the repository's would stand in
         found = models.get(beside) if beside is not None else None
-        if beside is not None and found is not None and key_of(found) == (parent.group, parent.artifact) and len(chain) <= len(models):
+        # Maven takes the POM beside it only when all three match, and the repository's when they do not
+        named = found is not None and (*key_of(found), found.version or (found.parent.version if found.parent else None))
+        if (
+            beside is not None
+            and found is not None
+            and named == (parent.group, parent.artifact, parent.version)
+            and len(chain) <= len(models)
+        ):
             chain.append(found)
             path = beside
             continue

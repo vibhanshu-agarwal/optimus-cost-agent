@@ -125,6 +125,7 @@ class Invocation:
                 "--offline",
                 "--no-daemon",
                 "--no-configuration-cache",
+                f"-Dorg.gradle.java.home={self.program.rsplit('/', 2)[0]}",  # over whatever a properties file says
                 "--project-cache-dir",
                 f"{self.scratch}/cache",
                 "--init-script",

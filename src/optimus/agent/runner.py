@@ -314,7 +314,7 @@ def _failure_terminal(exc: BaseException) -> str:
         return "failed_no_effect" if exc.no_effect else "failed_effect_unknown"
     if isinstance(exc, (MutationForbidden, WriteRefused)) or isinstance(exc.__cause__, MutationForbidden):
         return "failed_no_effect"  # WriteRefused is raised before the write (#410)
-    if isinstance(exc, CommandStopped) and exc.outcome == "not_started":
+    if isinstance(exc, CommandStopped) and exc.outcome == "not_started" and not exc.left_files:
         return "failed_no_effect"  # #700: Popen failed, so no process ever existed
     return "failed_effect_unknown"
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -19,11 +20,11 @@ from typing import Any
 import pytest
 
 from context_engine.dependency_evidence import STATIC_LABEL
-from context_engine.native_answers import NativeReport, maven_conflicts
+from context_engine.native_answers import NativeReport, gradle_conflicts, maven_conflicts
 from context_engine.native_reports import graph_from_json, maven_graph
 from optimus.agent.directives import AgentDirectiveParseError, bind_edit_base, bind_recipes, parse_agent_plan
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus, AgentToolCall
-from optimus.agent.runner import AgentRunner
+from optimus.agent.runner import AgentRunner, _failure_terminal
 from optimus.agent.state_store import InMemoryAgentStateStore
 from optimus.context import dependency_native, memory_learning
 from optimus.context.dependency_client import DependencyStop
@@ -167,17 +168,19 @@ class Fake:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text, encoding="utf-8", newline="\n")
 
-    def execute(self, invocation: Invocation, env: Any) -> subprocess.CompletedProcess[str]:
+    def execute(self, invocation: Invocation, env: Any, output_to: Any) -> subprocess.CompletedProcess[str]:
         work = Path(invocation.scratch, "work")
         copied = {file.relative_to(work).as_posix(): file.read_bytes() for file in work.rglob("*") if file.is_file()}
         self.runs.append((invocation, dict(env), copied))
         output = f"{invocation.scratch}/out/report.json"
         if self.report is not None:
             Path(output).write_text(json.dumps(self.report), encoding="utf-8")
-        self.during()
         realm = "".join(f"[DEBUG]   Included: {name}\n" for name in dependency_native._pins())
         log = f"[DEBUG] Populating class realm plugin>{TREE_PLUGIN}\n{realm}{MOJO.format(output=output)}{self.log}"
-        return subprocess.CompletedProcess(list(invocation.argv), self.exit, log, "")
+        output_to.write(log.encode())
+        output_to.flush()
+        self.during()
+        return subprocess.CompletedProcess(list(invocation.argv), self.exit, None, None)
 
     def bound(self, line: str) -> Recipe:
         recipe = parse_recipe(("recipe", *line.split()))
@@ -285,6 +288,12 @@ def test_an_unbound_recipe_never_runs(fake: Fake) -> None:
         ("w/.mvn/maven.config", "-Dmaven.repo.local=/x", MAVEN, "maven_config"),
         ("w/.mvn/maven.config", "-s\nother.xml", MAVEN, "maven_config"),
         ("w/gradle.properties", "org.gradle.java.home=/x", GRADLE, "gradle_jdk"),
+        ("w/gradle.properties", "org.gradle.java.home C:/x", GRADLE, "gradle_jdk"),  # Java's other separator
+        ("w/gradle.properties", "a=b\norg.gradle.java.h\\\n  ome=/x", GRADLE, "gradle_jdk"),
+        ("w/gradle.properties", "org.gradle.java\\u002ehome=/x", GRADLE, "gradle_jdk"),
+        ("w/gradle.properties", "# note \\\norg.gradle.java.home=/x", GRADLE, "gradle_jdk"),  # a comment ends with its line
+        ("w/gradle.properties", "a=b\\\\\norg.gradle.java.home=/x", GRADLE, "gradle_jdk"),  # an escaped backslash joins nothing
+        ("home/.gradle/gradle.properties", "org.gradle.java.home\t/x", GRADLE, "gradle_jdk"),
         ("w/gradle/gradle-daemon-jvm.properties", "toolchainVersion=17", GRADLE, "gradle_jdk"),
         ("home/.gradle/gradle.properties", " org.gradle.java.home = /x", GRADLE, "gradle_jdk"),
         ("home/.m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>", MAVEN, "local_repository"),
@@ -464,9 +473,13 @@ def test_a_hidden_maven_folder_above_the_module_refuses(fake: Fake) -> None:
     assert refused(fake, "maven-tree module=sub") == "hidden_input"
 
 
+def _edge(to: str = "org.x:a:1.0", module: str = "org.x:a", requested: str = "1.0") -> dict[str, Any]:
+    return {"from": ":", "to": to, "module": module, "requested": requested, "constraint": False}
+
+
 def _gradle(**changes: Any) -> dict[str, Any]:
     nodes = [{"id": ":", "project": True, "causes": ["ROOT"]}, {"id": "org.x:a:1.0", "project": False, "causes": ["REQUESTED"]}]
-    edges = [{"from": ":", "to": "org.x:a:1.0", "requested": "1.0", "constraint": False}]
+    edges = [_edge()]
     return {"root": ":", "unresolved": 0, "changing": False, "nodes": nodes, "edges": edges} | changes
 
 
@@ -476,10 +489,14 @@ def _gradle(**changes: Any) -> dict[str, Any]:
         ({}, ""),
         ({"unresolved": 1}, "unresolved"),
         ({"changing": True}, "snapshot"),
-        ({"edges": [{"from": ":", "to": "org.x:a:1.0", "requested": "1.+", "constraint": False}]}, "dynamic"),
-        ({"edges": [{"from": ":", "to": "org.x:a:1.0", "requested": "latest.release", "constraint": False}]}, "dynamic"),
-        ({"edges": [{"from": ":", "to": "org.x:a:1.0", "requested": "[1,2)", "constraint": False}]}, "dynamic"),
-        ({"edges": [{"from": ":", "to": "org.x:b:1.0", "requested": "1.0", "constraint": False}]}, "malformed"),
+        ({"edges": [_edge(requested="1.+")]}, "dynamic"),
+        ({"edges": [_edge(requested="latest.release")]}, "dynamic"),
+        ({"edges": [_edge(requested="[1,2)")]}, "dynamic"),
+        ({"edges": [_edge(module="org.y:old")]}, ""),
+        ({"edges": [_edge(module="org.y:old", requested="")]}, ""),
+        ({"edges": [_edge(module="org.y:old", requested="1.+")]}, "dynamic"),
+        ({"edges": [_edge(module="a b:c")]}, "dynamic"),
+        ({"edges": [_edge(to="org.x:b:1.0")]}, "malformed"),
         ({"root": "org.x:z:1"}, "malformed"),
     ],
 )
@@ -489,6 +506,52 @@ def test_a_gradle_report(fake: Fake, changes: dict[str, Any], reason: str) -> No
     assert (result.reason, result.graph is None) == (reason, bool(reason))
     if result.graph is not None:
         assert graph_from_json(json.loads(json.dumps(result.graph.as_json()))) == result.graph
+
+
+def test_a_substitution_names_what_was_asked_for(fake: Fake) -> None:
+    fake.report = _gradle(edges=[_edge(module="org.y:old", requested=""), _edge(module="org.y:older")])
+    result = fake.run(fake.bound(GRADLE))
+    report = NativeReport("recipe", "b", "2026-12-22T00:00:00Z", result.graph, "runtimeClasspath")
+    row = "substitution org.x:a in runtimeClasspath: requested org.y:old, org.y:older:1.0; winner 1.0 (requested) [basis: native]"
+    assert gradle_conflicts([report]).rows == (row,)
+
+
+@pytest.mark.parametrize("reason", ["outside_build", "other_tasks"])
+def test_what_the_hosts_gradle_script_stopped_is_named(fake: Fake, reason: str) -> None:
+    fake.exit = 1
+    fake.during = lambda: Path(fake.runs[-1][0].scratch, "out", reason).write_text("")
+    assert fake.run(fake.bound(GRADLE)).reason == reason
+
+
+def test_a_parent_at_another_version_is_not_the_one_beside_it(fake: Fake) -> None:
+    """Maven reads the repository's `p:p:1` then, a module of this workspace out of the repository."""
+    snapshot_bom = PARENT.format("").replace(">p<", ">q<").replace("<version>1<", "<version>1-SNAPSHOT<")
+    beside = POM.replace("<groupId>g<", "<groupId>p<").replace("app", "p").replace("</project>", snapshot_bom + "</project>")
+    fake.put(fake.root / "sub/pom.xml", POM.replace("app", "sub").replace("</project>", PARENT.format("") + "</project>"))
+    fake.put(fake.root / "pom.xml", beside.replace("<version>1-SNAPSHOT</version><parent>", "<version>1</version><parent>"))
+    assert refused(fake, "maven-tree module=sub") == "snapshot"
+    fake.put(fake.root / "pom.xml", beside.replace("<version>1-SNAPSHOT</version><parent>", "<version>2</version><parent>"))
+    assert refused(fake, "maven-tree module=sub") == "workspace_module"
+
+
+def test_a_report_or_log_that_is_no_plain_file_of_a_sane_size_is_not_read(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.report = None
+    odd = getattr(os, "mkfifo", os.mkdir)  # opening a pipe nobody writes to would never return
+    fake.during = lambda: odd(Path(fake.runs[-1][0].scratch, "out/report.json"))
+    assert fake.run(fake.bound(MAVEN)).reason == "malformed"
+    fake.report, fake.during = TREE, lambda: None
+    monkeypatch.setattr(dependency_native, "_MAX_LOG_BYTES", 10)
+    assert fake.run(fake.bound(MAVEN)).reason == "report_too_large"
+
+
+def test_the_card_names_the_users_own_settings_and_scripts(fake: Fake) -> None:
+    recipe = parse_recipe(("recipe", *GRADLE.split()))
+    assert recipe is not None
+    assert "your own" not in fake.checks.bind(recipe)[1]
+    fake.put(fake.home / ".gradle/init.gradle", "")
+    fake.put(fake.home / ".gradle/init.d/a.gradle", "")
+    facts = fake.checks.bind(recipe)[1]
+    assert "It uses your own init.gradle. It runs your own 1 script in init.d." in facts
 
 
 # the guard ----------------------------------------------------------------------------------------------------------------------------
@@ -553,12 +616,14 @@ class _Agent:
         self.fake, self.plan = fake, plan
         self.commands: list[list[str]] = []
 
-        def run_bounded(args: list[str], *, cwd: Any = None, env: Any = None, **_: Any) -> subprocess.CompletedProcess[str]:
+        def run_bounded(
+            args: list[str], *, cwd: Any = None, env: Any = None, output: Any = None, **_: Any
+        ) -> subprocess.CompletedProcess[str]:
             self.commands.append(args)
             if args[0] == "pytest":
                 return subprocess.CompletedProcess(args, 0, "", "")
             invocation = Invocation(parse_recipe(("recipe", *MAVEN.split())), args[0], "", "", "", ".", str(Path(cwd).parent.as_posix()))  # type: ignore[arg-type]
-            return fake.execute(invocation, env)
+            return fake.execute(invocation, env, output)
 
         monkeypatch.setattr(mutation_tools, "run_bounded", run_bounded)
         self.store = InMemoryAgentStateStore()
@@ -614,6 +679,18 @@ def test_a_workspace_that_changes_after_approval_stops_the_plan(fake: Fake, monk
     assert agent.commands == []
     call = result.tool_calls[-1]
     assert (call.tool_name, call.status) == ("native_recipe", "failed") and "has changed since; plan again" in call.summary
+
+
+@pytest.mark.parametrize(("held", "settled"), [(False, "failed_no_effect"), (True, "failed_effect_unknown")])
+def test_a_copy_left_behind_is_an_effect(fake: Fake, monkeypatch: pytest.MonkeyPatch, held: bool, settled: str) -> None:
+    recipe = fake.bound(MAVEN)
+    fake.put(fake.root / "late.txt", "x")
+    if held:
+        monkeypatch.setattr("shutil.rmtree", lambda _path: (_ for _ in ()).throw(PermissionError(13, "held")))
+        monkeypatch.setattr(dependency_native, "_CLEANUP_SECONDS", 0)
+    with pytest.raises(CommandStopped) as stopped:
+        fake.run(recipe)
+    assert (stopped.value.outcome, _failure_terminal(stopped.value)) == ("not_started", settled)
 
 
 def test_a_recipe_neither_earns_nor_blocks_a_tests_outcome() -> None:
@@ -704,9 +781,9 @@ def test_a_matching_maven_report_upgrades_what_it_says(rig: World, kept: Fake) -
     assert inventory.status == "ok"
     assert inventory.rows == (
         "module .: com.acme:skew:1 [basis: declared]",
-        "dep org.x:p:1 [compile] declared [basis: native]",
-        "dep org.x:q:1 [compile] declared [basis: native]",
-        "dep org.x:t:1 [test] declared [basis: native]",
+        "dep org.x:p:1 [compile] resolved, declared [basis: native]",
+        "dep org.x:q:1 [compile] resolved, declared [basis: native]",
+        "dep org.x:t:1 [test] resolved, declared [basis: native]",
         "resolved org.x:z:1 [compile] [basis: native]",
     )
     (label,) = inventory.labels
@@ -720,10 +797,9 @@ def test_a_matching_maven_report_upgrades_what_it_says(rig: World, kept: Fake) -
     assert set(advisories.bases) == {"native"} and len(advisories.rows) == 4
     assert advisories.frontier == ("graph coverage native; 1 component(s) of other scopes are not queried",)
     assert session.diff("org.x", "p", "1", phase="explicit").bases.count("native") == 0  # a candidate has no report
-    recipe = parse_recipe(("recipe", *MAVEN.split()))
-    assert recipe is not None
     for result in (inventory, why, conflicts, advisories):
-        assert result.extra_inputs == {f"//native/recipe {MAVEN}": kept.checks.bind(recipe)[0]}
+        ((key, bound),) = result.extra_inputs.items()
+        assert key == f"//native/recipe {MAVEN}" and bound.startswith(f"{kept.bound(MAVEN).binding}:")
 
 
 def test_what_the_report_does_not_select_says_so(rig: World, kept: Fake) -> None:
@@ -731,7 +807,8 @@ def test_what_the_report_does_not_select_says_so(rig: World, kept: Fake) -> None
     kept.run(kept.bound(MAVEN))
     session = answers(rig, kept)
     inventory = session.inventory(phase="explicit")
-    assert "dep org.x:q:2 [compile] resolved; the estimate had 1 [compile] [basis: native]" in inventory.rows
+    shown = inventory.rows.index("dep org.x:q:2 [compile] resolved, declared [basis: native]")
+    assert inventory.rows[shown + 1] == "  the estimate had 1 [compile] declared [basis: estimate]"
     assert "dep org.x:t:1 [test] declared [basis: estimate]" in inventory.rows and STATIC_LABEL in inventory.labels
     assert session.why("org.x", "z", phase="explicit").rows[0] == "org.x:z is not in the resolved graph [basis: native]"
     assert "  not in the resolved graph [basis: native]" in session.conflicts(phase="explicit").rows
@@ -797,10 +874,20 @@ def test_a_damaged_or_unreachable_store_is_said_and_answers_nothing(rig: World, 
     store.values[key], store.down = whole, True
     down = answers(rig, kept).inventory(phase="explicit")
     assert "native" not in down.bases and down.frontier[-1] == "a kept native report was not used: the store could not be read"
-    assert kept.run(kept.bound(MAVEN)).text == "resolved: 4 selected components; the report could not be kept for later answers"
+    assert kept.run(kept.bound(MAVEN)).text == "resolved: 4 selected components; the report may not have been kept for later answers"
     store.down = False
     good = answers(rig, kept).inventory(phase="explicit")
     assert "native" in good.bases and good.frontier == ()
+
+
+def test_a_damaged_or_unreachable_store_is_said_for_gradle_too(rig: World, kept: Fake, caplog: pytest.LogCaptureFixture) -> None:
+    (kept.root / "pom.xml").unlink()
+    workspace(kept.root, {"settings.gradle": b"rootProject.name = 'app'\n", **GRADLE_FILES})
+    kept.store.down = True  # type: ignore[attr-defined]
+    inventory = answers(rig, kept).inventory(phase="explicit")
+    assert "native" not in inventory.bases
+    assert "a kept native report was not used: the store could not be read" in inventory.frontier
+    assert caplog.text.count("the native reports could not be read: ConnectionError") == 1  # not tried again for each configuration
 
 
 def test_a_report_there_was_no_time_to_check_is_said(rig: World, kept: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -841,8 +928,36 @@ def test_the_approval_check_reads_again_what_a_native_answer_rests_on(rig: World
     turn.cancel()
     assert host.verify(receipt) is None
     assert service(rig, kept.root).verify(receipt) == "dependency.input_changed"  # a launch that cannot check it
+    kept.run(kept.bound(MAVEN))
+    assert host.verify(receipt) is None  # the same report made again
+    kept.report = node("com.acme:skew:1", node("org.x:p:1", node("org.x:z:2")), node("org.x:q:1"), scope="")
+    kept.run(kept.bound(MAVEN))
+    assert host.verify(receipt) == "dependency.input_changed"  # the same inputs, and another answer
+    kept.report = SKEW_TREE
+    kept.run(kept.bound(MAVEN))
+    assert host.verify(receipt) is None
     kept.put(kept.home / ".m2/settings.xml", "<settings/>")
     assert host.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_folder_no_recipe_can_name_still_has_its_estimate(rig: World, kept: Fake) -> None:
+    modules = "<packaging>pom</packaging><modules><module>client sdk</module></modules></project>"
+    kept.put(kept.root / "pom.xml", POM.replace("</project>", modules))
+    kept.put(kept.root / "client sdk/pom.xml", SKEWED.decode())
+    inventory = answers(rig, kept).inventory("client sdk", phase="explicit")
+    assert inventory.status == "ok" and "native" not in inventory.bases
+
+
+def test_a_report_for_a_configuration_no_lock_names_is_found(rig: World, kept: Fake) -> None:
+    (kept.root / "pom.xml").unlink()
+    workspace(kept.root, {"settings.gradle": b"rootProject.name = 'app'\n", **GRADLE_FILES})
+    kept.report = _gradle()
+    for name in ("integrationTestRuntimeClasspath", "zz"):
+        kept.run(kept.bound(f"gradle-resolution module=. configuration={name}"))
+    rows = answers(rig, kept).inventory(phase="explicit").rows
+    assert "resolved org.x:a:1.0 in integrationTestRuntimeClasspath, zz [basis: native]" in rows
+    kept.store.values = {key: "[" if value.startswith("[") else value for key, value in kept.store.values.items()}  # type: ignore[attr-defined]
+    assert "native" not in answers(rig, kept).inventory(phase="explicit").bases
 
 
 def test_matching_gradle_reports_answer_for_their_own_configurations(rig: World, kept: Fake) -> None:
@@ -865,7 +980,9 @@ def test_matching_gradle_reports_answer_for_their_own_configurations(rig: World,
         "unresolved": 0,
         "changing": False,
         "nodes": [{"id": name, "project": project, "causes": causes.get(name, ["REQUESTED"])} for name, project in names.items()],
-        "edges": [dict(zip(("from", "to", "requested", "constraint"), edge, strict=True)) for edge in edges],
+        "edges": [
+            dict(zip(("from", "to", "requested", "constraint"), edge, strict=True), module=edge[1].rpartition(":")[0]) for edge in edges
+        ],
     }
     kept.run(kept.bound(GRADLE))
     session = answers(rig, kept)
@@ -905,4 +1022,4 @@ def test_variants_selected_at_two_versions_are_both_the_winner() -> None:
     )
     graph = maven_graph(json.dumps(node("g:app:1", node("g:a:1"), node("g:a:2", classifier="linux"), scope="")).encode())
     result = maven_conflicts(closure, NativeReport("recipe", "b", "2026-12-22T00:00:00Z", graph))  # type: ignore[arg-type]
-    assert "  winner 1, 2 [basis: native]" in result.rows
+    assert "  winner 1, 2 (linux) [basis: native]" in result.rows

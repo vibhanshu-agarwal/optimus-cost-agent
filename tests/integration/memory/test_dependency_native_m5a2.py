@@ -228,6 +228,61 @@ def test_the_gradle_resolution_is_the_real_selection_per_configuration(session: 
     assert {edge.requested for edge in runtime.graph.edges if edge.target == chosen.id} == {"1.7.36", "2.0.17"}
 
 
+HOST_TASK = "gradle-resolution module=app configuration=runtimeClasspath"
+
+
+@pytest.mark.parametrize(
+    ("settings", "script", "reason"),
+    [
+        ("includeBuild '{outside}'\n", "", "outside_build"),
+        ("pluginManagement {{ includeBuild '{outside}' }}\n", "", "outside_build"),
+        ("include 'other'\nproject(':other').projectDir = new File('{outside}')\n", "", "outside_build"),
+        ("", "tasks.register('optimusResolution') {{ doLast {{ new File('{outside}/ran').text = '' }} }}\n", "other_tasks"),
+        ("", "tasks.register('early') {{ doLast {{ new File('{outside}/ran').text = '' }} }}\n", "early"),
+    ],
+)
+def test_a_build_that_reaches_past_its_own_check_is_stopped(
+    session: Session, tmp_path: Path, settings: str, script: str, reason: str
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "settings.gradle").write_text("")
+    (outside / "build.gradle").write_text(f"new File('{outside.as_posix()}/evaluated').text = ''\n")
+    head = settings.format(outside=outside.as_posix())
+    session.put("settings.gradle", f"{head}rootProject.name = 'top'\ninclude 'app', 'lib'\n")
+    more = ""
+    if reason == "early":  # the project hangs its own task on the host's
+        more, reason = "tasks.matching { it.name == 'optimusResolution' }.configureEach { dependsOn(':lib:early') }\n", "other_tasks"
+    session.put("app/build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.36'") + more)
+    session.put("lib/build.gradle", script.format(outside=outside.as_posix()))
+    _, result = session.run(HOST_TASK)
+    assert result is not None and (result.reason, result.graph) == (reason, None)
+    assert not (outside / "ran").exists()
+    if settings.startswith("includeBuild"):
+        assert not (outside / "evaluated").exists()
+
+
+def test_a_build_inside_the_workspace_may_be_included(session: Session) -> None:
+    session.put("settings.gradle", "includeBuild 'logic'\nrootProject.name = 'top'\ninclude 'app'\n")
+    session.put("logic/settings.gradle", "")
+    session.put("logic/build.gradle", "")
+    session.put("buildSrc/build.gradle", "plugins { id 'java' }\n")
+    session.put("app/build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.36'"))
+    assert ids(session.run(HOST_TASK)[1]) == {"org.slf4j:slf4j-api:1.7.36"}
+
+
+def test_a_substituted_module_is_named_as_it_was_asked_for(session: Session, product: Callable[[], DependencySession]) -> None:
+    session.put("settings.gradle", "")
+    swap = (
+        "configurations.all { resolutionStrategy.dependencySubstitution { "
+        "substitute module('org.example:old-api') using module('org.slf4j:slf4j-api:1.7.36') } }\n"
+    )
+    session.put("build.gradle", GRADLE.format("implementation 'org.example:old-api:1.0'") + swap)
+    session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    row = product().conflicts(phase="explicit").rows[0]
+    assert row.startswith("substitution org.slf4j:slf4j-api in runtimeClasspath: requested org.example:old-api:1.0; winner 1.7.36")
+
+
 def test_a_dynamic_gradle_request_is_not_a_fixed_result(session: Session) -> None:
     session.put("settings.gradle", "")
     session.put("build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.+'"))
@@ -253,12 +308,16 @@ def python_project(session: Session, tools: dict[str, str]) -> Session:
     return session
 
 
-def _lock(version: str) -> str:
-    return (
+def _lock(versions: str) -> str:
+    index = 'source = { registry = "https://pypi.org/simple" }'
+    wanted = [f'{{ name = "tiny-pkg", version = "{version}", {index} }}' for version in versions.split()]
+    asked = ", ".join(wanted) if len(wanted) > 1 else '{ name = "tiny-pkg" }'  # as uv writes a lock with branches
+    head = (
         'version = 1\nrevision = 3\nrequires-python = ">=3.12"\n\n[[package]]\nname = "app"\nversion = "0"\nsource = { virtual = "." }\n'
-        'dependencies = [{ name = "tiny-pkg" }]\n\n[package.metadata]\nrequires-dist = [{ name = "tiny-pkg" }]\n\n'
-        f'[[package]]\nname = "tiny-pkg"\nversion = "{version}"\nsource = {{ registry = "https://pypi.org/simple" }}\n'
+        f'dependencies = [{asked}]\n\n[package.metadata]\nrequires-dist = [{{ name = "tiny-pkg" }}]\n\n'
     )
+    package = '[[package]]\nname = "tiny-pkg"\nversion = "{0}"\nsource = {{ registry = "https://pypi.org/simple" }}\n'
+    return head + "\n".join(package.format(version) for version in versions.split())
 
 
 @pytest.mark.parametrize(
@@ -267,6 +326,7 @@ def _lock(version: str) -> str:
         ("1.0", "tiny_pkg", "imported", ""),
         ("1.0", "tiny_pkg.broken", "unresolved", "import_failed"),
         ("2.0", "tiny_pkg", "unresolved", "version"),
+        ("1.0 2.0", "tiny_pkg", "unresolved", "lock_branch"),
         ("1.0", "absent_pkg", "unresolved", "not_installed"),
     ],
 )
@@ -309,13 +369,14 @@ def product(session: Session) -> Iterator[Callable[[], DependencySession]]:
     next(running, None)
 
 
-def independent(session: Session, graph: NativeGraph) -> dict[str, object]:
+def independent(session: Session, graph: NativeGraph, unprinted: list[list[str]]) -> dict[str, object]:
     """The tree in the form case 8's executor writes; here only its shape and the comparison are shown, not independence."""
     files = {
         name: hashlib.sha256((session.root / name).read_bytes()).hexdigest() for name in (".gitignore", "pom.xml")
     }  # target/ is ignored
     nodes = [[node.id, node.scope] for node in graph.nodes if node.id != graph.root]
-    return {"root": graph.root, "files": files, "nodes": nodes, "edges": [[edge.source, edge.target] for edge in graph.edges]}
+    edges = [[edge.source, edge.target] for edge in graph.edges]
+    return {"root": graph.root, "files": files, "nodes": nodes, "edges": edges, "unprinted": unprinted}
 
 
 def test_the_estimate_agrees_with_real_maven(session: Session, product: Callable[[], DependencySession]) -> None:
@@ -327,7 +388,10 @@ def test_the_estimate_agrees_with_real_maven(session: Session, product: Callable
     assert result is not None and result.graph is not None
     assert {node.id for node in result.graph.nodes} == {str(node) for node in closure.nodes}
     assert edges(result) <= {(str(edge.source), str(edge.target)) for edge in closure.edges}
-    assert ev2.native_agrees(independent(session, result.graph), session.checks.inputs(ev2._native_recipe()), closure)
+    inputs = session.checks.inputs(ev2._native_recipe())
+    # what `-Dverbose` adds to this tree: "(org.slf4j:slf4j-api:jar:1.7.36:compile - version managed from 2.0.17; omitted for ...)"
+    second = [["ch.qos.logback:logback-classic:1.5.18", "org.slf4j:slf4j-api:1.7.36", "compile"]]
+    assert ev2.native_agrees(independent(session, result.graph, second), inputs, closure)
     inventory = product().inventory(phase="explicit")
     assert inventory.status == "ok" and set(inventory.bases) == {"declared", "native"}
     assert "resolved ch.qos.logback:logback-core:1.5.18 [compile] [basis: native]" in inventory.rows

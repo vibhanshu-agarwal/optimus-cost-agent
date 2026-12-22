@@ -35,7 +35,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import IO, Any
 
 _CREATE_SUSPENDED = 0x00000004
 _PROCESS_SET_QUOTA = 0x0100
@@ -67,10 +67,10 @@ class ContainmentError(OSError):
 
 class CommandStopped(RuntimeError):
     """A bounded command that did not finish on its own. `outcome` is timed_out, cancelled,
-    containment_failed or stop_unconfirmed; the message is the user's text."""
+    containment_failed or stop_unconfirmed; the message is the user's text. `left_files`: something of it stays on disk."""
 
-    def __init__(self, outcome: str, text: str) -> None:
-        self.outcome = outcome
+    def __init__(self, outcome: str, text: str, *, left_files: bool = False) -> None:
+        self.outcome, self.left_files = outcome, left_files
         super().__init__(text)
 
 
@@ -82,6 +82,7 @@ def run_bounded(
     cwd: str | os.PathLike[str] | None = None,
     env: Mapping[str, str] | None = None,
     end_tree: bool = False,
+    output: IO[bytes] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run `args` contained until it exits, `deadline` (a `time.monotonic()` value) passes or `cancelled()`.
 
@@ -90,15 +91,20 @@ def run_bounded(
     this returns within deadline + `_CLEANUP_SECONDS`. Raises `CommandStopped` for anything but an exit.
     `cwd` and `env` (the whole environment) default to this process's own. With `end_tree`, whatever the root left
     running when it exited is ended too, and an end that cannot be confirmed is a stop that is unconfirmed.
+    With `output`, both streams go to that file and none is held in memory.
     """
     allowed = max(0.0, deadline - time.monotonic())
+    if cancelled():  # what comes before this call, a guard or a copy, takes time too
+        raise CommandStopped("cancelled", "cancelled before it started")
+    if not allowed:
+        raise CommandStopped("timed_out", "timed out before it started")
     try:
         # errors="replace": output that is not valid text must not fail the run (#700); only the exit code is reported
         process = popen(
             args,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE if output is None else output,
+            stderr=subprocess.PIPE if output is None else subprocess.STDOUT,
             text=True,
             errors="replace",
             cwd=cwd,

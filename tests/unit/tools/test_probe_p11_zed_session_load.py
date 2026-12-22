@@ -4294,6 +4294,21 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     if not service_committed:
         expected -= service_paths
     assert (service_paths <= closure) is service_committed
+    release_notes_path = "src/optimus/context/dependency_release_notes.py"  # Plan 12.18 Task 8, imported by the dependency service
+    release_notes_committed = b"dependency_release_notes" in probe.git_cat_file_blob(
+        REPO_ROOT, "HEAD", "src/optimus/context/dependency_service.py"
+    )
+    if not release_notes_committed:
+        expected -= {release_notes_path}
+    assert (release_notes_path in closure) is release_notes_committed
+    native_paths = {  # Plan 12.18 Task 7: the native recipes and their host side
+        "src/optimus/context/dependency_native.py",
+        "src/optimus/guardrails/native_recipe.py",
+    }
+    native_committed = b"NativeChecks" in head_bootstrap
+    if not native_committed:
+        expected -= native_paths
+    assert (native_paths <= closure) is native_committed
     deps_command_path = "src/optimus/context/deps_command.py"  # Plan 12.17 Task 5: the /deps command, imported by the ACP host
     deps_command_committed = b"deps_command" in probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/acp/spec.py")
     if not deps_command_committed:
@@ -4406,6 +4421,8 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         + (3 if dependency_committed else 0)
         + (2 if service_committed else 0)
         + deps_command_committed
+        + release_notes_committed
+        + (2 if native_committed else 0)
     )
 
 

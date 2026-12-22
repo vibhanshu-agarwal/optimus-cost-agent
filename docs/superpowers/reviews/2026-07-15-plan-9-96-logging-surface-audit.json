@@ -5033,6 +5033,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "context_engine.native_answers:NativeReport.receipt:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes the report's closed graph only to hash it for an approval's receipt; the text is kept nowhere.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_the_approval_check_reads_again_what_a_native_answer_rests_on",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "context_engine.selection:render_ordinary_turn:json_serialization",
       "policy": "protocol-only",
       "rationale": "Inspection: render_ordinary_turn serializes one committed turn's already-sanitized ordinary text (the host adapter sanitizes before the engine sees it) as the functional unit the history estimator measures and that maintenance input carries to the host's injected summarizer call; the engine persists and logs nothing.",
@@ -8561,11 +8569,11 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus.context.dependency_native:NativeChecks._result:file_open",
+      "key": "optimus.context.dependency_native:NativeChecks._run_in:file_open",
       "policy": "safe-by-construction",
-      "rationale": "Inspection (Plan 12.18 Task 7): reads the tool's own report from the run's scratch folder, bounded, for the closed projection; anything malformed is refused whole.",
+      "rationale": "Inspection (Plan 12.18 Task 7): creates the file in the run's scratch folder that takes the tool's own output, so none is held in memory; it is read once, bounded, for Maven's plugin check, never shown or logged, and removed with the folder.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/context/test_dependency_native.py::test_a_partial_filtered_or_failed_report_is_unresolved",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
       "evidence_tier": "unit"
     },
     {
@@ -8582,6 +8590,14 @@
       "rationale": "Inspection (Plan 12.18 Task 7): writes the host's fixed scripts and that lock projection into the run's scratch folder, which is removed when the run ends.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.configurations:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when the kept reports could not be read, with the exception's type name only.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_for_gradle_too",
       "evidence_tier": "unit"
     },
     {

@@ -996,27 +996,28 @@ class DependencySession:
             assert estimate.selection.module is not None
             name, module, wanted = MAVEN_TREE, estimate.selection.module.selector, []
         else:
-            # shortcut: the standard class paths and the lock's configurations; list the store's entries if others are asked for
             locked = {name for entry in estimate.lock.entries for name in entry.configurations} if estimate.lock else set()
-            wanted = [*CLASSPATHS, *sorted(locked - set(CLASSPATHS))][:MAX_NATIVE_CONFIGURATIONS]
+            wanted = [*CLASSPATHS, *sorted(locked - set(CLASSPATHS))]
             name, module = GRADLE_RESOLUTION, estimate.module
         if (name, module) not in self._reports:
             words: tuple[str, ...] = ("recipe", name, f"module={module or '.'}")
-            commands = [(*words, f"configuration={item}") for item in wanted] or [words]
             found, unused = [], ""
             try:
                 with self.run.charged(phase) as check:
-                    for recipe in map(parse_recipe, commands):
-                        assert recipe is not None
+                    if wanted:  # what was kept comes first, so the bound never hides a report
+                        wanted = list(dict.fromkeys((*self.native.configurations(module or "."), *wanted)))[:MAX_NATIVE_CONFIGURATIONS]
+                    for command in [(*words, f"configuration={item}") for item in wanted] or [words]:
+                        if (recipe := parse_recipe(command)) is None:
+                            continue  # a folder name no recipe can spell, so none has run there
                         try:
-                            report = self.native.report(recipe, check)
+                            if (report := self.native.report(recipe, check)) is not None:
+                                found.append(report)
                         except NativeUnavailable as refused:
-                            unused = str(refused)
                             if refused.reason == "store_unread":
-                                break  # each try would wait for it again
-                            continue
-                        if report is not None:
-                            found.append(report)
+                                raise  # each try would wait for it again
+                            unused = str(refused)
+            except NativeUnavailable as refused:
+                unused = str(refused)
             except DependencyStop:
                 self._report_unused = "there was no time to check it"  # not remembered: a later phase may look again
                 return ()
