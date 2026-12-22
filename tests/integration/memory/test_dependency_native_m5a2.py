@@ -410,6 +410,52 @@ def test_maven_reads_the_settings_that_were_approved(session: Session, tmp_path:
     assert b'"1.7.36"' in ran[0] and b"2.0.17" not in ran[0]
 
 
+@pytest.mark.parametrize("held", [True, False])
+def test_a_file_that_appears_as_maven_starts_brings_nothing(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    """A repository whose folders are links to this computer's, and two artifacts of its own. Without the host's care the file counts."""
+    repository, marker = tmp_path / "repository", tmp_path / "opt/use-preview"
+    live = session.checks._local_repository()
+    repository.mkdir()
+    for folder in filter(Path.is_dir, live.iterdir()):
+        _link(repository / folder.name, folder)
+    switch = f"<activation><file><exists>{marker.as_posix()}</exists></file></activation>"
+    profile = f"<profiles><profile><id>p</id>{switch}<dependencies>{dependency('p1218.fixture', 'preview', '1')}</dependencies></profile>"
+    for name, more in (("lib", f"{profile}</profiles>"), ("preview", "")):
+        folder = repository / "p1218/fixture" / name / "1"
+        folder.mkdir(parents=True)
+        head = "<modelVersion>4.0.0</modelVersion><groupId>p1218.fixture</groupId>"
+        text = f"<project>{head}<artifactId>{name}</artifactId><version>1</version>{more}</project>"
+        (folder / f"{name}-1.pom").write_text(text, encoding="utf-8")
+        with zipfile.ZipFile(folder / f"{name}-1.jar", "w") as jar:
+            jar.writestr("empty", "")
+    settings = tmp_path / "person/.m2/settings.xml"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(f"<settings><localRepository>{repository.as_posix()}</localRepository></settings>", encoding="utf-8")
+    session.environ |= {"USERPROFILE": str(tmp_path / "person"), "HOME": str(tmp_path / "person")}
+    session.checks = _Kept(workspace_root=session.root, environ=session.environ, store=Store())
+    ran: list[bytes] = []
+    real, result = NativeChecks._keep_absent, NativeChecks._result
+
+    def then_appears(*args) -> None:
+        if held:
+            real(*args)
+        marker.parent.mkdir()
+        marker.touch()
+
+    monkeypatch.setattr(NativeChecks, "_keep_absent", then_appears)
+    monkeypatch.setattr(
+        NativeChecks,
+        "_result",
+        lambda self, r, f, scratch, k: ran.append((scratch / "out/report.json").read_bytes()) or result(self, r, f, scratch, k),
+    )
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("p1218.fixture", "lib", "1")))
+    _, after = session.run("maven-tree module=.")
+    assert after is not None and after.reason == "outside_maven"
+    assert b'"lib"' in ran[0] and (b'"preview"' in ran[0]) is not held
+
+
 def test_a_check_leaves_the_approval_of_the_next_one_standing(session: Session) -> None:
     session.put("settings.gradle", "")
     session.put("build.gradle", GRADLE.format(SLF4J_GRADLE))

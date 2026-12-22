@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from html import escape
 from html.entities import name2codepoint
 from typing import Any, Final
 
@@ -420,29 +421,92 @@ def reject_outside(pom: str, files: Mapping[str, bytes], released: Released, set
                     raise ReportRefused("outside_maven")
 
 
+def pom_note(data: bytes) -> tuple[str, bool, bool]:
+    """The artifact of a POM's parent, whether the POM names a file as `paths_elsewhere` counts them, and whether a property, which a
+    child can change, is part of such a path."""
+    try:
+        document = _xml(data)
+    except ReportRefused:
+        text = data.replace(b"\0", b"")
+        if b"project" in text and re.search(rb"parent|systemPath|exists|missing", text):
+            raise
+        return "", False, False  # no POM, or one that neither names a file nor has a parent that could
+    named = [re.sub(r"\$\{(?:(?:project|pom)\.)?basedir\}", "", field.text or "") for field in _file_fields(document)]
+    parent = document.find("{*}parent/{*}artifactId")
+    return "" if parent is None else (parent.text or "").strip(), bool(named), any("${" in text for text in named)
+
+
+def _file_fields(document: Any) -> list[Any]:
+    """Where a published POM names a file that Maven looks at: a system dependency, or the switch of a profile that can change what the
+    POM brings."""
+    profiles = document.findall("{*}profiles/{*}profile")
+    plugins = "{*}build/{*}plugins/{*}plugin/", "{*}build/{*}pluginManagement/{*}plugins/{*}plugin/"
+    fields = [
+        field
+        for part in (document, *profiles)
+        for place in ("", "{*}dependencyManagement/", *plugins)
+        for field in part.findall(f"{place}{{*}}dependencies/{{*}}dependency/{{*}}systemPath")
+    ]
+    for profile in profiles:
+        if not _SHAPES.isdisjoint(map(_tag, profile)):
+            fields += [field for file in profile.findall("{*}activation/{*}file") for field in file if _tag(field) in ("exists", "missing")]
+    return fields
+
+
 def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str], bound: Callable[[str], bool]) -> set[str]:
-    """The paths outside the workspace copy that Maven looks at because the POM of a dependency, a BOM or a plugin says so: the file of a
-    system dependency, and one that switches on a profile which can change what the POM brings. `known` holds the folders of this
-    computer that a POM can name, and `bound` says whether a path is in a tool that is compared in full. Refuses a path that climbs out
-    of the build's root, or whose text does not settle where it leads."""
+    """The paths outside the workspace copy that Maven looks at because the POM of a dependency, a BOM or a plugin says so. `known` holds
+    the folders of this computer that a POM can name, and `bound` says whether a path is in a tool that is compared in full. Refuses a
+    path that climbs out of the build's root, or whose text does not settle where it leads."""
     chain = _with_parents(None, data, {}, released)
     # a path that only a child's property leads out is one among several: refused, since `without_paths` would not see it
     return {path for document in chain for paths in _named_elsewhere(chain, document, known, bound).values() for path in paths}
 
 
 def without_paths(data: bytes, released: Released, known: Mapping[str, str], bound: Callable[[str], bool], nowhere: str) -> bytes:
-    """The same POM with `nowhere`, a path where nothing ever is, for each path of `paths_elsewhere` that it names itself."""
+    """The same POM, byte for byte, but with `nowhere`, a path where nothing ever is, for each path of `paths_elsewhere` that it names
+    itself. Refuses one where that would change anything else."""
     chain = _with_parents(None, data, {}, released)
     named = _named_elsewhere(chain, chain[0], known, bound)
     if not named:
         return data
-    for element in named:
-        element.text = nowhere
-    for element in chain[0].iter():  # Maven's reader knows no prefixes
-        element.tag = _tag(element)
-        for name in [name for name in element.attrib if name.startswith("{")]:
-            del element.attrib[name]
-    return bytes(ElementTree.tostring(chain[0]))
+    spans, new = _spans(data), data
+    for place, element in reversed(list(enumerate(chain[0].iter()))):  # from the end: what lies before keeps its place
+        if element in named:
+            start, end = spans[place]
+            coding = next((one for one in ("utf-16-le", "utf-16-be") if data.startswith("<".encode(one), start)), "latin-1")
+            opening = f"<{_tag(element)}>"
+            if len(element) or not data.startswith(opening.encode(coding), start):  # a prefix or an attribute, say
+                raise ReportRefused("outside_maven")
+            text = escape(nowhere, quote=False).encode("ascii", "xmlcharrefreplace").decode()
+            new = new[:start] + f"{opening}{text}".encode(coding) + new[end:]
+            element.text = nowhere
+    if _all_of(_xml(new)) != _all_of(chain[0]):
+        raise ReportRefused("outside_maven")
+    return new
+
+
+def _all_of(document: Any) -> list[tuple[Any, ...]]:
+    return [(element.tag, element.attrib, element.text, element.tail, len(element)) for element in document.iter()]
+
+
+def _spans(data: bytes) -> list[tuple[int, int]]:
+    """Where each element starts and where its end tag does, in document order."""
+    spans: list[tuple[int, int]] = []
+    inside: list[int] = []
+
+    class Places:
+        def start(self, _tag: str, _attributes: object) -> None:
+            inside.append(len(spans))
+            spans.append((parser.parser.CurrentByteIndex, 0))
+
+        def end(self, _tag: str) -> None:
+            place = inside.pop()
+            spans[place] = spans[place][0], parser.parser.CurrentByteIndex
+
+    parser = ElementTree.DefusedXMLParser(target=Places(), forbid_dtd=True)
+    parser.feed(_HTML_NAME.sub(lambda found: b"x" * len(found[0]) if found[1] else found[0], data))  # of the same length
+    parser.close()
+    return spans
 
 
 def _named_elsewhere(chain: list[Any], document: Any, known: Mapping[str, str], bound: Callable[[str], bool]) -> dict[Any, set[str]]:
@@ -451,30 +515,26 @@ def _named_elsewhere(chain: list[Any], document: Any, known: Mapping[str, str], 
     for name, folder in known.items():
         values.setdefault(name, set()).add(folder)
     named: dict[Any, set[str]] = {}
-    for element in document.iter():
-        shapes = _tag(element) == "profile" and not _SHAPES.isdisjoint(map(_tag, element))
-        for item in element.iter() if shapes else (element,):
-            if _tag(item) != "systemPath" and not (shapes and _tag(item) in ("exists", "missing")):
+    for field in _file_fields(document):
+        paths, others = set[str](), False
+        for one in _spelled((field.text or "").strip(), values):
+            if one.startswith(_MODULE) or _UNSET.search(one):  # such a POM has no folder: Maven looks nowhere
+                others = True
                 continue
-            paths, others = set[str](), False
-            for one in _spelled((item.text or "").strip(), values):
-                if one.startswith(_MODULE) or _UNSET.search(one):  # such a POM has no folder: Maven looks nowhere
+            one = one[1:].lstrip("\\/") if one.startswith(_ROOT) else one
+            if re.match(r"[\\/]|[A-Za-z]:[\\/]", one) and not any(sign in one for sign in ("${", _ROOT, _MODULE, _NO_PLACE)):
+                if bound(one):
                     others = True
-                    continue
-                one = one[1:].lstrip("\\/") if one.startswith(_ROOT) else one
-                if re.match(r"[\\/]|[A-Za-z]:[\\/]", one) and not any(sign in one for sign in ("${", _ROOT, _MODULE, _NO_PLACE)):
-                    if bound(one):
-                        others = True
-                    else:
-                        paths.add(one)
-                elif _NO_PLACE in one or _leaves(one, 0):
-                    raise ReportRefused("outside_maven")
                 else:
-                    others = True
-            if paths and others:
+                    paths.add(one)
+            elif _NO_PLACE in one or _leaves(one, 0):
                 raise ReportRefused("outside_maven")
-            if paths:
-                named[item] = paths
+            else:
+                others = True
+        if paths and others:
+            raise ReportRefused("outside_maven")
+        if paths:
+            named[field] = paths
     return named
 
 
@@ -630,13 +690,17 @@ def compiler_risk(
     return outside
 
 
+# a name of HTML's for a character; what only looks like one is matched whole, and left
+_HTML_NAME: Final = re.compile(rb"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|&(?!(?:lt|gt|amp|quot|apos);)([A-Za-z0-9]+);", re.S)
+
+
 def _xml(data: bytes) -> Any:
     def character(found: re.Match[bytes]) -> bytes:  # Maven reads HTML's names too, and old POMs have them
-        code = name2codepoint.get(found.group(1).decode())
-        return found.group(0) if code is None else b"&#%d;" % code
+        code = name2codepoint.get(found[1].decode()) if found[1] else None
+        return found[0] if code is None else b"&#%d;" % code
 
     try:
-        return ElementTree.fromstring(re.sub(rb"&([A-Za-z0-9]+);", character, data), forbid_dtd=True)
+        return ElementTree.fromstring(_HTML_NAME.sub(character, data), forbid_dtd=True)
     except ElementTree.ParseError, DefusedXmlException, ValueError, LookupError:
         raise ReportRefused("pom_unread") from None
 

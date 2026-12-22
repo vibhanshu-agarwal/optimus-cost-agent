@@ -17,13 +17,13 @@ from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from context_engine.dependency_evidence import STATIC_LABEL
 from context_engine.native_answers import NativeReport, gradle_conflicts, maven_conflicts
-from context_engine.native_reports import graph_from_json, maven_graph
+from context_engine.native_reports import ReportRefused, graph_from_json, maven_graph, paths_elsewhere, without_paths
 from optimus.agent.directives import AgentDirectiveParseError, bind_edit_base, bind_recipes, parse_agent_plan
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus, AgentToolCall
 from optimus.agent.runner import AgentRunner, _failure_terminal
@@ -572,8 +572,7 @@ def test_the_run_goes_on_as_if_the_file_were_absent_whatever_appears(fake: Fake,
     fake.during = appear
     assert fake.run(fake.bound(MAVEN)).state == "unresolved"  # the person's own build would now differ
     nowhere = f"{fake.runs[-1][0].scratch}/none"
-    plain = text.replace(head, "<project>")
-    assert seen == [plain.replace(gone, nowhere)] and pom.read_text(encoding="utf-8") == text
+    assert seen == [text.replace(gone, nowhere)] and pom.read_text(encoding="utf-8") == text
 
 
 def test_a_parents_path_that_only_a_childs_property_leads_out_refuses(fake: Fake, tmp_path: Path) -> None:
@@ -594,15 +593,97 @@ def test_an_old_pom_with_a_name_of_html_is_read_as_maven_reads_it(fake: Fake, tm
     assert refused(fake, MAVEN) == "outside_maven"
 
 
+@pytest.mark.parametrize("path", ["{}", "<![CDATA[{}]]>"])
+@pytest.mark.parametrize("name", ["top", "<![CDATA[top]]>", "t&#111;p", "<!-- old --> top"])
+def test_a_childs_property_counts_however_its_parent_is_written(fake: Fake, tmp_path: Path, path: str, name: str) -> None:
+    repository = tmp_path / "home/.m2/repository/org/y"
+    more = SDK.format(path.format("${where}/x.jar")) + "<properties><where>${java.home}</where></properties>"
+    fake.put(repository / "top/1/top-1.pom", POM.replace("</project>", f"{more}</project>"))
+    assert fake.bound(MAVEN).binding
+    named = CHILD.replace("<artifactId>top<", f"<artifactId>{name}<")
+    fake.put(repository / "mid/1/mid-1.pom", POM.replace("</project>", f"{named}</project>"))
+    assert fake.bound(MAVEN).binding
+    child = CHILD.replace("<artifactId>top<", "<artifactId>mid<") + "<properties><where>/opt</where></properties>"
+    fake.put(repository / "lib/1/lib-1.pom", POM.replace("</project>", f"{child}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
+def test_a_name_of_html_in_plain_text_is_itself() -> None:
+    pom = POM.replace("</project>", SDK.format("<![CDATA[/opt/&oslash;]]>") + "</project>").encode()
+    assert paths_elsewhere(pom, lambda *_: None, {}, lambda _: False) == {"/opt/&oslash;"}
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "latin-1"])
+def test_only_the_path_itself_is_replaced(encoding: str) -> None:
+    kept = (
+        "<name>S\u00f8r</name><description><![CDATA[Sample &lt; &oslash; markup]]> &oslash; &euro; &amp;</description>"
+        "<!-- <systemPath>/opt/x</systemPath> --><build><plugins><plugin><configuration><dependency><systemPath>/opt/x</systemPath>"
+        "</dependency></configuration></plugin></plugins></build><properties><systemPath>/opt/x</systemPath></properties>"
+    )
+    profile = (
+        "<profiles><profile><properties><exists>/opt/x</exists></properties><activation><file>\r\n<exists>{}</exists></file>"
+        "<property><missing>/opt/x</missing></property></activation></profile></profiles>"
+    )
+    text = f'<?xml version="1.0" encoding="{encoding}"?>\n' + POM.replace("</project>", f"{kept}{profile}{SDK}</project>")
+
+    def rewritten(path: str) -> bytes:
+        return without_paths(text.replace("{}", path).encode(encoding), lambda *_: None, {}, lambda _: False, "/tmp/a & \u00f8/none")
+
+    if encoding == "utf-16":  # HTML's names are not looked for there
+        text = text.replace("&oslash; &euro;", "")
+    expected = text.replace("{}", "/tmp/a &amp; &#248;/none").encode(encoding)
+    assert rewritten("/opt/x") == rewritten("<![CDATA[/opt/x]]>") == rewritten("/opt<!-- a -->/x") == expected
+    for unusual in ('<exists a="b">', "<exists >"):
+        with pytest.raises(ReportRefused, match="outside_maven"):
+            without_paths(
+                text.replace("{}", "/opt/x").replace("\n<exists>", f"\n{unusual}").encode(encoding),
+                lambda *_: None,
+                {},
+                lambda _: False,
+                "/n",
+            )
+
+
+def test_a_link_to_the_jdk_from_elsewhere_is_not_the_jdk(fake: Fake, tmp_path: Path) -> None:
+    """Whoever upgrades the JDK can lead it elsewhere while the check runs."""
+    jdk = Path(fake.checks.current(cast(Any, parse_recipe(("recipe", *MAVEN.split())))).tool.program).parent.parent
+    _folder_link(tmp_path / "current", jdk)
+    pom = tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom"
+    fake.put(pom, POM.replace("</project>", f"{SDK.format('${java.home}/bin/none.jar')}</project>"))
+    assert fake.bound(MAVEN).binding
+    named = (tmp_path / "current/bin/none.jar").as_posix()
+    fake.put(pom, POM.replace("</project>", f"{SDK.format(named)}</project>"))
+    seen: list[str] = []
+    fake.during = lambda: seen.append(Path(fake.runs[-1][0].scratch, "repo/org/y/lib/1/lib-1.pom").read_text(encoding="utf-8"))
+    fake.run(fake.bound(MAVEN))
+    assert seen and named not in seen[0]
+    fake.put(jdk / "bin/none.jar", "")
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
+def test_the_poms_of_a_run_are_bounded(fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("a", "b"):
+        pom = POM.replace("</project>", f"{SDK.format('/opt/x')}<!-- {'x' * 3_000} --></project>")
+        fake.put(tmp_path / f"home/.m2/repository/org/y/{name}/1/{name}-1.pom", pom)
+    bound = fake.bound(MAVEN)
+    monkeypatch.setattr(dependency_native, "_MAX_OUTSIDE", 5_000)
+    with pytest.raises(CommandStopped) as stopped:
+        fake.run(bound)
+    assert stopped.value.outcome == "not_started" and not fake.runs
+
+
+def _folder_link(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True, timeout=30)
+    else:
+        link.symlink_to(target)
+
+
 def test_a_linked_folder_of_the_repository_is_looked_at_as_it_is_copied(fake: Fake, tmp_path: Path) -> None:
     more = ON_A_FILE.format("/opt/x").replace("</activation>", f"</activation>{BROUGHT}")
     fake.put(tmp_path / "shared/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
-    link = tmp_path / "home/.m2/repository/com/vendor"
-    link.parent.mkdir(parents=True)
-    if sys.platform == "win32":
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tmp_path / "shared")], check=True, capture_output=True, timeout=30)
-    else:
-        link.symlink_to(tmp_path / "shared")
+    _folder_link(tmp_path / "home/.m2/repository/com/vendor", tmp_path / "shared")
     seen: list[str] = []
     fake.during = lambda: seen.append(Path(fake.runs[-1][0].scratch, "repo/com/vendor/lib/1/lib-1.pom").read_text(encoding="utf-8"))
     fake.run(fake.bound(MAVEN))
