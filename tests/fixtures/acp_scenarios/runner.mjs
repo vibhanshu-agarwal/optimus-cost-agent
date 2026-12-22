@@ -10,6 +10,7 @@
 // Usage: node runner.mjs <scenario.json> <workspace> <agent-launcher> <out-dir>
 // Exit codes: 0 recorded (results.json written), 2 driver error (results.json carries the error).
 import fs from "node:fs";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { lateWindow } from "./late_release.mjs";
@@ -17,7 +18,7 @@ import { lateWindow } from "./late_release.mjs";
 const packageRoot = path.join(import.meta.dirname, "node_modules", "acpx");
 const { createAcpRuntime, createAgentRegistry } = await import(pathToFileURL(path.join(packageRoot, "dist", "runtime.js")).href);
 
-const [scenarioPath, workspace, launcher, outDir] = process.argv.slice(2);
+const [scenarioPath, workspace, launcher, outDir, lockPython, lockPath, lockHelper] = process.argv.slice(2);
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, "utf8"));
 fs.mkdirSync(outDir, { recursive: true });
 const wire = fs.createWriteStream(path.join(outDir, "wire.ndjson"));
@@ -57,14 +58,57 @@ function workspaceFiles(dir = workspace, prefix = "", files = Object.create(null
   return files;
 }
 
+let lockChild;
+let lockDone;
+let lockError = null;
+let lockReleased = false;
+let lockStderr = "";
+let sessionRequestId;
+const refusal = scenario.setup_refusal === "lock_contention";
+if (refusal && (!lockPython || !lockPath || !lockHelper)) throw new Error("refusal requires explicit lock helper arguments");
+async function acquireLock() {
+  if (lockChild) throw new Error("more than one setup permission request");
+  lockChild = spawn(lockPython, ["-I", lockHelper, lockPath, "15"], { stdio: ["pipe", "pipe", "pipe"] });
+  lockDone = new Promise((resolve) => lockChild.once("close", resolve));
+  lockChild.stdin.on("error", (error) => { lockError ??= String(error); });
+  lockChild.stderr.on("data", (chunk) => { lockStderr += chunk.toString(); });
+  await new Promise((resolve, reject) => {
+    let output = "";
+    const timer = setTimeout(() => reject(new Error("lock acquisition timed out")), 5000);
+    lockChild.once("error", (error) => { clearTimeout(timer); reject(error); });
+    lockChild.once("exit", () => { clearTimeout(timer); reject(new Error("lock helper exited before acquisition")); });
+    lockChild.stdout.on("data", (chunk) => {
+      output += chunk.toString();
+      if (output.includes("released")) lockReleased = true;
+      if (output.includes("\n")) { clearTimeout(timer); output.trim() === "acquired" ? resolve() : reject(new Error("unexpected lock helper output")); }
+    });
+  });
+  record.lockAcquired = true;
+}
 const runtime = createAcpRuntime({
   cwd: workspace,
+  mcpServers: refusal ? [{ type: "http", name: "tools", url: "https://mcp.example.com/v1", headers: [] }] : [],
+  onPermissionRequest: refusal ? async (request) => {
+    try {
+      await acquireLock();
+      const option = request.raw.options.find((item) => item.kind === "allow_once");
+      if (!option) throw new Error("no allow_once option");
+      return { outcome: "selected", optionId: option.optionId };
+    } catch (error) { lockError = String(error); record.lockError = lockError; return undefined; }
+  } : undefined,
   sessionStore,
   agentRegistry: createAgentRegistry({ overrides: { agent: [launcher] } }),
   permissionMode: "deny-all", // a request no step scripts is denied
   nonInteractivePermissions: "deny",
   timeoutMs: scenario.timeoutMs ?? 180000,
-  onAcpMessage: (direction, message) => wire.write(JSON.stringify({ at: new Date().toISOString(), direction, message }) + "\n"),
+  onAcpMessage: (direction, message) => {
+    wire.write(JSON.stringify({ at: new Date().toISOString(), direction, message }) + "\n");
+    if (direction === "outbound" && message.method === "session/new") sessionRequestId = message.id;
+    if (refusal && direction === "inbound" && message.id === sessionRequestId && !message.method) {
+      record.lockHeldAtReply = lockChild?.exitCode === null && !lockReleased;
+      lockChild?.stdin.end();
+    }
+  },
 });
 
 const stubLog = path.join(outDir, "stub-requests.ndjson");
@@ -193,7 +237,17 @@ try {
   }
 } catch (error) {
   record.error = String(error?.stack ?? error);
+  record.lockError = lockError;
 } finally {
+  lockChild?.stdin.end();
+  if (lockDone) {
+    const waitForClose = (ms) => new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), ms);
+      lockDone.then(() => { clearTimeout(timer); resolve(true); });
+    });
+    if (!(await waitForClose(17000))) { lockChild.kill(); await waitForClose(2000); }
+  }
+  if (lockChild) { record.lockExit = lockChild.exitCode; record.lockStderr = lockStderr; record.lockError = lockError; }
   if (handle) await runtime.close({ handle, reason: "scenario done", discardPersistentState: true }).catch(() => {}); // Optimus has no session/close
   await runtime.shutdown?.();
   await new Promise((resolve) => wire.end(resolve));
