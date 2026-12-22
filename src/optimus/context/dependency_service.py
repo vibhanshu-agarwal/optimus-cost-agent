@@ -262,6 +262,31 @@ class GradleEstimate:
     limits: tuple[str, ...]  # catalog and lock files that could not be used, with their reasons
 
 
+def _unread_lines(scan: GradleScan) -> bool:
+    """Whether the build file has lines, other than its own tooling's, that could hold a starter or what sets its version."""
+    return scan.truncated or any(line.reason != "build_tooling" for line in scan.unresolved)
+
+
+def _gradle_starter(estimate: GradleEstimate, artifact: str) -> tuple[set[str | None], bool]:
+    """The versions the module's evidence gives this Boot starter, and whether it states none itself. The lock says what resolved.
+    Without one, everything that could set the version must be readable and agree; otherwise it is None, never a guess."""
+    scan, key = estimate.scan, (BOOT_GROUP, artifact)
+    own = {item.version for item in scan.declarations if (item.group, item.artifact) == key}
+    locked: set[str | None] = {
+        entry.version for entry in (estimate.lock.entries if estimate.lock else ()) if (entry.group, entry.artifact) == key
+    }
+    if locked:
+        return locked, None in own
+    platforms = {(item.group, item.artifact, item.version) for item in scan.declarations if item.kind.endswith("platform")}
+    stated = own - {None} | {version for group, name, version in platforms if (group, name) == (BOOT_GROUP, BOOT_BOM)}
+    if None in own:
+        stated |= {fact.value for fact in scan.facts if fact.kind == "boot_plugin"}
+    # any other platform may set it too; the Cloud BOM manages no Boot starter
+    foreign = any((group, name) not in ((BOOT_GROUP, BOOT_BOM), (CLOUD_GROUP, CLOUD_BOM)) for group, name, _ in platforms)
+    clear = len(stated) == 1 and not foreign and not estimate.limits and not _unread_lines(scan)
+    return stated if clear else {None}, None in own
+
+
 @dataclass(frozen=True)
 class UvEstimate:
     """One uv project's lock projection for an explicit target (Plan 12.18 Task 3). Nothing is resolved or looked up."""
@@ -1080,49 +1105,59 @@ class DependencySession:
         limits = [f"release notes: {unversioned} starter(s) without a readable version were not read"] if unversioned else []
         if len(starters) > MAX_STARTERS:
             limits.append(f"release notes: only the first {MAX_STARTERS} of {len(starters)} starter POMs were read")
+        if isinstance(estimate, GradleEstimate) and (starters or unversioned or base.boot) and _unread_lines(estimate.scan):
+            limits.append("release notes: the build file has lines that could not be read; a starter there has no note")
+        if not notes and not limits:
+            return out
 
         def shown(kept: list[Note]) -> OperationResult:
             left = len(notes) - len(kept)
             room = [f"release notes: {left} of {len(notes)} left out: the answer has no room for them"] if left else []
             return replace(
                 out,
-                status="partial" if limits or room else out.status,
+                status="partial" if out.status == "ok" and (limits or room) else out.status,
                 rows=(*out.rows, *(note.row for note in kept)),
                 citations=merged_citations((*out.citations, *(source for note in kept for source in note.citations))),
                 frontier=(*out.frontier, *limits, *room),
                 extra_models={**out.extra_models, **{name: sha for note in kept for name, sha in note.models}},
             )
 
-        kept = list(notes)
-        while kept and not fits(shown(kept), RESULT_MAX_BYTES):
-            kept.pop()
-        return shown(kept)
+        for count in range(len(notes), -1, -1):
+            if fits(found := shown(list(notes[:count])), RESULT_MAX_BYTES):
+                return found
+        # not even the notice fits: the advice stands as it was, marked partial when that costs none of its rows
+        marked = replace(out, status="partial" if out.status == "ok" else out.status)
+        return marked if fits(marked, RESULT_MAX_BYTES) else out
 
     def _note_starters(
         self, estimate: Estimate | GradleEstimate, base: Baseline, target: Coordinate | None
     ) -> tuple[list[Coordinate], int]:
-        """The declared Boot starters at the version an asked change gives them, then at the version in use; and how many have no
-        readable version. A move of the Boot parent or BOM moves the starters that state no version of their own."""
+        """The declared Boot starters at the version an asked change gives them, then at each version the module's evidence supports;
+        and how many have no such version. A move of the Boot parent or BOM moves the starters that state no version of their own."""
+        declared: list[tuple[str, set[str | None], bool]]  # artifact, its versions, whether it states none itself
         if isinstance(estimate, GradleEstimate):
-            declared = [(item.group, item.artifact, item.version, item.version is None) for item in estimate.scan.declarations]
+            names = sorted({item.artifact for item in estimate.scan.declarations if eligible(item.group, item.artifact)})
+            declared = [(artifact, *_gradle_starter(estimate, artifact)) for artifact in names]
         else:
             assert isinstance(estimate.inventory, Inventory)
-            items = [item for item in estimate.inventory.declarations if item.stop is None]
-            declared = [(item.group, item.artifact, item.version, item.declared_version is None) for item in items]
+            declared = [
+                (item.artifact, {item.version}, item.stop is None and item.declared_version is None)
+                for item in estimate.inventory.declarations
+                if eligible(item.group, item.artifact)  # one that could not be read has no version, and is counted
+            ]
         asked: set[Coordinate] = set()
         used: set[Coordinate] = set()
         unversioned: set[str] = set()
-        for group, artifact, version, follows in declared:
-            if not eligible(group, artifact):
-                continue
+        for artifact, versions, follows in declared:
             moves = {(BOOT_GROUP, artifact)} | ({(BOOT_GROUP, BOOT_PARENT), (BOOT_GROUP, BOOT_BOM)} if follows else set())
-            try:
-                if target is not None and target.key in moves:
-                    asked.add(coordinate(BOOT_GROUP, artifact, target.version))
-                # another Boot baseline the caller asked about stands in for the module's own
-                used.add(coordinate(BOOT_GROUP, artifact, (base.boot if follows and base.alternate else version or base.boot) or ""))
-            except CoordinateRejected:
-                unversioned.add(artifact)
+            if target is not None and target.key in moves:
+                asked.add(Coordinate(BOOT_GROUP, artifact, target.version))
+            # another Boot baseline the caller asked about stands in for the module's own
+            for version in {base.boot} if follows and base.alternate else versions:
+                try:
+                    used.add(coordinate(BOOT_GROUP, artifact, version or ""))
+                except CoordinateRejected:
+                    unversioned.add(artifact)
         return [*sorted(asked), *sorted(used - asked)], len(unversioned)
 
     def _note_reads(self, wanted: list[Coordinate], phase: Phase) -> dict[Coordinate, NoteRead | str]:

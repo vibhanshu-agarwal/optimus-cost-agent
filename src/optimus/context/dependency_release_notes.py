@@ -117,7 +117,7 @@ def release_notes(starters: Sequence[Coordinate], read: Reader, now_ms: int) -> 
             if proof.unusable:
                 out.append(_note(identity, "unknown: the replacement's description cannot be read", source, models))
             elif _ANY in (proof.description or "").lower():
-                out.append(_note(identity, "unknown: the replacement's own POM says it is deprecated too", source, models))
+                out.append(_note(identity, "unknown: the replacement's own description mentions deprecation", source, models))
             else:
                 said = f"{_PHRASE} {successor.artifact} (POM sha256 {note.sha256}, observed {observed}); {successor} verified on Central"
                 found = _note(identity, said, source, models)

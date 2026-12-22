@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -1878,11 +1879,11 @@ def test_depsdev_reads_each_capture_file_once_and_never_past_its_cap(tmp_path: P
     good = path.read_bytes()
     opened: list[str] = []
     real = depsdev._bounded
-    monkeypatch.setattr(depsdev, "_bounded", lambda p: opened.append(p.name) or real(p))
+    monkeypatch.setattr(depsdev, "_bounded", lambda root, name: opened.append(name) or real(root, name))
     problems, _manifest, bodies = depsdev.load(out)
     assert problems == [] and bodies[4] == good and len(opened) == 13  # the manifest and twelve replies
     path.write_bytes(b"x" * (depsdev.MAX_REPLY_BYTES + 1))
-    assert real(path) is None
+    assert real(out, f"replies/{path.name}") is None
     assert depsdev.verify(out) == [f"row 4: reply bytes differ: {row['url']}"]
     path.write_bytes(good)
     # a report is only ever created
@@ -1891,6 +1892,35 @@ def test_depsdev_reads_each_capture_file_once_and_never_past_its_cap(tmp_path: P
     report.write_text("mine", encoding="utf-8")
     assert depsdev.main(["--compare", str(out), "--lock", str(lock), "--report", str(report)]) == 2
     assert report.read_text(encoding="utf-8") == "mine"
+
+
+def test_depsdev_reads_only_regular_files_inside_the_capture(tmp_path: Path) -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    out = tmp_path / "capture"
+    manifest = depsdev.capture(out, depsdev.rehearsal_transport(_rehearsal(tmp_path, _depsdev_replies())), release=None)
+    row = manifest["rows"][4]
+    path, outside = out / "replies" / row["sha256"][4:], tmp_path / "outside"
+    differs = [f"row 4: reply bytes differ: {row['url']}"]
+    path.replace(outside)
+    path.mkdir()
+    assert depsdev.verify(out) == differs
+    path.rmdir()
+    if hasattr(os, "mkfifo"):  # with no writer, a blocking open would wait for ever
+        os.mkfifo(path)
+        assert depsdev.verify(out) == differs
+        path.unlink()
+    try:
+        path.symlink_to(outside)
+    except OSError:
+        pytest.skip("this host does not let the user make a link")
+    assert depsdev.verify(out) == differs  # the right bytes, but not the capture's own file
+    path.unlink()
+    outside.replace(path)
+    assert depsdev.verify(out) == []
+    (out / "replies").replace(tmp_path / "elsewhere")
+    (out / "replies").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    assert len(depsdev.verify(out)) == 12
 
 
 @pytest.mark.parametrize(
@@ -1906,6 +1936,55 @@ def test_depsdev_reads_each_capture_file_once_and_never_past_its_cap(tmp_path: P
                     {"versionKey": {"system": "PYPI", "name": "packaging", "version": "26.3"}, "relation": "SELF"},
                     {"versionKey": {"system": "PYPI", "name": "bad name", "version": "1"}, "relation": "DIRECT"},
                 ]
+            },
+            "malformed",
+        ),
+        (
+            2,
+            {
+                "nodes": [{"versionKey": {"system": "PYPI", "name": "packaging", "version": "26.3"}, "relation": "SELF"}],
+                "error": "resolution failed",
+            },
+            "partial",
+        ),
+        (
+            2,
+            {"nodes": [{"versionKey": {"system": "PYPI", "name": "packaging", "version": "26.3"}, "relation": "SELF", "errors": ["x"]}]},
+            "partial",
+        ),
+        (
+            2,
+            {
+                "nodes": [
+                    {"versionKey": {"system": "PYPI", "name": "packaging", "version": "26.3"}, "relation": "SELF"},
+                    {"versionKey": {"system": "PYPI", "name": "packaging", "version": "26.3"}},
+                ]
+            },
+            "malformed",
+        ),
+        (
+            2,
+            {
+                "nodes": [
+                    {"versionKey": {**{"system": "PYPI", "name": "packaging", "version": "26.3"}, "system": "MAVEN"}, "relation": "SELF"}
+                ]
+            },
+            "malformed",
+        ),
+        (
+            1,
+            {
+                "versionKey": {**{"system": "PYPI", "name": "packaging", "version": "26.3"}, "system": "MAVEN"},
+                "isDeprecated": False,
+                "advisoryKeys": [],
+            },
+            "malformed",
+        ),
+        (
+            0,
+            {
+                "packageKey": {"system": "PYPI", "name": "packaging"},
+                "versions": [{"versionKey": {**{"system": "PYPI", "name": "packaging", "version": "26.3"}, "name": "other"}}],
             },
             "malformed",
         ),
@@ -1934,6 +2013,9 @@ def test_depsdev_missing_or_unusable_evidence_is_never_agreement(tmp_path: Path,
     assert item["coverage"][("package", "version", "dependencies")[kind]] == state
     assert item["compared"] == (kind != 2)  # an empty discrepancy list means agreement only where the graphs were compared
     unknown = {1: ("depsdev_deprecated", "depsdev_advisory_ids"), 2: ("depsdev_graph_errors",)}.get(kind, ())
+    if state == "partial":  # the graph is there but its resolution failed: counted, not compared
+        assert item["depsdev_graph_errors"] == 1
+        unknown = ()
     assert all(item[field] is None for field in unknown)
     whole = [i for i in depsdev.compare(out, lock=lock, corpora=[])["items"] if i["name"] == "requests"][0]
     assert whole["depsdev_deprecated"] is False and whole["depsdev_advisory_ids"] == [] and whole["depsdev_graph_errors"] == 0

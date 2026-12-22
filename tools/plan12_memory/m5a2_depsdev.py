@@ -14,7 +14,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import stat
 import time
 import tomllib
 from collections.abc import Callable, Mapping
@@ -148,10 +150,17 @@ def capture(out: Path, transport: Any, *, release: str | None, clock: Callable[[
     return manifest
 
 
-def _bounded(path: Path) -> bytes | None:
-    """A capture file's bytes, read once and never past the reply cap; None when it is missing or larger."""
+def _bounded(root: Path, name: str) -> bytes | None:
+    """The bytes of the capture's own regular file ``name``, read once and never past the reply cap; else None. A link is not
+    followed out of the capture, and a pipe or device is never waited on."""
+    path = root / name
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with path.open("rb") as file:
+        if path.resolve(strict=True) != root.resolve(strict=True) / name:
+            return None
+        with os.fdopen(os.open(path, flags), "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
             data = file.read(MAX_REPLY_BYTES + 1)
     except OSError:
         return None
@@ -164,7 +173,7 @@ Loaded = tuple[list[str], dict[str, Any], list[bytes | None]]
 def load(out: Path) -> Loaded:
     """Why the capture is not what its manifest records (empty when every reply re-hashes), the manifest, and the very reply
     bytes that were checked, in `_all_urls` order."""
-    data = _bounded(out / "manifest.json")
+    data = _bounded(out, "manifest.json")
     try:
         manifest = json.loads(data or b"")
         if manifest["schema"] != CAPTURE_SCHEMA or [row["url"] for row in manifest["rows"]] != _all_urls():
@@ -182,7 +191,7 @@ def load(out: Path) -> Loaded:
         elif not isinstance(digest, str) or not _SHA.fullmatch(digest):  # also keeps the file name inside `replies/`
             problems.append(f"row {index}: not a digest: {row['url']}")
         else:
-            body = _bounded(out / "replies" / digest[4:])
+            body = _bounded(out, f"replies/{digest[4:]}")
             if body is None or len(body) != row.get("bytes") or _hex(body) != digest:
                 problems.append(f"row {index}: reply bytes differ: {row['url']}")
         bodies.append(body)
@@ -215,10 +224,15 @@ def _objects(value: object) -> list[Mapping[str, Any]]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
-def _key(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
+def _key(row: Mapping[str, Any]) -> tuple[str | None, str | None, str | None]:
+    """A reply row's (ecosystem, name, version)."""
     key = row.get("versionKey")
     key = key if isinstance(key, dict) else {}
-    return _token(key.get("name")), _token(key.get("version"))
+    return _token(key.get("system")), _token(key.get("name")), _token(key.get("version"))
+
+
+def _graph_errors(graph: Mapping[str, Any]) -> int:
+    return sum(bool(row.get("errors")) for row in _objects(graph.get("nodes"))) + bool(graph.get("error"))
 
 
 def _reply(kind: str, system: str, name: str, version: str, row: Mapping[str, Any], body: bytes | None) -> tuple[str, dict[str, Any]]:
@@ -236,21 +250,26 @@ def _reply(kind: str, system: str, name: str, version: str, row: Mapping[str, An
         return "malformed", {}
 
     def asked(entry: Mapping[str, Any]) -> bool:
-        found, at = _key(entry)
-        return found == name and _same(system, version, at)
+        *found, at = _key(entry)
+        return found == [system, name] and _same(system, version, at)
 
-    def whole(rows: object) -> bool:
-        return isinstance(rows, list) and bool(rows) and all(isinstance(r, dict) and None not in _key(r) for r in rows)
+    def whole(rows: object, *prefix: str) -> bool:
+        """A list of rows that each name one version, under this ecosystem (and package)."""
+        good = isinstance(rows, list) and bool(rows) and all(isinstance(row, dict) for row in rows)
+        return good and all(None not in _key(row) and _key(row)[: len(prefix)] == prefix for row in _objects(rows))
 
     if kind == "package":
-        good = value.get("packageKey") == {"system": system, "name": name} and whole(value.get("versions"))
+        good = value.get("packageKey") == {"system": system, "name": name} and whole(value.get("versions"), system, name)
     elif kind == "version":
         advisories = value.get("advisoryKeys")
         good = asked(value) and isinstance(value.get("isDeprecated"), bool) and isinstance(advisories, list)
         good = good and all(isinstance(entry, dict) and _token(entry.get("id")) for entry in advisories or [])
     else:
         nodes = value.get("nodes")
-        good = whole(nodes) and [asked(node) for node in nodes or [] if node.get("relation") == "SELF"] == [True]
+        good = whole(nodes, system) and all(node.get("relation") in ("SELF", "DIRECT", "INDIRECT") for node in _objects(nodes))
+        good = good and [asked(node) for node in _objects(nodes) if node["relation"] == "SELF"] == [True]
+        if good and _graph_errors(value):
+            return "partial", value  # its resolution failed somewhere: what it lists is not the whole graph
     return ("ok", value) if good else ("malformed", {})
 
 
@@ -298,7 +317,7 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
     coverage["ours"] = "absent" if ours is None else "present"
     package, one, graph = (value for _, value in replies)
     listed = _objects(package.get("versions"))
-    default = next((_key(row)[1] for row in listed if row.get("isDefault") is True), None)
+    default = next((_key(row)[2] for row in listed if row.get("isDefault") is True), None)
     published = one.get("publishedAt") if isinstance(one.get("publishedAt"), str) else None
     discrepancies: list[dict[str, Any]] = []
 
@@ -306,7 +325,7 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
         discrepancies.append({"kind": kind, "dependency": dependency, "ours": mine, "depsdev": theirs})
 
     if coverage["package"] == "ok":
-        spelled = sorted(v for _, v in map(_key, listed) if v and _same(system, version, v))
+        spelled = sorted(v for _, _, v in map(_key, listed) if v and _same(system, version, v))
         if not spelled:
             differs("version_not_listed", None, version, None)
         elif version not in spelled:
@@ -322,7 +341,7 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
     compared = coverage["dependencies"] == "ok" and ours is not None
     if compared and ours is not None:
         clean = _pypi_name if system == "PYPI" else str
-        theirs = {clean(n): v for row in nodes if row.get("relation") == "DIRECT" for n, v in [_key(row)] if n}
+        theirs = {clean(n): v for row in nodes if row.get("relation") == "DIRECT" for _, n, v in [_key(row)] if n}
         mine = ours["direct"]
         for dependency in sorted(mine.keys() - theirs.keys()):
             differs("only_ours", dependency, mine[dependency], None)
@@ -348,7 +367,7 @@ def _item(system: str, name: str, version: str, replies: list[tuple[str, dict[st
         "conditional_dependencies": ours["conditional"] if ours else [],
         "depsdev_deprecated": one.get("isDeprecated"),
         "depsdev_advisory_ids": [row["id"] for row in one["advisoryKeys"]] if one else None,
-        "depsdev_graph_errors": sum(bool(row.get("errors")) for row in nodes) + bool(graph.get("error")) if graph else None,
+        "depsdev_graph_errors": _graph_errors(graph) if graph else None,
     }
 
 
