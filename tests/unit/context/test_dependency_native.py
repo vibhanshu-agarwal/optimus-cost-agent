@@ -374,6 +374,8 @@ CHILD = "<parent><groupId>org.y</groupId><artifactId>top</artifactId><version>1<
         ({"w/pom.xml": CHILD, "home/.m2/repository/org/y/top/1/top-1.pom": COMPILER}, "other_jdk"),
         ({"w/pom.xml": CHILD, "home/.m2/repository/org/y/top/1/top-1.pom": "<"}, "pom_unread"),
         ({"w/pom.xml": CHILD.replace(">1<", ">../1<")}, "pom_unread"),
+        ({"w/pom.xml": CHILD.replace("<relativePath/>", "<relativePath>parent-pom.xml</relativePath>")}, "pom_unread"),
+        ({"w/pom.xml": CHILD.replace("<relativePath/>", ""), "pom.xml": ""}, "parent_unread"),  # above the workspace
     ],
 )
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
@@ -385,6 +387,16 @@ def test_compile_refuses_a_compiler_it_does_not_name(fake: Fake, tmp_path: Path,
         assert refused(fake, BUILD) == reason
     else:
         assert fake.bound(BUILD).binding
+
+
+def test_compile_is_bound_to_the_parents_it_takes_from_the_repository(fake: Fake) -> None:
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{CHILD}</project>"))
+    parent = fake.home / ".m2/repository/org/y/top/1/top-1.pom"
+    fake.put(parent, POM)
+    recipe = fake.bound(BUILD)
+    fake.put(parent, POM.replace("</project>", "<name>installed again</name></project>"))
+    with pytest.raises(CommandStopped, match="has changed since"):
+        fake.run(recipe)
 
 
 def test_gradle_is_told_of_no_other_jdk(fake: Fake) -> None:
@@ -463,7 +475,7 @@ def test_an_import_is_bound_to_the_python_the_environment_was_made_from(fake: Fa
         assert fake.bound(UV).binding != before
     config = fake.root / ".venv/pyvenv.cfg"
     written = config.read_text(encoding="utf-8")
-    for line in (" Include-System-Site-Packages=TRUE\n", "\n"):
+    for line in (" Include-System-Site-Packages=TRUE\n", "\n", f"# note\u2028{NO_SYSTEM}"):  # Python goes on past that separator
         fake.put(config, written.replace(NO_SYSTEM, line))
         assert refused(fake, UV) == "system_packages"
 
@@ -1134,14 +1146,31 @@ GRAPH = {
 }
 
 
-@pytest.mark.parametrize("why", ["", "local_inputs", "settings"])
+def test_a_neighbour_that_is_not_the_parent_leaves_the_repositorys(kept: Fake) -> None:
+    kept.put(kept.root / "pom.xml", pom("org.example:top:1").decode())  # the same name and version in another group
+    parent = "<parent><groupId>org.y</groupId><artifactId>top</artifactId><version>1</version></parent>"
+    kept.put(kept.root / "sub/pom.xml", SKEWED.decode().replace("</project>", f"{parent}</project>"))
+    assert "not kept" not in kept.run(kept.bound("maven-tree module=sub")).text
+    stored(kept, "org.y:top:1", origin="")
+    assert "not kept" in kept.run(kept.bound("maven-tree module=sub")).text
+
+
+def test_a_version_folder_too_wide_to_look_through_is_not_relied_on(kept: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    stored(kept, "org.x:p:1", origin="central")
+    recipe = kept.bound(MAVEN)
+    assert "not kept" not in kept.run(recipe).text
+    monkeypatch.setattr(dependency_native, "_MAX_VERSION_FILES", 1)
+    assert "not kept" in kept.run(recipe).text
+
+
+@pytest.mark.parametrize("why", ["", "moving_inputs", "settings"])
 def test_a_gradle_report_is_kept_only_when_its_build_inputs_cannot_change(kept: Fake, why: str) -> None:
     kept.put(kept.root / "settings.gradle", "")
     kept.put(kept.root / "build.gradle", "")
     kept.report = GRAPH
     if why == "settings":  # where mavenLocal() lies is not known; a build that does not use it can still be checked
         kept.put(kept.home / ".m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>")
-    if why == "local_inputs":  # what the host's own script leaves
+    if why == "moving_inputs":  # what the host's own script leaves
         kept.during = lambda: Path(kept.runs[-1][0].scratch, "out", why).touch()
     result = kept.run(kept.bound(GRADLE))
     assert (result.state, "not kept" in result.text) == ("resolved", bool(why))
@@ -1156,10 +1185,10 @@ def test_a_late_or_cancelled_check_of_the_origins_keeps_nothing(kept: Fake, monk
     seen: list[str] = []
     look = dependency_native._put_here
 
-    def slow(folder: Path, version: str) -> bool:
+    def slow(folder: Path, version: str, check: Any) -> bool:
         seen.append(version)
         now[0] = 1000.0
-        return look(folder, version)
+        return look(folder, version, lambda: None)
 
     monkeypatch.setattr(dependency_native, "_put_here", slow)
     result = kept.run(recipe)

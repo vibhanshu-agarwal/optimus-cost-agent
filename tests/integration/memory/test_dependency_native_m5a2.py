@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import Decimal
@@ -279,6 +280,54 @@ def test_a_report_whose_build_can_take_a_plugin_or_catalog_from_this_computer_is
     session.put("build.gradle", GRADLE.format(SLF4J_GRADLE))
     for path, text in more.items():
         session.put(path, text)
+    summary, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
+    assert ("not kept for later answers" not in summary) is kept
+
+
+def published(session: Session, name: str, version: str) -> None:
+    """One version of com.acme:<name> in a Maven repository that the workspace holds; `catalog` as Gradle publishes a version catalog."""
+    stem, folder = f"{name}-{version}", f"repo/com/acme/{name}/{version}"
+    catalog = name == "catalog"
+    marker = "<!-- do_not_remove: published-with-gradle-metadata -->" if catalog else ""
+    ids = f"<groupId>com.acme</groupId><artifactId>{name}</artifactId><version>{version}</version>"
+    session.put(f"{folder}/{stem}.pom", f"<project>{marker}<modelVersion>4.0.0</modelVersion>{ids}</project>")
+    listed = f"<versioning><versions><version>{version}</version></versions></versioning>"
+    session.put(f"repo/com/acme/{name}/maven-metadata.xml", f"<metadata><groupId>com.acme</groupId>{listed}</metadata>")
+    if not catalog:
+        with zipfile.ZipFile(session.root / f"{folder}/{stem}.jar", "w") as jar:
+            jar.writestr("empty.txt", "")
+        return
+    file = {"name": f"{stem}.toml", "url": f"{stem}.toml"}
+    attributes = {"org.gradle.category": "platform", "org.gradle.usage": "version-catalog"}
+    component = {"group": "com.acme", "module": name, "version": version}
+    variants = [{"name": "versionCatalogElements", "attributes": attributes, "files": [file]}]
+    session.put(f"{folder}/{stem}.module", json.dumps({"formatVersion": "1.1", "component": component, "variants": variants}))
+    session.put(f"{folder}/{stem}.toml", '[versions]\nabc = "1"\n')
+
+
+@pytest.mark.parametrize(
+    ("version", "asked", "kept"), [("1.0", "1.0", True), ("1.0-SNAPSHOT", "1.0-SNAPSHOT", False), ("1.0", "1.+", False)]
+)
+@pytest.mark.parametrize("place", ["catalog", "settings", "build", "buildSrc"])
+def test_a_report_whose_build_takes_a_moving_version_is_not_kept(
+    session: Session, place: str, version: str, asked: str, kept: bool
+) -> None:
+    if place == "catalog" and asked == "1.+":
+        pytest.skip("Gradle takes one exact version of a catalog")
+    name = "catalog" if place == "catalog" else "lib"
+    published(session, name, version)
+    repository = 'repositories { maven { url = uri("$rootDir/repo") } }'
+    script = f"buildscript {{ {repository}\ndependencies {{ classpath 'com.acme:lib:{asked}' }} }}\n"
+    catalog = f"versionCatalogs {{ create('deps') {{ from('com.acme:catalog:{asked}') }} }}"
+    settings = {"catalog": f"dependencyResolutionManagement {{ {repository}\n{catalog} }}\n", "settings": script}
+    session.put("settings.gradle", settings.get(place, ""))
+    session.put("build.gradle", (script if place == "build" else "") + GRADLE.format(SLF4J_GRADLE))
+    if place == "buildSrc":
+        inner = "repositories { maven { url = uri('../repo') } }"
+        session.put(
+            "buildSrc/build.gradle", f"plugins {{ id 'java' }}\n{inner}\ndependencies {{ implementation 'com.acme:lib:{asked}' }}\n"
+        )
     summary, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
     assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
     assert ("not kept for later answers" not in summary) is kept

@@ -14,7 +14,7 @@ from typing import Any, Final
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
-from context_engine.maven_model import CoordinateRejected, PomModel, PomRejected, coordinate, is_release, project_pom
+from context_engine.maven_model import CoordinateRejected, Parent, PomModel, PomRejected, coordinate, is_release, project_pom
 
 MAX_REPORT_BYTES: Final = 4 * 1024 * 1024
 MAX_NODES: Final = 5_000
@@ -282,14 +282,7 @@ def maven_project_risk(module_pom: str, files: Mapping[str, bytes], exists: Call
         if beside is not None and beside not in files and (beside.startswith("../../") or exists(beside)):
             raise ReportRefused("parent_unread")  # the project's own Maven would read it; in the copy the repository's would stand in
         found = models.get(beside) if beside is not None else None
-        # Maven takes the POM beside it only when all three match, and the repository's when they do not
-        named = found is not None and (*key_of(found), found.version or (found.parent.version if found.parent else None))
-        if (
-            beside is not None
-            and found is not None
-            and named == (parent.group, parent.artifact, parent.version)
-            and len(chain) <= len(models)
-        ):
+        if beside is not None and found is not None and _is_parent(found, parent) and len(chain) <= len(models):
             chain.append(found)
             path = beside
             continue
@@ -314,6 +307,12 @@ def maven_project_risk(module_pom: str, files: Mapping[str, bytes], exists: Call
             raise ReportRefused("workspace_module")
 
     return judge
+
+
+def _is_parent(beside: PomModel, parent: Parent) -> bool:
+    """Maven takes the POM beside it only when all three match, and the repository's when they do not."""
+    group, version = (beside.parent.group, beside.parent.version) if beside.parent else (None, None)
+    return (beside.group or group or "", beside.artifact, beside.version or version) == (parent.group, parent.artifact, parent.version)
 
 
 def pom_sources(data: bytes) -> tuple[tuple[str, str, str], ...]:
@@ -341,7 +340,7 @@ def module_sources(module_pom: str, files: Mapping[str, bytes]) -> list[tuple[st
         parent = project_pom(files[path]).parent
         sources += pom_sources(files[path])
         beside = _parent_path(path, parent.relative_path) if parent else None
-        if parent is None or beside is None or beside not in files or project_pom(files[beside]).artifact != parent.artifact:
+        if parent is None or beside is None or beside not in files or not _is_parent(project_pom(files[beside]), parent):
             break
         sources.pop()
         path = beside
@@ -353,8 +352,12 @@ def names_compiler(data: bytes) -> bool:
     return any(_chooses_jdk(element) for element in _xml(data).iter())
 
 
-def compiler_risk(root_pom: str, files: Mapping[str, bytes], released: Callable[[str, str, str], bytes | None]) -> None:
-    """Refuses a reactor of which any POM names a compiler of its own, a parent from the local repository included: `released` reads one."""
+def compiler_risk(
+    root_pom: str, files: Mapping[str, bytes], released: Callable[[str, str, str], bytes | None], exists: Callable[[str], bool]
+) -> dict[str, bytes]:
+    """Refuses a reactor of which any POM names a compiler of its own, a parent from the local repository included: `released` reads one.
+    Returns those parents. `exists` is `maven_project_risk`'s."""
+    outside: dict[str, bytes] = {}
     paths, parents, seen = [root_pom], list[tuple[str, str, str]](), set[object]()
     while paths or parents:
         source = paths.pop() if paths else parents.pop()
@@ -366,6 +369,8 @@ def compiler_risk(root_pom: str, files: Mapping[str, bytes], released: Callable[
             continue
         if names_compiler(data):
             raise ReportRefused("other_jdk")
+        if not isinstance(source, str):
+            outside[":".join(source)] = data
         document = _xml(data)
         beside = []
         for element in document:
@@ -376,9 +381,14 @@ def compiler_risk(root_pom: str, files: Mapping[str, bytes], released: Callable[
         if isinstance(source, str):
             beside += [(element.text or "").strip() for element in document.iter() if _tag(element) == "module"]
             for path in (_parent_path(source, relative) for relative in beside):
-                if path is not None and ("${" in path or not path.endswith("pom.xml")):
+                if path is None:
+                    continue
+                if "${" in path or path.rpartition("/")[2] != "pom.xml":  # no other name is kept to be read here
                     raise ReportRefused("pom_unread")
-                paths += [path] if path else []
+                if path not in files and (path.startswith("../../") or exists(path)):
+                    raise ReportRefused("parent_unread")  # Maven itself would read it; the copy does not hold it
+                paths.append(path)
+    return outside
 
 
 def _xml(data: bytes) -> Any:

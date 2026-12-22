@@ -67,6 +67,7 @@ _log = logging.getLogger(__name__)
 MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _MAX_OUTSIDE: Final = 64 * 1024 * 1024  # one file read whole from outside the workspace
+_MAX_VERSION_FILES: Final = 1_000  # of one version in the local repository
 _SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
 _CLEANUP_SECONDS: Final = 5.0
 _KEY: Final = "odeps:v1:native:"
@@ -132,7 +133,7 @@ REASONS: Final = {
     "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
-    "parent_unread": "a parent POM the project names is hidden, above the workspace, or not named pom.xml",
+    "parent_unread": "a POM the project names is hidden, above the workspace, or not named pom.xml",
     "pom_unread": "a POM the module needs cannot be read",
     "workspace_module": "another module of this workspace would come from the local repository",
     "snapshot": "a version involved can change under the same name",
@@ -499,11 +500,11 @@ class NativeChecks:
             home, version, entry = self._maven()
             self._check_mvn_folder(root, kept)
             repository = self._local_repository(home)
-            if recipe.name == COMPILE:
-                self._reject_other_compiler(root, kept, repository, home)
             settings = {name: self._outside(self._home / ".m2" / name) for name in _MAVEN_SETTINGS}
             name, writes = "Maven", self._shown(repository)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
+            if recipe.name == COMPILE:
+                digests["parents"] = self._outside_parents(root, kept, repository, home)
             if recipe.name == MAVEN_TREE:
                 digests["plugin"] = self._plugin(repository)
         return _Tool(
@@ -587,7 +588,9 @@ class NativeChecks:
         written = _text(config)
         # as Python itself reads it; without a word on it, Python takes them
         stated = {
-            key.strip().lower(): value.strip() for key, found, value in (line.partition("=") for line in written.splitlines()) if found
+            key.strip().lower(): value.strip()
+            for key, found, value in (line.partition("=") for line in re.split(r"\r\n?|\n", written))
+            if found
         }
         if stated.get("include-system-site-packages", "").lower() != "false":
             raise NativeUnavailable("system_packages")
@@ -663,7 +666,7 @@ class NativeChecks:
                         check()
                         if each.is_dir():
                             waiting.append((group, artifact, each.name))
-                elif _put_here(folder, version):
+                elif _put_here(folder, version, check):
                     return True
                 elif (pom := folder / version / f"{artifact}-{version}.pom").is_file():
                     waiting += pom_sources(_contents(pom))
@@ -671,8 +674,9 @@ class NativeChecks:
             return True
         return False
 
-    def _reject_other_compiler(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> None:
-        """`compile` answers for one JDK: nothing it is made from may name another, or a compiler program."""
+    def _outside_parents(self, root: str, kept: Mapping[str, bytes], repository: Path, maven: Path) -> str:
+        """The parents `compile` takes from the local repository, by content: one installed again there compiles another way. It answers
+        for one JDK, so nothing it is made from may name another, or a compiler program."""
 
         def released(group: str, artifact: str, version: str) -> bytes | None:
             coordinate(group, artifact, version)
@@ -683,7 +687,8 @@ class NativeChecks:
             for settings in (self._home / ".m2" / "settings.xml", maven / "conf" / "settings.xml"):
                 if settings.is_file() and names_compiler(_contents(settings)):
                     raise NativeUnavailable("other_jdk")
-            compiler_risk(_under(root, "pom.xml"), kept, released)
+            found = compiler_risk(_under(root, "pom.xml"), kept, released, lambda path: os.path.lexists(self._root / path))
+            return _canonical({name: _sha(data) for name, data in found.items()})
         except ReportRefused as refused:
             raise NativeUnavailable(refused.reason) from None
         except OSError, CoordinateRejected:
@@ -848,9 +853,9 @@ class NativeChecks:
         with suppress(_Late):
             still()
         if result.graph is not None and self._store is not None:
-            why = "something it rests on may have been installed on this computer, and can change under the same version"
+            why = "something it rests on, or a plugin or catalog of its build, can change under the same version"
             try:
-                made_here = (scratch / "out" / "local_inputs").exists() or self._made_here(prepared, result.graph, still)
+                made_here = (scratch / "out" / "moving_inputs").exists() or self._made_here(prepared, result.graph, still)
                 still()
             except _Late:
                 made_here, why = True, "there was no time left to check what it rests on"
@@ -921,13 +926,19 @@ def _places(*folders: Path) -> str:
     return _canonical([os.path.realpath(folder) for folder in folders])
 
 
-def _put_here(artifact: Path, version: str) -> bool:
+def _put_here(artifact: Path, version: str, check: Callable[[], None]) -> bool:
     """Whether a version in the local repository was installed there, or does not say which remote repository it came from."""
     local = artifact / "maven-metadata-local.xml"  # Maven's and Gradle's own list of what they installed
     if local.is_file() and f"<version>{version}</version>".encode() in _contents(local):
         return True
     folder = artifact / version
-    files = [file.name for file in folder.iterdir() if file.suffix in (".pom", ".jar", ".module")] if folder.is_dir() else []
+    files = []
+    for count, file in enumerate(folder.iterdir() if folder.is_dir() else ()):
+        check()
+        if count >= _MAX_VERSION_FILES:
+            return True
+        if file.suffix in (".pom", ".jar", ".module"):
+            files.append(file.name)
     if not files:
         return False
     record = folder / "_remote.repositories"
@@ -1113,7 +1124,9 @@ def _remove(scratch: Path) -> bool:
 _HOST_FILES: Final = {
     "report.init.gradle": """\
 import groovy.json.JsonOutput
+import org.gradle.api.artifacts.DependencyResolutionListener
 import org.gradle.api.artifacts.ExternalModuleDependency
+import org.gradle.api.artifacts.ResolvableDependencies
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentSelector
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
@@ -1127,11 +1140,23 @@ def refuse = { reason ->
     new File(output.parentFile, reason).text = ''
     throw new GradleException(reason)
 }
-// what decides the build itself, a plugin or a version catalog, is in no resolved graph: say when it can come from a folder elsewhere
+// what decides the build itself, a plugin or a version catalog, is not in the report's graph: say when it can change under its name,
+// as a moving version, or as anything from a folder elsewhere
+def moving = { new File(output.parentFile, 'moving_inputs').text = '' }
+def moves = { version -> version.toUpperCase().endsWith('SNAPSHOT') || version.startsWith('latest.') || version.any { '[](),+'.contains(it) } }
+gradle.addListener(new DependencyResolutionListener() {
+    void beforeResolve(ResolvableDependencies dependencies) {}
+    void afterResolve(ResolvableDependencies dependencies) {
+        def result = dependencies.resolutionResult
+        if (result.allComponents.any { it.id instanceof ModuleComponentIdentifier && moves(it.id.version) } ||
+            result.allDependencies.any { it.requested instanceof ModuleComponentSelector && moves(it.requested.version) } ||
+            dependencies.dependencies.any { it instanceof ExternalModuleDependency && it.changing }) moving()
+    }
+})
 def buildInputs = { repositories ->
     def elsewhere = { folder -> !folder.canonicalFile.toPath().startsWith(work) }
     if (repositories.any { (it.hasProperty('url') && it.url?.scheme == 'file' && elsewhere(new File(it.url))) ||
-            (it.hasProperty('dirs') && it.dirs.any(elsewhere)) }) new File(output.parentFile, 'local_inputs').text = ''
+            (it.hasProperty('dirs') && it.dirs.any(elsewhere)) }) moving()
 }
 def inside = { folders -> if (!folders.every { it.canonicalFile.toPath().startsWith(work) }) refuse('outside_build') }
 
