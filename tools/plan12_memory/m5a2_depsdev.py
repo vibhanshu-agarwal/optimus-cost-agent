@@ -61,7 +61,7 @@ ASSUMPTIONS: Final = (
     "dependency with a marker is listed as conditional and not compared.",
     "Maven is compared with the direct compile and runtime jar dependencies the version's own POM declares; a version the "
     "POM leaves to a property, parent or BOM is not compared.",
-    "uv.lock holds the versions this repository resolved; deps.dev resolves the newest allowed versions, so a version "
+    "uv.lock holds the versions this repository resolved; deps.dev resolved a generic install when captured, so a version "
     "difference is not by itself an error in either source.",
     "No Central publication listing is in our evidence for the Maven cohort, so Maven publish times are not compared.",
     "deps.dev documents GetDependencies as deprecated; it stops working on 2027-05-20 (docs.deps.dev/api/v3).",
