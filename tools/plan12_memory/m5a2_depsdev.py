@@ -150,9 +150,19 @@ def capture(out: Path, transport: Any, *, release: str | None, clock: Callable[[
     return manifest
 
 
-def _bounded(root: Path, name: str) -> bytes | None:
+Pinned = tuple[Path, os.stat_result]
+
+
+def _pinned(out: Path) -> Pinned:
+    """The capture folder's real path and identity, taken once: every read of one load is of this folder."""
+    root = out.resolve(strict=True)
+    return root, os.lstat(root)
+
+
+def _bounded(pinned: Pinned, name: str) -> bytes | None:
     """The bytes of the capture's own regular file ``name``, read once and never past the reply cap; else None. A link is not
     followed out of the capture, and a pipe or device is never waited on."""
+    root, home = pinned
     path = root / name
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -161,7 +171,8 @@ def _bounded(root: Path, name: str) -> bytes | None:
             # after the open, so a folder swapped under it is seen: what was opened must be the capture's own file
             if not (
                 stat.S_ISREG(opened.st_mode)
-                and path.resolve(strict=True) == root.resolve(strict=True) / name
+                and path.resolve(strict=True) == path
+                and os.path.samestat(home, os.lstat(root))
                 and os.path.samestat(opened, os.lstat(path))
             ):
                 return None
@@ -177,12 +188,13 @@ Loaded = tuple[list[str], dict[str, Any], list[bytes | None]]
 def load(out: Path) -> Loaded:
     """Why the capture is not what its manifest records (empty when every reply re-hashes), the manifest, and the very reply
     bytes that were checked, in `_all_urls` order."""
-    data = _bounded(out, "manifest.json")
     try:
+        pinned = _pinned(out)
+        data = _bounded(pinned, "manifest.json")
         manifest = json.loads(data or b"")
         if manifest["schema"] != CAPTURE_SCHEMA or [row["url"] for row in manifest["rows"]] != _all_urls():
             return ["the manifest does not list the fixed URLs"], {}, []
-    except ValueError, KeyError, TypeError, RecursionError:
+    except OSError, ValueError, KeyError, TypeError, RecursionError:
         return ["no readable manifest"], {}, []
     manifest["sha256"] = _hex(data or b"")
     problems: list[str] = []
@@ -195,7 +207,7 @@ def load(out: Path) -> Loaded:
         elif not isinstance(digest, str) or not _SHA.fullmatch(digest):  # also keeps the file name inside `replies/`
             problems.append(f"row {index}: not a digest: {row['url']}")
         else:
-            body = _bounded(out, f"replies/{digest[4:]}")
+            body = _bounded(pinned, f"replies/{digest[4:]}")
             if body is None or len(body) != row.get("bytes") or _hex(body) != digest:
                 problems.append(f"row {index}: reply bytes differ: {row['url']}")
         bodies.append(body)

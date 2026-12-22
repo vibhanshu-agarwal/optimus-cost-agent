@@ -99,8 +99,12 @@ BOOT_PLUGIN = "org.springframework.boot"
 # rules this scanner does not interpret that can set another version than the one a declaration states
 _VERSION_RULE = re.compile(
     r"\b(?:resolutionStrategy|dependencySubstitution|dependencyManagement|eachDependency|force|useVersion|useTarget|strictly)\b"
-    r"|\bapply\s*\(?\s*from\b|spring-boot\.version"
+    r"|\bapply\s*\(?\s*from\b"
 )
+_VERSION_PROPERTY = re.compile(r"""(['"])spring-boot\.version\1""")
+# extending a configuration only adds to it; these can take away what the standard ones reach
+_INHERITANCE_RULE = re.compile(r"\b(?:setExtendsFrom|getExtendsFrom)\b|\bextendsFrom\s*(?:=|-=|\.)")
+_LITERAL_TEXT = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""", re.S)
 
 
 class GradleRejected(ValueError):
@@ -143,6 +147,7 @@ class GradleScan:
     truncated: bool = False
     facts: tuple[BaselineFact, ...] = ()
     version_rules: bool = False  # the file holds a rule that can set another version than a declaration states
+    inheritance_rules: bool = False  # the file changes what a configuration inherits, so RESOLVED_IN may not hold
 
 
 @dataclass(frozen=True)
@@ -745,8 +750,15 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
             scanner.leave()
         elif segment:
             scanner.statement(segment, line)
-    rules = any(_VERSION_RULE.search(segment) for _kind, segment, _line in segments)
-    return GradleScan(tuple(scanner.declarations), tuple(scanner.unresolved), scanner.truncated, tuple(scanner.facts), rules)
+    code = [_LITERAL_TEXT.sub("''", segment) for _kind, segment, _line in segments]  # a rule is code, never prose in a string
+    return GradleScan(
+        tuple(scanner.declarations),
+        tuple(scanner.unresolved),
+        scanner.truncated,
+        tuple(scanner.facts),
+        version_rules=any(map(_VERSION_RULE.search, code)) or any(_VERSION_PROPERTY.search(segment) for _kind, segment, _line in segments),
+        inheritance_rules=any(map(_INHERITANCE_RULE.search, code)),
+    )
 
 
 def _segments(text: str) -> list[tuple[Literal["open", "close", "statement"], str, int]]:

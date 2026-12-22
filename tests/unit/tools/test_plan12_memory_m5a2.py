@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -1883,7 +1884,7 @@ def test_depsdev_reads_each_capture_file_once_and_never_past_its_cap(tmp_path: P
     problems, _manifest, bodies = depsdev.load(out)
     assert problems == [] and bodies[4] == good and len(opened) == 13  # the manifest and twelve replies
     path.write_bytes(b"x" * (depsdev.MAX_REPLY_BYTES + 1))
-    assert real(out, f"replies/{path.name}") is None
+    assert real(depsdev._pinned(out), f"replies/{path.name}") is None
     assert depsdev.verify(out) == [f"row 4: reply bytes differ: {row['url']}"]
     path.write_bytes(good)
     # a report is only ever created
@@ -1929,6 +1930,26 @@ def test_depsdev_reads_only_regular_files_inside_the_capture(tmp_path: Path, mon
     (out / "replies").replace(tmp_path / "elsewhere")
     (out / "replies").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
     assert len(depsdev.verify(out)) == 12
+
+
+def test_depsdev_reads_one_capture_folder_even_when_another_takes_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.plan12_memory import m5a2_depsdev as depsdev
+
+    out, first = tmp_path / "capture", tmp_path / "first"
+    depsdev.capture(out, depsdev.rehearsal_transport(_rehearsal(tmp_path, _depsdev_replies())), release=None)
+    real = depsdev._bounded
+
+    def swap(root: Any, name: str) -> bytes | None:
+        data = real(root, name)
+        if name == "manifest.json":  # the same bytes, in another folder of the same name
+            out.replace(first)
+            shutil.copytree(first, out)
+        return data
+
+    monkeypatch.setattr(depsdev, "_bounded", swap)
+    assert len(depsdev.verify(out)) == 12
+    monkeypatch.undo()
+    assert depsdev.verify(out) == [] and depsdev.verify(tmp_path / "nowhere") == ["no readable manifest"]
 
 
 @pytest.mark.parametrize(

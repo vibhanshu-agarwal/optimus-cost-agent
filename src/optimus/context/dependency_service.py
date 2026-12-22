@@ -30,7 +30,7 @@ from datetime import UTC, date, datetime
 from fnmatch import fnmatchcase
 from importlib import resources
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 from packaging.specifiers import SpecifierSet
 
@@ -268,43 +268,61 @@ def _unread_lines(scan: GradleScan) -> bool:
     return scan.truncated or any(line.reason != "build_tooling" for line in scan.unresolved)
 
 
-def _gradle_starters(estimate: GradleEstimate) -> tuple[list[tuple[str, set[str | None], bool]], set[str]]:
-    """Each declared Boot starter with the versions the module's evidence gives it and whether it states none itself; and the
-    starters with a version that only the build file states. The lock says what resolved, for the configurations a declaration reaches.
-    Where it does not, everything readable that could set the version must agree; otherwise it is None, never a guess."""
+# artifact, its versions (None: not established), whether it states none itself, and what a version outside the lock rests on
+_Starter = tuple[str, set[str | None], bool, Literal["stated", "assumed"] | None]
+
+
+def _gradle_starters(estimate: GradleEstimate) -> list[_Starter]:
+    """Each declared Boot starter with the versions the module's evidence gives it. The lock says what resolved, for the
+    configurations a declaration reaches. Where it does not, everything readable that could set the version must agree; otherwise it
+    is None, never a guess. A version only the Boot plugin or a platform elsewhere names is ``assumed``: nothing says it applies."""
+
+    def reach(configuration: str) -> frozenset[str]:
+        return frozenset(RESOLVED_IN.get(configuration, (configuration,)))
+
     scan = estimate.scan
-    platforms: set[tuple[str, str, str | None]] = set()
+    boms: set[str | None] = set()
+    foreign = False
+    everywhere: set[frozenset[str]] = set()  # where a Boot BOM sets the version of what states none
+    limited: dict[str, set[frozenset[str]]] = {}  # and where a constraint does
     own: dict[str, set[str | None]] = {}  # what the starter's declarations and constraints state
-    declared: dict[str, set[str]] = {}  # the configurations it is declared in
+    declared: dict[str, set[tuple[str, bool]]] = {}  # the configurations it is declared in, and whether with a version
     for item in scan.declarations:
         if item.kind.endswith("platform"):
-            platforms.add((item.group, item.artifact, item.version))
+            if (item.group, item.artifact) == (BOOT_GROUP, BOOT_BOM):
+                boms.add(item.version)
+                everywhere.add(reach(item.configuration))
+            elif (item.group, item.artifact) != (CLOUD_GROUP, CLOUD_BOM):  # the Cloud BOM manages no Boot starter; another may
+                foreign = True
         elif eligible(item.group, item.artifact):
             own.setdefault(item.artifact, set()).add(item.version)
             if item.kind == "module":
-                declared.setdefault(item.artifact, set()).add(item.configuration)
+                declared.setdefault(item.artifact, set()).add((item.configuration, item.version is not None))
+            else:
+                limited.setdefault(item.artifact, set()).add(reach(item.configuration))
     locked: dict[str, dict[str, str]] = {}  # artifact -> resolved configuration -> version
     for entry in estimate.lock.entries if estimate.lock else ():
         if entry.group == BOOT_GROUP and entry.artifact in declared:
             locked.setdefault(entry.artifact, {}).update(dict.fromkeys(entry.configurations, entry.version))
-    boms = {version for group, name, version in platforms if (group, name) == (BOOT_GROUP, BOOT_BOM)}
     plugins = {fact.value for fact in scan.facts if fact.kind == "boot_plugin"}
-    # any other platform may set it too; the Cloud BOM manages no Boot starter
-    foreign = any((group, name) not in ((BOOT_GROUP, BOOT_BOM), (CLOUD_GROUP, CLOUD_BOM)) for group, name, _ in platforms)
     readable = not (foreign or estimate.limits or scan.version_rules or _unread_lines(scan))
-    out, unlocked = [], set()
-    for artifact, configurations in sorted(declared.items()):
+    out: list[_Starter] = []
+    for artifact, places in sorted(declared.items()):
         rows, follows = locked.get(artifact, {}), None in own[artifact]
-        reached = {name for configuration in configurations for name in RESOLVED_IN.get(configuration, ())}
+        reached = {name for configuration, _ in places for name in RESOLVED_IN.get(configuration, ())}
         versions: set[str | None] = {rows[name] for name in reached if name in rows}
-        if not reached <= rows.keys() or any(configuration not in RESOLVED_IN for configuration in configurations):
-            stated = own[artifact] - {None} | boms | (plugins if follows else set())
-            found = next(iter(stated)) if readable and len(stated) == 1 else None
+        standard = not scan.inheritance_rules and all(configuration in RESOLVED_IN for configuration, _ in places)
+        basis: Literal["stated", "assumed"] | None = None
+        if not (standard and reached <= rows.keys()):
+            named = own[artifact] - {None} | boms | (plugins if follows else set())
+            found = next(iter(named)) if readable and len(named) == 1 else None
             versions.add(found)
             if found is not None:
-                unlocked.add(artifact)
-        out.append((artifact, versions, follows))
-    return out, unlocked
+                setters = everywhere | limited.get(artifact, set())
+                applies = all(literal or any(reach(configuration) <= setter for setter in setters) for configuration, literal in places)
+                basis = "stated" if applies else "assumed"
+        out.append((artifact, versions, follows, basis))
+    return out
 
 
 @dataclass(frozen=True)
@@ -1153,21 +1171,20 @@ class DependencySession:
     ) -> tuple[list[Coordinate], list[str]]:
         """The declared Boot starters at the version an asked change gives them, then at each version the module's evidence supports;
         and the limits of that evidence. A move of the Boot parent or BOM moves the starters that state no version of their own."""
-        declared: list[tuple[str, set[str | None], bool]]  # artifact, its versions, whether it states none itself
+        declared: list[_Starter]
         if isinstance(estimate, GradleEstimate):
-            declared, stated = _gradle_starters(estimate)
+            declared = _gradle_starters(estimate)
         else:
             assert isinstance(estimate.inventory, Inventory)
-            stated = set()
             declared = [
-                (item.artifact, {item.version}, item.stop is None and item.declared_version is None)
+                (item.artifact, {item.version}, item.stop is None and item.declared_version is None, None)
                 for item in estimate.inventory.declarations
                 if eligible(item.group, item.artifact)  # one that could not be read has no version, and is counted
             ]
         asked: set[Coordinate] = set()
         used: set[Coordinate] = set()
         unversioned: set[str] = set()
-        for artifact, versions, follows in declared:
+        for artifact, versions, follows, _ in declared:
             moves = {(BOOT_GROUP, artifact)} | ({(BOOT_GROUP, BOOT_PARENT), (BOOT_GROUP, BOOT_BOM)} if follows else set())
             if target is not None and target.key in moves:
                 asked.add(Coordinate(BOOT_GROUP, artifact, target.version))
@@ -1178,9 +1195,15 @@ class DependencySession:
                 except CoordinateRejected:
                     unversioned.add(artifact)
         limits = [f"release notes: {len(unversioned)} starter(s) without a readable version were not read"] if unversioned else []
-        if any(artifact in stated and not (follows and base.alternate) for artifact, _, follows in declared):
+        rests = {basis for *_, follows, basis in declared if not (follows and base.alternate)}
+        if "stated" in rests:
             limits.append(
                 "release notes: without a lock entry, a starter is read at the version the build file states; Gradle may select another"
+            )
+        if "assumed" in rests:
+            limits.append(
+                "release notes: the build file gives a starter no version; it is read at the Boot version the file names, "
+                "as an example of that release and not as the version in use"
             )
         return [*sorted(asked), *sorted(used - asked)], limits
 

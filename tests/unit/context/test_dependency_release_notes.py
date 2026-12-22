@@ -193,6 +193,10 @@ GRADLE_WEB = "    implementation 'org.springframework.boot:spring-boot-starter-w
 
 
 STATED = "release notes: without a lock entry, a starter is read at the version the build file states; Gradle may select another"
+ASSUMED = (
+    "release notes: the build file gives a starter no version; it is read at the Boot version the file names, "
+    "as an example of that release and not as the version in use"
+)
 MAIN = "compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath"
 FORCE = "}\nconfigurations.configureEach {\n    resolutionStrategy {\n        force 'org.springframework.boot:spring-boot-starter-web:3.5.0'\n    }\n"
 
@@ -247,7 +251,10 @@ def test_a_gradle_starter_is_read_only_at_a_version_the_build_supports(lines: st
     governed = bool(lock) and "legacy" not in lock and "custom" not in lines
     assert _notes(result) == ([CONFIRMED] if noted else [])
     assert (UNREAD in result.frontier) == (not noted and not governed)
-    assert (STATED in result.frontier) == (noted and not governed)  # a version the build file states is never called the one in use
+    # a version the build file states, or only its Boot plugin suggests, is never called the one in use
+    assert ((STATED in result.frontier), (ASSUMED in result.frontier)) == (
+        (noted and not governed, False) if "4.0.0'" in lines else (False, False)
+    )
 
 
 def test_a_configuration_the_lock_leaves_out_is_not_called_locked(tmp_path: Path) -> None:
@@ -257,7 +264,44 @@ def test_a_configuration_the_lock_leaves_out_is_not_called_locked(tmp_path: Path
     files = {"build.gradle": build.encode(), "gradle.lockfile": f"{old}=testRuntimeClasspath\nempty=\n".encode()}
     with _online(*_real(), (old, _described(old, "Starter"))) as used:
         result = _advice(used, tmp_path, files)
-    assert _notes(result) == [CONFIRMED] and STATED in result.frontier
+    assert _notes(result) == [CONFIRMED] and ASSUMED in result.frontier
+
+
+@pytest.mark.parametrize(
+    ("lines", "limit"),
+    [
+        (GRADLE_WEB, ASSUMED),  # only the Boot plugin names a version: a convention plugin may set another
+        ("    testImplementation platform('org.springframework.boot:spring-boot-dependencies:4.0.0')\n" + GRADLE_WEB, ASSUMED),
+        ("    implementation platform('org.springframework.boot:spring-boot-dependencies:4.0.0')\n" + GRADLE_WEB, STATED),
+        (GRADLE_WEB.replace("web'", "web:4.0.0'"), STATED),
+        (GRADLE_WEB.replace("web'", "web:4.0.0'") + "}\ndescription = 'Sales force metrics, see dependencyManagement'\next {\n", STATED),
+    ],
+    ids=["plugin-only", "bom-elsewhere", "bom", "literal", "prose"],
+)
+def test_an_unlocked_gradle_note_says_what_its_version_rests_on(lines: str, limit: str, tmp_path: Path) -> None:
+    build = "plugins { id 'org.springframework.boot' version '4.0.0' }\ndependencies {\n" + lines + "}\n"
+    with _online(*_real()) as used:
+        result = _advice(used, tmp_path, {"build.gradle": build.encode()})
+    assert _notes(result) == [CONFIRMED] and result.status == "partial"
+    assert {line for line in result.frontier if line in (STATED, ASSUMED)} == {limit}
+
+
+@pytest.mark.parametrize(
+    ("change", "stated"),
+    [
+        ("configurations.testRuntimeClasspath.setExtendsFrom([configurations.helper])", True),
+        ("configurations.testRuntimeClasspath.extendsFrom = [configurations.helper]", True),
+        ("configurations.testRuntimeClasspath.extendsFrom configurations.helper", False),  # it only adds: the rows still speak
+    ],
+)
+def test_changed_configuration_inheritance_leaves_the_lock_rows_unattributed(change: str, stated: bool, tmp_path: Path) -> None:
+    old = f"{BOOT}:spring-boot-starter-web:3.5.0"
+    build = "dependencies {\n" + GRADLE_WEB.replace("web'", "web:3.5.0'") + "}\n" + change + "\n"
+    lock = f"{old}=compileClasspath,runtimeClasspath,testCompileClasspath\n{WEB}=testRuntimeClasspath\nempty=\n"
+    with _online(*_real(), (old, _described(old, "Starter"))) as used:
+        result = _advice(used, tmp_path, {"build.gradle": build.encode(), "gradle.lockfile": lock.encode()})
+    assert _notes(result) == [CONFIRMED]  # the lock does hold 4.0.0
+    assert (STATED in result.frontier) == stated
 
 
 def test_starters_are_selected_in_one_pass_over_the_build_and_its_lock() -> None:
@@ -272,8 +316,8 @@ def test_starters_are_selected_in_one_pass_over_the_build_and_its_lock() -> None
     declared = Counted(GradleDeclaration("implementation", BOOT, name, None, "module", "build.gradle:1") for name in names)
     entries = Counted(LockEntry(BOOT, name, "4.0.0", tuple(MAIN.split(","))) for name in names)
     estimate = dependency_service.GradleEstimate("", GradleScan(declared, ()), GradleLock(entries, ()), ())  # type: ignore[arg-type]
-    found, stated = dependency_service._gradle_starters(estimate)
-    assert found == [(name, {"4.0.0"}, True) for name in sorted(names)] and stated == set()
+    found = dependency_service._gradle_starters(estimate)
+    assert found == [(name, {"4.0.0"}, True, None) for name in sorted(names)]
     assert len(passes) <= 4
 
 
