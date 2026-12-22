@@ -74,7 +74,8 @@ def parse_recipe(command: tuple[str, ...]) -> Recipe | None:
 @dataclass(frozen=True)
 class Invocation:
     """Everything one recipe's command line is built from. The guard admits a recipe's command only when it is exactly `argv`, so no
-    other text can reach a process this way. `scratch` is the run's own folder: `work` (the copy), `host` (the host's own files),
+    other text can reach a process this way. `scratch` is the run's own folder: `work` (the copy), `repo` (copies of the artifacts that
+    can change under their name), `host` (the host's own files),
     `out`, `tmp` and `cache`."""
 
     recipe: Recipe
@@ -84,6 +85,7 @@ class Invocation:
     home: str
     root: str  # the build's root folder in the workspace, "." for the workspace itself
     scratch: str
+    repository: str = ""  # Maven's own, which it reads behind the copies in `repo`
 
     @property
     def cwd(self) -> str:
@@ -106,6 +108,9 @@ class Invocation:
             "org.codehaus.plexus.classworlds.launcher.Launcher",
             "--offline",
             "--batch-mode",
+            f"-Dmaven.repo.local={self.scratch}/repo",
+            f"-Dmaven.repo.local.tail={self.repository}",
+            "-Dmaven.repo.local.tail.ignoreAvailability=false",
         )
         if self.recipe.name == MAVEN_TREE:
             report = ("-DoutputType=json", f"-DoutputFile={self.scratch}/out/report.json")

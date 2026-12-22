@@ -8625,6 +8625,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.context.dependency_native:_listing:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes the bytes of cached Maven artifacts that can change under their name into the run's scratch folder, for Maven to read instead of the live ones; not a log, and removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_maven_finds_the_approved_bytes_of_what_can_change",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_new:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): creates one such copy in the run's scratch folder, which is removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_maven_finds_the_approved_bytes_of_what_can_change",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.context.dependency_native:_plain:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): the one place this module opens a file to read it: the tool's report or log in the run's scratch folder, or a tool or settings file. It is hashed or parsed under a size limit, never shown or logged.",
