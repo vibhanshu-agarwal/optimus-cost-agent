@@ -423,16 +423,36 @@ def test_a_file_still_being_written_is_not_read_in_part(tmp_path: Path, monkeypa
         dependency_native._contents(file)
 
 
-@pytest.mark.parametrize("version", ["1.0-SNAPSHOT", "1.0"])
-def test_a_changeable_artifact_is_compared_by_content(fake: Fake, version: str) -> None:
-    jar = fake.home / f".m2/repository/com/acme/rules/{version}/rules-{version}.jar"
-    fake.put(jar, "one")
-    if version.endswith("SNAPSHOT"):  # fetched, not installed here
-        fake.put(jar.with_name("_remote.repositories"), f"{jar.name}>company=\n")
-    facts, before = jar.stat(), fake.bound(BUILD).binding
-    fake.put(jar, "two")
-    os.utime(jar, ns=(facts.st_atime_ns, facts.st_mtime_ns))  # as a restore that keeps times leaves it
-    assert fake.bound(BUILD).binding != before
+@pytest.mark.parametrize(
+    ("line", "path", "fetched"),
+    [
+        (BUILD, ".m2/repository/com/acme/rules/1.0-SNAPSHOT/rules-1.0-SNAPSHOT.jar", True),
+        (BUILD, ".m2/repository/com/acme/rules/1.0/rules-1.0.jar", False),
+        (GRADLE, ".gradle/caches/modules-2/metadata-2.107/module-versions.bin", False),
+    ],
+)
+def test_what_can_change_in_a_cache_is_compared_by_content(fake: Fake, line: str, path: str, fetched: bool) -> None:
+    file = fake.home / path
+    fake.put(file, "one")
+    if fetched:  # and not installed here
+        fake.put(file.with_name("_remote.repositories"), f"{file.name}>company=\n")
+    facts, before = file.stat(), fake.bound(line).binding
+    fake.put(file, "two")
+    os.utime(file, ns=(facts.st_atime_ns, facts.st_mtime_ns))  # as a restore that keeps times leaves it
+    assert fake.bound(line).binding != before
+
+
+def test_a_large_cached_file_can_be_given_up_while_it_is_read(tmp_path: Path) -> None:
+    (tmp_path / "large.jar").write_bytes(bytes(3 << 20))
+    looks: list[int] = []
+
+    def check() -> None:
+        looks.append(1)
+        if len(looks) == 3:
+            raise CommandStopped("cancelled", "cancelled")
+
+    with pytest.raises(CommandStopped):
+        dependency_native._listing(tmp_path, check, lambda *_: True)
 
 
 def test_a_fetched_parent_of_compile_is_compared_by_content(fake: Fake) -> None:

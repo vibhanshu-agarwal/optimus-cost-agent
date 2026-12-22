@@ -441,9 +441,11 @@ class NativeChecks:
     def _with_caches(self, prepared: Prepared, check: Callable[[], None] = lambda: None) -> Prepared:
         if prepared.recipe.name == UV_IMPORT:
             return prepared
-        listed = [_listing(Path(prepared.tool.repository), check, maven=True)] if prepared.tool.repository else []
+        listed = [_listing(Path(prepared.tool.repository), check, _changeable)] if prepared.tool.repository else []
         if prepared.recipe.name == GRADLE_RESOLUTION:  # its files, and its own record of which version a moving request selects
-            listed.append(_listing(self._gradle_user_home() / "caches" / "modules-2", check, maven=False))
+            modules = self._gradle_user_home() / "caches" / "modules-2"
+            fetched = modules / "files-2.1"  # there a file's own path holds its hash
+            listed.append(_listing(modules, check, lambda folder, _: not folder.is_relative_to(fetched)))
         return replace(prepared, caches=_canonical(listed))
 
     def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
@@ -954,9 +956,14 @@ def _contents(file: Path) -> bytes:
     return data
 
 
-def _listing(folder: Path, check: Callable[[], None], *, maven: bool) -> str:
-    """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. In Maven's repository a
-    version that can change under its name is read too, by content."""
+def _changeable(folder: Path, check: Callable[[], None]) -> bool:
+    """Whether what lies in this folder of Maven's repository can change under its name."""
+    return folder.name.upper().endswith("SNAPSHOT") or _put_here(folder.parent, folder.name, check)
+
+
+def _listing(folder: Path, check: Callable[[], None], read: Callable[[Path, Callable[[], None]], bool]) -> str:
+    """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. Those of the folders
+    that `read` names go by content too."""
     found: list[str] = []
     waiting, seen = [str(folder)] if folder.is_dir() else [], 0
     try:
@@ -974,11 +981,13 @@ def _listing(folder: Path, check: Callable[[], None], *, maven: bool) -> str:
                         facts = entry.stat()
                         found.append(f"{entry.path}\0{facts.st_size}\0{facts.st_mtime_ns}")
                         files.append(entry.path)
-            if maven and files and (here.name.upper().endswith("SNAPSHOT") or _put_here(here.parent, here.name, check)):
-                for file in files:
-                    check()
-                    with _plain(Path(file)) as handle:
-                        found.append(f"{file}\0{hashlib.file_digest(handle, 'sha256').hexdigest()}")
+            for file in files if files and read(here, check) else ():
+                digest = hashlib.sha256()
+                with _plain(Path(file)) as handle:
+                    while data := handle.read(1 << 20):  # in parts: one may be gigabytes
+                        check()
+                        digest.update(data)
+                found.append(f"{file}\0{digest.hexdigest()}")
     except OSError:
         raise NativeUnavailable("tool_unreadable") from None
     return _sha("\n".join(sorted(found)).encode("utf-8", "surrogatepass"))

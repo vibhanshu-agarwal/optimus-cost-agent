@@ -341,8 +341,8 @@ def test_a_check_leaves_the_approval_of_the_next_one_standing(session: Session) 
     lines = ["gradle-resolution module=. configuration=runtimeClasspath", "maven-tree module=.", "compile module=."]
     recipes = [parse_recipe(("recipe", *line.split())) for line in lines]
     before = [session.checks.bind(recipe)[0] for recipe in recipes if recipe is not None]
-    for line in lines:
-        session.run(line)
+    states = [result.state for _, result in map(session.run, lines) if result is not None]
+    assert states == ["resolved", "resolved", "compiled"]
     assert [session.checks.bind(recipe)[0] for recipe in recipes if recipe is not None] == before
 
 
