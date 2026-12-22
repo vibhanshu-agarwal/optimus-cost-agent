@@ -153,6 +153,7 @@ REASONS: Final = {
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
     "changing_build": "a plugin or version catalog of the Gradle build comes from a folder that was not looked at",
     "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
+    "hidden_marker": "the project looks for a file that is in the workspace but not in the copy",
     "outside_maven": "the Maven build, or your Maven settings, use a file or folder outside the workspace, or one they do not name plainly",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
@@ -216,6 +217,7 @@ class Prepared:
     facts: str
     tool: _Tool
     build_files: Mapping[str, bytes]
+    files: Mapping[str, str]
     caches: str = ""
 
     @property
@@ -426,7 +428,7 @@ class NativeChecks:
         trust_times: bool = False,
     ) -> Prepared:
         root, files, kept = self._admitted(recipe, planned=planned, sink=sink, check=check)
-        tool = self._tool(recipe, root, kept, check=check, trust_times=trust_times)
+        tool = self._tool(recipe, root, kept, files, check=check, trust_times=trust_times)
         if recipe.name == MAVEN_TREE:
             try:
                 self._maven_risk(recipe, kept)
@@ -455,7 +457,15 @@ class NativeChecks:
             "tool": {"digests": tool.digests, "name": tool.name, "version": tool.version},
         }
         return Prepared(
-            recipe, input_manifest(recipe, files), _canonical(environment), invocation, env, _facts(recipe, tool, len(files)), tool, kept
+            recipe,
+            input_manifest(recipe, files),
+            _canonical(environment),
+            invocation,
+            env,
+            _facts(recipe, tool, len(files)),
+            tool,
+            kept,
+            files,
         )
 
     def _with_caches(self, prepared: Prepared, check: Callable[[], None], into: Path | None = None) -> Prepared:
@@ -527,7 +537,16 @@ class NativeChecks:
 
     # the installed tools ----------------------------------------------------------------------------------------------------------
 
-    def _tool(self, recipe: Recipe, root: str, kept: Mapping[str, bytes], *, check: Callable[[], None], trust_times: bool) -> _Tool:
+    def _tool(
+        self,
+        recipe: Recipe,
+        root: str,
+        kept: Mapping[str, bytes],
+        files: Mapping[str, str],
+        *,
+        check: Callable[[], None],
+        trust_times: bool,
+    ) -> _Tool:
         def tree(folder: Path) -> str:
             return self._tree_digest(folder, check=check, trust_times=trust_times)
 
@@ -581,15 +600,17 @@ class NativeChecks:
                     raise NativeUnavailable("outside_maven")
             except OSError, ReportRefused:
                 raise NativeUnavailable("local_repository") from None
-            name, reads = "Maven", self._shown(repository)
+            name, reads, copied = "Maven", self._shown(repository), self._copied(files)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             digests["elsewhere"] = self._elsewhere(repository, jdk.resolve(), home.resolve(), check, trust_times=trust_times)
             if recipe.name == COMPILE:
-                digests["parents"] = self._outside_parents(root, kept, repository, said, check)
+                digests["parents"] = self._outside_parents(root, kept, repository, said, check, copied)
             if recipe.name == MAVEN_TREE:
                 digests["plugin"] = self._plugin(repository)
                 try:
-                    reject_outside(_under(recipe["module"], "pom.xml"), kept, _released(repository, check), said, compiles=False)
+                    reject_outside(
+                        _under(recipe["module"], "pom.xml"), kept, _released(repository, check), said, compiles=False, copied=copied
+                    )
                 except ReportRefused as refused:
                     raise NativeUnavailable(refused.reason) from None
                 except OSError:
@@ -765,8 +786,26 @@ class NativeChecks:
             return True
         return False
 
+    def _copied(self, files: Mapping[str, str]) -> Callable[[str], bool]:
+        """Whether the copy has what the workspace has at a path: it lacks what the file policy leaves out, and empty folders."""
+        there = {
+            os.path.normcase(os.path.join(*(path.split("/")[:length] or ["."]))) for path in files for length in range(path.count("/") + 2)
+        }
+
+        def copied(path: str) -> bool:
+            path = os.path.normpath(path.lstrip("/\\"))
+            return os.path.normcase(path) in there or not os.path.lexists(self._root / path)
+
+        return copied
+
     def _outside_parents(
-        self, root: str, kept: Mapping[str, bytes], repository: Path, settings: list[bytes], check: Callable[[], None]
+        self,
+        root: str,
+        kept: Mapping[str, bytes],
+        repository: Path,
+        settings: list[bytes],
+        check: Callable[[], None],
+        copied: Callable[[str], bool],
     ) -> str:
         """The parents `compile` takes from the local repository, by content. It answers for one JDK, so nothing it is made from may name
         another, or a compiler program."""
@@ -774,7 +813,12 @@ class NativeChecks:
             if any(map(names_compiler, settings)):
                 raise NativeUnavailable("other_jdk")
             found = compiler_risk(
-                _under(root, "pom.xml"), kept, _released(repository, check), lambda path: os.path.lexists(self._root / path), settings
+                _under(root, "pom.xml"),
+                kept,
+                _released(repository, check),
+                lambda path: os.path.lexists(self._root / path),
+                settings,
+                copied=copied,
             )
             return _canonical({name: _sha(data) for name, data in found.items()})
         except ReportRefused as refused:
@@ -830,15 +874,11 @@ class NativeChecks:
         """What a POM can name of this computer's folders, and whether a path is in one of those looked at in full."""
         java = jdk / "jre" if (jdk / "jre" / "lib" / "rt.jar").is_file() else jdk  # so Java 8 names its own folder
         known = {"java.home": java.as_posix(), "env.JAVA_HOME": jdk.as_posix(), "maven.home": maven.as_posix()}
-        # the run has an empty home, but a file in the person's would change their own build. Spelled so that what a POM reaches through it
-        # is told from the same folder named in full: a JDK that lies in the home is not in the run's
-        home = f"{self._home.parent.as_posix().rstrip('/')}/./{self._home.name}"
+        home = self._home.as_posix()  # the run has an empty one, but a file there would change the person's own build
         known |= {"user.home": home, "env.USERPROFILE" if sys.platform == "win32" else "env.HOME": home}
 
         def bound(path: str) -> bool:  # as it is spelled too: a link to the tool from elsewhere can come to lead elsewhere
             check()
-            if "/./" in path:
-                return False
             places = Path(os.path.normpath(_full(path))), Path(os.path.realpath(_full(path)))
             # one that is not there is kept absent, as anywhere else
             return os.path.exists(_full(path)) and any(all(place.is_relative_to(tool) for place in places) for tool in (jdk, maven))
@@ -1059,7 +1099,7 @@ class NativeChecks:
 
         try:
             result = self._result(recipe, finished, scratch, prepared.build_files)
-            after = self._tool(recipe, invocation.root, prepared.build_files, check=unless_cancelled, trust_times=True)
+            after = self._tool(recipe, invocation.root, prepared.build_files, prepared.files, check=unless_cancelled, trust_times=True)
             if after != prepared.tool:
                 raise NativeUnavailable("environment_changed")
         except (NativeUnavailable, ReportRefused) as refused:

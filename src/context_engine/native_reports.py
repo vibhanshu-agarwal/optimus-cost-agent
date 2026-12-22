@@ -383,6 +383,7 @@ _BUILD_PATHS: Final = {
 _LIFECYCLE: Final = {"maven-compiler-plugin", "maven-resources-plugin"}  # what Maven itself runs up to `compile`
 # Characters no POM can hold stand for the build's root, the module's folder, and a text that is no path.
 _ROOT, _MODULE, _NO_PLACE = "\0", "\1", "\2"
+_HOME: Final = "\3"  # before the person's home: the run has another
 _DEFAULTS: Final = {
     "basedir": _MODULE,
     "project.basedir": _MODULE,
@@ -401,15 +402,31 @@ _MAX_PARENTS: Final = 32
 _NO_PATH: Final = re.compile(r"(?:java|os|maven)\.(?:specification\.)?(?:version|name|arch)")
 # no variable of this name reaches the tool, so Maven leaves it as it is and finds nothing there
 _UNSET: Final = re.compile(r"\$\{env\.(?!SYSTEM|WINDIR|TE?MP|PATH|PROCESSOR|LC_|JAVA_HOME|HOME|USERPROFILE)", re.I)
+# What the host's own command line, the JVM or the environment says, over or under a property of the same name
+_SUPPLIED: Final = re.compile(
+    r"maven\.(?:home|conf|repo\.local|build\.version)|settings\.security|output(?:Type|File)|classworlds\.conf|library\.jansi\.path|"
+    r"java\.(?:home|io\.tmpdir|class\.path|library\.path|vendor(?:\..+)?)|user\..+|(?:file|path|line)\.(?:separator|encoding)|"
+    r"sun\..+|env\..+"
+)
 _SHAPES: Final = {"dependencies", "dependencyManagement", "properties", "distributionManagement", "repositories"}
 Released = Callable[[str, str, str], bytes | None]
 
 
-def reject_outside(pom: str, files: Mapping[str, bytes], released: Released, settings: Iterable[bytes] = (), *, compiles: bool) -> None:
+def reject_outside(
+    pom: str,
+    files: Mapping[str, bytes],
+    released: Released,
+    settings: Iterable[bytes] = (),
+    *,
+    compiles: bool,
+    copied: Callable[[str], bool],
+) -> None:
     """Refuses a module of which Maven itself would read or write a path outside the workspace copy: a system dependency, the file that
     switches a profile on, and for `compile` the folders of the build. Its parents count, from its own folder, and so do the properties
-    of `settings`. What another plugin does with its settings is the project's own build code."""
-    chain = _with_parents(pom, files.get(pom), files, released)
+    of `settings`. What another plugin does with its settings is the project's own build code. Refuses too when a path of the workspace
+    decides about a profile or a dependency and `copied` says that the copy lacks what is there."""
+    named = _with_parents(pom, files.get(pom), files, released)
+    chain = [document for _, document in named]
     values = _values([*chain, *map(_xml, settings)])
     values["java.home"] = {_ROOT, *values.get("java.home", ())}  # looked at in full for the approval
     depth = pom.count("/")
@@ -420,6 +437,15 @@ def reject_outside(pom: str, files: Mapping[str, bytes], released: Released, set
                 parts = [word for word in re.split(r"[\s=,;:\"']+", one) if word.strip("\\/")] if several else [one]
                 if (several and re.search(r"(?:^|[\s=,;:\"'])[A-Za-z]:", one)) or any(_leaves(part, depth) for part in parts):
                     raise ReportRefused("outside_maven")
+    own = pom.rpartition("/")[0]
+    for source, document in named:
+        folders = {own, source.rpartition("/")[0]} if isinstance(source, str) else {own}  # a switch counts from the POM that has it
+        for field in _file_fields(document, every=compiles):
+            for one in _spelled((field.text or "").strip(), values):
+                # the build's root is the module's folder or one above it
+                above = {"/".join(own.split("/")[:length]) for length in range(own.count("/") + 2)} if one.startswith(_ROOT) else folders
+                if not all(copied(f"{folder}/{one.lstrip(_ROOT + _MODULE)}") for folder in above):
+                    raise ReportRefused("hidden_marker")
 
 
 def pom_note(data: bytes) -> tuple[str, bool, bool]:
@@ -438,9 +464,9 @@ def pom_note(data: bytes) -> tuple[str, bool, bool]:
     return "" if parent is None else (parent.text or "").strip(), bool(named), any("${" in text for text in named)
 
 
-def _file_fields(document: Any) -> list[Any]:
-    """Where a published POM names a file that Maven looks at: a system dependency, or the switch of a profile that can change what the
-    POM brings."""
+def _file_fields(document: Any, *, every: bool = False) -> list[Any]:
+    """Where a POM names a file that Maven looks at: a system dependency, or the switch of a profile, `every` one or those that can change
+    what the POM brings."""
     profiles = document.findall("{*}profiles/{*}profile")
     plugins = "{*}build/{*}plugins/{*}plugin/", "{*}build/{*}pluginManagement/{*}plugins/{*}plugin/"
     fields = [
@@ -450,7 +476,7 @@ def _file_fields(document: Any) -> list[Any]:
         for field in part.findall(f"{place}{{*}}dependencies/{{*}}dependency/{{*}}systemPath")
     ]
     for profile in profiles:
-        if not _SHAPES.isdisjoint(map(_tag, profile)):
+        if every or not _SHAPES.isdisjoint(map(_tag, profile)):
             fields += [field for file in profile.findall("{*}activation/{*}file") for field in file if _tag(field) in ("exists", "missing")]
     if len(fields) > _MAX_SPELLINGS:
         raise ReportRefused("outside_maven")
@@ -461,7 +487,7 @@ def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str], b
     """The paths outside the workspace copy that Maven looks at because the POM of a dependency, a BOM or a plugin says so. `known` holds
     the folders of this computer that a POM can name, and `bound` says whether a path is in a tool that is compared in full. Refuses a
     path that climbs out of the build's root, or whose text does not settle where it leads."""
-    chain = _with_parents(None, data, {}, released)
+    chain = [document for _, document in _with_parents(None, data, {}, released)]
     # a path that only a child's property leads out is one among several: refused, since `without_paths` would not see it
     return {path for document in chain for paths in _named_elsewhere(chain, document, known, bound).values() for path in paths}
 
@@ -469,7 +495,7 @@ def paths_elsewhere(data: bytes, released: Released, known: Mapping[str, str], b
 def without_paths(data: bytes, released: Released, known: Mapping[str, str], bound: Callable[[str], bool], nowhere: str) -> bytes:
     """The same POM, byte for byte, but with `nowhere`, a path where nothing ever is, for each path of `paths_elsewhere` that it names
     itself. Refuses one where that would change anything else."""
-    chain = _with_parents(None, data, {}, released)
+    chain = [document for _, document in _with_parents(None, data, {}, released)]
     named = _named_elsewhere(chain, chain[0], known, bound)
     if not named:
         return data
@@ -522,7 +548,7 @@ def _named_elsewhere(chain: list[Any], document: Any, known: Mapping[str, str], 
     """The elements of one POM of a chain that name such a path, with every path each can stand for."""
     values = _values(chain)
     for name, folder in known.items():
-        values.setdefault(name, set()).add(folder)
+        values.setdefault(name, set()).add(_HOME + folder if name in ("user.home", "env.HOME", "env.USERPROFILE") else folder)
     named: dict[Any, set[str]] = {}
     for field in _file_fields(document):
         paths, others = set[str](), False
@@ -530,9 +556,9 @@ def _named_elsewhere(chain: list[Any], document: Any, known: Mapping[str, str], 
             if one.startswith(_MODULE) or _UNSET.search(one):  # such a POM has no folder: Maven looks nowhere
                 others = True
                 continue
-            one = one[1:].lstrip("\\/") if one.startswith(_ROOT) else one
+            one, at_home = one[1:].lstrip("\\/") if one.startswith(_ROOT) else one.replace(_HOME, ""), _HOME in one
             if re.match(r"[\\/]|[A-Za-z]:[\\/]", one) and not any(sign in one for sign in ("${", _ROOT, _MODULE, _NO_PLACE)):
-                if bound(one):
+                if not at_home and bound(one):  # a JDK that lies in the home is not in the run's
                     others = True
                 else:
                     paths.add(one)
@@ -547,9 +573,9 @@ def _named_elsewhere(chain: list[Any], document: Any, known: Mapping[str, str], 
     return named
 
 
-def _with_parents(pom: str | None, data: bytes | None, files: Mapping[str, bytes], released: Released) -> list[Any]:
-    """A POM and its parents, wherever Maven may take each from."""
-    chain, seen = [], set[object]()
+def _with_parents(pom: str | None, data: bytes | None, files: Mapping[str, bytes], released: Released) -> list[tuple[object, Any]]:
+    """A POM and its parents, wherever Maven may take each from, each with its path in the workspace or its name."""
+    chain, seen = list[tuple[object, Any]](), set[object]()
     waiting: list[tuple[object, bytes | None]] = [(pom, data)]
     while waiting:
         source, data = waiting.pop()
@@ -559,7 +585,7 @@ def _with_parents(pom: str | None, data: bytes | None, files: Mapping[str, bytes
         if len(seen) > _MAX_PARENTS:
             raise ReportRefused("pom_unread")
         document = _xml(data)
-        chain.append(document)
+        chain.append((source, document))
         for element in document:
             if _tag(element) == "parent":
                 named = {_tag(item): (item.text or "").strip() for item in element}
@@ -594,6 +620,8 @@ def _values(documents: Iterable[Any]) -> dict[str, set[str]]:
             if _tag(element) in ("properties", "build"):
                 for item in element:
                     add(_tag(item) if _tag(element) == "properties" else f"project.build.{_tag(item)}", item)
+    for name in filter(_SUPPLIED.fullmatch, values):
+        values[name].add("${")  # not settled here which one counts
     return values
 
 
@@ -660,7 +688,13 @@ def _leaves(text: str, depth: int) -> bool:
 
 
 def compiler_risk(
-    root_pom: str, files: Mapping[str, bytes], released: Released, exists: Callable[[str], bool], settings: Iterable[bytes] = ()
+    root_pom: str,
+    files: Mapping[str, bytes],
+    released: Released,
+    exists: Callable[[str], bool],
+    settings: Iterable[bytes] = (),
+    *,
+    copied: Callable[[str], bool],
 ) -> dict[str, bytes]:
     """Refuses a reactor of which any POM names a compiler of its own, a parent from the local repository included: `released` reads one.
     Returns those parents. `exists` is `maven_project_risk`'s."""
@@ -699,7 +733,7 @@ def compiler_risk(
                     raise ReportRefused("parent_unread")  # Maven itself would read it; the copy does not hold it
                 paths.append(path)
     for module in built:
-        reject_outside(module, files, released, settings, compiles=True)
+        reject_outside(module, files, released, settings, compiles=True, copied=copied)
     return outside
 
 

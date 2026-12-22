@@ -731,6 +731,64 @@ def test_a_pom_with_very_many_paths_or_parents_refuses(fake: Fake, tmp_path: Pat
     assert [refused(fake, line) for line in (MAVEN, BUILD)] == ["pom_unread"] * 2
 
 
+@pytest.mark.parametrize("line", ["maven-tree module=apps/web", "compile module=apps/web"])
+@pytest.mark.parametrize("where", ["own", "beside", "released"])
+@pytest.mark.parametrize(
+    ("marker", "there", "fine"),
+    [
+        ("${basedir}/.git", "{}/.git/HEAD", False),
+        (".git", "{}/.git/HEAD", False),
+        ("${maven.multiModuleProjectDirectory}/.git", ".git/HEAD", False),
+        ("${basedir}/made", "{}/made/", False),
+        ("${basedir}/made/../src", "{}/src/a", True),
+        ("${basedir}", "{}/src/a", True),
+        ("${basedir}/none", "{}/src/a", True),
+    ],
+)
+def test_a_marker_the_copy_lacks_refuses(fake: Fake, line: str, where: str, marker: str, there: str, fine: bool) -> None:
+    """The person's own build has the profile on."""
+    said = ON_A_FILE.format(marker).replace("</activation>", f"</activation>{BROUGHT}")
+    parent = CHILD if where == "released" else CHILD.replace("<relativePath/>", "<relativePath>../../parent/pom.xml</relativePath>")
+    above = POM.replace(
+        "<groupId>g</groupId><artifactId>app</artifactId><version>1-SNAPSHOT</version>",
+        "<groupId>org.y</groupId><artifactId>top</artifactId><version>1</version>",
+    )
+    modules = "<packaging>pom</packaging><modules><module>apps/web</module></modules>"
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{modules}</project>"))
+    own = POM.replace("app<", "web<").replace("</project>", f"{parent}{said if where == 'own' else ''}</project>")
+    fake.put(fake.root / "apps/web/pom.xml", own)
+    if where == "released":
+        fake.put(fake.home / ".m2/repository/org/y/top/1/top-1.pom", above.replace("</project>", f"{said}</project>"))
+    else:
+        fake.put(fake.root / "parent/pom.xml", above.replace("</project>", f"{said if where == 'beside' else ''}</project>"))
+    file = there.format("parent" if where == "beside" else "apps/web")
+    if file.endswith("/"):
+        (fake.root / file).mkdir(parents=True)
+    else:
+        fake.put(fake.root / file, "")
+    if fine:
+        assert fake.bound(line).binding
+    else:
+        assert refused(fake, line) == "hidden_marker"
+
+
+def test_a_marker_for_plugins_alone_matters_to_compile_only(fake: Fake) -> None:
+    fake.put(fake.root / ".git/HEAD", "")
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{ON_A_FILE.format('${basedir}/.git')}</project>"))
+    assert fake.bound(MAVEN).binding and refused(fake, BUILD) == "hidden_marker"
+
+
+@pytest.mark.parametrize("name", ["maven.repo.local", "java.io.tmpdir", "user.dir", "user.home", "java.home"])
+def test_a_property_with_a_name_of_the_hosts_settles_nothing(fake: Fake, tmp_path: Path, name: str) -> None:
+    more = SDK.format(f"${{{name}}}/com/x.jar") + f"<properties><{name}>/opt/unused</{name}></properties>"
+    pom = tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom"
+    fake.put(pom, POM.replace("</project>", f"{more}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
+    fake.put(pom, POM)
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{more.replace('/opt/unused', 'lib')}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
 def test_no_more_parents_are_read_than_the_limit() -> None:
     read: list[int] = []
 
@@ -741,7 +799,7 @@ def test_no_more_parents_are_read_than_the_limit() -> None:
 
     app = {"pom.xml": POM.replace("</project>", f"{CHILD}</project>").encode()}
     with pytest.raises(ReportRefused, match="pom_unread"):
-        compiler_risk("pom.xml", app, released, lambda _: False)
+        compiler_risk("pom.xml", app, released, lambda _: False, copied=lambda _: True)
     assert len(read) < 40
 
 
@@ -773,6 +831,8 @@ def test_a_jdk_in_the_persons_home_is_not_in_the_runs(fake: Fake, tmp_path: Path
     monkeypatch.setattr(fake.checks, "_environ", {**fake.checks._environ, "JAVA_HOME": str(jdk)})
     pom = tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom"
     fake.put(pom, POM.replace("</project>", f"{SDK.format(f'{(jdk / "release").as_posix()}')}</project>"))
+    assert fake.bound(MAVEN).binding
+    fake.put(pom, POM.replace("</project>", f"{SDK.format(f'{jdk.as_posix()}/./release')}</project>"))
     assert fake.bound(MAVEN).binding
     fake.put(pom, POM.replace("</project>", f"{SDK.format(f'{by}/.jdks/21/release')}</project>"))
     assert refused(fake, MAVEN) == "outside_maven"
