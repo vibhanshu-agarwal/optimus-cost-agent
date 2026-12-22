@@ -139,6 +139,15 @@ class FilePolicy:
         """They are read once and then kept, so anything that lives longer than one operation says when to look at them again."""
         self._ignore_files = {}
 
+    def read_any(self, relative_path: str, *, max_bytes: int) -> bytes | None:
+        """The validated bytes of any file the path rules admit, an empty or binary one included, for a byte copy of the workspace; None
+        for a refused, changed or larger one."""
+        gate = self._gate(relative_path)
+        if isinstance(gate, FileDecision):
+            return None
+        outcome, data = _read_validated(gate[0], gate[1], max_bytes)
+        return data if outcome == ALLOWED else None
+
     def admitter(self) -> Callable[[str], bool]:
         """Whether the path, exclusions, links and ignore files admit a file, for many files at one moment. Nothing is opened, so what only
         its bytes can decide is open. Files of one folder share its verdicts, which a large repository's ignore rules would otherwise spend

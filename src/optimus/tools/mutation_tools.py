@@ -8,11 +8,12 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, TypeVar
 
 from optimus.guardrails.file_policy import FilePolicy
+from optimus.guardrails.native_recipe import Invocation
 from optimus.guardrails.permissions import ToolSurface
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolResult, PreToolVerdict
 from optimus.guardrails.runtime_tree import resolve_target, staging_name
@@ -510,9 +511,14 @@ def shell_exec(
     guard: PreToolGuardLike | None = None,
     deadline: float | None = None,
     cancelled: Callable[[], bool] | None = None,
+    cwd: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+    recipe: Invocation | None = None,
 ) -> ShellResult | subprocess.CompletedProcess[str]:
     """Run `command` after the mutation gate and the guard allow it: contained, until it exits, `deadline`
-    (a `time.monotonic()` value; default 15 minutes from now) or `cancelled()`. A stop raises `CommandStopped`."""
+    (a `time.monotonic()` value; default 15 minutes from now) or `cancelled()`. A stop raises `CommandStopped`.
+    `cwd` and `env` default to this process's own. With `recipe` (Plan 12.18) the guard admits only that recipe's own command,
+    and whatever it leaves running is ended with it."""
     assert_mutation_allowed(context, MutationKind.SHELL_EXEC)
     command_tuple = tuple(command)
     active_guard = guard or PreToolGuard.for_workspace(workspace_root=Path.cwd(), allowed_network_hosts=())
@@ -523,8 +529,9 @@ def shell_exec(
                 session_id=None,
                 execution_mode=context.execution_mode,
                 tool_surface=ToolSurface.SHELL,
-                action=" ".join(command_tuple),
+                action=" ".join(command_tuple if recipe is None else recipe.recipe.command),
                 command=command_tuple,
+                recipe=recipe,
                 generation_scope=GenerationScope.INLINE_SNIPPET,
                 approval_granted=context.approval_granted,
                 approver=context.user_approval_id,
@@ -537,6 +544,9 @@ def shell_exec(
         list(command),
         deadline=time.monotonic() + DEFAULT_TEST_DEADLINE_SECONDS if deadline is None else deadline,
         cancelled=cancelled or (lambda: False),
+        cwd=cwd,
+        env=env,
+        end_tree=recipe is not None,
     )
 
 

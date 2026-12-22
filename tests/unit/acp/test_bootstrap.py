@@ -229,6 +229,7 @@ def test_bootstrap_wires_workspace_context_observer(monkeypatch, tmp_path):
     from optimus.acp.debug_trace import log_planning_replan_event, log_provider_attempts, log_workspace_context_result
 
     captured_kwargs: dict = {}
+    kept_reports = object()
 
     class CapturingAgentRunner(AgentRunner):
         def __init__(self, **kwargs) -> None:
@@ -248,6 +249,9 @@ def test_bootstrap_wires_workspace_context_observer(monkeypatch, tmp_path):
 
         def telemetry_adapter(self):
             return object()
+
+        def native_report_store(self):
+            return kept_reports
 
         def run_sync(self, operation, *, timeout=None):
             import asyncio
@@ -272,8 +276,10 @@ def test_bootstrap_wires_workspace_context_observer(monkeypatch, tmp_path):
         },
         workspace_root=tmp_path,
         model=HAIKU,
+        native_environ={},
     )
 
+    assert captured_kwargs["native_checks"]._store is kept_reports  # Plan 12.18: the reports live on this launch's own Redis
     assert captured_kwargs["workspace_context_observer"] is log_workspace_context_result
     assert captured_kwargs["planning_progress_observer"] is log_planning_replan_event
     # Plan 12.2 r4 stop diagnosis; correction plan v4 C4: bound to this harness's workspace telemetry writer.

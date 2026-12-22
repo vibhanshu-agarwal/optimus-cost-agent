@@ -128,6 +128,7 @@ from optimus.acp.shapes import (
 from optimus.agent.edits import EDIT_FAILURE_HEAD, edit_failure_path
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    NATIVE_CHECK_UNAVAILABLE,
     PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
     TEST_STOP_REASONS,
@@ -4673,7 +4674,7 @@ _WRITE_NOT_EXECUTED_MESSAGE = (
 
 # Stops whose plan's work was not done: they end as end_turn, not refusal (#559, #565).
 _UNAPPLIED_PLAN_STOP_REASONS = frozenset(
-    {"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS}
+    {"EDIT_NOT_APPLICABLE", NATIVE_CHECK_UNAVAILABLE, "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS}
 )
 
 
@@ -4744,7 +4745,7 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
     if result.stop_reason == "EDIT_NOT_APPLICABLE":
         # why the change was not made, that the plan made no changes, the next step and the code (#574)
         return _shown_edit_failure(result.output_text, shown)
-    if result.stop_reason == "UNSAFE_TEST_DIRECTIVE" or result.stop_reason in GUARD_REFUSAL_TEXTS:
+    if result.stop_reason in ("UNSAFE_TEST_DIRECTIVE", NATIVE_CHECK_UNAVAILABLE) or result.stop_reason in GUARD_REFUSAL_TEXTS:
         return result.output_text  # what was rejected and that nothing ran (#565); a guard refusal's fixed text (#589)
     if result.stop_reason == "WRITE_DIRECTIVE_NOT_EXECUTED":
         # its TESTs are always suppressed, so an indeterminate effect is the WRITE's own

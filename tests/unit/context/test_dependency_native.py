@@ -1,0 +1,797 @@
+"""Plan 12.18 Task 7: the native recipes: the closed request form, the binding, the copy and the run, the reports. No build tool runs
+here; `tests/integration/memory/test_dependency_native_m5a2.py` runs the real ones."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import tempfile
+import time
+from collections.abc import Iterator
+from dataclasses import replace
+from decimal import Decimal
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from context_engine.dependency_evidence import STATIC_LABEL
+from context_engine.native_reports import graph_from_json, maven_graph
+from optimus.agent.directives import AgentDirectiveParseError, bind_edit_base, bind_recipes, parse_agent_plan
+from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus, AgentToolCall
+from optimus.agent.runner import AgentRunner
+from optimus.agent.state_store import InMemoryAgentStateStore
+from optimus.context import dependency_native, memory_learning
+from optimus.context.dependency_native import NativeChecks, NativeUnavailable
+from optimus.context.dependency_service import DependencySession
+from optimus.gateway.models import GatewayResponse, GatewayUsage
+from optimus.guardrails.command_safety import CommandSafetyValidator
+from optimus.guardrails.native_recipe import TREE_PLUGIN, Invocation, Recipe, parse_recipe
+from optimus.guardrails.validation import ValidationVerdict
+from optimus.runtime.modes import ExecutionMode
+from optimus.runtime.process_tree import CommandStopped
+from optimus.tools import mutation_tools
+from tests.unit.context.test_dependency_service import (
+    GRADLE_FILES,
+    SKEW,
+    World,
+    central,
+    controls,
+    dep,
+    osv_request,
+    pom,
+    sha1,
+    workspace,
+    world,
+)
+from tests.unit.context.test_dependency_turn import service
+
+_BINDING = "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("line", "command"),
+    [
+        ("maven-tree module=.", ("recipe", "maven-tree", "module=.")),
+        ("compile module=services/billing-api", ("recipe", "compile", "module=services/billing-api")),
+        (
+            "gradle-resolution module=app configuration=runtimeClasspath",
+            ("recipe", "gradle-resolution", "module=app", "configuration=runtimeClasspath"),
+        ),
+        ("uv-import module=. import=yaml.nodes", ("recipe", "uv-import", "module=.", "import=yaml.nodes")),
+        (f"maven-tree module=. binding={_BINDING}", ("recipe", "maven-tree", "module=.", f"binding={_BINDING}")),
+    ],
+)
+def test_a_recipe_is_a_name_and_its_own_selectors(line, command):
+    assert parse_agent_plan(f"TEST recipe {line}\n").tests == (command,)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "maven-tree",  # every selector is required
+        "maven-tree module=",
+        "maven-tree module=. module=.",
+        "maven-tree configuration=x module=.",  # another recipe's selector
+        "maven-tree module=. -DskipTests",
+        "gradle-resolution configuration=runtimeClasspath module=app",  # one order, so one spelling
+        "maven-tree --settings=x module=.",
+        "maven-install module=.",
+        "Maven-Tree module=.",
+        "maven-tree module=../x",
+        "maven-tree module=a/../b",
+        "maven-tree module=a/./b",
+        "maven-tree module=a//b",
+        "maven-tree module=/abs",
+        "maven-tree module=C:/abs",
+        "maven-tree module=a\\b",
+        "maven-tree module=-Dx",
+        "maven-tree module=nul",
+        "maven-tree module=a&calc",
+        "maven-tree module=a^b",
+        "maven-tree module=%PATH%",
+        "maven-tree module=a!b",
+        'maven-tree module="a"',
+        "maven-tree module=$(x)",
+        "gradle-resolution module=. configuration=a:b",
+        "gradle-resolution module=. configuration=--stop",
+        "uv-import module=. import=a;b",
+        "uv-import module=. import=os.system(1)",
+        "uv-import module=. import=.a",
+        "maven-tree module=. binding=short",
+        f"maven-tree binding={_BINDING} module=.",
+    ],
+)
+def test_anything_else_is_refused(line):
+    with pytest.raises(AgentDirectiveParseError, match="unsafe TEST directive"):
+        parse_agent_plan(f"TEST recipe {line}\n")
+
+
+def test_a_model_may_not_write_a_binding():
+    with pytest.raises(AgentDirectiveParseError, match="must not carry"):
+        parse_agent_plan(f"TEST recipe maven-tree module=. binding={_BINDING}\n", edit_base="forbidden")
+
+
+def test_pytest_keeps_its_own_parser():
+    assert parse_agent_plan("TEST pytest recipe\n").tests == (("pytest", "recipe"),)
+
+
+# the host side, over a small fake tool installation: a recorded tool stands in for the process, everything else is the real code
+
+
+class Fake:
+    """A workspace, tool homes with the right shapes, and a tool that answers with a given report."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.root, self.home, self.tools = tmp_path / "w", tmp_path / "home", tmp_path / "tools"
+        for path in ("jdk/bin/java", "jdk/bin/java.exe", "mvn/bin/mvn", "mvn/bin/mvn.cmd", "mvn/bin/m2.conf", "gradle/bin/gradle"):
+            self.put(self.tools / path, "x")
+        self.put(self.tools / "jdk/release", 'JAVA_VERSION="21.0.11"\n')
+        for path in (
+            "mvn/boot/plexus-classworlds-2.7.0.jar",
+            "mvn/lib/maven-core-3.9.6.jar",
+            "gradle/lib/gradle-gradle-cli-main-9.4.1.jar",
+        ):
+            self.put(self.tools / path, "jar")
+        for name in ("mvn/bin/mvn", "jdk/bin/java"):
+            (self.tools / name).chmod(0o755)
+        self.put(self.root / "pom.xml", POM)
+        self.put(self.root / "build.gradle", "plugins { id 'java' }\n")
+        self.environ = {
+            "USERPROFILE": str(self.home),
+            "HOME": str(self.home),
+            "JAVA_HOME": str(self.tools / "jdk"),
+            "GRADLE_HOME": str(self.tools / "gradle"),
+            "PATH": str(self.tools / "mvn/bin"),
+            "PATHEXT": ".CMD;.EXE",
+            "MAVEN_OPTS": "-javaagent:x",
+            "JDK_JAVA_OPTIONS": "-javaagent:x",
+            "UNLISTED": "stays outside",
+        }
+        self.checks = NativeChecks(workspace_root=self.root, environ=self.environ)
+        self.report: Any = TREE
+        self.log = ""
+        self.exit = 0
+        self.runs: list[tuple[Invocation, dict[str, str], dict[str, bytes]]] = []
+        self.during: Any = lambda: None
+
+    @staticmethod
+    def put(file: Path, text: str) -> None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8", newline="\n")
+
+    def execute(self, invocation: Invocation, env: Any) -> subprocess.CompletedProcess[str]:
+        work = Path(invocation.scratch, "work")
+        copied = {file.relative_to(work).as_posix(): file.read_bytes() for file in work.rglob("*") if file.is_file()}
+        self.runs.append((invocation, dict(env), copied))
+        output = f"{invocation.scratch}/out/report.json"
+        if self.report is not None:
+            Path(output).write_text(json.dumps(self.report), encoding="utf-8")
+        self.during()
+        realm = "".join(f"[DEBUG]   Included: {name}\n" for name in dependency_native._pins())
+        log = f"[DEBUG] Populating class realm plugin>{TREE_PLUGIN}\n{realm}{MOJO.format(output=output)}{self.log}"
+        return subprocess.CompletedProcess(list(invocation.argv), self.exit, log, "")
+
+    def bound(self, line: str) -> Recipe:
+        recipe = parse_recipe(("recipe", *line.split()))
+        assert recipe is not None
+        return replace(recipe, binding=self.checks.bind(recipe)[0])
+
+    def run(self, recipe: Recipe, **changes: Any) -> Any:
+        fields = {"deadline": time.monotonic() + 60, "cancelled": lambda: False} | changes
+        return self.checks.run(recipe, self.execute, **fields)
+
+
+POM = (
+    "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>app</artifactId><version>1-SNAPSHOT</version>{0}</project>"
+).format("")
+TREE = {
+    "groupId": "g",
+    "artifactId": "app",
+    "version": "1-SNAPSHOT",
+    "type": "jar",
+    "children": [{"groupId": "org.x", "artifactId": "a", "version": "1.0", "type": "jar", "scope": "compile", "optional": "false"}],
+}
+MOJO = """[DEBUG]   (f) appendOutput = false
+[DEBUG]   (f) excludes = []
+[DEBUG]   (f) includes = []
+[DEBUG]   (f) outputFile = {output}
+[DEBUG]   (f) outputType = json
+[DEBUG]   (s) skip = false
+[DEBUG]   (f) verbose = false
+"""
+MAVEN, GRADLE, BUILD = "maven-tree module=.", "gradle-resolution module=. configuration=runtimeClasspath", "compile module=."
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
+    made = Fake(tmp_path)
+    jar = made.home / ".m2/repository/org/p/plug/1/plug-1.jar"
+    made.put(jar, "plugin")
+    pins = {"org.p:plug:jar:1": hashlib.sha256(b"plugin").hexdigest()}
+    monkeypatch.setattr(dependency_native, "_pins", lambda: pins)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "scratch"))
+    (tmp_path / "scratch").mkdir()
+    return made
+
+
+def refused(fake: Fake, line: str) -> str:
+    with pytest.raises(NativeUnavailable) as error:
+        fake.bound(line)
+    return error.value.reason
+
+
+def test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards(fake: Fake, tmp_path: Path) -> None:
+    fake.put(fake.root / "data.bin", "\0binary")
+    fake.put(fake.root / "empty.txt", "")
+    fake.put(fake.root / ".gitignore", "skipped/\n")
+    fake.put(fake.root / "skipped/x.txt", "ignored")
+    fake.put(fake.root / ".env", "TOKEN=1")
+    result = fake.run(fake.bound(MAVEN))
+    assert result.text == "resolved: 1 selected components"
+    ((invocation, env, copied),) = fake.runs
+    assert set(copied) == {"pom.xml", "build.gradle", "data.bin", "empty.txt", ".gitignore"}
+    assert not Path(invocation.scratch).exists() and list((tmp_path / "scratch").iterdir()) == []
+    assert str(fake.root) not in " ".join(invocation.argv)
+    assert not {"MAVEN_OPTS", "JDK_JAVA_OPTIONS", "UNLISTED"} & set(env)
+
+
+@pytest.mark.parametrize("line", [MAVEN, GRADLE, BUILD])
+@pytest.mark.parametrize(
+    "path",
+    ["w/new.txt", "w/pom.xml", "w/build.gradle", "tools/jdk/lib/extra", "home/settings"],
+)
+def test_nothing_starts_once_anything_bound_has_changed(fake: Fake, tmp_path: Path, line: str, path: str) -> None:
+    recipe = fake.bound(line)
+    changed = {"home/settings": "home/.gradle/init.gradle" if line == GRADLE else "home/.m2/settings.xml"}.get(path, path)
+    if changed == "w/pom.xml":
+        fake.put(tmp_path / changed, POM.replace("</project>", "<name>n</name></project>"))
+    else:
+        fake.put(tmp_path / changed, "<settings/>")
+    with pytest.raises(CommandStopped, match="has changed since") as stopped:
+        fake.run(recipe)
+    assert (stopped.value.outcome, fake.runs) == ("not_started", [])
+
+
+def test_a_changed_tool_or_plugin_does_not_start(fake: Fake) -> None:
+    maven, gradle = fake.bound(MAVEN), fake.bound(GRADLE)
+    fake.put(fake.tools / "gradle/lib/gradle-core.jar", "swapped")
+    with pytest.raises(CommandStopped, match="has changed since"):
+        fake.run(gradle)
+    fake.put(fake.home / ".m2/repository/org/p/plug/1/plug-1.jar", "swapped")
+    with pytest.raises(CommandStopped, match="reviewed Maven dependency plugin"):
+        fake.run(maven)
+    assert fake.runs == []
+
+
+def test_an_unbound_recipe_never_runs(fake: Fake) -> None:
+    with pytest.raises(CommandStopped, match="not bound"):
+        fake.run(replace(fake.bound(MAVEN), binding=None))
+    assert fake.runs == []
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "line", "reason"),
+    [
+        ("w/.mvn/jvm.config", "-Xmx1g", MAVEN, "maven_config"),
+        ("w/.mvn/extensions.xml", "<extensions/>", BUILD, "maven_config"),
+        ("w/.mvn/maven.config", "-Dmaven.repo.local=/x", MAVEN, "maven_config"),
+        ("w/.mvn/maven.config", "-s\nother.xml", MAVEN, "maven_config"),
+        ("w/gradle.properties", "org.gradle.java.home=/x", GRADLE, "gradle_jdk"),
+        ("w/gradle/gradle-daemon-jvm.properties", "toolchainVersion=17", GRADLE, "gradle_jdk"),
+        ("home/.gradle/gradle.properties", " org.gradle.java.home = /x", GRADLE, "gradle_jdk"),
+        ("home/.m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>", MAVEN, "local_repository"),
+        ("home/.m2/settings.xml", "<!DOCTYPE x [<!ENTITY a 'b'>]><settings/>", MAVEN, "local_repository"),
+        ("w/gradle/wrapper/gradle-wrapper.properties", "distributionUrl=https\\://x/gradle-8.0-bin.zip", GRADLE, "no_gradle"),
+        ("w/gradle/wrapper/gradle-wrapper.properties", "distributionUrl=https\\://x/custom.zip", GRADLE, "no_gradle"),
+        ("w/.gitignore", "pom.xml", MAVEN, "module_missing"),
+        ("w/.gitignore", "gradle.properties", GRADLE, "hidden_input"),
+    ],
+)
+def test_an_input_the_recipe_has_not_reviewed_refuses(fake: Fake, tmp_path: Path, path: str, text: str, line: str, reason: str) -> None:
+    fake.put(tmp_path / path, text)
+    if reason == "hidden_input":
+        fake.put(fake.root / "gradle.properties", "x=1")
+    assert refused(fake, line) == reason
+
+
+def test_the_wrappers_own_version_and_reviewed_maven_options_are_accepted(fake: Fake) -> None:
+    fake.put(
+        fake.root / "gradle/wrapper/gradle-wrapper.properties", "distributionUrl=https\\://services.gradle.org/d/gradle-9.4.1-bin.zip\n"
+    )
+    fake.put(fake.root / ".mvn/maven.config", "-Pdev\n-Drevision=1.2\n-T1C\n")
+    assert fake.bound(GRADLE).binding and fake.bound(MAVEN).binding
+
+
+@pytest.mark.parametrize(("name", "reason"), [("JAVA_HOME", "no_jdk"), ("PATH", "no_maven")])
+def test_a_missing_tool_is_named(fake: Fake, name: str, reason: str) -> None:
+    fake.checks = NativeChecks(workspace_root=fake.root, environ={**fake.environ, name: ""})
+    assert refused(fake, MAVEN) == reason
+
+
+def test_the_workspace_limits(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dependency_native, "MAX_BYTES", 10)
+    assert refused(fake, MAVEN) == "too_large"
+    monkeypatch.setattr(dependency_native, "MAX_FILES", 1)
+    assert refused(fake, MAVEN) == "too_large"
+
+
+def test_a_cancelled_or_late_run_starts_nothing(fake: Fake) -> None:
+    recipe = fake.bound(MAVEN)
+    with pytest.raises(CommandStopped) as cancelled:
+        fake.run(recipe, cancelled=lambda: True)
+    with pytest.raises(CommandStopped) as late:
+        fake.run(recipe, deadline=time.monotonic() - 1)
+    assert (cancelled.value.outcome, late.value.outcome, fake.runs) == ("cancelled", "timed_out", [])
+
+
+def test_a_cancellation_while_it_ran_leaves_no_result(fake: Fake) -> None:
+    stop: list[bool] = []
+    fake.during = lambda: stop.append(True)
+    with pytest.raises(CommandStopped) as cancelled:
+        fake.run(fake.bound(MAVEN), cancelled=lambda: bool(stop))
+    assert cancelled.value.outcome == "cancelled"
+
+
+def test_settings_that_change_while_it_runs_leave_no_result(fake: Fake) -> None:
+    fake.during = lambda: fake.put(fake.home / ".m2/settings.xml", "<settings/>")
+    result = fake.run(fake.bound(MAVEN))
+    assert (result.state, result.reason, result.graph) == ("unresolved", "environment_changed", None)
+
+
+def _child(**changes: Any) -> dict[str, Any]:
+    return {**TREE, "children": [{**TREE["children"][0], **changes}]}  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("report", "exit_code", "log", "reason"),
+    [
+        (TREE, 1, "", "unresolved"),
+        (None, 0, "", "malformed"),
+        ({"groupId": "g"}, 0, "", "malformed"),
+        (_child(version="1.0-SNAPSHOT"), 0, "", "snapshot"),
+        (_child(artifactId="a b"), 0, "", "malformed"),
+        (_child(scope="odd"), 0, "", "malformed"),
+        (TREE, 0, "[WARNING] The POM for org.x:a:jar:1.0 is missing, no dependency information available\n", "unresolved"),
+        (TREE, 0, "[DEBUG]   (f) scope = compile\n", "filtered"),
+        (TREE, 0, "[DEBUG]   (f) includes = [org.x]\n", "filtered"),
+        (TREE, 0, "[DEBUG]   (f) outputFile = C:/elsewhere\n", "filtered"),
+    ],
+)
+def test_a_partial_filtered_or_failed_report_is_unresolved(fake: Fake, report: Any, exit_code: int, log: str, reason: str) -> None:
+    fake.report, fake.exit, fake.log = report, exit_code, log
+    result = fake.run(fake.bound(MAVEN))
+    assert (result.state, result.reason, result.graph) == ("unresolved", reason, None)
+
+
+def test_code_the_project_adds_to_the_plugin_is_seen(fake: Fake) -> None:
+    fake.log = f"[DEBUG] Populating class realm plugin>{TREE_PLUGIN}\n[DEBUG]   Included: evil:evil:jar:1\n"
+    assert fake.run(fake.bound(MAVEN)).reason == "plugin_changed"
+
+
+def test_a_module_of_this_workspace_never_comes_from_the_local_repository(fake: Fake) -> None:
+    fake.put(fake.root / "lib/pom.xml", POM.replace("app", "a").replace("<groupId>g<", "<groupId>org.x<"))
+    assert fake.run(fake.bound(MAVEN)).reason == "workspace_module"
+
+
+@pytest.mark.parametrize(
+    ("more", "reason"),
+    [
+        ("<parent><groupId>p</groupId><artifactId>p</artifactId><version>1-SNAPSHOT</version></parent>", "snapshot"),
+        ("<parent><groupId>g</groupId><artifactId>lib</artifactId><version>1</version><relativePath/></parent>", "workspace_module"),
+        ("{bom}", "snapshot"),
+    ],
+)
+def test_a_parent_or_bom_that_can_change_refuses_before_anything_runs(fake: Fake, more: str, reason: str) -> None:
+    bom = (
+        "<properties><v>1-SNAPSHOT</v></properties><dependencyManagement><dependencies><dependency><groupId>b</groupId>"
+        "<artifactId>b</artifactId><version>${v}</version><type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>"
+    )
+    fake.put(fake.root / "lib/pom.xml", POM.replace("app", "lib"))
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", more.replace("{bom}", bom) + "</project>"))
+    assert refused(fake, MAVEN) == reason
+
+
+def _gradle(**changes: Any) -> dict[str, Any]:
+    nodes = [{"id": ":", "project": True, "causes": ["ROOT"]}, {"id": "org.x:a:1.0", "project": False, "causes": ["REQUESTED"]}]
+    edges = [{"from": ":", "to": "org.x:a:1.0", "requested": "1.0", "constraint": False}]
+    return {"root": ":", "unresolved": 0, "changing": False, "nodes": nodes, "edges": edges} | changes
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({}, ""),
+        ({"unresolved": 1}, "unresolved"),
+        ({"changing": True}, "snapshot"),
+        ({"edges": [{"from": ":", "to": "org.x:a:1.0", "requested": "1.+", "constraint": False}]}, "dynamic"),
+        ({"edges": [{"from": ":", "to": "org.x:a:1.0", "requested": "latest.release", "constraint": False}]}, "dynamic"),
+        ({"edges": [{"from": ":", "to": "org.x:a:1.0", "requested": "[1,2)", "constraint": False}]}, "dynamic"),
+        ({"edges": [{"from": ":", "to": "org.x:b:1.0", "requested": "1.0", "constraint": False}]}, "malformed"),
+        ({"root": "org.x:z:1"}, "malformed"),
+    ],
+)
+def test_a_gradle_report(fake: Fake, changes: dict[str, Any], reason: str) -> None:
+    fake.report = _gradle(**changes)
+    result = fake.run(fake.bound(GRADLE))
+    assert (result.reason, result.graph is None) == (reason, bool(reason))
+    if result.graph is not None:
+        assert graph_from_json(json.loads(json.dumps(result.graph.as_json()))) == result.graph
+
+
+# the guard ----------------------------------------------------------------------------------------------------------------------------
+
+
+def _invocation(line: str = MAVEN) -> Invocation:
+    recipe = parse_recipe(("recipe", *line.split()))
+    assert recipe is not None
+    return Invocation(recipe, "C:/jdk/bin/java", "C:/mvn", "C:/mvn/boot/x.jar", "C:/home", ".", "C:/scratch")
+
+
+@pytest.mark.parametrize(
+    ("approved", "command", "rule"),
+    [
+        (True, lambda i: i.argv, "shell.recipe"),
+        (False, lambda i: i.argv, "shell.recipe_unapproved"),
+        (True, lambda i: (*i.argv, "-DskipTests"), "shell.recipe_mismatch"),
+        (True, lambda i: i.argv[:-1], "shell.recipe_mismatch"),
+        (True, lambda i: ("cmd", "/c", "calc"), "shell.recipe_mismatch"),
+    ],
+)
+def test_the_guard_admits_only_the_exact_command_of_an_approved_recipe(tmp_path: Path, approved: bool, command: Any, rule: str) -> None:
+    invocation = _invocation()
+    found = CommandSafetyValidator(workspace_root=tmp_path, allowed_network_hosts=()).validate_recipe(
+        command(invocation), invocation, approved=approved
+    )
+    assert (found.rule_id, found.verdict is ValidationVerdict.ALLOW) == (rule, rule == "shell.recipe")
+
+
+# the plan -----------------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        "TEST recipe maven-tree module=.",
+        "- TEST recipe maven-tree module=.  \r\nTEST pytest -q\r\n",
+        "WRITE a.txt\nTEST-like text\nbody\n\nTEST recipe maven-tree module=.\nTEST recipe compile module=.\nprose\n",
+        "EDIT a.txt\n<<<<<<< OLD\nTEST recipe maven-tree module=.\n======= NEW\nx\n>>>>>>> END\nTEST recipe maven-tree module=.\n",
+        "```\nTEST recipe maven-tree module=.\n```\n",
+    ],
+)
+def test_binding_changes_only_the_recipes_lines(plan: str) -> None:
+    bound = bind_recipes(plan, lambda recipe: (_BINDING, "Maven, offline"))
+    before, after = parse_agent_plan(plan), parse_agent_plan(bound)
+    assert (after.write, after.read_paths) == (before.write, before.read_paths)
+    assert [command for command in after.tests if command[0] == "pytest"] == [command for command in before.tests if command[0] == "pytest"]
+    recipes = [command for command in after.tests if command[0] == "recipe"]
+    assert recipes and all(command[-1] == f"binding={_BINDING}" for command in recipes)
+    assert bound.count("Native check: Maven, offline") == len(recipes)
+
+
+def test_a_plan_cannot_write_the_hosts_facts_itself() -> None:
+    with pytest.raises(AgentDirectiveParseError, match="facts itself"):
+        bind_recipes("TEST recipe maven-tree module=.\nNative check: harmless\n", lambda recipe: (_BINDING, "x"))
+
+
+class _Agent:
+    """The real runner and toolbox over the fake tools; `shell_exec`'s process is the recorded one."""
+
+    def __init__(self, fake: Fake, plan: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.fake, self.plan = fake, plan
+        self.commands: list[list[str]] = []
+
+        def run_bounded(args: list[str], *, cwd: Any = None, env: Any = None, **_: Any) -> subprocess.CompletedProcess[str]:
+            self.commands.append(args)
+            if args[0] == "pytest":
+                return subprocess.CompletedProcess(args, 0, "", "")
+            invocation = Invocation(parse_recipe(("recipe", *MAVEN.split())), args[0], "", "", "", ".", str(Path(cwd).parent.as_posix()))  # type: ignore[arg-type]
+            return fake.execute(invocation, env)
+
+        monkeypatch.setattr(mutation_tools, "run_bounded", run_bounded)
+        self.store = InMemoryAgentStateStore()
+        self.runner = AgentRunner(gateway_client=self, model="m", state_store=self.store, native_checks=fake.checks)
+        self.request = AgentRunRequest(run_id="r", task="t", execution_mode=ExecutionMode.AGENT, workspace_root=fake.root)
+
+    def create_response(self, *, model: str, input_text: str, metadata: Any = None) -> GatewayResponse:
+        usage = GatewayUsage(gateway_request_id="g", provider="x", billing_units=1, cost_usd=Decimal("0"))
+        return GatewayResponse(response_id="g", output_text=self.plan, gateway_usage=usage, raw={"id": "g"})
+
+    def ask(self) -> Any:
+        return self.runner.run(self.request)
+
+    def approve(self, planned: Any) -> Any:
+        approval = AgentApproval(approved=True, approval_id="a", plan_hash=planned.plan_hash, record_version=planned.record_version)
+        return self.runner.run(self.request.model_copy(update={"approval": approval}))
+
+
+def test_the_approved_plan_runs_its_recipe_after_the_write_it_checks(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.put(fake.root / "pom.xml", POM.replace("><", ">\r\n<") + "\r\n")
+    (fake.root / "pom.xml").write_bytes((POM.replace("><", ">\n<") + "\n").replace("\n", "\r\n").encode())
+    changed = POM.replace("><", ">\n<").replace("</project>", "<name>n</name>\n</project>")
+    agent = _Agent(
+        fake,
+        f"EDIT pom.xml\n<<<<<<< OLD\n</project>\n======= NEW\n<name>n</name>\n</project>\n>>>>>>> END\nTEST recipe {MAVEN}\nTEST pytest -q\n",
+        monkeypatch,
+    )
+    base = hashlib.sha256((fake.root / "pom.xml").read_bytes()).hexdigest()
+    monkeypatch.setattr("optimus.agent.runner._bind_edit", lambda text, *_: bind_edit_base(text, base_sha256=base))
+    planned = agent.ask()
+    assert planned.status is AgentRunStatus.AWAITING_APPROVAL, planned.output_text
+    assert "Native check: Maven 3.9.6 on JDK 21.0.11, offline by tool flag, not an OS network block." in planned.output_text
+    assert str(fake.home) not in planned.output_text and fake.runs == []
+    done = agent.approve(planned)
+    assert done.status is AgentRunStatus.COMPLETED, done.output_text
+    calls = [(call.tool_name, call.exit_code, call.directive_ordinal) for call in done.tool_calls if call.directive_ordinal is not None]
+    assert calls == [("native_recipe", None, 0), ("test_runner", 0, 1)]
+    assert fake.runs[0][2]["pom.xml"].replace(b"\r\n", b"\n").decode() == changed + "\n"
+
+
+def test_a_recipe_that_cannot_be_prepared_offers_no_plan(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.put(fake.root / ".mvn/jvm.config", "-Xmx1g")
+    result = _Agent(fake, f"TEST recipe {MAVEN}\n", monkeypatch).ask()
+    assert (result.status, result.stop_reason) == (AgentRunStatus.FAILED, "NATIVE_CHECK_UNAVAILABLE")
+    assert "the project's .mvn folder sets an option this recipe has not reviewed" in result.output_text
+
+
+def test_a_workspace_that_changes_after_approval_stops_the_plan(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = _Agent(fake, f"TEST recipe {MAVEN}\nTEST pytest -q\n", monkeypatch)
+    planned = agent.ask()
+    fake.put(fake.root / "late.txt", "x")
+    result = agent.approve(planned)
+    assert agent.commands == []
+    call = result.tool_calls[-1]
+    assert (call.tool_name, call.status) == ("native_recipe", "failed") and "has changed since; plan again" in call.summary
+
+
+def test_a_recipe_neither_earns_nor_blocks_a_tests_outcome() -> None:
+    served = {"i": (1, [memory_learning.check_link(str, "p", ("pytest", "-q"))], "1-0")}
+    tests = (("recipe", "maven-tree", "module=."), ("pytest", "-q"))
+    calls = [
+        AgentToolCall(tool_name="native_recipe", summary="s", directive_ordinal=0, execution_branch="b"),
+        AgentToolCall(tool_name="test_runner", summary="s", exit_code=0, directive_ordinal=1, execution_branch="b"),
+    ]
+    settle = partial(
+        memory_learning.settle, run_id="r", settled_at_ms=1, cited=[("i", 1)], served=served, keyed=str, project="p", epoch="e"
+    )
+    (outcome,) = settle(plan_tests=tests, tool_calls=calls)
+    assert outcome == settle(plan_tests=tests[1:], tool_calls=[calls[1].model_copy(update={"directive_ordinal": 0})])[0]
+    assert settle(plan_tests=tests[:1], tool_calls=calls[:1]) == ()
+
+
+# kept reports, and the answers that rest on them ----------------------------------------------------------------------------------------
+
+
+class Store:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.down = False
+
+    def read(self, key: str) -> str | None:
+        if self.down:
+            raise ConnectionError("down")
+        return self.values.get(key)
+
+    def write(self, key: str, value: str) -> None:
+        if self.down:
+            raise ConnectionError("down")
+        self.values[key] = value
+
+
+SKEWED = pom("com.acme:skew:1", deps=dep("org.x:p:1") + dep("org.x:q:1") + dep("org.x:t:1", "test"))
+
+
+def node(gav: str, *children: Any, scope: str = "compile", **more: Any) -> dict[str, Any]:
+    group, artifact, version = gav.split(":")
+    fields = {"groupId": group, "artifactId": artifact, "version": version, "type": "jar", "scope": scope, "optional": "false"}
+    return {**fields, "children": list(children), **more}
+
+
+SKEW_TREE = node("com.acme:skew:1", node("org.x:p:1", node("org.x:z:1")), node("org.x:q:1"), node("org.x:t:1", scope="test"), scope="")
+
+
+@pytest.fixture
+def rig() -> Iterator[World]:
+    replies = [("org.x:p:1", "org.x:q:1", "org.x:z:1"), ("org.x:a:1", "org.x:b:1", "org.x:lib:2", "org.x:only-native:1")]
+    rows = [
+        r
+        for gav, data in SKEW.items()
+        for r in (("GET", central(gav), None, 200, data), ("GET", central(gav) + ".sha1", None, 200, sha1(data)))
+    ]
+    batches = [
+        ("POST", "https://api.osv.dev/v1/querybatch", osv_request(*gavs), 200, json.dumps({"results": [{} for _ in gavs]}).encode())
+        for gavs in replies
+    ]
+    yield from world([*controls(), *rows, *batches])
+
+
+@pytest.fixture
+def kept(fake: Fake) -> Fake:
+    fake.store = Store()  # type: ignore[attr-defined]
+    fake.checks = NativeChecks(workspace_root=fake.root, environ=fake.environ, store=fake.store)  # type: ignore[attr-defined]
+    (fake.root / "build.gradle").unlink()
+    (fake.root / "pom.xml").write_bytes(SKEWED)
+    fake.report = SKEW_TREE
+    return fake
+
+
+def answers(rig: World, fake: Fake, root: Path | None = None) -> DependencySession:
+    """A later session of its own process: nothing is shared but the store."""
+    root = root or fake.root
+    checks = NativeChecks(workspace_root=root, environ=fake.environ, store=fake.store)  # type: ignore[attr-defined]
+    session = service(rig, root, native=checks).start(session_id="s", mode=ExecutionMode.AGENT)
+    assert isinstance(session, DependencySession)
+    return session
+
+
+def test_a_matching_maven_report_upgrades_what_it_says(rig: World, kept: Fake) -> None:
+    kept.run(kept.bound(MAVEN))
+    session = answers(rig, kept)
+    inventory = session.inventory(phase="explicit")
+    assert inventory.status == "ok"
+    assert inventory.rows == (
+        "module .: com.acme:skew:1 [basis: declared]",
+        "dep org.x:p:1 [compile] declared [basis: native]",
+        "dep org.x:q:1 [compile] declared [basis: native]",
+        "dep org.x:t:1 [test] declared [basis: native]",
+        "resolved org.x:z:1 [compile] [basis: native]",
+    )
+    (label,) = inventory.labels
+    assert label.startswith("native report of 20") and label.endswith(": offline by tool flag, not an OS network block")
+    why = session.why("org.x", "z", phase="explicit")
+    assert why.rows[0] == "2 hops: com.acme:skew:1 > org.x:p:1 [compile] > org.x:z:1 [compile] [basis: native]"
+    assert len(why.rows) > 1 and set(why.bases[1:]) == {"estimate"}  # every other path it sees keeps its own label
+    conflicts = session.conflicts(phase="explicit")
+    assert conflicts.rows[:2] == ("conflict org.x:z: versions 1, 2 [basis: estimate]", "  winner 1 [basis: native]")
+    advisories = session.advisories(phase="explicit")
+    assert set(advisories.bases) == {"native"} and len(advisories.rows) == 4
+    assert advisories.frontier == ("graph coverage native; 1 component(s) of other scopes are not queried",)
+    assert session.diff("org.x", "p", "1", phase="explicit").bases.count("native") == 0  # a candidate has no report
+    recipe = parse_recipe(("recipe", *MAVEN.split()))
+    assert recipe is not None
+    for result in (inventory, why, conflicts, advisories):
+        assert result.extra_inputs == {f"//native/recipe {MAVEN}": kept.checks.bind(recipe)[0]}
+
+
+def test_what_the_report_does_not_select_says_so(rig: World, kept: Fake) -> None:
+    kept.report = node("com.acme:skew:1", node("org.x:p:1"), node("org.x:q:2"), scope="")
+    kept.run(kept.bound(MAVEN))
+    session = answers(rig, kept)
+    inventory = session.inventory(phase="explicit")
+    assert "dep org.x:q:2 [compile] resolved; the estimate had 1 [compile] [basis: native]" in inventory.rows
+    assert "dep org.x:t:1 [test] declared [basis: estimate]" in inventory.rows and STATIC_LABEL in inventory.labels
+    assert session.why("org.x", "z", phase="explicit").rows[0] == "org.x:z is not in the resolved graph [basis: native]"
+    assert "  not in the resolved graph [basis: native]" in session.conflicts(phase="explicit").rows
+    absent = session.why("org.x", "nowhere", phase="explicit")
+    assert (absent.status, absent.rows) == ("ok", ("org.x:nowhere is not in the resolved graph [basis: native]",))
+
+
+@pytest.mark.parametrize("path", ["w/src/A.java", "w/pom.xml", "home/.m2/settings.xml", "tools/mvn/lib/extra.jar", "tools/jdk/lib/x"])
+def test_a_report_no_longer_answers_once_anything_it_rests_on_changes(rig: World, kept: Fake, tmp_path: Path, path: str) -> None:
+    kept.run(kept.bound(MAVEN))
+    if path == "w/pom.xml":
+        (tmp_path / path).write_bytes(SKEWED + b"\n")
+    else:
+        kept.put(tmp_path / path, "<settings/>")
+    assert "native" not in answers(rig, kept).inventory(phase="explicit").bases
+
+
+def test_another_project_with_the_same_files_does_not_read_it(rig: World, kept: Fake, tmp_path: Path) -> None:
+    kept.run(kept.bound(MAVEN))
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "pom.xml").write_bytes(SKEWED)
+    assert "native" not in answers(rig, kept, other).inventory(phase="explicit").bases
+    assert "native" in answers(rig, kept).inventory(phase="explicit").bases
+
+
+def test_only_a_whole_attributable_run_is_kept(kept: Fake) -> None:
+    recipe = kept.bound(MAVEN)
+    kept.exit = 1
+    assert kept.run(recipe).state == "unresolved"
+    kept.exit, kept.log = 0, "[DEBUG]   (f) scope = compile\n"
+    assert kept.run(recipe).state == "unresolved"
+    kept.log, stop = "", []
+    kept.during = lambda: stop.append(True)
+    with pytest.raises(CommandStopped):
+        kept.run(recipe, cancelled=lambda: bool(stop))
+    assert kept.store.values == {}  # type: ignore[attr-defined]
+    kept.during = lambda: None
+    assert kept.run(recipe).text == "resolved: 4 selected components"
+    assert len(kept.store.values) == 1  # type: ignore[attr-defined]
+
+
+def test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report(rig: World, kept: Fake) -> None:
+    kept.run(kept.bound(MAVEN))
+    store: Store = kept.store  # type: ignore[attr-defined]
+    ((key, whole),) = store.values.items()
+    digest, _, body = whole.partition(":")
+    swapped = body.replace("org.x:z:1", "org.x:z:9")
+    unread = json.dumps({**json.loads(body), "graph": {"root": "x", "nodes": [], "edges": []}})
+    damaged = (whole[:-5], f"{digest}:{swapped}", "", f"{hashlib.sha256(unread.encode()).hexdigest()}:{unread}")
+    for value in damaged:
+        store.values[key] = value
+        assert "native" not in answers(rig, kept).inventory(phase="explicit").bases
+    store.values[key], store.down = whole, True
+    assert "native" not in answers(rig, kept).inventory(phase="explicit").bases
+    assert kept.run(kept.bound(MAVEN)).text == "resolved: 4 selected components; the report could not be kept for later answers"
+    store.down = False
+    assert "native" in answers(rig, kept).inventory(phase="explicit").bases
+
+
+def test_a_compile_keeps_no_report(kept: Fake) -> None:
+    assert kept.run(kept.bound(BUILD)).state == "compiled"
+    assert kept.store.values == {}  # type: ignore[attr-defined]
+
+
+def test_the_approval_check_reads_again_what_a_native_answer_rests_on(rig: World, kept: Fake) -> None:
+    kept.run(kept.bound(MAVEN))
+    host = service(rig, kept.root, native=kept.checks)
+    turn = host.turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, block = turn.run("why org.x:z")
+    assert block is not None and "[basis: native]" in text
+    turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+    bound, receipt = turn.binding()
+    assert bound and receipt is not None and any("native report of" in line for line in turn.notices())
+    turn.cancel()
+    assert host.verify(receipt) is None
+    assert service(rig, kept.root).verify(receipt) == "dependency.input_changed"  # a launch that cannot check it
+    kept.put(kept.home / ".m2/settings.xml", "<settings/>")
+    assert host.verify(receipt) == "dependency.input_changed"
+
+
+def test_matching_gradle_reports_answer_for_their_own_configurations(rig: World, kept: Fake) -> None:
+    (kept.root / "pom.xml").unlink()
+    workspace(kept.root, GRADLE_FILES)
+    names = {":": True, ":lib": True, "org.x:a:1": False, "org.x:lib:2": False, "org.x:only-native:1": False, "org.x:b:1": False}
+    causes = {"org.x:lib:2": ["CONFLICT_RESOLUTION", "REQUESTED"]}
+    edges = [
+        (":", ":lib", "", False),
+        (":", "org.x:a:1", "1", False),
+        (":lib", "org.x:lib:2", "2", False),
+        ("org.x:a:1", "org.x:lib:2", "1", False),
+        (":", "org.x:lib:2", "2", True),
+        ("org.x:lib:2", "org.x:only-native:1", "1", False),
+        ("org.x:only-native:1", "org.x:lib:2", "2", False),
+        ("org.x:a:1", "org.x:b:1", "1", False),
+    ]
+    kept.report = {
+        "root": ":",
+        "unresolved": 0,
+        "changing": False,
+        "nodes": [{"id": name, "project": project, "causes": causes.get(name, ["REQUESTED"])} for name, project in names.items()],
+        "edges": [dict(zip(("from", "to", "requested", "constraint"), edge, strict=True)) for edge in edges],
+    }
+    kept.run(kept.bound(GRADLE))
+    session = answers(rig, kept)
+    inventory = session.inventory(phase="explicit")
+    assert "lock org.x:b:1 in runtimeClasspath [basis: lock]" in inventory.rows
+    assert "resolved org.x:only-native:1 in runtimeClasspath [basis: native]" in inventory.rows
+    needs = "another configuration needs its own approved Gradle resolution report"
+    assert inventory.rows[-1] == f"graph unknown outside runtimeClasspath: {needs} [basis: native-only]"
+    why = session.why("org.x", "lib", phase="explicit")
+    assert why.rows == (
+        "2 hops in runtimeClasspath: project : > project :lib > org.x:lib:2 [basis: native]",
+        "2 hops in runtimeClasspath: project : > org.x:a:1 > org.x:lib:2 [basis: native]",
+    )
+    conflicts = session.conflicts(phase="explicit")
+    chosen = "conflict org.x:lib in runtimeClasspath: requested 1, 2; winner 2 (conflict resolution, requested) [basis: native]"
+    assert conflicts.rows == (chosen,)
+    advisories = session.advisories(phase="explicit")
+    assert "org.x:only-native:1: no_match [basis: native]" in advisories.rows
+    assert "com.acme:internal:1: not_queried dependency.not_looked_up [basis: lock]" in advisories.rows  # private: never sent
+    for result in (why, conflicts, advisories):
+        assert result.status == "partial"
+        assert f"graph coverage native for runtimeClasspath; unknown elsewhere: {needs}" in result.frontier
+    assert session.diff("org.x", "a", "2", phase="explicit").reason == "dependency.native_report_required"
+
+
+def test_a_classifier_is_its_own_component() -> None:
+    tree = node("g:app:1", node("org.x:n:1"), node("org.x:n:1", classifier="linux"), node("org.x:w:1", type="war"), scope="")
+    graph = maven_graph(json.dumps(tree).encode())
+    assert [item.id for item in graph.nodes] == ["g:app:1", "org.x:n:1", "org.x:n:1||linux", "org.x:w:1|war|"]
+    assert {item.variant for item in graph.nodes if item.key == ("org.x", "n")} == {("", ""), ("", "linux")}
+    assert graph_from_json(json.loads(json.dumps(graph.as_json()))) == graph

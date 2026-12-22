@@ -8527,6 +8527,110 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/acp/test_config_reader_refusals.py::test_a_registry_override_value_yaml_cannot_convert_is_refused_without_the_value",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._file_digest:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): reads one tool, settings or plugin file in binary to hash it; its text is kept nowhere.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_changed_tool_or_plugin_does_not_start",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._publish:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes one closed report (coordinates, versions, scopes, digests and a UTC time) that the projection's grammar has already checked; no path, tool output or message.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_only_a_whole_attributable_run_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._publish:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when a report could not be kept, with the exception's type name only; never its text, a key or a coordinate.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._publish:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes that one digest-prefixed report to the host's own Redis, never through the Gateway and never to a log.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_only_a_whole_attributable_run_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._result:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): reads the tool's own report from the run's scratch folder, bounded, for the closed projection; anything malformed is refused whole.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_partial_filtered_or_failed_report_is_unresolved",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._run_in:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes package names and versions from this project's uv lock for the host's own import script, in the run's scratch folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._run_in:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes the host's fixed scripts and that lock projection into the run's scratch folder, which is removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.copy:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): creates one admitted workspace file in the run's scratch folder, which is removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.copy:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes that file's own bytes into the scratch copy; not a log.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.report:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when the kept reports could not be read, with the exception's type name only.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_as_if_there_were_no_report",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes the binding's manifest only to hash it; the text is kept nowhere.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_nothing_starts_once_anything_bound_has_changed",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_remove:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when a run's scratch folder could not be removed: the exception's type name, its error number and that folder's own random name; no workspace path or file name.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.redis.runtime:NativeReportStore.write:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): stores one closed native report under a hashed key with a 30-day expiry on the host's own Redis; no path, tool output or message.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/redis/test_runtime.py::test_native_reports_are_whole_text_values_that_expire",
+      "evidence_tier": "unit"
     }
   ]
 }

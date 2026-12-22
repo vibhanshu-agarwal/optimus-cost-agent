@@ -122,6 +122,19 @@ from context_engine.maven_workspace import (
     select_module,
     workspace_names,
 )
+from context_engine.native_answers import (
+    NATIVE_INPUT,
+    NativeReport,
+    gradle_conflicts,
+    gradle_inventory,
+    gradle_why,
+    graph_coverage,
+    maven_conflicts,
+    maven_inventory,
+    maven_why,
+    resting,
+)
+from context_engine.native_reports import NativeNode
 from context_engine.uv_dependency import (
     UV_LABEL,
     LockPackage,
@@ -143,9 +156,11 @@ from context_engine.uv_dependency import (
     uv_why_result,
 )
 from optimus.context.dependency_client import CONCURRENT_REQUESTS, DependencyClient, DependencyRun, DependencyStop, Phase
+from optimus.context.dependency_native import NativeChecks
 from optimus.context.dependency_release_notes import MAX_STARTERS, Note, NoteRead, eligible, release_notes
 from optimus.context.dependency_turn import PYPI_LOOKUP_SELECTOR, RESULT_MAX_BYTES, DependencyTurn, receipt_id, verify_receipt
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
+from optimus.guardrails.native_recipe import GRADLE_RESOLUTION, MAVEN_TREE, parse_recipe
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_GROUP, PYPI_ROUTE, reserved_for_pypi
 
@@ -174,6 +189,8 @@ _UV_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _UV_PYTHON = re.compile(r"[0-9]{1,2}\.[0-9]{1,3}\.[0-9]{1,3}")
 _UV_PLATFORMS = frozenset({"linux", "win32", "darwin"})
 _UV_MACHINE = re.compile(r"[A-Za-z0-9_]{1,16}")
+CLASSPATHS = ("compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath")
+MAX_NATIVE_CONFIGURATIONS = 16
 NATIVE_ONLY_GRAPH = "graph coverage unknown: needs a matching approved Gradle resolution report [basis: native-only]"
 
 
@@ -423,8 +440,10 @@ class DependencyService:
         support: tuple[SupportRow, ...] | str,
         today: Callable[[], date],
         now: Callable[[], datetime] = lambda: datetime.now(tz=UTC),
+        native: NativeChecks | None = None,
     ) -> None:
         self._client, self._policy, self._support, self._today, self._now = client, policy, support, today, now
+        self._native = native
 
     def start(
         self,
@@ -443,6 +462,7 @@ class DependencyService:
         session.root_name = self._policy.root.name  # a Gradle root project without a set name is named after its folder
         session.folders = workspace_folders(self._policy)
         session.files = self._policy.names
+        session.native = self._native
         return session
 
     def clock(self) -> float:
@@ -477,7 +497,13 @@ class DependencyService:
             check()
             return reader(path)
 
-        project = project_reader(self._policy, read, check)
+        listed = project_reader(self._policy, read, check)
+
+        def project(key: str) -> str:
+            if not key.startswith(NATIVE_INPUT):
+                return listed(key)
+            return "reason:not_checked" if self._native is None else self._native.verified(key, check)
+
         try:
             reason = verify_receipt(receipt, read=read, policy_digest=self.policy_digest, now=self._now, project=project)
             if reason is None:
@@ -518,6 +544,8 @@ class DependencySession:
         self.root_name = ""
         # the policy's files, and how many folders it could not list; the argument is called often and may raise to stop
         self.files: Callable[[Callable[[], None]], tuple[tuple[str, ...], int]] = lambda check: ((), 0)
+        self.native: NativeChecks | None = None  # the kept native reports (Plan 12.18 Task 7)
+        self._reports: dict[tuple[str, str], tuple[NativeReport, ...]] = {}
         self._archives: dict[Coordinate, tuple[ArchiveFacts, str, bool] | str] = {}
         self.folders: Callable[[str], tuple[str, ...] | None] = lambda folder: None  # what a uv member pattern matches against
         # name checks run on the wave's worker threads too: one scan at a time, reused by every check asked before it began
@@ -941,6 +969,29 @@ class DependencySession:
                     learned = True
         return learned
 
+    def _native_reports(self, estimate: Estimate | GradleEstimate, phase: Phase) -> tuple[NativeReport, ...]:
+        """The module's kept native reports that match it as it is now: one for Maven, one for each Gradle configuration."""
+        if self.native is None:
+            return ()
+        if isinstance(estimate, Estimate):
+            assert estimate.selection.module is not None
+            name, module, wanted = MAVEN_TREE, estimate.selection.module.selector, []
+        else:
+            # shortcut: the standard class paths and the lock's configurations; list the store's entries if others are asked for
+            locked = {name for entry in estimate.lock.entries for name in entry.configurations} if estimate.lock else set()
+            wanted = [*CLASSPATHS, *sorted(locked - set(CLASSPATHS))][:MAX_NATIVE_CONFIGURATIONS]
+            name, module = GRADLE_RESOLUTION, estimate.module
+        if (name, module) not in self._reports:
+            words: tuple[str, ...] = ("recipe", name, f"module={module or '.'}")
+            commands = [(*words, f"configuration={item}") for item in wanted] or [words]
+            try:
+                with self.run.charged(phase) as check:
+                    found = [self.native.report(recipe, check) for recipe in map(parse_recipe, commands) if recipe is not None]
+            except DependencyStop:
+                return ()  # out of time: this answer keeps its own basis, and a later phase may look again
+            self._reports[name, module] = tuple(report for report in found if report is not None)
+        return self._reports[name, module]
+
     # --- the eight operations ---------------------------------------------------------------------------------------
 
     def inventory(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
@@ -949,34 +1000,46 @@ class DependencySession:
             return estimate
         if isinstance(estimate, GradleEstimate):
             result = gradle_inventory_result(estimate.module, estimate.scan, estimate.lock)
-            return replace(result, frontier=(*result.frontier, *estimate.limits))
+            result = replace(result, frontier=(*result.frontier, *estimate.limits))
+            reports = self._native_reports(estimate, phase)
+            return gradle_inventory(result, reports) if reports else result
         if isinstance(estimate, UvEstimate):
             return uv_inventory_result(estimate.graph)
         if isinstance(estimate.inventory, FrontierStop):
             return failed("inventory", estimate.inventory.reason)
         assert estimate.selection.module is not None
-        return _with_stops(inventory_result(estimate.inventory, estimate.selection.module.selector), estimate.selection)
+        result = inventory_result(estimate.inventory, estimate.selection.module.selector)
+        for report in self._native_reports(estimate, phase):
+            result = maven_inventory(result, estimate.inventory, report)
+        return _with_stops(result, estimate.selection)
 
     def why(self, group: str, artifact: str, selector: str | None = None, *, phase: Phase) -> OperationResult:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation="why")
         if isinstance(estimate, GradleEstimate):
-            return native_only_result("why")
+            reports = self._native_reports(estimate, phase)
+            return gradle_why(reports, group, artifact) if reports else native_only_result("why")
         if isinstance(estimate, UvEstimate):
             if group != UV_GROUP:
                 return failed("why", "dependency.uv_names_use_the_pypi_group")
             return uv_why_result(estimate.graph, artifact)
-        return why_result(estimate.closure, group, artifact)
+        result = why_result(estimate.closure, group, artifact)
+        for report in self._native_reports(estimate, phase):
+            result = maven_why(result, report, group, artifact)
+        return result
 
     def conflicts(self, selector: str | None = None, *, phase: Phase) -> OperationResult:
         estimate = self.estimate(selector, phase=phase)
         if isinstance(estimate, OperationResult):
             return replace(estimate, operation="conflicts")
         if isinstance(estimate, GradleEstimate):
-            return native_only_result("conflicts")
+            reports = self._native_reports(estimate, phase)
+            return gradle_conflicts(reports) if reports else native_only_result("conflicts")
         if isinstance(estimate, UvEstimate):
             return uv_conflicts_result(estimate.graph)
+        for report in self._native_reports(estimate, phase):
+            return maven_conflicts(estimate.closure, report)
         return conflicts_result(estimate.closure)
 
     def diff(
@@ -1504,22 +1567,41 @@ class DependencySession:
             return self._gradle_advisories(estimate, phase)
         if isinstance(estimate, UvEstimate):
             return self._uv_advisories(estimate, phase)
+        for report in self._native_reports(estimate, phase):
+            chosen = [node for node in report.graph.nodes if node.id != report.graph.root]
+            running = [node for node in chosen if node.scope in ("compile", "runtime")]
+            result = self._osv_native(running, [], (), phase)
+            left = len(chosen) - len(running)
+            frontier = (f"graph coverage native; {left} component(s) of other scopes are not queried",) if left else ()
+            return resting(replace(result, frontier=(*result.frontier, *frontier)), [report], ())
         workspace = set(estimate.selection.descriptors)
         return self._osv([node for node in estimate.closure.nodes if node not in workspace], phase)
 
     def _gradle_advisories(self, estimate: GradleEstimate, phase: Phase) -> OperationResult:
-        """OSV coverage for a Gradle module's lock identities; its graph coverage stays native-only."""
-        if estimate.lock is None:
+        """OSV coverage for a Gradle module's lock identities and those a matching native report selected; the graph coverage is
+        native for those reports' configurations and unknown elsewhere."""
+        reports = self._native_reports(estimate, phase)
+        if estimate.lock is None and not reports:
             return failed("advisories", "dependency.gradle_lock_missing")
         components, too_long = set(), set()
-        for entry in estimate.lock.entries:
+        for entry in estimate.lock.entries if estimate.lock else ():
             try:
                 components.add(coordinate(entry.group, entry.artifact, entry.version))
             except CoordinateRejected:  # each part passed; the whole is longer than any egress identity may be
                 too_long.add(f"{entry.group}:{entry.artifact}:{entry.version}")
         unsent = tuple(AdvisoryOutcome(label, "not_queried", reason="dependency.identity_too_long") for label in sorted(too_long))
-        result = self._osv(sorted(components), phase, unsent, "lock")  # counted, never dropped (Fable CP1 minor 5)
+        chosen = [node for report in reports for node in report.graph.nodes if not node.project and node.id != report.graph.root]
+        result = self._osv_native(chosen, sorted(components), unsent, phase)  # counted, never dropped (Fable CP1 minor 5)
+        if reports:
+            return resting(replace(result, frontier=(*result.frontier, graph_coverage(reports))), reports, (GRADLE_LABEL,))
         return replace(result, frontier=(*result.frontier, NATIVE_ONLY_GRAPH), labels=(GRADLE_LABEL,))
+
+    def _osv_native(
+        self, chosen: Iterable[NativeNode], locked: Iterable[Coordinate], unsent: tuple[AdvisoryOutcome, ...], phase: Phase
+    ) -> OperationResult:
+        """OSV coverage for what a native report selected, beside a lock's identities when there is one."""
+        native = {coordinate(*node.coordinate.split(":", 2)) for node in chosen}
+        return self._osv(sorted(native | set(locked)), phase, unsent, "lock", frozenset(map(str, native)))
 
     def _uv_advisories(self, estimate: UvEstimate, phase: Phase) -> OperationResult:
         """OSV coverage for a uv lock's PyPI identities (Plan 12.18 Task 3). A node from any other source is not queried,
@@ -1612,14 +1694,19 @@ class DependencySession:
         return pypi_lookup_result(name, _observed(reply), allow_prerelease=allow_prerelease)
 
     def _osv(
-        self, components: list[Coordinate], phase: Phase, unsent: tuple[AdvisoryOutcome, ...] = (), basis: Basis = "estimate"
+        self,
+        components: list[Coordinate],
+        phase: Phase,
+        unsent: tuple[AdvisoryOutcome, ...] = (),
+        basis: Basis = "estimate",
+        native: frozenset[str] = frozenset(),
     ) -> OperationResult:
         """Query OSV for the admitted components, in sorted batches; every other component is counted as not queried."""
         try:
             self._register_first(phase)  # local names are registered before admission (a Gradle lock has no estimate walk)
         except DependencyStop as stop:
             return advisories_result(
-                AdvisoryCoverage((*unsent, *(AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in components))), basis
+                AdvisoryCoverage((*unsent, *(AdvisoryOutcome(str(n), "failed", reason=stop.reason) for n in components))), basis, native
             )
         items: list[Mapping[str, Any]] = [{"group": n.group, "artifact": n.artifact, "version": n.version} for n in components]
         admitted = {(i["group"], i["artifact"], i["version"]) for i in self.run.osv_admissible(items)}
@@ -1653,7 +1740,7 @@ class DependencySession:
                 outcome_from_slot(str(n), slot, observed_utc=observed, empty_qualified=True, stale=stale)
                 for n, slot in zip(batch, slots, strict=True)
             ]
-        return advisories_result(AdvisoryCoverage(tuple(outcomes)), basis)
+        return advisories_result(AdvisoryCoverage(tuple(outcomes)), basis, native)
 
     def lookup(
         self, group: str, artifact: str, *, phase: Phase, grant: str | None = None, allow_prerelease: bool = False

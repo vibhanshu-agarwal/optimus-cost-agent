@@ -24,7 +24,7 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 from packaging.version import InvalidVersion, Version
 
-from context_engine.dependency import ClosureResult, Edge, Inventory
+from context_engine.dependency import ClosureResult, Declaration, Edge, Inventory
 from context_engine.maven_model import Coordinate, CoordinateRejected, check_version, coordinate
 
 SUPPORT_SCHEMA = "optimus.dependency.spring_support/1"
@@ -687,29 +687,31 @@ def _graph_coverage(result: ClosureResult) -> dict[str, int]:
     return {"nodes": len(result.nodes), "edges": len(result.edges), "frontier": len(result.frontier), "conflicts": len(result.conflicts)}
 
 
+def declaration_name(item: Declaration) -> str:
+    kind = f":{item.type}" if item.type != "jar" else ""
+    return f"{item.group}:{item.artifact}{kind}" + (f":{item.classifier}" if item.classifier else "")
+
+
+def declaration_how(item: Declaration) -> str:
+    """Where a declaration's version comes from."""
+    if item.override:
+        return f"override of managed {item.managed_version} ({item.managed_by})"
+    if item.omits_managed_version:
+        return f"managed by {item.managed_by}"
+    return "declared" if item.declared_version else "no version"
+
+
 def inventory_result(inventory: Inventory, module: str) -> OperationResult:
     rows = [based(f"module {module or '.'}: {inventory.root}", "declared")]
     rows += [based(f"parent {identity}", "declared") for identity in inventory.parents]
     rows += [based(f"bom {identity}", "declared") for identity in inventory.boms]
     for item in inventory.declarations:
-        name = (
-            f"{item.group}:{item.artifact}"
-            + (f":{item.type}" if item.type != "jar" else "")
-            + (f":{item.classifier}" if item.classifier else "")
-        )
+        name = declaration_name(item)
         if item.stop:
             rows.append(based(f"dep {name} [{item.scope or '?'}] unread ({item.stop})", "declared"))
             continue
-        how = (
-            f"override of managed {item.managed_version} ({item.managed_by})"
-            if item.override
-            else f"managed by {item.managed_by}"
-            if item.omits_managed_version
-            else "declared"
-            if item.declared_version
-            else "no version"
-        )
-        rows.append(based(f"dep {name}:{item.version or '?'} [{item.scope}{', optional' if item.optional else ''}] {how}", "estimate"))
+        marks = f"[{item.scope}{', optional' if item.optional else ''}]"
+        rows.append(based(f"dep {name}:{item.version or '?'} {marks} {declaration_how(item)}", "estimate"))
     frontier = tuple(f"note {note}" for note in inventory.notes)
     unread = any(item.stop for item in inventory.declarations)
     status: Literal["ok", "partial"] = "partial" if frontier or unread else "ok"
@@ -766,11 +768,17 @@ def why_result(result: ClosureResult, group: str, artifact: str) -> OperationRes
     return OperationResult("why", status, tuple(rows), frontier=stopped, coverage=_graph_coverage(result))
 
 
-def conflicts_result(result: ClosureResult) -> OperationResult:
+def conflicts_result(result: ClosureResult, winners: Mapping[tuple[str, str], str] | None = None) -> OperationResult:
+    """`winners` is a matching native report's selection (Plan 12.18 Task 7); without one, no winner is named."""
     rows = []
     for conflict in result.conflicts:
-        versions = ", ".join(conflict.versions)
-        rows.append(based(f"conflict {conflict.key[0]}:{conflict.key[1]}: versions {versions}; winner unknown (static)", "estimate"))
+        name, versions = ":".join(conflict.key), ", ".join(conflict.versions)
+        if winners is None:
+            rows.append(based(f"conflict {name}: versions {versions}; winner unknown (static)", "estimate"))
+        else:
+            rows.append(based(f"conflict {name}: versions {versions}", "estimate"))
+            chosen = winners.get(conflict.key)
+            rows.append(based(f"  winner {chosen}" if chosen else "  not in the resolved graph", "native"))
         rows += [based(f"  path {' > '.join(path)}", "estimate") for path in conflict.paths]
     status: Literal["ok", "partial"] = "partial" if result.frontier or result.notes else "ok"
     return OperationResult(
@@ -836,8 +844,9 @@ def facts_result(operation: Literal["compatibility", "advice"], advice: Advice) 
     return OperationResult(operation, status, tuple(rows), citations=citations, labels=advice.labels)
 
 
-def advisories_result(coverage: AdvisoryCoverage, basis: Basis = "estimate") -> OperationResult:
-    """OSV coverage; ``basis`` is where the queried identities came from: the estimate (Maven) or a lock (Gradle, uv)."""
+def advisories_result(coverage: AdvisoryCoverage, basis: Basis = "estimate", native: frozenset[str] = frozenset()) -> OperationResult:
+    """OSV coverage; ``basis`` is where the queried identities came from: the estimate (Maven) or a lock (Gradle, uv). ``native`` are
+    those a matching native report selected."""
     rows = []
     for outcome in coverage.outcomes:
         detail = ", ".join(outcome.ids) if outcome.ids else outcome.reason or ""
@@ -846,7 +855,7 @@ def advisories_result(coverage: AdvisoryCoverage, basis: Basis = "estimate") -> 
                 f"{outcome.identity}: {outcome.status}"
                 + (f" {detail}" if detail else "")
                 + (" (more pages not read)" if outcome.incomplete else ""),
-                basis,
+                "native" if outcome.identity in native else basis,
             )
         )
     citations = tuple(
@@ -856,7 +865,8 @@ def advisories_result(coverage: AdvisoryCoverage, basis: Basis = "estimate") -> 
     queried = dict.fromkeys((outcome.observed_utc, outcome.stale) for outcome in coverage.outcomes if outcome.observed_utc)
     citations += tuple(Citation("OSV", OSV_QUERY, when, stale) for when, stale in queried)
     status: Literal["ok", "partial"] = "ok" if coverage.complete else "partial"
-    rows = [based(coverage.notice(), basis), *rows]
+    whole = bool(native) and all(outcome.identity in native for outcome in coverage.outcomes)
+    rows = [based(coverage.notice(), "native" if whole else basis), *rows]
     return OperationResult("advisories", status, tuple(rows), citations=citations, labels=(), coverage=coverage.counts())
 
 

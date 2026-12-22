@@ -1,0 +1,352 @@
+"""Plan 12.18 Task 7 with the real pinned Maven, Gradle, JDK and uv, offline, through the approved Agent path: a plan, its approval, the
+run on the copy. After every recipe the workspace is the same, byte for byte, over every file, ignored folders included.
+
+`P1218_NATIVE_TOOLS` names a JSON file: java_home, maven_home, gradle_home, uv. Nothing is downloaded: the fixtures use artifacts the
+local Maven repository already holds, and a missing one is the case it tests."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from context_engine.native_reports import NativeGraph
+from optimus.acp.subprocess_env import native_environ_view
+from optimus.agent.directives import parse_agent_plan
+from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus
+from optimus.agent.runner import AgentRunner
+from optimus.agent.state_store import InMemoryAgentStateStore
+from optimus.context.dependency_native import NATIVE_LABEL, NativeChecks, NativeResult
+from optimus.context.dependency_service import DependencySession
+from optimus.gateway.models import GatewayResponse, GatewayUsage
+from optimus.runtime.modes import ExecutionMode
+from tests.unit.context.test_dependency_service import POLICY, central, world
+from tests.unit.context.test_dependency_turn import service
+from tools.plan12_memory import m5a2_evaluate as ev2
+
+pytestmark = [pytest.mark.requires_plan12_m5a2_native]
+
+POM = """<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+<groupId>dev.fixture</groupId><artifactId>{name}</artifactId><version>1.0-SNAPSHOT</version>{more}
+<properties><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+<dependencies>{dependencies}</dependencies></project>
+"""
+
+
+def dependency(group: str, artifact: str, version: str, more: str = "") -> str:
+    return f"<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId><version>{version}</version>{more}</dependency>"
+
+
+SLF4J = dependency("org.slf4j", "slf4j-api", "1.7.36")
+LOGBACK = dependency("ch.qos.logback", "logback-classic", "1.5.18")
+
+
+@pytest.fixture(scope="session")
+def tools() -> dict[str, str]:
+    named = os.environ.get("P1218_NATIVE_TOOLS")
+    if not named:
+        pytest.fail("P1218_NATIVE_TOOLS must name the tools file")
+    return json.loads(Path(named).read_text(encoding="utf-8"))
+
+
+class Store:
+    """The kept reports of one workspace; the real Redis tier is `test_dependency_cache_m5a.py`'s."""
+
+    def __init__(self) -> None:
+        self.read_all: dict[str, str] = {}
+
+    def read(self, key: str) -> str | None:
+        return self.read_all.get(key)
+
+    def write(self, key: str, value: str) -> None:
+        self.read_all[key] = value
+
+
+class Session:
+    """One workspace and the real runner over it; only the model's reply is given."""
+
+    def __init__(self, root: Path, tools: dict[str, str], gradle_user_home: Path) -> None:
+        self.root = root
+        folders = [Path(tools["maven_home"]) / "bin", Path(tools["uv"]).parent]
+        self.environ = native_environ_view(os.environ) | {
+            "JAVA_HOME": tools["java_home"],
+            "GRADLE_HOME": tools["gradle_home"],
+            "GRADLE_USER_HOME": str(gradle_user_home),
+            "PATH": os.pathsep.join(map(str, folders)),
+        }
+        self.checks = _Kept(workspace_root=root, environ=self.environ, store=Store())
+        self.plan_text = ""
+
+    def put(self, path: str, text: str) -> None:
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8", newline="\n")
+
+    def tree(self) -> dict[str, str]:
+        return {
+            f.relative_to(self.root).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in self.root.rglob("*") if f.is_file()
+        }
+
+    def ask(self, plan: str):
+        self.plan_text = plan
+        self.runner = AgentRunner(gateway_client=self, model="m", state_store=InMemoryAgentStateStore(), native_checks=self.checks)
+        self.request = AgentRunRequest(run_id="r", task="check", execution_mode=ExecutionMode.AGENT, workspace_root=self.root)
+        return self.runner.run(self.request)
+
+    def approve(self, planned):
+        approval = AgentApproval(
+            approved=True, approval_id="a", plan_hash=planned.plan_hash, record_version=planned.record_version, dependency_receipt_id=None
+        )
+        return self.runner.run(self.request.model_copy(update={"approval": approval}))
+
+    def create_response(self, *, model, input_text, metadata=None):
+        usage = GatewayUsage(gateway_request_id="g", provider="x", billing_units=1, cost_usd=Decimal("0"))
+        return GatewayResponse(response_id="g", output_text=self.plan_text, gateway_usage=usage, raw={"id": "g"})
+
+    def run(self, line: str) -> tuple[str, NativeResult | None]:
+        """One recipe from request to result, with the workspace compared before the plan and after the run."""
+        before = self.tree()
+        planned = self.ask(f"TEST recipe {line}\n")
+        assert planned.status is AgentRunStatus.AWAITING_APPROVAL, planned.output_text
+        assert NATIVE_LABEL in planned.output_text
+        assert "binding=" in parse_agent_plan(planned.output_text).tests[0][-1]
+        result = self.approve(planned)
+        assert self.tree() == before
+        call = next(call for call in result.tool_calls if call.tool_name == "native_recipe")
+        assert (call.exit_code, result.status) == (None, AgentRunStatus.COMPLETED)
+        return call.summary, self.checks.last
+
+
+class _Kept(NativeChecks):
+    last: NativeResult | None = None
+
+    def run(self, *args, **kwargs) -> NativeResult:
+        self.last = None
+        self.last = super().run(*args, **kwargs)
+        return self.last
+
+
+@pytest.fixture
+def session(tmp_path: Path, tools: dict[str, str]) -> Session:
+    root = tmp_path / "w"
+    root.mkdir()
+    made = Session(root, tools, tmp_path / "gradle-home")
+    made.put(".gitignore", "target/\nbuild/\n.venv/\n")
+    made.put("target/classes/Old.class", "an ignored, earlier output")
+    return made
+
+
+def ids(result: NativeResult | None) -> set[str]:
+    assert result is not None and result.graph is not None
+    return {node.id for node in result.graph.nodes if node.id != result.graph.root}
+
+
+def edges(result: NativeResult | None) -> set[tuple[str, str]]:
+    assert result is not None and result.graph is not None
+    return {(edge.source, edge.target) for edge in result.graph.edges}
+
+
+def test_the_maven_tree_is_the_real_selection(session: Session) -> None:
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=SLF4J + LOGBACK))
+    summary, result = session.run("maven-tree module=.")
+    assert summary == "ran recipe maven-tree module=.: resolved: 3 selected components"
+    assert ids(result) == {"org.slf4j:slf4j-api:1.7.36", "ch.qos.logback:logback-classic:1.5.18", "ch.qos.logback:logback-core:1.5.18"}
+    assert ("ch.qos.logback:logback-classic:1.5.18", "ch.qos.logback:logback-core:1.5.18") in edges(result)
+
+
+def test_a_module_with_its_own_parent_in_the_workspace(session: Session) -> None:
+    session.put(
+        "pom.xml",
+        POM.format(name="top", more="<packaging>pom</packaging><modules><module>part</module></modules>", dependencies=""),
+    )
+    parent = "<parent><groupId>dev.fixture</groupId><artifactId>top</artifactId><version>1.0-SNAPSHOT</version></parent>"
+    session.put("part/pom.xml", POM.format(name="part", more=parent, dependencies=SLF4J))
+    assert ids(session.run("maven-tree module=part")[1]) == {"org.slf4j:slf4j-api:1.7.36"}
+
+
+def test_a_projects_own_plugin_settings_cannot_shorten_the_tree(session: Session) -> None:
+    plugin = (
+        "<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId>"
+        "<configuration><includes>org.slf4j</includes></configuration></plugin></plugins></build>"
+    )
+    session.put("pom.xml", POM.format(name="app", more=plugin, dependencies=SLF4J + LOGBACK))
+    summary, result = session.run("maven-tree module=.")
+    assert result is not None and (result.reason, result.graph) == ("filtered", None)
+    assert "unresolved (the project's own plugin settings filter the report)" in summary
+
+
+@pytest.mark.parametrize("line", ["maven-tree module=.", "compile module=.", "gradle-resolution module=. configuration=runtimeClasspath"])
+def test_an_artifact_that_is_not_here_is_unresolved_and_not_fetched(session: Session, line: str) -> None:
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("dev.fixture.absent", "nothing", "9.9")))
+    session.put("src/main/java/A.java", "class A {}\n")
+    session.put(
+        "build.gradle", "plugins { id 'java' }\nrepositories { mavenLocal() }\ndependencies { implementation 'dev.fixture.absent:n:9' }\n"
+    )
+    _, result = session.run(line)
+    assert result is not None and (result.state, result.reason, result.graph) == ("unresolved", "unresolved", None)
+
+
+@pytest.mark.parametrize(("body", "state"), [("Logger LOG;", "compiled"), ("Missing LOG;", "unresolved")])
+def test_compile_answers_only_for_itself(session: Session, body: str, state: str) -> None:
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=SLF4J))
+    session.put("src/main/java/A.java", f"import org.slf4j.Logger;\nclass A {{ {body} }}\n")
+    _, result = session.run("compile module=.")
+    assert result is not None and (result.state, result.graph) == (state, None)
+
+
+GRADLE = """plugins {{ id 'java' }}
+repositories {{ mavenLocal() }}
+dependencies {{ {0} }}
+"""
+
+
+def test_the_gradle_resolution_is_the_real_selection_per_configuration(session: Session) -> None:
+    session.put("settings.gradle", "rootProject.name = 'top'\ninclude 'app', 'lib'\n")
+    session.put("lib/build.gradle", GRADLE.format("implementation 'ch.qos.logback:logback-classic:1.5.18'"))
+    session.put("app/build.gradle", GRADLE.format("implementation project(':lib'); implementation 'org.slf4j:slf4j-api:1.7.36'"))
+    _, runtime = session.run("gradle-resolution module=app configuration=runtimeClasspath")
+    _, compiled = session.run("gradle-resolution module=app configuration=compileClasspath")
+    assert ids(runtime) == {
+        ":lib",
+        "org.slf4j:slf4j-api:2.0.17",
+        "ch.qos.logback:logback-classic:1.5.18",
+        "ch.qos.logback:logback-core:1.5.18",
+    }
+    assert ids(compiled) == {":lib", "org.slf4j:slf4j-api:1.7.36"}
+    assert runtime is not None and runtime.graph is not None
+    chosen = next(node for node in runtime.graph.nodes if node.id == "org.slf4j:slf4j-api:2.0.17")
+    assert "CONFLICT_RESOLUTION" in chosen.causes
+    assert {edge.requested for edge in runtime.graph.edges if edge.target == chosen.id} == {"1.7.36", "2.0.17"}
+
+
+def test_a_dynamic_gradle_request_is_not_a_fixed_result(session: Session) -> None:
+    session.put("build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.+'"))
+    _, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    assert result is not None and result.state == "unresolved"
+
+
+@pytest.fixture
+def python_project(session: Session, tools: dict[str, str]) -> Session:
+    """A real virtual environment with one tiny installed distribution, written as an installer writes it."""
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(session.root / ".venv")], check=True, timeout=60)
+    site = session.root / ".venv" / "Lib" / "site-packages"
+    site = site if site.is_dir() else next((session.root / ".venv" / "lib").glob("python*/site-packages"))
+    session.site = site  # type: ignore[attr-defined]
+    base = site.relative_to(session.root).as_posix()
+    session.put(f"{base}/tiny_pkg/__init__.py", "VALUE = 1\n")
+    session.put(f"{base}/tiny_pkg/broken.py", "raise RuntimeError('at import')\n")
+    session.put(f"{base}/tiny_pkg-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: tiny-pkg\nVersion: 1.0\n")
+    session.put(
+        f"{base}/tiny_pkg-1.0.dist-info/RECORD", "tiny_pkg/__init__.py,,\ntiny_pkg/broken.py,,\ntiny_pkg-1.0.dist-info/METADATA,,\n"
+    )
+    session.put("pyproject.toml", '[project]\nname = "app"\nversion = "0"\nrequires-python = ">=3.12"\ndependencies = ["tiny-pkg"]\n')
+    return session
+
+
+def _lock(version: str) -> str:
+    return (
+        'version = 1\nrevision = 3\nrequires-python = ">=3.12"\n\n[[package]]\nname = "app"\nversion = "0"\nsource = { virtual = "." }\n'
+        'dependencies = [{ name = "tiny-pkg" }]\n\n[package.metadata]\nrequires-dist = [{ name = "tiny-pkg" }]\n\n'
+        f'[[package]]\nname = "tiny-pkg"\nversion = "{version}"\nsource = {{ registry = "https://pypi.org/simple" }}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("locked", "name", "state", "reason"),
+    [
+        ("1.0", "tiny_pkg", "imported", ""),
+        ("1.0", "tiny_pkg.broken", "unresolved", "import_failed"),
+        ("2.0", "tiny_pkg", "unresolved", "version"),
+        ("1.0", "absent_pkg", "unresolved", "not_installed"),
+    ],
+)
+def test_an_import_counts_only_at_the_locked_version(python_project: Session, locked: str, name: str, state: str, reason: str) -> None:
+    python_project.put("uv.lock", _lock(locked))
+    summary, result = python_project.run(f"uv-import module=. import={name}")
+    assert result is not None and (result.state, result.reason) == (state, reason), summary
+
+
+# the product's answers beside the real tools', on public artifacts ----------------------------------------------------------------------
+
+LOCAL = Path.home() / ".m2" / "repository"
+POMS = [
+    *("org.slf4j:jul-to-slf4j:1.7.36", "org.slf4j:slf4j-api:1.7.36", "org.slf4j:slf4j-parent:1.7.36"),
+    *("org.slf4j:slf4j-api:2.0.17", "org.slf4j:slf4j-parent:2.0.17", "org.slf4j:slf4j-bom:2.0.17"),
+    *("ch.qos.logback:logback-classic:1.5.18", "ch.qos.logback:logback-core:1.5.18", "ch.qos.logback:logback-parent:1.5.18"),
+]
+
+
+@pytest.fixture
+def product(session: Session) -> Iterator[Callable[[], DependencySession]]:
+    """The product's own service, whose Gateway serves the same public POMs the tools read; its reports are the session's."""
+    rows = []
+    for name in POMS:
+        group, artifact, version = name.split(":")
+        file = LOCAL.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.pom")
+        if file.is_file():
+            rows += [("GET", central(name), None, 200, file.read_bytes())]
+            rows += [("GET", central(name) + ".sha1", None, 200, hashlib.sha1(file.read_bytes()).hexdigest().encode())]  # noqa: S324
+    policy = replace(POLICY, public_groups=("org.slf4j", "ch.qos.logback"))
+    running = world(rows, policy)
+    rig = next(running)
+
+    def start() -> DependencySession:
+        opened = service(rig, session.root, native=session.checks).start(session_id="s", mode=ExecutionMode.AGENT)
+        assert isinstance(opened, DependencySession), opened
+        return opened
+
+    yield start
+    next(running, None)
+
+
+def independent(session: Session, graph: NativeGraph) -> dict[str, object]:
+    """The tree in the form case 8's executor writes; here only its shape and the comparison are shown, not independence."""
+    files = {
+        name: hashlib.sha256((session.root / name).read_bytes()).hexdigest() for name in (".gitignore", "pom.xml")
+    }  # target/ is ignored
+    nodes = [[node.id, node.scope] for node in graph.nodes if node.id != graph.root]
+    return {"root": graph.root, "files": files, "nodes": nodes, "edges": [[edge.source, edge.target] for edge in graph.edges]}
+
+
+def test_the_estimate_agrees_with_real_maven(session: Session, product: Callable[[], DependencySession]) -> None:
+    """A direct declaration settles its own version: the estimate and Maven select the same components by the same edges."""
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=SLF4J + LOGBACK))
+    opened = product()
+    closure = opened.estimate(phase="explicit").closure
+    _, result = session.run("maven-tree module=.")
+    assert result is not None and result.graph is not None
+    assert {node.id for node in result.graph.nodes} == {str(node) for node in closure.nodes}
+    assert edges(result) <= {(str(edge.source), str(edge.target)) for edge in closure.edges}
+    assert ev2.native_agrees(independent(session, result.graph), session.checks.inputs(ev2._native_recipe()), closure)
+    inventory = product().inventory(phase="explicit")
+    assert inventory.status == "ok" and set(inventory.bases) == {"declared", "native"}
+    assert "resolved ch.qos.logback:logback-core:1.5.18 [compile] [basis: native]" in inventory.rows
+
+
+def test_real_maven_names_the_winner_the_estimate_leaves_open(session: Session, product: Callable[[], DependencySession]) -> None:
+    session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("org.slf4j", "jul-to-slf4j", "1.7.36") + LOGBACK))
+    asked = "conflict org.slf4j:slf4j-api: versions 1.7.36, 2.0.17"
+    assert f"{asked}; winner unknown (static) [basis: estimate]" in product().conflicts(phase="explicit").rows
+    session.run("maven-tree module=.")
+    rows = product().conflicts(phase="explicit").rows
+    assert rows[:2] == (f"{asked} [basis: estimate]", "  winner 1.7.36 [basis: native]")
+
+
+def test_gradle_answers_come_from_its_own_report(session: Session, product: Callable[[], DependencySession]) -> None:
+    session.put(
+        "build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.36'; implementation 'ch.qos.logback:logback-classic:1.5.18'")
+    )
+    assert product().conflicts(phase="explicit").reason == "dependency.native_report_required"
+    session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    conflicts = product().conflicts(phase="explicit")
+    assert conflicts.rows[0].startswith("conflict org.slf4j:slf4j-api in runtimeClasspath: requested 1.7.36, 2.0.17; winner 2.0.17")
+    paths = product().why("org.slf4j", "slf4j-api", phase="explicit").rows
+    assert paths[0].startswith("direct in runtimeClasspath") and "logback-classic:1.5.18 > org.slf4j:slf4j-api:2.0.17" in paths[1]

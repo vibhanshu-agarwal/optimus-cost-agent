@@ -35,6 +35,7 @@ _REPLACED: Final[Mapping[str, Rule]] = {
         "labels",
         "case 8's held-out comparison: the input manifests equal the oracle's and independent native observations support"
         " every graph and scope claim (Plan 12.18, Successor evaluator); the unreleased-native unknown control does not",
+        "`supported`, when every pinned native report agrees; anything else equals nothing",
     ),
     "4:$.warm_timing": Rule("scored", "timing", "the CP3 released-boundary receipt in cp3.json, bound at qualification (Task 11)"),
 }

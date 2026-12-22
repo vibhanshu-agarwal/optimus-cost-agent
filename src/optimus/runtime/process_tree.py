@@ -34,7 +34,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 _CREATE_SUSPENDED = 0x00000004
@@ -74,17 +74,36 @@ class CommandStopped(RuntimeError):
         super().__init__(text)
 
 
-def run_bounded(args: Sequence[str], *, deadline: float, cancelled: Callable[[], bool]) -> subprocess.CompletedProcess[str]:
+def run_bounded(
+    args: Sequence[str],
+    *,
+    deadline: float,
+    cancelled: Callable[[], bool],
+    cwd: str | os.PathLike[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    end_tree: bool = False,
+) -> subprocess.CompletedProcess[str]:
     """Run `args` contained until it exits, `deadline` (a `time.monotonic()` value) passes or `cancelled()`.
 
     Every wait uses the remaining time and the pipes are drained as it runs, so a full pipe cannot block.
     A stop kills the whole tree, then reaps the root and drains the pipes within `_CLEANUP_SECONDS`, so
     this returns within deadline + `_CLEANUP_SECONDS`. Raises `CommandStopped` for anything but an exit.
+    `cwd` and `env` (the whole environment) default to this process's own. With `end_tree`, whatever the root left
+    running when it exited is ended too, and an end that cannot be confirmed is a stop that is unconfirmed.
     """
     allowed = max(0.0, deadline - time.monotonic())
     try:
         # errors="replace": output that is not valid text must not fail the run (#700); only the exit code is reported
-        process = popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        process = popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            cwd=cwd,
+            env=env,
+        )
     except ContainmentError as error:
         if not error.stopped:
             raise CommandStopped("stop_unconfirmed", "containment failed and the command may still be running") from error
@@ -94,13 +113,16 @@ def run_bounded(args: Sequence[str], *, deadline: float, cancelled: Callable[[],
     except OSError as error:  # #700: Popen itself failed (no such program): no process exists, nothing ran
         raise CommandStopped("not_started", "could not be started, so it did not run") from error
     drained = False
+    finished: subprocess.CompletedProcess[str] | None = None
     while (remaining := deadline - time.monotonic()) > 0 and not cancelled():
         try:
             out, err = process.communicate(timeout=min(_POLL_SECONDS, remaining))
         except subprocess.TimeoutExpired:
             continue
         if not cancelled():
-            return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+            finished = subprocess.CompletedProcess(process.args, process.returncode, out, err)
+            if not end_tree:
+                return finished
         drained = True  # cancelled while the root exited: a descendant may still run, so stop the tree
         break
     cleanup_deadline = time.monotonic() + _CLEANUP_SECONDS
@@ -115,6 +137,8 @@ def run_bounded(args: Sequence[str], *, deadline: float, cancelled: Callable[[],
             time.sleep(0.05)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CommandStopped("stop_unconfirmed", "stop unconfirmed: the command may still be running") from error
+    if finished is not None:
+        return finished
     if remaining <= 0:
         raise CommandStopped("timed_out", f"timed out after {round(allowed)} s")
     raise CommandStopped("cancelled", "cancelled")

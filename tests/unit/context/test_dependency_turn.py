@@ -66,9 +66,10 @@ def with_jars() -> Iterator[World]:
     yield from impact_world()
 
 
-def service(world: World, root: Path) -> DependencyService:
+def service(world: World, root: Path, native: Any = None) -> DependencyService:
     support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
-    return DependencyService(client=world.client, policy=FilePolicy(root), support=support, today=lambda: TODAY, now=lambda: NOW)
+    policy = FilePolicy(root)
+    return DependencyService(client=world.client, policy=policy, support=support, today=lambda: TODAY, now=lambda: NOW, native=native)
 
 
 def tokens(text: str) -> int:

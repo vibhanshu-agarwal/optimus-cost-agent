@@ -6,10 +6,13 @@ import ntpath
 import re
 import shlex
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path, PureWindowsPath
 from typing import Literal
 
+from optimus.guardrails.native_recipe import KEYWORD as RECIPE_KEYWORD
+from optimus.guardrails.native_recipe import Recipe, parse_recipe
 from optimus.mcp.client_config import MCP_NAME_RE
 
 # #410 R1: directive syntax, EDIT's included, is separated by spaces and tabs only.
@@ -348,7 +351,9 @@ def _parse_plan_lines(lines: list[str], *, edit_base: EditBase, keepends: bool, 
 
         test_match = TEST_DIRECTIVE.match(line)
         if test_match is not None:
-            command = _parse_test_command(test_match.group(1), quoted_paths=grammar is _GRAMMAR)
+            command = _parse_recipe_command(test_match.group(1), edit_base=edit_base) or _parse_test_command(
+                test_match.group(1), quoted_paths=grammar is _GRAMMAR
+            )
             tests.append(command)
             index += 1
             continue
@@ -404,6 +409,39 @@ def bind_write_base(plan_text: str, *, base: str) -> str:
     # The first matching line is the header; the re-parse proves it and that nothing else moved.
     if parse_agent_plan(bound, edit_base="any") != replace(plan, write=replace(plan.write, base_sha256=base)):
         raise AgentDirectiveParseError("WRITE header could not be bound")
+    return bound
+
+
+NATIVE_FACTS_PREFIX = "Native check: "
+
+
+def bind_recipes(plan_text: str, bind: Callable[[Recipe], tuple[str, str]]) -> str:
+    """Return the model's plan with each `TEST recipe` line bound (Plan 12.18) and the host's facts on a line right after it, where no
+    directive reads them; every other byte is kept. `bind` gives a recipe's binding and facts."""
+    plan = parse_agent_plan(plan_text)
+    lines = plan_lines(plan_text)
+    if any(plan_line_text(line).startswith(NATIVE_FACTS_PREFIX.strip()) for line in lines):
+        raise AgentDirectiveParseError("a plan may not write the host's native check facts itself")
+    recipes = [recipe for command in plan.tests if (recipe := parse_recipe(command)) is not None]
+    bound_tests: list[tuple[str, ...]] = []
+    inside_edit = False
+    for index, line in enumerate(lines):
+        text = directive_text(line)
+        if text in (EDIT_OLD_MARKER, EDIT_END_MARKER):
+            inside_edit = text == EDIT_OLD_MARKER
+        match = None if inside_edit else TEST_DIRECTIVE.match(_normalize_directive_line(line))
+        if match is None or match.group(1).split()[0] != RECIPE_KEYWORD or len(bound_tests) == len(recipes):
+            continue
+        binding, facts = bind(recipes[len(bound_tests)])
+        bound_tests.append(replace(recipes[len(bound_tests)], binding=binding).command)
+        body = line.rstrip(" \t\r\n")
+        ending = "\r\n" if line.endswith("\r\n") else "\n"
+        lines[index] = f"{body} binding={binding}{ending}{NATIVE_FACTS_PREFIX}{facts}{line[len(body) :]}"
+    bound = "".join(lines)
+    left = iter(bound_tests)
+    expected = replace(plan, tests=tuple(next(left, ()) if parse_recipe(command) is not None else command for command in plan.tests))
+    if parse_agent_plan(bound) != expected:  # proves that only the recipes' lines changed
+        raise AgentDirectiveParseError("a TEST recipe could not be bound")
     return bound
 
 
@@ -602,6 +640,19 @@ def _validate_relative_path(path_text: str) -> None:
 _PYTEST_PATH_OPTIONS = frozenset({"-c", "--rootdir", "--confcutdir", "--basetemp", "--junitxml", "--junit-xml", "--debug"})
 _PYTEST_BARE_FLAGS = re.compile(r"-[qvxsl]+")
 _PYTEST_GROUPED_CONFIG = re.compile(r"-[qvxsl]+c")  # -qc NUL
+
+
+def _parse_recipe_command(command_text: str, *, edit_base: EditBase) -> tuple[str, ...] | None:
+    """`TEST recipe ...` (Plan 12.18), or None for any other TEST. Its binding is the harness's to write, as a WRITE's base is."""
+    tokens = tuple(command_text.split())
+    if tokens[0] != RECIPE_KEYWORD:
+        return None
+    recipe = parse_recipe(tokens)
+    if recipe is None:
+        raise AgentDirectiveParseError("unsafe TEST directive")
+    if recipe.binding is not None and edit_base == "forbidden":
+        raise AgentDirectiveParseError("a model's TEST recipe must not carry a binding")
+    return recipe.command
 
 
 def _parse_test_command(command_text: str, *, quoted_paths: bool) -> tuple[str, ...]:

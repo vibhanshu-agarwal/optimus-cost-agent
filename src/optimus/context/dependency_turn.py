@@ -37,6 +37,7 @@ from context_engine.dependency_evidence import (
 )
 from context_engine.maven_model import CoordinateRejected, check_artifact, check_group, coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
+from context_engine.native_answers import NATIVE_INPUT
 from optimus_security.dependency_policy import reserved_for_pypi
 
 SECTION_MAX_BYTES: Final = 8 * 1024
@@ -544,7 +545,7 @@ def verify_receipt(
 ) -> str | None:
     """The offline approval check: None when every bound fact still holds, otherwise the stable reason fresh planning is needed.
     It never calls the Gateway: bound workspace files are read again through the file policy, and each source must be within its
-    validity limit at the end, since the reads take time. ``project`` gives the current digest of a `PROJECT_FILES` input; without it, one never holds."""
+    validity limit at the end, since the reads take time. ``project`` gives the current digest of an input that is no path (`PROJECT_FILES`, `NATIVE_INPUT`); without it, one never holds."""
     try:
         data = json.loads(receipt)
         if data.get("schema") != RECEIPT_SCHEMA or not isinstance(data.get("blocks"), dict) or not isinstance(data.get("dispatches"), list):
@@ -561,7 +562,7 @@ def verify_receipt(
                 return "dependency.receipt_invalid"  # an entry edited after it was bound
             for path, expected in entry["inputs"].items():
                 try:
-                    if path.startswith(PROJECT_FILES):
+                    if path.startswith((PROJECT_FILES, NATIVE_INPUT)):
                         current = project(path) if project is not None else "reason:not_checked"
                     else:
                         current = hashlib.sha256(read(path)).hexdigest()

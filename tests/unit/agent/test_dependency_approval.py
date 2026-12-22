@@ -41,7 +41,16 @@ def root(tmp_path: Path) -> Path:
 
 
 class _Planned:
-    def __init__(self, world: World, root: Path, replies: list[str], *, task: str = TASK, mode: ExecutionMode = ExecutionMode.AGENT):
+    def __init__(
+        self,
+        world: World,
+        root: Path,
+        replies: list[str],
+        *,
+        task: str = TASK,
+        mode: ExecutionMode = ExecutionMode.AGENT,
+        native: Any = None,
+    ):
         self.world, self.root = world, root
         self.service = service(world, root)
         self.turn = mt._session(root, mt._Storage()).turn()
@@ -49,7 +58,9 @@ class _Planned:
         self.turn.dependencies.prepare(task)  # the host's automatic phase, before planning
         self.gateway = mt._Gateway(replies)
         self.store = InMemoryAgentStateStore()
-        self.runner = AgentRunner(gateway_client=self.gateway, model="m", state_store=self.store, dependency_verifier=self.service.verify)
+        self.runner = AgentRunner(
+            gateway_client=self.gateway, model="m", state_store=self.store, dependency_verifier=self.service.verify, native_checks=native
+        )
         self.request = AgentRunRequest(
             run_id="run-1", session_id="s", task=task, execution_mode=mode, workspace_root=root, context_digest=CONTEXT
         )
@@ -371,3 +382,18 @@ def test_a_legacy_edit_is_still_checked_by_its_own_base(online: World, root: Pat
     planned.store.save_plan(planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None}))
     assert planned.apply(record_version=None).status is AgentRunStatus.COMPLETED
     assert (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+
+
+def test_a_plan_that_only_asks_for_a_native_check_is_offered_with_its_binding(online: World, root: Path) -> None:
+    """Plan 12.18 Task 7: after a DEPS answer the model may propose the recipe alone; the host binds it before the person sees it."""
+    planned = _Planned(online, root, ["DEPS: why org.x:a", "TEST recipe maven-tree module=.\n"], native=_Bound())
+    assert planned.result.status is AgentRunStatus.AWAITING_APPROVAL, planned.result.output_text
+    line, facts = planned.result.output_text.splitlines()[-2:]
+    assert line == f"TEST recipe maven-tree module=. binding={'e' * 64}" and facts == "Native check: Maven, offline"
+    assert "TEST recipe maven-tree module=<folder or .>" in planned.gateway.inputs[0]
+
+
+class _Bound:
+    def bind(self, recipe: Any, *, planned: Any) -> tuple[str, str]:
+        assert planned == {}
+        return "e" * 64, "Maven, offline"

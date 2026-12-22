@@ -1,0 +1,890 @@
+"""Plan 12.18 Task 7: native dependency checks. A closed set of host-owned recipes runs the project's real build tool, offline, on a
+copy of the workspace, and only from an approved plan.
+
+`bind` reads what a recipe would run on and with, and starts nothing; its digest and one line of facts go into the plan the person
+approves. `run` makes the copy, computes the same digest from the bytes it copied, and starts the tool only when the two are equal."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from functools import cache
+from importlib import resources
+from pathlib import Path
+from typing import Any, Final, Protocol
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
+
+from context_engine.native_answers import NATIVE_INPUT, NATIVE_LABEL, NativeReport
+from context_engine.native_reports import (
+    MAX_REPORT_BYTES,
+    NativeGraph,
+    ReportRefused,
+    check_maven_log,
+    gradle_graph,
+    graph_from_json,
+    maven_graph,
+    maven_project_risk,
+)
+from context_engine.uv_dependency import UvRejected, parse_uv_lock
+from optimus.guardrails.file_policy import POLICY_VERSION, FilePolicy, reachable_path
+from optimus.guardrails.native_recipe import (
+    COMPILE,
+    GRADLE_RESOLUTION,
+    MAVEN_TREE,
+    TREE_PLUGIN,
+    UV_IMPORT,
+    Invocation,
+    Recipe,
+    parse_recipe,
+)
+from optimus.runtime.process_tree import CommandStopped
+
+_log = logging.getLogger(__name__)
+
+MAX_FILES: Final = 20_000
+MAX_BYTES: Final = 256 * 1024 * 1024
+_MAX_TOOL_FILES: Final = 20_000
+_SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
+_CLEANUP_SECONDS: Final = 5.0
+_KEY: Final = "odeps:v1:native:"
+_UTC: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+_MAVEN_SETTINGS: Final = ("settings.xml", "toolchains.xml", "settings-security.xml")
+_GRADLE_BUILD: Final = ("build.gradle", "build.gradle.kts")
+_GRADLE_ROOT: Final = ("settings.gradle", "settings.gradle.kts")
+# Files that decide a build and that an ignore rule or the file policy could hide from the copy: the run would then not be this build.
+_BUILD_INPUTS: Final = {
+    MAVEN_TREE: ("pom.xml", ".mvn/maven.config", ".mvn/jvm.config", ".mvn/extensions.xml"),
+    COMPILE: ("pom.xml", ".mvn/maven.config", ".mvn/jvm.config", ".mvn/extensions.xml"),
+    GRADLE_RESOLUTION: (
+        *_GRADLE_BUILD,
+        *_GRADLE_ROOT,
+        "gradle.properties",
+        "gradle.lockfile",
+        "gradle/libs.versions.toml",
+        "gradle/gradle-daemon-jvm.properties",
+        "gradle/wrapper/gradle-wrapper.properties",
+    ),
+    UV_IMPORT: ("uv.lock",),
+}
+_MAVEN_OPTION: Final = re.compile(
+    r"-P[A-Za-z0-9_.,!?+-]+|-T[0-9.]+C?|-B|--batch-mode|-ntp|--no-transfer-progress|-D(?:revision|sha1|changelist)=[A-Za-z0-9_.-]*"
+)
+_WRAPPER_VERSION: Final = re.compile(r"^distributionUrl\s*=.*?/gradle-([0-9][A-Za-z0-9.-]*?)-(?:bin|all)\.zip\s*$", re.M)
+_OTHER_JDK: Final = re.compile(r"^\s*org\.gradle\.java\.home\s*[=:]", re.M)
+_VERSION: Final = re.compile(r"[0-9][A-Za-z0-9.+_-]{0,40}")
+
+REASONS: Final = {
+    "unavailable": "native checks are not available in this session",
+    "module_missing": "the module has no build file this recipe can use",
+    "unlistable": "a workspace folder cannot be listed",
+    "too_large": f"the workspace is over {MAX_FILES:,} files or {MAX_BYTES // 1024 // 1024} MiB",
+    "file_unreadable": "a workspace file changed or could not be read",
+    "hidden_input": "a build file is hidden by an ignore rule or the file policy",
+    "maven_config": "the project's .mvn folder sets an option this recipe has not reviewed",
+    "local_repository": "Maven's settings name a local repository this recipe cannot read",
+    "gradle_jdk": "the Gradle build names its own JDK",
+    "no_jdk": "no JDK was found; set JAVA_HOME to one",
+    "no_maven": "no Maven was found on PATH",
+    "no_gradle": "no installed Gradle matches the project's wrapper",
+    "no_uv": "uv was not found on PATH",
+    "no_environment": "the project has no .venv",
+    "tool_unreadable": "an installed tool could not be read in full",
+    "plugin_missing": "the reviewed Maven dependency plugin is not in the local repository",
+    "plugin_changed": "the project changes what the Maven dependency plugin loads",
+    "filtered": "the project's own plugin settings filter the report",
+    "pom_unread": "the module's POM cannot be read",
+    "workspace_module": "another module of this workspace would come from the local repository",
+    "snapshot": "a version involved can change under the same name",
+    "dynamic": "a requested version is not one exact version",
+    "unresolved": "an artifact is not available offline, or the build failed",
+    "malformed": "the tool's report could not be read",
+    "lock_unread": "uv.lock cannot be read",
+    "not_installed": "nothing installed provides that name",
+    "ambiguous": "more than one installed package provides that name",
+    "not_locked": "the package that provides it is not a registry package of uv.lock",
+    "version": "the installed version is not the locked one",
+    "import_failed": "the package is installed at its locked version, but importing it failed",
+    "environment_changed": "the tool or its settings changed while it ran",
+    "copy_failed": "the workspace copy could not be made",
+}
+CHANGED: Final = "what was approved has changed since; plan again"
+
+
+class NativeUnavailable(Exception):
+    """A recipe that cannot be prepared or whose result cannot be used. `reason` is a key of `REASONS`; no path or tool output."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(REASONS[reason])
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class _Tool:
+    name: str
+    version: str
+    program: str
+    home: str
+    entry: str
+    root: str
+    digests: Mapping[str, str]
+    writes: str
+    settings: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What one recipe runs on and with. `inputs` names the workspace side alone, so another person's run of the same files compares."""
+
+    recipe: Recipe
+    inputs: str
+    environment: str
+    invocation: Invocation
+    env: Mapping[str, str]
+    facts: str
+    tool: _Tool
+    build_files: Mapping[str, bytes]
+
+    @property
+    def binding(self) -> str:
+        return _sha(f"plan12-native/v1\0{self.inputs}\0{self.environment}".encode())
+
+
+@dataclass(frozen=True)
+class NativeResult:
+    """`state` is `resolved`, `compiled`, `imported` or `unresolved`; `reason` says why for the last, `note` what was found."""
+
+    state: str
+    reason: str = ""
+    note: str = ""
+    graph: NativeGraph | None = None
+
+    @property
+    def text(self) -> str:
+        return f"{self.state} ({REASONS[self.reason]})" if self.reason else f"{self.state}{self.note}"
+
+
+class ReportStore(Protocol):
+    """The host's own Redis, never the Gateway's: a report describes this private project."""
+
+    def read(self, key: str) -> str | None: ...
+
+    def write(self, key: str, value: str) -> None: ...
+
+
+Execute = Callable[[Invocation, Mapping[str, str]], subprocess.CompletedProcess[str]]
+
+
+class NativeChecks:
+    def __init__(self, *, workspace_root: Path, environ: Mapping[str, str], store: ReportStore | None = None) -> None:
+        self._root = workspace_root.resolve()
+        self._environ = {key.upper(): value for key, value in environ.items()} if sys.platform == "win32" else dict(environ)
+        self._store = store
+        self._seen: dict[str, tuple[int, int, str]] = {}  # an answer's check only: (size, mtime) for a file already read in full
+
+    @property
+    def _home(self) -> Path:
+        named = self._environ.get("USERPROFILE" if sys.platform == "win32" else "HOME")
+        if not named:
+            raise NativeUnavailable("unavailable")
+        return Path(named)
+
+    # what a recipe rests on -------------------------------------------------------------------------------------------------------
+
+    def bind(self, recipe: Recipe, *, planned: Mapping[str, bytes] | None = None) -> tuple[str, str]:
+        """The binding and the line of facts for the plan. `planned` is what the same plan's WRITE or EDIT will leave, by path."""
+        prepared = self._prepare(replace(recipe, binding=None), planned=planned or {})
+        return prepared.binding, prepared.facts
+
+    def current(self, recipe: Recipe, check: Callable[[], None] = lambda: None) -> Prepared:
+        """What the recipe would rest on now, for an answer: a tool file already read is taken as unchanged by its size and time."""
+        return self._prepare(replace(recipe, binding=None), planned={}, check=check, trust_times=True)
+
+    # the reports kept ---------------------------------------------------------------------------------------------------------------
+
+    def _key(self, recipe: Recipe) -> str:
+        """This workspace's own entry for one target: another project never reads it."""
+        target = "\0".join((os.path.normcase(self._root), *replace(recipe, binding=None).command))
+        return f"{_KEY}{_sha(target.encode())}"
+
+    def _publish(self, prepared: Prepared, graph: NativeGraph) -> bool:
+        """One value in one write, so a reader finds a whole report or none."""
+        assert self._store is not None
+        observed = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        body = json.dumps(
+            {"binding": prepared.binding, "graph": graph.as_json(), "inputs": prepared.inputs, "observed_utc": observed}, sort_keys=True
+        )
+        try:
+            self._store.write(self._key(prepared.recipe), f"{_sha(body.encode())}:{body}")
+        except Exception as error:  # noqa: BLE001 - the check itself succeeded; only its report is not kept, and its result says so
+            _log.warning("a native report could not be kept: %s", type(error).__name__)
+            return False
+        return True
+
+    def report(self, recipe: Recipe, check: Callable[[], None]) -> NativeReport | None:
+        """The kept report for this target, only when everything it was made on and with is the same now. `check` may raise to stop."""
+        if self._store is None:
+            return None
+        try:
+            value = self._store.read(self._key(recipe))
+        except Exception as error:  # noqa: BLE001 - without its store an answer falls back to its own weaker basis
+            _log.warning("the native reports could not be read: %s", type(error).__name__)
+            return None
+        if value is None:
+            return None
+        digest, _, body = value.partition(":")
+        try:
+            if _sha(body.encode()) != digest:
+                raise ReportRefused("malformed")
+            kept = json.loads(body)
+            graph, observed = graph_from_json(kept["graph"]), kept["observed_utc"]
+            if not _UTC.fullmatch(observed) or kept["binding"] != self.current(recipe, check).binding:
+                return None
+        except ReportRefused, NativeUnavailable, ValueError, KeyError, TypeError:
+            return None
+        chosen = dict(recipe.selectors).get("configuration", "")
+        return NativeReport(" ".join(replace(recipe, binding=None).command), kept["binding"], observed, graph, chosen)
+
+    def verified(self, key: str, check: Callable[[], None]) -> str:
+        """What a receipt's `NATIVE_INPUT` stands for now."""
+        recipe = parse_recipe(tuple(key.removeprefix(NATIVE_INPUT).split(" ")))
+        if recipe is None:
+            return "reason:malformed"
+        try:
+            return self.current(recipe, check).binding
+        except NativeUnavailable as refused:
+            return f"reason:{refused.reason}"
+
+    def inputs(self, recipe: Recipe) -> str:
+        """The digest of the workspace side alone, which needs no tool here."""
+        _, files, _ = self._admitted(recipe, planned={})
+        return input_manifest(recipe, files)
+
+    def _admitted(
+        self,
+        recipe: Recipe,
+        *,
+        planned: Mapping[str, bytes],
+        sink: Callable[[str, bytes], None] | None = None,
+        check: Callable[[], None] = lambda: None,
+    ) -> tuple[str, dict[str, str], dict[str, bytes]]:
+        """The build's root, every admitted file's digest, and the build files' own bytes."""
+        policy = FilePolicy(self._root)
+        names, unlistable = policy.names(check)
+        if unlistable:
+            raise NativeUnavailable("unlistable")
+        admits = policy.name_admitter()
+        listed = sorted({*names, *(path for path in planned if admits(path))})
+        root = self._build_root(recipe, frozenset(listed))
+        self._reject_hidden(recipe, root, frozenset(listed))
+        if recipe.name == UV_IMPORT:  # an installed package is imported: only the lock is this project's say in it
+            listed = [_under(root, "uv.lock")]
+        if len(listed) > MAX_FILES:
+            raise NativeUnavailable("too_large")
+        files: dict[str, str] = {}
+        kept: dict[str, bytes] = {}
+        total = 0
+        for path in listed:
+            check()
+            data = planned[path] if path in planned else policy.read_any(path, max_bytes=MAX_BYTES - total)
+            if data is None:
+                raise NativeUnavailable("too_large" if _size(self._root / path) > MAX_BYTES - total else "file_unreadable")
+            total += len(data)
+            files[path] = _sha(data)
+            if path.rsplit("/", 1)[-1] in _KEPT:
+                kept[path] = data
+            if sink is not None:
+                sink(path, data)
+        return root, files, kept
+
+    def _prepare(
+        self,
+        recipe: Recipe,
+        *,
+        planned: Mapping[str, bytes],
+        sink: Callable[[str, bytes], None] | None = None,
+        check: Callable[[], None] = lambda: None,
+        trust_times: bool = False,
+    ) -> Prepared:
+        root, files, kept = self._admitted(recipe, planned=planned, sink=sink, check=check)
+        tool = self._tool(recipe, root, kept, check=check, trust_times=trust_times)
+        if recipe.name == MAVEN_TREE:
+            _judged(lambda: maven_project_risk(_under(recipe["module"], "pom.xml"), _poms(kept)))
+        invocation = Invocation(
+            recipe=recipe,
+            program=tool.program,
+            tool=tool.home,
+            entry=tool.entry,
+            home=self._home.as_posix(),
+            root=tool.root,
+            scratch=_SCRATCH,
+        )
+        env = self._child_environment(recipe, tool, _SCRATCH)
+        environment = {
+            "arch": platform.machine(),
+            "argv": invocation.argv,
+            "env": env,
+            "host": {name: _sha(text.encode()) for name, text in _HOST_FILES.items()},
+            "os": platform.system(),
+            "policy": POLICY_VERSION,
+            "settings": tool.settings,
+            "tool": {"digests": tool.digests, "name": tool.name, "version": tool.version},
+        }
+        return Prepared(
+            recipe, input_manifest(recipe, files), _canonical(environment), invocation, env, _facts(recipe, tool, len(files)), tool, kept
+        )
+
+    def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
+        module = recipe["module"]
+        if recipe.name in (MAVEN_TREE, COMPILE):
+            if _under(module, "pom.xml") not in files:
+                raise NativeUnavailable("module_missing")
+            above = [folder for folder in _ancestors(module) if any(name.startswith(_under(folder, ".mvn/")) for name in files)]
+            if recipe.name == MAVEN_TREE:
+                return above[0] if above else module
+            chain = [folder for folder in _ancestors(module) if _under(folder, "pom.xml") in files]
+            return above[0] if above and above[0] in chain else chain[-1]
+        if recipe.name == GRADLE_RESOLUTION:
+            if not any(_under(module, name) in files for name in (*_GRADLE_BUILD, *_GRADLE_ROOT)):
+                raise NativeUnavailable("module_missing")
+            roots = [folder for folder in _ancestors(module) if any(_under(folder, name) in files for name in _GRADLE_ROOT)]
+            return roots[0] if roots else module
+        roots = [folder for folder in _ancestors(module) if _under(folder, "uv.lock") in files]
+        if not roots:
+            raise NativeUnavailable("module_missing")
+        return roots[0]
+
+    def _reject_hidden(self, recipe: Recipe, root: str, files: frozenset[str]) -> None:
+        for folder in _ancestors(recipe["module"]):
+            for name in _BUILD_INPUTS[recipe.name]:
+                path = _under(folder, name)
+                if path not in files and os.path.lexists(self._root / path):
+                    raise NativeUnavailable("hidden_input")
+            if folder == root:
+                break
+
+    # the installed tools ----------------------------------------------------------------------------------------------------------
+
+    def _tool(self, recipe: Recipe, root: str, kept: Mapping[str, bytes], *, check: Callable[[], None], trust_times: bool) -> _Tool:
+        def tree(folder: Path) -> str:
+            return self._tree_digest(folder, check=check, trust_times=trust_times)
+
+        if recipe.name == UV_IMPORT:
+            return self._uv(root, trust_times=trust_times)
+        java, jdk, java_version = self._jdk()
+        if recipe.name == GRADLE_RESOLUTION:
+            for path, data in kept.items():
+                text = data.decode("utf-8", "replace")
+                if path.endswith("gradle-daemon-jvm.properties") or (path.endswith("gradle.properties") and _OTHER_JDK.search(text)):
+                    raise NativeUnavailable("gradle_jdk")
+            home, version, entry = self._gradle(kept.get(_under(root, "gradle/wrapper/gradle-wrapper.properties")))
+            user = self._gradle_user_home()
+            scripts = sorted((user / "init.d").glob("*")) if (user / "init.d").is_dir() else []
+            outside = [user / "gradle.properties", user / "init.gradle", user / "init.gradle.kts", *scripts]
+            settings = {file.relative_to(user).as_posix(): self._outside(file) for file in outside}
+            if (user / "gradle.properties").is_file() and _OTHER_JDK.search(_text(user / "gradle.properties")):
+                raise NativeUnavailable("gradle_jdk")
+            name, writes = "Gradle", self._shown(user)
+            digests = {"tool": tree(home), "jdk": tree(jdk)}
+        else:
+            home, version, entry = self._maven()
+            self._check_mvn_folder(root, kept)
+            repository = self._local_repository(home)
+            settings = {name: self._outside(self._home / ".m2" / name) for name in _MAVEN_SETTINGS}
+            name, writes = "Maven", self._shown(repository)
+            digests = {"tool": tree(home), "jdk": tree(jdk)}
+            if recipe.name == MAVEN_TREE:
+                digests["plugin"] = self._plugin(repository)
+        return _Tool(
+            f"{name} {version} on JDK {java_version}",
+            version,
+            java.as_posix(),
+            home.as_posix(),
+            entry.as_posix(),
+            root,
+            digests,
+            writes,
+            settings,
+        )
+
+    def _jdk(self) -> tuple[Path, Path, str]:
+        name = "java.exe" if sys.platform == "win32" else "java"
+        candidates = [Path(self._environ["JAVA_HOME"])] if self._environ.get("JAVA_HOME") else []
+        if not candidates and (found := shutil.which("java", path=self._environ.get("PATH", ""))):
+            candidates = [Path(found).resolve().parent.parent]
+        for home in candidates:
+            release = home / "release"
+            if (home / "bin" / name).is_file() and release.is_file():
+                version = re.search(r'^JAVA_VERSION="([^"]+)"', _text(release), re.M)
+                if version and _VERSION.fullmatch(version.group(1)):
+                    return home / "bin" / name, home, version.group(1)
+        raise NativeUnavailable("no_jdk")
+
+    def _maven(self) -> tuple[Path, str, Path]:
+        found = shutil.which("mvn", path=self._environ.get("PATH", ""))
+        if found:
+            home = Path(found).resolve().parent.parent
+            boot, core = sorted((home / "boot").glob("plexus-classworlds-*.jar")), sorted((home / "lib").glob("maven-core-*.jar"))
+            version = core[0].stem.removeprefix("maven-core-") if len(core) == 1 else ""
+            if len(boot) == 1 and _VERSION.fullmatch(version) and (home / "bin" / "m2.conf").is_file():
+                return home, version, boot[0]
+        raise NativeUnavailable("no_maven")
+
+    def _gradle(self, wrapper: bytes | None) -> tuple[Path, str, Path]:
+        """The installed distribution of the wrapper's own version; the wrapper itself is never run. Without a wrapper, GRADLE_HOME or PATH."""
+        wanted = None
+        candidates: list[Path] = []
+        if wrapper is not None:
+            stated = _WRAPPER_VERSION.search(wrapper.decode("utf-8", "replace").replace("\\", ""))
+            if stated is None:
+                raise NativeUnavailable("no_gradle")
+            wanted = stated.group(1)
+            for kind in ("bin", "all"):
+                candidates.extend(
+                    sorted((self._gradle_user_home() / "wrapper" / "dists").glob(f"gradle-{wanted}-{kind}/*/gradle-{wanted}"))
+                )
+        if self._environ.get("GRADLE_HOME"):
+            candidates.append(Path(self._environ["GRADLE_HOME"]))
+        if found := shutil.which("gradle", path=self._environ.get("PATH", "")):
+            candidates.append(Path(found).resolve().parent.parent)
+        for home in candidates:
+            for pattern, prefix in (
+                ("gradle-gradle-cli-main-*.jar", "gradle-gradle-cli-main-"),
+                ("gradle-launcher-*.jar", "gradle-launcher-"),
+            ):
+                jars = sorted((home / "lib").glob(pattern))
+                version = jars[0].stem.removeprefix(prefix) if len(jars) == 1 else ""
+                if _VERSION.fullmatch(version) and wanted in (None, version):
+                    return home, version, jars[0]
+        raise NativeUnavailable("no_gradle")
+
+    def _gradle_user_home(self) -> Path:
+        named = self._environ.get("GRADLE_USER_HOME")
+        return Path(named) if named else self._home / ".gradle"
+
+    def _uv(self, root: str, *, trust_times: bool) -> _Tool:
+        found = shutil.which("uv", path=self._environ.get("PATH", ""))
+        if not found:
+            raise NativeUnavailable("no_uv")
+        venv = self._root / root / ".venv"
+        python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        config = venv / "pyvenv.cfg"
+        if not python.is_file() or not config.is_file():
+            raise NativeUnavailable("no_environment")
+        packages = [venv / "Lib" / "site-packages"] if sys.platform == "win32" else sorted((venv / "lib").glob("python*/site-packages"))
+        names = [
+            f"{entry.name}:{self._outside(entry) if entry.suffix == '.pth' else ''}" for folder in packages for entry in _entries(folder)
+        ]
+        digests = {
+            "uv": self._file_digest(Path(found).resolve(), trust_times=trust_times),
+            "python": self._file_digest(python, trust_times=trust_times),
+            "config": self._outside(config),
+            "packages": _sha("\n".join(names).encode()),
+        }
+        version = re.search(r"^version(?:_info)?\s*=\s*([0-9][0-9A-Za-z.]*)", _text(config), re.M)
+        label = f"uv with the project's Python {version.group(1)}" if version else "uv with the project's Python"
+        return _Tool(label, "", Path(found).resolve().as_posix(), python.as_posix(), "", root, digests, "", {})
+
+    def _check_mvn_folder(self, root: str, kept: Mapping[str, bytes]) -> None:
+        if _under(root, ".mvn/jvm.config") in kept or _under(root, ".mvn/extensions.xml") in kept:
+            raise NativeUnavailable("maven_config")
+        text = kept.get(_under(root, ".mvn/maven.config"), b"").decode("utf-8", "replace")
+        if any(line.strip() and not _MAVEN_OPTION.fullmatch(line.strip()) for line in text.splitlines()):
+            raise NativeUnavailable("maven_config")
+
+    def _local_repository(self, maven: Path) -> Path:
+        for settings in (self._home / ".m2" / "settings.xml", maven / "conf" / "settings.xml"):
+            if not settings.is_file():
+                continue
+            try:
+                document = ElementTree.fromstring(settings.read_bytes(), forbid_dtd=True)
+            except OSError, ElementTree.ParseError, DefusedXmlException:
+                raise NativeUnavailable("local_repository") from None
+            named = [(item.text or "").strip() for item in document if str(item.tag).rpartition("}")[2] == "localRepository"]
+            if named and named[0]:
+                path = named[0].replace("${user.home}", self._home.as_posix())
+                if "${" in path or not Path(path).is_absolute():
+                    raise NativeUnavailable("local_repository")
+                return Path(path)
+        return self._home / ".m2" / "repository"
+
+    def _plugin(self, repository: Path) -> str:
+        """Every JAR the reviewed plugin loads, by content; read in full each time."""
+        for name, digest in _pins().items():
+            group, artifact, _, version = name.split(":")
+            jar = repository.joinpath(*group.split("."), artifact, version, f"{artifact}-{version}.jar")
+            if self._outside(jar) != digest:
+                raise NativeUnavailable("plugin_missing")
+        return _canonical(_pins())
+
+    def _outside(self, file: Path) -> str:
+        """A file outside the workspace by its content, or "absent"."""
+        try:
+            return _sha(file.read_bytes())
+        except FileNotFoundError, NotADirectoryError:
+            return "absent"
+        except OSError:
+            raise NativeUnavailable("tool_unreadable") from None
+
+    def _file_digest(self, file: Path, *, trust_times: bool) -> str:
+        try:
+            facts = file.stat()
+            known = self._seen.get(str(file))
+            if trust_times and known is not None and known[:2] == (facts.st_size, facts.st_mtime_ns):
+                return known[2]
+            with open(file, "rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        except OSError:
+            raise NativeUnavailable("tool_unreadable") from None
+        self._seen[str(file)] = (facts.st_size, facts.st_mtime_ns, digest)
+        return digest
+
+    def _tree_digest(self, folder: Path, *, check: Callable[[], None], trust_times: bool) -> str:
+        def refuse(_error: OSError) -> None:
+            raise NativeUnavailable("tool_unreadable")
+
+        files: list[Path] = []
+        for parent, _folders, names in os.walk(folder, onerror=refuse, followlinks=True):
+            files.extend(Path(parent, name) for name in names)
+            if len(files) > _MAX_TOOL_FILES:
+                raise NativeUnavailable("tool_unreadable")
+        whole = hashlib.sha256()
+        for file in sorted(files):
+            check()
+            whole.update(f"{file.relative_to(folder).as_posix()}\0{self._file_digest(file, trust_times=trust_times)}\n".encode())
+        return whole.hexdigest()
+
+    def _child_environment(self, recipe: Recipe, tool: _Tool, scratch: str) -> dict[str, str]:
+        """Built from nothing: no variable of this process reaches the tool unless it is named here."""
+        temporary = f"{scratch}/temp"
+        if sys.platform == "win32":
+            system = self._environ.get("SYSTEMROOT", "C:\\Windows")
+            env = {"SYSTEMROOT": system, "WINDIR": system, "SYSTEMDRIVE": self._environ.get("SYSTEMDRIVE", "C:")}
+            env |= {"USERPROFILE": str(self._home), "TEMP": temporary, "TMP": temporary}
+            path = [f"{system}\\System32"]
+        else:
+            env = {"HOME": str(self._home), "TMPDIR": temporary, "LC_ALL": "C.UTF-8"}
+            path = ["/usr/bin", "/bin"]
+        if recipe.name == UV_IMPORT:
+            env |= {"UV_CACHE_DIR": f"{scratch}/cache", "UV_PYTHON_DOWNLOADS": "never"}
+            env |= {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": f"{scratch}/cache/bytecode"}
+        else:
+            java = Path(tool.program).parent
+            env["JAVA_HOME"] = str(java.parent)
+            path.insert(0, str(java))
+        if recipe.name == GRADLE_RESOLUTION:
+            env["GRADLE_USER_HOME"] = str(self._gradle_user_home())
+        return {**env, "PATH": os.pathsep.join(path)}
+
+    def _shown(self, path: Path) -> str:
+        """A tool's own folder for the person, without the account's name."""
+        try:
+            return f"~/{path.relative_to(self._home).as_posix()}"
+        except ValueError:
+            return path.as_posix()
+
+    # running one ------------------------------------------------------------------------------------------------------------------
+
+    def run(self, recipe: Recipe, execute: Execute, *, deadline: float, cancelled: Callable[[], bool]) -> NativeResult:
+        """Copy, check, then run. Raises `CommandStopped` when nothing may start, or when the run was stopped."""
+
+        def check() -> None:
+            if cancelled():
+                raise CommandStopped("cancelled", "cancelled")
+            if time.monotonic() >= deadline:
+                raise CommandStopped("timed_out", "timed out while the workspace was being copied, so nothing ran")
+
+        if recipe.binding is None:
+            raise CommandStopped("not_started", "it was not bound to what it runs on; plan again")
+        try:
+            scratch = Path(tempfile.mkdtemp(prefix="optimus-native-")).resolve()
+        except OSError as error:
+            raise CommandStopped("not_started", REASONS["copy_failed"]) from error
+        try:
+            return self._run_in(scratch, recipe, execute, check=check, cancelled=cancelled)
+        finally:
+            _remove(scratch)
+
+    def _run_in(
+        self, scratch: Path, recipe: Recipe, execute: Execute, *, check: Callable[[], None], cancelled: Callable[[], bool]
+    ) -> NativeResult:
+        work = scratch / "work"
+        poms: dict[str, bytes] = {}
+
+        def copy(path: str, data: bytes) -> None:
+            target = reachable_path(work.joinpath(*path.split("/")))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "xb") as handle:
+                handle.write(data)
+            if path.rsplit("/", 1)[-1] == "pom.xml":
+                poms[path] = data
+
+        try:
+            for name in ("work", "host", "out", "temp", "cache"):
+                (scratch / name).mkdir()
+            prepared = self._prepare(recipe, planned={}, sink=copy, check=check)
+            for name, text in _HOST_FILES.items():
+                (scratch / "host" / name).write_text(text, encoding="utf-8", newline="\n")
+            if recipe.name == UV_IMPORT:
+                locked = _locked(work / _under(prepared.invocation.root, "uv.lock"))
+                (scratch / "host" / "lock.json").write_text(json.dumps(locked), encoding="utf-8")
+        except NativeUnavailable as refused:
+            raise CommandStopped("not_started", str(refused)) from refused
+        except OSError as error:
+            raise CommandStopped("not_started", REASONS["copy_failed"]) from error
+        if prepared.binding != recipe.binding:
+            raise CommandStopped("not_started", CHANGED)
+        check()
+        here = scratch.as_posix()
+        invocation = replace(prepared.invocation, scratch=here)
+        env = {name: value.replace(_SCRATCH, str(scratch) if name != "PATH" else here) for name, value in prepared.env.items()}
+        finished = execute(invocation, env)
+        try:
+            result = self._result(recipe, finished, scratch, poms)
+            if self._tool(recipe, invocation.root, prepared.build_files, check=check, trust_times=True) != prepared.tool:
+                raise NativeUnavailable("environment_changed")
+        except (NativeUnavailable, ReportRefused) as refused:
+            return NativeResult("unresolved", refused.reason)
+        if cancelled():
+            raise CommandStopped("cancelled", "cancelled")
+        if result.graph is not None and self._store is not None and not self._publish(prepared, result.graph):
+            return replace(result, note=f"{result.note}; the report could not be kept for later answers")
+        return result
+
+    def _result(self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, poms: Mapping[str, bytes]) -> NativeResult:
+        report = scratch / "out" / "report.json"
+        if finished.returncode != 0:
+            raise NativeUnavailable("unresolved")
+        if recipe.name == COMPILE:
+            return NativeResult("compiled")
+        try:
+            with open(report, "rb") as handle:
+                data = handle.read(MAX_REPORT_BYTES + 1)
+        except OSError:
+            raise NativeUnavailable("malformed") from None
+        if recipe.name == UV_IMPORT:
+            return _import_result(data)
+        if recipe.name == MAVEN_TREE:
+            judge = maven_project_risk(_under(recipe["module"], "pom.xml"), poms)
+            check_maven_log(finished.stdout or "", realm=frozenset(_pins()), output=report.as_posix())
+            graph = maven_graph(data)
+            judge(graph)
+        else:
+            graph = gradle_graph(data)
+        return NativeResult("resolved", note=f": {len(graph.nodes) - 1} selected components", graph=graph)
+
+
+_KEPT: Final = frozenset(path.rsplit("/", 1)[-1] for paths in _BUILD_INPUTS.values() for path in paths)
+
+
+def _judged(judge: Callable[[], object]) -> None:
+    try:
+        judge()
+    except ReportRefused as refused:
+        raise NativeUnavailable(refused.reason) from None
+
+
+def _poms(files: Mapping[str, bytes]) -> dict[str, bytes]:
+    return {path: data for path, data in files.items() if path.rsplit("/", 1)[-1] == "pom.xml"}
+
+
+def _under(folder: str, name: str) -> str:
+    return name if folder == "." else f"{folder}/{name}"
+
+
+def _ancestors(module: str) -> list[str]:
+    """The module's folder and each one above it, up to the workspace."""
+    parts = [] if module == "." else module.split("/")
+    return ["/".join(parts[:end]) or "." for end in range(len(parts), -1, -1)]
+
+
+def _size(file: Path) -> int:
+    try:
+        return os.stat(reachable_path(file)).st_size
+    except OSError:
+        return 0
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical(value: Any) -> str:
+    return _sha(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode())
+
+
+def input_manifest(recipe: Recipe, files: Mapping[str, str]) -> str:
+    """One recipe on these files, each by its sha256."""
+    return _canonical({"files": dict(files), "recipe": recipe.name, "selectors": dict(recipe.selectors)})
+
+
+def _text(file: Path) -> str:
+    try:
+        return file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        raise NativeUnavailable("tool_unreadable") from None
+
+
+def _entries(folder: Path) -> list[Path]:
+    try:
+        return sorted(entry for entry in folder.iterdir() if entry.suffix in (".dist-info", ".pth", ".egg-link"))
+    except OSError:
+        raise NativeUnavailable("no_environment") from None
+
+
+@cache
+def _pins() -> dict[str, str]:
+    """Each JAR the reviewed tree plugin loads, as Maven names it, with its SHA-256."""
+    data = json.loads(resources.files("optimus.context").joinpath("native_recipes.json").read_text(encoding="utf-8"))
+    assert data["plugin"] == TREE_PLUGIN
+    return {name: digest.removeprefix("sha256:") for name, digest in data["jars"].items()}
+
+
+def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
+    parts = [f"{tool.name}, {NATIVE_LABEL}"]
+    if recipe.name == UV_IMPORT:
+        parts.append("It imports the installed package, which runs that package's own code")
+        return ". ".join(parts) + "."
+    parts.append(f"It runs on a copy of {count:,} workspace files, without those your ignore rules or the file policy hide")
+    if recipe.name in (GRADLE_RESOLUTION, COMPILE):
+        parts.append("It runs this project's own build code and plugins")
+    else:
+        parts.append("It loads any build extension this project declares")
+    parts.append(f"It may write to {tool.writes}, and takes the released artifacts there as unchanged")
+    return ". ".join(parts) + "."
+
+
+def _locked(lock: Path) -> dict[str, list[str]]:
+    try:
+        packages = parse_uv_lock(lock.read_bytes()).packages
+    except UvRejected:
+        raise NativeUnavailable("lock_unread") from None
+    found: dict[str, list[str]] = {}
+    for package in packages:
+        if package.indexed and package.version:
+            found.setdefault(package.name, []).append(package.version)
+    return found
+
+
+def _import_result(data: bytes) -> NativeResult:
+    try:
+        report = json.loads(data)
+        state, name, version = report["state"], report["distribution"], report["version"]
+    except ValueError, KeyError, TypeError:
+        raise NativeUnavailable("malformed") from None
+    if state != "imported":
+        raise NativeUnavailable(state if state in ("not_installed", "ambiguous", "not_locked", "version", "import_failed") else "malformed")
+    if not (isinstance(name, str) and isinstance(version, str) and re.fullmatch(r"[a-z0-9-]+", name) and _VERSION.fullmatch(version)):
+        raise NativeUnavailable("malformed")
+    return NativeResult("imported", note=f" from {name}=={version}, its locked version")
+
+
+def _remove(scratch: Path) -> None:
+    """The copy holds the person's source: it goes in every case, and a copy that would not go is said in the log."""
+    until = time.monotonic() + _CLEANUP_SECONDS
+    while True:
+        try:
+            shutil.rmtree(reachable_path(scratch))
+            return
+        except FileNotFoundError:
+            return
+        except OSError as error:  # a file still open for a moment after its process ended
+            if time.monotonic() >= until:
+                _log.warning(
+                    "a native check's copy could not be removed: %s errno=%s folder=%s", type(error).__name__, error.errno, scratch.name
+                )
+                return
+            time.sleep(0.2)
+
+
+_HOST_FILES: Final = {
+    "report.init.gradle": """\
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.ExternalModuleDependency
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentSelector
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+
+def wanted = new File(System.getProperty('optimus.module')).canonicalFile
+def named = System.getProperty('optimus.configuration')
+def output = new File(System.getProperty('optimus.report'))
+
+gradle.allprojects { project ->
+    if (project.projectDir.canonicalFile == wanted) {
+        project.tasks.register('optimusResolution') {
+            doLast {
+                def label = { id ->
+                    if (id instanceof ModuleComponentIdentifier) return "${id.group}:${id.module}:${id.version}".toString()
+                    if (id instanceof ProjectComponentIdentifier) return id.hasProperty('buildTreePath') ? id.buildTreePath : id.projectPath
+                    return '?'
+                }
+                def configuration = project.configurations.getByName(named)
+                def result = configuration.incoming.resolutionResult
+                def edges = result.allDependencies
+                def resolved = edges.findAll { it instanceof ResolvedDependencyResult }
+                output.text = JsonOutput.toJson([
+                    root: label(result.root.id),
+                    unresolved: edges.size() - resolved.size(),
+                    changing: configuration.allDependencies.any { it instanceof ExternalModuleDependency && it.changing },
+                    nodes: result.allComponents.collect { [
+                        id: label(it.id),
+                        project: it.id instanceof ProjectComponentIdentifier,
+                        causes: it.selectionReason.descriptions.collect { reason -> reason.cause.name() },
+                    ] },
+                    edges: resolved.collect { [
+                        from: label(it.from.id),
+                        to: label(it.selected.id),
+                        requested: it.requested instanceof ModuleComponentSelector ? it.requested.version : '',
+                        constraint: it.constraint,
+                    ] },
+                ])
+            }
+        }
+    }
+}
+""",
+    "import_check.py": """\
+import importlib
+import importlib.metadata as metadata
+import json
+import re
+import sys
+
+
+def check(name, locked):
+    found = sorted({re.sub(r"[-_.]+", "-", d).lower() for d in metadata.packages_distributions().get(name.split(".")[0], [])})
+    if len(found) != 1:
+        return ("ambiguous" if found else "not_installed"), "", ""
+    version = metadata.version(found[0])
+    if found[0] not in locked:
+        return "not_locked", found[0], version
+    if version not in locked[found[0]]:
+        return "version", found[0], version
+    try:
+        importlib.import_module(name)
+    except BaseException:
+        return "import_failed", found[0], version
+    return "imported", found[0], version
+
+
+with open(sys.argv[2], encoding="utf-8") as handle:
+    state, distribution, version = check(sys.argv[1], json.load(handle))
+with open(sys.argv[3], "w", encoding="utf-8") as handle:
+    json.dump({"state": state, "distribution": distribution, "version": version}, handle)
+""",
+}

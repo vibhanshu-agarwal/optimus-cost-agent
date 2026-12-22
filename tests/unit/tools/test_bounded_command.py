@@ -3,6 +3,8 @@ stop is bounded. Real child processes: a timeout and a cancellation leave no sur
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 import threading
 import time
@@ -164,3 +166,23 @@ def test_output_that_is_not_valid_text_does_not_fail_the_run():
     code = "import sys; sys.stdout.buffer.write(bytes([0x81, 0xFF])); sys.stderr.buffer.write(bytes([0x81]))"
     result = run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never)
     assert result.returncode == 0 and isinstance(result.stdout, str)
+
+
+def test_a_command_runs_in_the_folder_and_with_exactly_the_environment_it_is_given(tmp_path):
+    code = "import json, os, sys; sys.stdout.write(json.dumps([os.getcwd(), dict(os.environ)]))"
+    env = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if sys.platform == "win32" else {}
+    result = run_bounded(
+        [sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never, cwd=tmp_path, env={**env, "GIVEN": "yes"}
+    )
+    folder, seen = json.loads(result.stdout)
+    assert os.path.samefile(folder, tmp_path)
+    assert seen["GIVEN"] == "yes"
+    assert "PATH" not in seen
+
+
+def test_without_them_a_command_inherits_both_as_before(monkeypatch):
+    monkeypatch.setenv("INHERITED", "yes")
+    code = "import json, os, sys; sys.stdout.write(json.dumps([os.getcwd(), os.environ.get('INHERITED')]))"
+    result = run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never)
+    folder, inherited = json.loads(result.stdout)
+    assert (os.path.samefile(folder, os.getcwd()), inherited) == (True, "yes")

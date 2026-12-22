@@ -23,6 +23,7 @@ from optimus.agent.directives import (
     AgentEditDirective,
     AgentWriteDirective,
     bind_edit_base,
+    bind_recipes,
     bind_write_base,
     parse_agent_plan,
     parse_index_tool_reply,
@@ -40,6 +41,7 @@ from optimus.agent.index_turn import (
 )
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    NATIVE_CHECK_UNAVAILABLE,
     PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
     PLANNING_WRITE_GUARD_BLOCKED,
@@ -69,6 +71,7 @@ from optimus.agent.workspace_context import (
     WorkspaceReferenceStatus,
     assemble_workspace_context_for_prompt,
 )
+from optimus.context.dependency_native import NativeChecks, NativeUnavailable
 from optimus.gateway.attempts import (
     ROUTE_STOPPED_NO_RETRY,
     AttemptIntegrityError,
@@ -85,6 +88,7 @@ from optimus.gateway.attempts import (
 from optimus.gateway.client import CaptureIntent, GatewayClient, capturing
 from optimus.gateway.errors import GatewayFailureFacts
 from optimus.gateway.models import GatewayUsage
+from optimus.guardrails.native_recipe import parse_recipe
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.guardrails.runtime_tree import has_runtime_component, resolve_target, target_reserved
 from optimus.redis.async_bridge import RedisLoopOwnerClosed
@@ -94,7 +98,7 @@ from optimus.runtime.process_tree import CommandStopped
 from optimus.runtime.state import AgentState, AwaitingApproval, RuntimeContext, StateTransition, TransitionValidator
 from optimus.skills.registry import SkillRegistry
 from optimus.telemetry.events import TelemetryEvent
-from optimus.tools.line_endings import write_line_endings_mixed_text
+from optimus.tools.line_endings import fit_body_to_file, write_line_endings_mixed_text
 from optimus.tools.mutation_tools import ABSENT, DEFAULT_TEST_DEADLINE_SECONDS, WriteFailed, WriteRefused, WriteSourceChanged, in_state
 from optimus.usage.accounting import UsageAccountingService
 from optimus.usage.turn_settlement import ReceiptConflictError, StageReceipt, publish_accounting_conflict
@@ -476,6 +480,7 @@ class AgentRunner:
         provider_attempt_observer: ProviderAttemptObserver | None = None,
         test_deadline_seconds: float = DEFAULT_TEST_DEADLINE_SECONDS,
         dependency_verifier: Callable[[str], str | None] | None = None,
+        native_checks: NativeChecks | None = None,
     ) -> None:
         self._gateway_client = gateway_client
         self._model = model
@@ -491,6 +496,7 @@ class AgentRunner:
         self._test_deadline_seconds = test_deadline_seconds
         # Plan 12.17 Task 4: the offline check of a stored plan's dependency receipt (no Gateway call); None refuses a bound plan
         self._dependency_verifier = dependency_verifier
+        self._native_checks = native_checks
         self._transition_validator = TransitionValidator()
 
     @property
@@ -612,6 +618,7 @@ class AgentRunner:
             shell_runner=self._shell_runner,
             client_mcp_service=client_mcp_service,
             mcp_permission_broker=mcp_permission_broker,
+            native_checks=self._native_checks,
         )
         tool_calls: list[AgentToolCall] = []
 
@@ -1016,6 +1023,29 @@ class AgentRunner:
                     )
                 if candidate_plan_text is not None:
                     candidate_plan_text = output_text
+            if any(parse_recipe(command) is not None for command in directives.tests):
+                # Plan 12.18: what each native check runs on and with is bound the same way, after the WRITE it may follow
+                refusal = ""
+                try:
+                    output_text = self._bind_recipes(output_text, request.workspace_root)
+                except AgentDirectiveParseError:
+                    refusal = "the plan's TEST recipe line could not be bound"
+                except NativeUnavailable as unavailable:
+                    refusal = str(unavailable)
+                if refusal:
+                    return self._build_result(
+                        request=request,
+                        status=AgentRunStatus.FAILED,
+                        final_state="FAILED",
+                        output_text=f"The plan asks for a native dependency check that cannot run here: {refusal}. Nothing was changed.",
+                        tool_calls=tuple(tool_calls),
+                        total_cost_usd=total_cost_usd,
+                        stop_reason=NATIVE_CHECK_UNAVAILABLE,
+                        cost_complete=cost_complete,
+                        unknown_cost_attempt_count=unknown_cost_attempt_count,
+                    )
+                if candidate_plan_text is not None:
+                    candidate_plan_text = output_text
         plan_hash = hashlib.sha256(output_text.encode("utf-8")).hexdigest()
         created_at_ms = self._clock_ms()
         if candidate_plan_text is None and request.execution_mode is ExecutionMode.AGENT:
@@ -1143,6 +1173,7 @@ class AgentRunner:
             session_id=request.session_id,
             guard=self._guard,
             shell_runner=self._shell_runner,
+            native_checks=self._native_checks,
         )
 
         gate = _DirectiveGate(operation_control, run_id=request.run_id, phase="approved")
@@ -1543,6 +1574,7 @@ class AgentRunner:
             session_id=request.session_id,
             guard=self._guard,
             shell_runner=self._shell_runner,
+            native_checks=self._native_checks,
         )
         if record.dependency_bound and (refused := self._dependency_refusal(record, request.approval)) is not None:
             # Plan 12.17 Task 4: the bound dependency inputs are checked again at mutation admission
@@ -1713,6 +1745,13 @@ class AgentRunner:
         if self._dependency_verifier is None:
             return "dependency.verifier_unavailable"
         return self._dependency_verifier(record.dependency_receipt)
+
+    def _bind_recipes(self, plan_text: str, workspace_root: Path) -> str:
+        if self._native_checks is None:
+            raise NativeUnavailable("unavailable")
+        write = parse_agent_plan(plan_text).write
+        planned = {} if write is None else {Path(write.path).as_posix(): _bytes_after(write, workspace_root)}
+        return bind_recipes(plan_text, partial(self._native_checks.bind, planned=planned))
 
     def _dependency_evidence_result(
         self,
@@ -2075,7 +2114,7 @@ class AgentRunner:
                     stop = CommandStopped("stop_unconfirmed", "failed while running: the command may still be running")
                 calls.append(
                     AgentToolCall(
-                        tool_name="test_runner",
+                        tool_name="test_runner" if parse_recipe(command) is None else "native_recipe",
                         summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {format_test_command(command)}: {stop}",
                         authorization_outcome="ALLOW",
                         status="failed",  # it did not run, or did not finish: never a completed card (#707)
@@ -2711,6 +2750,20 @@ def _bind_whole_file(plan_text: str, write: AgentWriteDirective, workspace_root:
     if not current:
         raise EditNotApplicable("EDIT_SOURCE_CHANGED")
     return bind_write_base(plan_text, base=evidence_sha256)
+
+
+def _bytes_after(write: AgentWriteDirective | AgentEditDirective, workspace_root: Path) -> bytes:
+    """The bytes a bound WRITE or EDIT will leave, by the functions that write them (Plan 12.18)."""
+    target = workspace_root / write.path
+    try:
+        existing = None if write.base_sha256 == ABSENT else target.read_bytes()
+        if existing is not None and hashlib.sha256(existing).hexdigest() != write.base_sha256:
+            raise NativeUnavailable("file_unreadable")
+        if isinstance(write, AgentEditDirective):
+            return apply_edit_blocks((existing or b"").decode("utf-8"), write.blocks).encode("utf-8")
+        return fit_body_to_file(write.content, existing).encode("utf-8")
+    except (OSError, ValueError, EditNotApplicable) as error:  # the WRITE or EDIT itself will be refused with its own reason
+        raise NativeUnavailable("file_unreadable") from error
 
 
 def _reads_as_main(plan_text: str) -> bool:

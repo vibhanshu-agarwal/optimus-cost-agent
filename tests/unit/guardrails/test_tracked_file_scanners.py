@@ -205,6 +205,10 @@ ALLOWED_NON_REPOSITORY_WALKERS: dict[str, str] = {
     "tests/unit/tools/test_plan12_memory_m5a.py:test_qualification_writes_the_opening_record_before_reading_and_never_records_a_gold_value:glob:gold-opening-*.json": "Lists the opening records this test's own qualification wrote, or must not have written, in its tmp_path kit's seal folder.",
     "tests/unit/tools/test_plan12_memory_m5a.py:test_qualification_refuses_before_the_opening_and_leaves_the_gold_unopened:glob:gold-opening-*.json": "Lists the opening records this test's own qualification wrote, or must not have written, in its tmp_path kit's seal folder.",
     "tests/unit/tools/test_plan12_memory_m5a.py:test_the_retired_gold_and_any_other_gold_path_are_refused_before_the_opening:glob:gold-opening-*.json": "Lists the opening records this test's own qualification wrote, or must not have written, in its tmp_path kit's seal folder.",
+    "tests/integration/memory/test_dependency_native_m5a2.py:python_project:glob:python*/site-packages": "Finds the site-packages folder of the virtual environment this test made under tmp_path.",
+    "tests/integration/memory/test_dependency_native_m5a2.py:tree:rglob:*": "Digests every file of the workspace this test made under tmp_path, ignored ones too, to show a native check changed nothing.",
+    "tests/unit/context/test_dependency_native.py:execute:rglob:*": "Reads the scratch copy the native check under test made of a tmp_path workspace, to show what the tool would see.",
+    "tests/unit/agent/test_dependency_grounding.py:test_a_change_between_the_check_and_the_replace_refuses:rglob:*.tmp": "Shows the refused replace left no staging file in this test's tmp_path workspace.",
 }
 
 

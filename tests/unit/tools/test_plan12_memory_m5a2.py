@@ -181,12 +181,12 @@ GOLD = {"kit_path": "fresh/gold.json", "sha256": "hex:" + "a" * 64}
         ({"gold": {**GOLD, "sha256": ev2.M5A1_RESEALED_GOLD}}, "historical"),
         ({"gold": {**GOLD, "sha256": next(iter(ev1.RETIRED_GOLD))}}, "historical"),
         ({"gold": GOLD}, "gold_sha256"),  # the contract names no gold digest, so it cannot equal the manifest's
-        ({"native_reports": {"r": {"path": "x", "sha256": "hex:" + "0" * 64}}}, "native"),
+        ({"native_reports": {"r": {"path": "x", "sha256": "hex:" + "0" * 64}}}, "native_reports are not kit pins"),
     ],
 )
 def test_a_historical_waiver_or_reseal_pin_and_any_open_key_refuse(tmp_path: Path, change: dict[str, Any], reason: str) -> None:
     """Fable findings 5 and 7: closed key sets, checked recursively; a gold pin inside the fresh kit only; neither M5a-1 gold;
-    no waiver anywhere; no native report before Task 7's recipes exist."""
+    no waiver anywhere; a native report is a kit pin like a control."""
     repo, kit, _ = _world(tmp_path, **change)
     with pytest.raises(ev2.Refused, match=reason):
         _load(repo, kit)
@@ -461,7 +461,7 @@ def test_an_estimate_or_lock_inventory_answer_called_resolved_fails_labels_and_o
     one_sided = ev2.score("x", _rows(resolved), _rows(honest), SPEC, cell, RULES)
     assert one_sided["status"] == "FAIL" and one_sided["gates"] == ["labels"]
     agreed = ev2.score("x", _rows(resolved), _rows(resolved), SPEC, cell, RULES)
-    assert agreed["status"] == "FAIL" and agreed["gates"] == ["labels"] and "no pinned native report" in agreed["labels"][0]
+    assert agreed["status"] == "FAIL" and agreed["gates"] == ["labels"] and "keeps no native report" in agreed["labels"][0]
 
 
 def test_a_text_difference_trips_its_own_gate_not_labels() -> None:
@@ -819,7 +819,7 @@ def test_every_basis_a_product_renderer_emits_lies_in_its_frozen_cell() -> None:
         assert bases, (path, name)
         for operation, ecosystem in cells:
             cell = {tuple(pair) for pair in codec2.OPERATION_TABLE[operation][ecosystem]}
-            for basis in bases:
+            for basis in bases - {"native"}:  # no cell has it: only a matching native report upgrades one, and an evaluation keeps none
                 assert (basis, "unknown") in cell, (name, operation, ecosystem, basis)
     for ecosystem, basis in ADVISORY_BASES.items():
         assert (basis, "answer") in {tuple(p) for p in codec2.OPERATION_TABLE["advisories"][ecosystem]}
@@ -1049,7 +1049,7 @@ def _world8(tmp: Path) -> tuple[ev2.Verified, dict[str, Any]]:
     return loaded, {"mirrors": "8", "inputs": {"controls": ["static", "native"]}, "conventions_sha256": BOUND}
 
 
-def test_case_8s_native_comparison_equals_nothing_until_task_7(tmp_path: Path) -> None:
+def test_case_8s_native_comparison_equals_nothing_without_an_independent_report(tmp_path: Path) -> None:
     """Fable review 4, finding 1: an agreed deferred value, or the product's own record, cannot pass case 8."""
     loaded, form = _world8(tmp_path)
     record = ev2.project_form(loaded, form, {})
@@ -1058,6 +1058,72 @@ def test_case_8s_native_comparison_equals_nothing_until_task_7(tmp_path: Path) -
         result = ev2.score("8", expected, record, codec2.SHAPES["8"], ev2.mirror_cell("8"))
         assert result["status"] == "FAIL" and "labels" in result["gates"], result
         assert "actual_native_comparison" in result["differs"], result
+
+
+def _native(tmp: Path, pom: bytes, **change: Any) -> tuple[ev2.Verified, dict[str, Any]]:
+    """Case 8 beside one independent run on the static workspace: gear and cog direct, cog bringing gear too."""
+    text = pom.decode()
+    report = {
+        "schema": ev2.NATIVE_SCHEMA,
+        "workspace": {"controls": ["static", "models"]},
+        "recipe": ev2.NATIVE_RECIPE,
+        "files": {"pom.xml": hashlib.sha256(pom).hexdigest()},
+        "root": WS,
+        "nodes": [[GEAR, "compile"], [COG, "compile"]],
+        "edges": [[WS, GEAR], [WS, COG]],
+        "tool": "maven 3.9.6, maven-dependency-plugin 3.11.0",
+        "executor": "a person who is not this product",
+        "observed_utc": AT,
+        **change,
+    }
+    readers = {"static": {"pom.xml": text}, "native": {"pom.xml": text, "extra.txt": "x"}}
+    controls = _controls_for(readers, {GEAR: (), COG: (GEAR,)})
+    bare = {name: {"pom.xml": _pom(WS).decode()} for name in ("static-8",)}
+    bare["native-8"] = {**bare["static-8"], "extra.txt": "x"}
+    controls.update({name: control for name, control in _controls_for(bare, {}).items() if name != "models"})
+    entry = {"kit_path": "kit/native/run.json", **_write(tmp / "kit" / "native" / "run.json", ev1.canonical(report))}
+    repo, kit, _ = _world(tmp, control_files=controls, native_reports={"run": entry})
+    loaded = _load(repo, kit)
+    loaded = dataclasses.replace(loaded, contract={**loaded.contract, "cases": {"8": {"mode": "synthetic_only"}}})
+    return loaded, {"mirrors": "8", "inputs": {"controls": ["static-8", "native-8"]}, "conventions_sha256": BOUND}
+
+
+def test_case_8_is_supported_only_by_an_independent_run_that_agrees(tmp_path: Path) -> None:
+    loaded, form = _native(tmp_path, _pom(WS, (GEAR, COG)))
+    assert loaded.custody["native report run"] == "PASS"
+    record = ev2.project_form(loaded, form, {})
+    assert record["actual_native_comparison"] == "supported"
+    assert ev2.evaluate_form(loaded, "c8", {**form, **record}, {})["status"] == "PASS"
+    report = ev2.regression_controls(loaded, {"c8": form})
+    assert set(report.values()) == {"PASS"}, report
+    assert {f"c8:native-{fault}-in-run" for fault in ("file-changed", "file-added", "node-dropped", "edge-moved", "scope-flipped")} <= set(
+        report
+    )
+    captured = {"c4": {"mirrors": "4", "inputs": {"corpus_root": "org.y:app:1"}}}
+    assert ev2.native_word(loaded, captured) == ev1._NO_WORD  # a captured graph nobody ran natively is not supported
+
+
+def test_a_trees_test_part_is_outside_the_graph_it_is_compared_with(tmp_path: Path) -> None:
+    tested = {"nodes": [[GEAR, "compile"], [COG, "compile"], ["org.t:t:1", "test"]], "edges": [[WS, GEAR], [WS, COG], [WS, "org.t:t:1"]]}
+    loaded, form = _native(tmp_path, _pom(WS, (GEAR, COG)), **tested)
+    assert ev2.native_word(loaded, {}) == "supported"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"extra": 1},
+        {"recipe": "compile module=."},
+        {"nodes": [["a"]]},
+        {"workspace": {}},
+        {"executor": ""},
+        {"files": {"pom.xml": 1}},
+        {"schema": "x"},
+    ],
+)
+def test_a_malformed_native_report_is_refused(tmp_path: Path, change: dict[str, Any]) -> None:
+    with pytest.raises(ev2.Refused, match="native report run"):
+        _native(tmp_path, _pom(WS, (GEAR, COG)), **change)
 
 
 def test_case_8_variants_whose_notes_differ_fail_notes() -> None:
@@ -1539,7 +1605,7 @@ def test_a_support_form_that_names_no_usable_rows_is_unprojected(tmp_path: Path,
 
 
 def test_a_graph_form_can_rest_on_the_corpus_alone(tmp_path: Path) -> None:
-    """Fable's pilot review, finding 3: the corpus path, live credit, and no mixing of the two kinds of input."""
+    """Fable's pilot review, finding 3: the corpus path, live evidence, and no mixing of the two kinds of input."""
     loaded = _corpus_world(tmp_path, (f"{BOOT}:dep-a:1.0.0",), [])
     form = {"mirrors": "4", "conventions_sha256": BOUND, "inputs": {"corpus_root": ROOT}}
     record = ev2.project_form(loaded, form, {})
@@ -1785,6 +1851,7 @@ def _rehearsal(tmp_path: Path, replies: dict[str, dict[str, Any]]) -> Path:
 
 def test_depsdev_names_only_the_task_1_cohort_at_the_versions_our_evidence_holds() -> None:
     from tools.plan12_memory import m5a2_depsdev as depsdev
+    from tools.tracked_repository_files import tracked_repository_files
 
     repo = Path(__file__).parents[3]
     assert [(system, name, version) for system, name, version, _ in depsdev.COHORT] == [
@@ -1801,7 +1868,7 @@ def test_depsdev_names_only_the_task_1_cohort_at_the_versions_our_evidence_holds
     assert depsdev.urls("MAVEN", "org.springframework:spring-core", "7.0.11") == tuple(
         f"https://api.deps.dev/v3/systems/{SPRING_CORE}{tail}" for tail in ("", "/versions/7.0.11", "/versions/7.0.11:dependencies")
     )
-    assert not [p for p in (repo / "src").rglob("*.py") if depsdev.HOST in p.read_text(encoding="utf-8")]
+    assert not [p for p in tracked_repository_files(repo, pathspecs=["src"]) if depsdev.HOST.encode() in (repo / p).read_bytes()]
 
 
 def test_depsdev_never_sends_without_a_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

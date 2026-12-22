@@ -31,7 +31,7 @@
   },
   "matrix": {
     "maven": {"version": "3.9.6", "home": "C:/maven/apache-maven-3.9.6", "maven_core_jar_sha256": "sha256:c1327590398759da1918dbf356eb6d63f8fce7192a805cb3c8e336fbb1155dc0", "java_on_path": "25.0.3"},
-    "dependency_plugin": {"pinned": "3.11.0", "basis": "Central maven-metadata.xml release 3.11.0 (lastUpdated 20260528072318); tree JSON output needs 3.7.0 or newer", "local": ["3.2.0", "3.6.1"], "status": "not local: download needs operator release"},
+    "dependency_plugin": {"pinned": "3.11.0", "basis": "Central maven-metadata.xml release 3.11.0 (lastUpdated 20260528072318); tree JSON output needs 3.7.0 or newer", "local": ["3.2.0", "3.6.1"], "status": "fetched 2026-12-22 from Maven Central alone under the operator's release, now used: 81 files, 4.3 MB", "jar_sha256": "sha256:e37a8fc9ff47435cc6bda257a4501cf79626c8115610ba33c77775ce23b4c3b7"},
     "gradle": {
       "pinned": "9.4.1",
       "agent_selected": "the plan proposed 8.14.3; 9.4.1 is already in the local wrapper cache and its archive matches Gradle's published checksum, so no Gradle download is needed",
@@ -44,15 +44,15 @@
     "gradle_configurations": ["compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath"],
     "uv_groups_extras": "pinned per fixture in Task 3",
     "jar_attempt_timeout": {"pinned_seconds": 10.0, "constant": "optimus_gateway.dependency_fetch.ARCHIVE_ATTEMPT_SECONDS", "measured": "2026-12-21, Windows host, one cold fetch through the Gateway route code: org.hibernate.orm:hibernate-core:6.6.13.Final, 12057609 B in 0.465 s, its .sha1 in 0.698 s", "jar_sha256": "sha256:bd5f765533660485f7533d17c26d598ea5042c90dbf52e6502919bec334061ab", "limit": "one fetch, from one network; the measurement alone ran with a 60 s limit, state and cache in memory"},
-    "recipe_digests": "unpinned: recipes are built in Task 7",
+    "recipe_digests": {"names": ["maven-tree", "gradle-resolution", "compile", "uv-import"], "tree_plugin_class_path": {"src/optimus/context/native_recipes.json": "sha256:46b1ccb98e2c3f86d15c987c7a03c3d4351d02968ed06231302b5b2a8161a127", "jars": 45}, "host_scripts": {"report.init.gradle": "sha256:1cba26d12a303e590db80fdcfe6c1af7e570fc2171a8d86da7d847ccbf1bf03a", "import_check.py": "sha256:c29647dae3d8d24cd7ad92e9097623cf3cc5cb699fc69d8dfee2df3fc5670965"}},
     "inputs_kept_distinct": ["development: in-repo unit fixtures", "mirror: Task 6 pilot set", "held-out: Tasks 9-10 fresh set"]
   },
   "prerequisites": [
-    {"row": "Dependency plugin 3.7.0 or newer, local", "finding": "only 3.2.0 and 3.6.1 local", "disposition": "merely unauthorized: download of 3.11.0 needs operator release; holds the Maven tree recipe (Task 7)"},
+    {"row": "Dependency plugin 3.7.0 or newer, local", "finding": "only 3.2.0 and 3.6.1 local", "disposition": "satisfied 2026-12-22: 3.11.0 fetched under the operator's release (see matrix.dependency_plugin)"},
     {"row": "Gradle distribution", "finding": "9.4.1 cached, archive digest equals the official checksum", "disposition": "satisfied without download"},
     {"row": "Fixture JDK for Gradle", "finding": "JDK 21.0.11 installed", "disposition": "satisfied without download"},
     {"row": "uv and frozen Python versions", "finding": "uv 0.11.29, Python 3.14.4, uv.lock version 1 revision 3", "disposition": "satisfied and pinned"},
-    {"row": "Local native artifacts for fixtures", "finding": "fixtures for native runs are chosen in Tasks 6-7", "disposition": "checked when the fixtures are pinned; gaps are recorded unresolved or need a download release"},
+    {"row": "Local native artifacts for fixtures", "finding": "Task 7's public fixtures use slf4j-api 1.7.36 and 2.0.17, jul-to-slf4j 1.7.36 and logback 1.5.18, all already in the local repository", "disposition": "satisfied for Task 7; Task 10's own fixtures are not chosen yet"},
     {"row": "Public development, mirror and held-out inputs", "finding": "development fixtures are in-repo; mirror and held-out sets are not chosen yet", "disposition": "unconfirmed: Tasks 9-10 held until the independent author confirms them"},
     {"row": "HLD/LLD/Test Strategy conformance", "finding": "HLD v2.27, LLD v2.51 and Test Strategy v1.12 searched for Gradle, uv.lock, dependency intelligence, TEST and shell allowlist statements; none constrains this plan", "limit": "keyword search, not a full read", "disposition": "no conflict found"},
     {"row": "Plan 11.28 live registry", "finding": "#239 status:blocked; activation in workflows, branch folding and cleanup held", "disposition": "holds preserved"},

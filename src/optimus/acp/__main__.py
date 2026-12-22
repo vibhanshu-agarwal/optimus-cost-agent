@@ -68,7 +68,7 @@ from optimus.acp.process_lifecycle import (
 )
 from optimus.acp.server import AcpStreamServer, StdioByteReader, StdioByteWriter, StdioNdjsonLineReader, StdioNdjsonLineWriter
 from optimus.acp.stage_c import StageCLaunchError, resolve_stage_c_launch
-from optimus.acp.subprocess_env import system_environ_view
+from optimus.acp.subprocess_env import native_environ_view, system_environ_view
 from optimus.acp.test_composition import compose_test_composition
 from optimus.acp.trusted_paths import (
     TrustedPathError,
@@ -117,6 +117,7 @@ MEMORY_SETUP_REQUIRED_NOTICE = "Context index: setup required. Run optimus-trust
 class _BuildServerKwargs(TypedDict):
     environ: Mapping[str, str]
     system_environ: Mapping[str, str]
+    native_environ: Mapping[str, str]
     ephemeral_hmac: bool
     workspace_root: Path
     model: str | None
@@ -1237,6 +1238,7 @@ def main(argv: list[str] | None = None) -> int:
                 build_server_kwargs: _BuildServerKwargs = {
                     "environ": agent_environ,
                     "system_environ": system_environ_view(snapshot.values),
+                    "native_environ": native_environ_view(snapshot.values),
                     "ephemeral_hmac": resolve_ephemeral_hmac_flag(snapshot.values),
                     "workspace_root": workspace_root,
                     "model": args.model,

@@ -38,6 +38,7 @@ CONTRACT_SCHEMA: Final = "plan12-memory-m5a2.case-contract.v1"
 REFUSAL_SCHEMA: Final = "plan12-memory-m5a2.refusal.v1"
 REHEARSAL_SCHEMA: Final = "plan12-memory-m5a2.rehearsal.v1"
 PILOT_SCHEMA: Final = "plan12-memory-m5a2.pilot-forms.v1"
+NATIVE_SCHEMA: Final = "plan12-memory-m5a2.native-report.v1"
 INDEX_SCHEMA: Final = "plan12-memory-m5a.corpus-index.v1"  # the corpus index format, not a pin: the fresh corpus reuses it
 MANIFEST_HOME: Final = PurePosixPath("tests/fixtures/plan12_memory_m5a2")
 CODEC_PATH: Final = "tools/plan12_memory/m5a2_codec.py"
@@ -69,6 +70,20 @@ PILOT_OWED: Final = (  # Fable's pilot review, finding 3: no public form rehears
     "Task 10: a public form for case 3",
     "Task 10: a public form for case 2's notes and coverage",
 )
+NATIVE_KEYS: Final = {  # one independent native run, projected by whoever ran it
+    "schema": str,
+    "workspace": dict,  # a graph form's own `inputs`: {"corpus_root": ...} or {"controls": [...]}
+    "recipe": str,  # NATIVE_RECIPE, the product's words for the same check
+    "files": dict,  # every file the run had: path -> sha256
+    "root": str,
+    "nodes": list,  # [group:artifact:version, scope], the root left out
+    "edges": list,  # [group:artifact:version, group:artifact:version]
+    "tool": str,
+    "executor": str,
+    "observed_utc": str,
+}
+NATIVE_SUPPORTED: Final = "supported"
+NATIVE_RECIPE: Final = "maven-tree module=."
 FORM_KEYS: Final = frozenset({"conventions_sha256", *m5a1.ADDED_TWIN_KEYS})  # a form's own keys: outside its shape
 
 
@@ -89,6 +104,7 @@ class Verified:
     bodies: Mapping[str, bytes]  # body digest -> bytes, each checked against the pinned index
     custody: Mapping[str, str]
     roots: Mapping[str, bytes] = field(default_factory=dict)  # workspace root name -> descriptor bytes, by the index's digest
+    native: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # the independent native runs by name
     pilot: Mapping[str, Mapping[str, Any]] | None = None  # the independent author's forms by name, when the manifest pins them
 
 
@@ -154,11 +170,10 @@ def _manifest_shape(manifest: Any) -> None:
     for name in ("contract", "corpus_index", "frontier_witness", "support", "pilot"):
         if name in manifest and (set(manifest[name]) != REPO_ENTRY or _relative(manifest[name]["path"]) is None):
             raise Refused(f"manifest {name} is not a repository pin {sorted(REPO_ENTRY)}")
-    controls = manifest["controls"]
-    if not isinstance(controls, dict) or any(set(entry) != KIT_ENTRY for entry in controls.values()):
-        raise Refused(f"manifest controls are not kit pins {sorted(KIT_ENTRY)}")
-    if manifest.get("native_reports"):
-        raise Refused("manifest native_reports: no native report is admissible before Task 7's recipes exist")
+    for name in ("controls", "native_reports"):
+        entries = manifest.get(name, {})
+        if not isinstance(entries, dict) or any(not isinstance(entry, dict) or set(entry) != KIT_ENTRY for entry in entries.values()):
+            raise Refused(f"manifest {name} are not kit pins {sorted(KIT_ENTRY)}")
     if "gold" in manifest:
         gold = manifest["gold"]
         path = _relative(gold.get("kit_path")) if isinstance(gold, dict) else None
@@ -181,6 +196,29 @@ def _contract_shape(contract: Any, manifest: Mapping[str, Any]) -> None:
         raise Refused("the case contract's conventions drift from the pinned codec's")
     if contract["operation_table"] != codec2.OPERATION_TABLE or codec2.table_faults(contract["operation_table"]):
         raise Refused("the case contract's operation table drifts from the pinned codec's")
+
+
+def _native_shape(name: str, report: Any) -> None:
+    """One native report's closed keys and types; what it says is judged by `native_agrees`."""
+    where = f"native report {name}"
+    if not isinstance(report, dict) or report.get("schema") != NATIVE_SCHEMA or set(report) != set(NATIVE_KEYS):
+        raise Refused(f"{where} is not a {NATIVE_SCHEMA} record with the closed keys")
+    _no_history(report, where)
+
+    def pairs(rows: Any) -> bool:
+        return isinstance(rows, list) and all(
+            isinstance(row, list) and len(row) == 2 and all(isinstance(part, str) for part in row) for row in rows
+        )
+
+    typed = all(isinstance(report[key], kind) and (report[key] or kind is list) for key, kind in NATIVE_KEYS.items())
+    if (
+        not typed
+        or report["recipe"] != NATIVE_RECIPE
+        or not (pairs(report["nodes"]) and pairs(report["edges"]))
+        or not all(isinstance(digest, str) for digest in report["files"].values())
+        or set(report["workspace"]) not in ({"corpus_root"}, {"controls"})
+    ):
+        raise Refused(f"{where} is malformed")
 
 
 def binding_sha256(contract: Mapping[str, Any]) -> str:
@@ -322,21 +360,30 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
     witness = _json(pinned["frontier_witness"], "frontier_witness", custody)
     control_bytes: dict[str, bytes] = {}
     controls: dict[str, Mapping[str, Any]] = {}
-    for name, entry in sorted(manifest["controls"].items()):
-        label = f"control {name}"
+    native: dict[str, Mapping[str, Any]] = {}
+    pins = [("control", name, entry) for name, entry in sorted(manifest["controls"].items())]
+    pins += [("native report", name, entry) for name, entry in sorted(manifest.get("native_reports", {}).items())]
+    for kind, name, entry in pins:
+        label = f"{kind} {name}"
         path = _relative(entry["kit_path"])
         data = None if path is None else _read(kit.parent / path, entry["sha256"], label, custody)
         if path is None:
             custody[label] = "malformed: not a kit-relative path"
         parsed = _json(data, label, custody)
-        if data is not None and parsed is not None:
+        if data is None or parsed is None:
+            continue
+        if kind == "control":
             control_bytes[name], controls[name] = data, parsed
+        else:
+            native[name] = parsed
     custody["codec"] = "PASS" if f"git:{_codec_blob(repository)}" == manifest["codec"] else "substituted"
     bodies = _bodies(index, kit, custody)
     roots = _roots(index, bodies, kit, custody)
     manifest_sha256 = sha256(raw)
     _refuse(custody, manifest_sha256, output)
     _contract_shape(contract, manifest)
+    for name, report in native.items():
+        _native_shape(name, report)
     if pilot is not None:
         forms = pilot.get("forms") if isinstance(pilot, dict) and set(pilot) == {"schema", "forms"} else None
         if not isinstance(forms, dict) or pilot["schema"] != PILOT_SCHEMA or not all(isinstance(form, dict) for form in forms.values()):
@@ -358,6 +405,7 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
         bodies,
         custody,
         roots,
+        native,
         pilot,
     )
 
@@ -469,6 +517,7 @@ def _session(
         "misses": transport.misses,
         "policy_sha256": sha256(policy.projection().encode("utf-8")),
         "rows": dict(rows or {}),
+        "files": dict(files),
         "matched": transport.hits,  # every request answered, in order (M5a-1's `matched`)
     }
     with m5a1._host_session(loaded, files, transport, policy, start, name, support_rows(loaded)) as session:  # type: ignore[arg-type]
@@ -570,8 +619,8 @@ def split_bases(value: Any) -> tuple[Any, dict[str, tuple[str, str]]]:
 
 def basis_faults(bases: Mapping[str, tuple[str, str]], cell: Sequence[Sequence[str]]) -> list[str]:
     """Each labelled item against its operation-table cell of allowed (basis, answer-kind) pairs. An item is an `unknown` when
-    its text says so, else an `answer`. `native` fails until Task 7 pins native reports the evaluator itself can match, so no
-    record can supply its own reference; `native-only` is an `unknown` and never carries a graph fact. Locations only: no
+    its text says so, else an `answer`. `native` always fails: an evaluation session keeps no native
+    report, so a record that shows one supplied its own reference; `native-only` is an `unknown` and never carries a graph fact. Locations only: no
     value leaves the scorer."""
     allowed = {(str(pair[0]), str(pair[1])) for pair in cell}
     faults = []
@@ -580,7 +629,7 @@ def basis_faults(bases: Mapping[str, tuple[str, str]], cell: Sequence[Sequence[s
         if basis == "?":
             faults.append(f"{where}: a basis outside the closed vocabulary")
         elif basis == "native":
-            faults.append(f"{where}: native with no pinned native report (none is admissible before Task 7)")
+            faults.append(f"{where}: native, but an evaluation session keeps no native report")
         elif basis == "native-only" and kind != "unknown":
             faults.append(f"{where}: native-only carrying a graph fact")
         elif (basis, kind) not in allowed:
@@ -855,8 +904,64 @@ def _filtered(replay: Any) -> Any:
     return dataclasses.replace(replay, result=dataclasses.replace(replay.result, notes=projectable(replay.result.notes)))
 
 
-def case8_record(observed: Mapping[str, Any], rows: Iterable[str], mode: Any, root: str) -> dict[str, Any]:
-    """Case 8 (finding 1): the native comparison equals nothing until Task 7 pins native reports; each variant's one label;
+def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
+    """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
+    manifest, the same nodes, every tree edge a product edge, and each node's scope the one the product gives it. The tree's test and
+    provided part is outside the graph (`omissions`)."""
+    from optimus.context.dependency_native import input_manifest
+
+    root = report["root"]
+    listed = {node: scope for node, scope in report["nodes"]}
+    nodes = {node: scope for node, scope in listed.items() if scope not in ("test", "provided")}
+    edges = {(source, target) for source, target in report["edges"] if target in nodes or target not in listed}
+    scopes: dict[str, str] = {}
+    for edge in closure.edges:  # Maven's choice: a direct declaration's scope, else the widest one that reaches the node
+        target = str(edge.target)
+        if str(edge.source) == root or edge.scope == "compile" and target not in scopes:
+            scopes[target] = edge.scope
+    for edge in closure.edges:
+        scopes.setdefault(str(edge.target), edge.scope)
+    return (
+        inputs == input_manifest(_native_recipe(), report["files"])
+        and len(listed) == len(report["nodes"])
+        and {root, *nodes} == {str(node) for node in closure.nodes}
+        and edges <= {(str(edge.source), str(edge.target)) for edge in closure.edges}
+        and set(nodes) == {target for _source, target in edges}
+        and nodes == scopes
+    )
+
+
+def _native_recipe() -> Any:
+    """NATIVE_RECIPE as the product holds it."""
+    from optimus.guardrails.native_recipe import MAVEN_TREE, Recipe
+
+    return Recipe(MAVEN_TREE, (("module", "."),))
+
+
+def native_word(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]) -> str:
+    """`supported` when there is an independent run, all of them agree, and each captured workspace a sibling graph form asks about has
+    one. A synthetic mirror is not asked for: no repository serves its artifacts, though a run may cover one."""
+    import tempfile
+
+    from optimus.context.dependency_native import NativeChecks
+
+    asked = {_corpus_root(form) for form in forms.values() if form.get("mirrors") in ("4", "5")} - {None}
+    ran = {_corpus_root({"inputs": report["workspace"]}) for report in loaded.native.values()}
+    agreed = bool(loaded.native) and asked <= ran
+    for _name, report in sorted(loaded.native.items()):
+        with _graph_session(loaded, {"inputs": report["workspace"]}) as (session, record):
+            closure = session.estimate(phase="explicit").closure
+        with tempfile.TemporaryDirectory() as folder:  # the product's own reading of the workspace it just answered about
+            for path, data in record["files"].items():
+                (Path(folder) / path).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / path).write_bytes(data)
+            inputs = NativeChecks(workspace_root=Path(folder), environ={}).inputs(_native_recipe())
+        agreed = native_agrees(report, inputs, closure) and agreed
+    return NATIVE_SUPPORTED if agreed else m5a1._NO_WORD
+
+
+def case8_record(observed: Mapping[str, Any], rows: Iterable[str], mode: Any, root: str, word: str = m5a1._NO_WORD) -> dict[str, Any]:
+    """Case 8 (finding 1): the native comparison equals nothing unless every pinned native report agrees; each variant's one label;
     the notes only while both variants agree, else an entry off the convention, so `notes` fails."""
 
     def label(variant: str) -> Any:
@@ -866,7 +971,7 @@ def case8_record(observed: Mapping[str, Any], rows: Iterable[str], mode: Any, ro
     static, native = (tuple(observed[v]["notes"]) for v in ("static", "native"))
     off = [{"subject": m5a1._NO_WORD, "kind": m5a1._NO_WORD, "profile": ""}]
     return {
-        "actual_native_comparison": m5a1._NO_WORD,
+        "actual_native_comparison": word,
         "labels": row_labels(rows),
         "notes": note_entries(static, root) if sorted(static) == sorted(native) else off,
         "static_reader_label": label("static"),
@@ -1169,7 +1274,8 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
         return _project7(_observe7(loaded, form), form)
     if kind == "8":
         observed, rows, root = _observe8(loaded, form)
-        return case8_record(observed, rows, loaded.contract.get("cases", {}).get("8", {}).get("mode"), root)
+        mode = loaded.contract.get("cases", {}).get("8", {}).get("mode")
+        return case8_record(observed, rows, mode, root, native_word(loaded, forms))
     with _graph_session(loaded, form) as (session, _record):
         estimate = session.estimate(phase="explicit")
         if kind == "4":
@@ -1388,6 +1494,24 @@ def _replays(loaded: Verified, form: Mapping[str, Any]) -> list[tuple[str, Any, 
     ]
 
 
+def _native_faults(loaded: Verified) -> list[tuple[str, Verified]]:
+    """Each way one pinned native report can disagree with the product, made on a copy; none without a report."""
+    out = []
+    for name, report in loaded.native.items():
+        faults: dict[str, dict[str, Any]] = {
+            "file-changed": {"files": {path: "0" * 64 for path in report["files"]}},
+            "file-added": {"files": {**report["files"], "added.txt": "0" * 64}},
+            "node-dropped": {"nodes": report["nodes"][1:], "edges": [e for e in report["edges"] if report["nodes"][0][0] not in e]},
+            "edge-moved": {"edges": [[target, source] for source, target in report["edges"]]},
+            "scope-flipped": {"nodes": [[n, "runtime" if scope == "compile" else "compile"] for n, scope in report["nodes"]]},
+        }
+        out += [
+            (f"native-{fault}-in-{name}", dataclasses.replace(loaded, native={**loaded.native, name: {**report, **change}}))
+            for fault, change in (faults.items() if report["nodes"] else ())
+        ]
+    return out
+
+
 def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
     """Each control PASS only when the scorer FAILs it under its own gate. The base is each form with the product's own record
     (finding 6): before the author's forms exist this proves the scorer's sensitivity only; slice 5 reruns these on the pilot
@@ -1450,6 +1574,8 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
                 ("native-comparison-deferred", {**base, "actual_native_comparison": "deferred_to_m5a_2"}, "labels"),
                 ("resolved-wording-on-static-evidence", {**base, "static_reader_label": "resolved build"}, "labels"),
             ]
+            for label, tampered in _native_faults(loaded):
+                judge(f"{name}:{label}", {"labels"}, kind, base, functools.partial(project_form, tampered, form, forms))
             first = m5a1.mirror_controls(form)[0]
             same = {**form, "inputs": {**form["inputs"], "controls": [first, first]}}
             judge(
