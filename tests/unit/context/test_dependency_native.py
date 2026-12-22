@@ -294,6 +294,12 @@ def test_an_unbound_recipe_never_runs(fake: Fake) -> None:
         ("w/gradle.properties", "# note \\\norg.gradle.java.home=/x", GRADLE, "gradle_jdk"),  # a comment ends with its line
         ("w/gradle.properties", "a=b\\\\\norg.gradle.java.home=/x", GRADLE, "gradle_jdk"),  # an escaped backslash joins nothing
         ("home/.gradle/gradle.properties", "org.gradle.java.home\t/x", GRADLE, "gradle_jdk"),
+        ("w/settings.gradle", "pluginManagement { includeBuild '../logic' }", GRADLE, "outside_build"),
+        ("w/lib/shared.gradle", "apply from: '/shared.gradle'", GRADLE, "outside_build"),
+        ("w/buildSrc/build.gradle.kts", 'apply(from = "https://x/y.gradle.kts")', GRADLE, "outside_build"),
+        ("home/.gradle/init.gradle", "allprojects { apply from: 'more.gradle' }", GRADLE, "outside_build"),
+        ("home/.gradle/init.d/a.gradle.kts", 'apply(from = "more.gradle.kts")', GRADLE, "outside_build"),
+        ("tools/gradle/init.d/a.gradle", "apply from: new File(initscript.sourceFile.parentFile, 'b')", GRADLE, "outside_build"),
         ("w/gradle/gradle-daemon-jvm.properties", "toolchainVersion=17", GRADLE, "gradle_jdk"),
         ("home/.gradle/gradle.properties", " org.gradle.java.home = /x", GRADLE, "gradle_jdk"),
         ("home/.m2/settings.xml", "<settings><localRepository>${env.R}</localRepository></settings>", MAVEN, "local_repository"),
@@ -318,6 +324,13 @@ def test_an_input_the_recipe_has_not_reviewed_refuses(
     if reason == "hidden_input":
         fake.put(fake.root / "gradle.properties", "x=1")
     assert refused(fake, line) == reason
+
+
+def test_a_property_whose_value_only_looks_like_a_jdk_is_accepted(fake: Fake) -> None:
+    fake.put(fake.root / "gradle.properties", "banner=\\u000aorg.gradle.java.home=/x\norg.gradle.java.homes=1\n")
+    fake.put(fake.root / "gradle/shared.gradle", "ext.x = 1\n")
+    fake.put(fake.root / "build.gradle", 'apply from: "$rootDir/gradle/shared.gradle"\n')
+    assert fake.bound(GRADLE).binding
 
 
 def test_the_wrappers_own_version_and_reviewed_maven_options_are_accepted(fake: Fake) -> None:
@@ -372,9 +385,13 @@ def test_a_copy_that_cannot_be_removed_is_said(fake: Fake, monkeypatch: pytest.M
     monkeypatch.setattr("shutil.rmtree", held)
     monkeypatch.setattr(dependency_native, "_CLEANUP_SECONDS", 0)
     left = "; its copy of the workspace could not be removed from the temporary folder: optimus-native-"
-    assert fake.run(recipe).text.startswith(f"resolved: 1 selected components{left}")
+    with pytest.raises(CommandStopped) as stopped:  # what it found is said, and what it left is an effect
+        fake.run(recipe)
+    assert str(stopped.value).startswith(f"resolved: 1 selected components{left}")
+    assert (stopped.value.outcome, _failure_terminal(stopped.value)) == ("files_left", "failed_effect_unknown")
     fake.exit = 1
-    assert left in fake.run(recipe).text
+    with pytest.raises(CommandStopped, match="could not be removed"):
+        fake.run(recipe)
     with pytest.raises(CommandStopped, match="could not be removed"):
         fake.run(recipe, cancelled=lambda: True)
 
@@ -540,8 +557,22 @@ def test_a_report_or_log_that_is_no_plain_file_of_a_sane_size_is_not_read(fake: 
     fake.during = lambda: odd(Path(fake.runs[-1][0].scratch, "out/report.json"))
     assert fake.run(fake.bound(MAVEN)).reason == "malformed"
     fake.report, fake.during = TREE, lambda: None
-    monkeypatch.setattr(dependency_native, "_MAX_LOG_BYTES", 10)
+    monkeypatch.setattr(dependency_native, "MAX_OUTPUT_FILE_BYTES", 10)
     assert fake.run(fake.bound(MAVEN)).reason == "report_too_large"
+
+    def overfull() -> None:
+        raise CommandStopped("output_limit", "stopped: it wrote too much output")
+
+    fake.during = overfull
+    assert fake.run(fake.bound(MAVEN)).reason == "report_too_large"
+
+
+def test_a_report_that_grows_after_it_was_looked_at_is_still_cut(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "report").write_bytes(b"x" * 11)
+    real = os.fstat
+    monkeypatch.setattr(os, "fstat", lambda fd: SimpleNamespace(st_mode=real(fd).st_mode, st_size=1, st_blksize=512))
+    with pytest.raises(NativeUnavailable, match="too large"):
+        dependency_native._read_whole(tmp_path / "report", 10)
 
 
 def test_the_card_names_the_users_own_settings_and_scripts(fake: Fake) -> None:
@@ -550,6 +581,7 @@ def test_the_card_names_the_users_own_settings_and_scripts(fake: Fake) -> None:
     assert "your own" not in fake.checks.bind(recipe)[1]
     fake.put(fake.home / ".gradle/init.gradle", "")
     fake.put(fake.home / ".gradle/init.d/a.gradle", "")
+    fake.put(fake.home / ".gradle/init.d/README.txt", "")  # Gradle passes over it
     facts = fake.checks.bind(recipe)[1]
     assert "It uses your own init.gradle. It runs your own 1 script in init.d." in facts
 
@@ -936,8 +968,44 @@ def test_the_approval_check_reads_again_what_a_native_answer_rests_on(rig: World
     kept.report = SKEW_TREE
     kept.run(kept.bound(MAVEN))
     assert host.verify(receipt) is None
+    jar = kept.tools / "mvn/lib/maven-core-3.9.6.jar"
+    times = jar.stat()
+    jar.write_text("raj")  # the same size, and then the same time
+    os.utime(jar, ns=(times.st_atime_ns, times.st_mtime_ns))
+    assert host.verify(receipt) == "dependency.input_changed"
+    jar.write_text("jar")
+    assert host.verify(receipt) is None
     kept.put(kept.home / ".m2/settings.xml", "<settings/>")
     assert host.verify(receipt) == "dependency.input_changed"
+
+
+@pytest.mark.parametrize("ecosystem", ["maven", "gradle"])
+def test_a_report_of_a_later_workspace_does_not_answer_beside_an_older_estimate(rig: World, kept: Fake, ecosystem: str) -> None:
+    line, changed = MAVEN, "pom.xml"
+    if ecosystem == "gradle":
+        (kept.root / "pom.xml").unlink()
+        workspace(kept.root, {"settings.gradle": b"rootProject.name = 'app'\n", **GRADLE_FILES})
+        kept.report, line, changed = _gradle(), GRADLE, "build.gradle"
+    session = answers(rig, kept)
+    session.estimate(None, phase="explicit")
+    with open(kept.root / changed, "a", encoding="utf-8") as file:
+        file.write("\n")
+    kept.run(kept.bound(line))
+    late = session.inventory(phase="explicit")
+    assert "native" not in late.bases
+    assert late.frontier[-1].endswith("not used: the workspace has changed since this answer's own files were read")
+    assert "native" in answers(rig, kept).inventory(phase="explicit").bases
+
+
+def test_the_budget_is_looked_at_before_the_store(kept: Fake) -> None:
+    def spent() -> None:
+        raise DependencyStop("dependency.deadline")
+
+    kept.checks._store = SimpleNamespace(read=lambda _key: pytest.fail("read"))  # type: ignore[assignment]
+    recipe = parse_recipe(("recipe", *MAVEN.split()))
+    assert recipe is not None
+    with pytest.raises(DependencyStop):
+        kept.checks.report(recipe, spent)
 
 
 def test_a_folder_no_recipe_can_name_still_has_its_estimate(rig: World, kept: Fake) -> None:
@@ -948,7 +1016,7 @@ def test_a_folder_no_recipe_can_name_still_has_its_estimate(rig: World, kept: Fa
     assert inventory.status == "ok" and "native" not in inventory.bases
 
 
-def test_a_report_for_a_configuration_no_lock_names_is_found(rig: World, kept: Fake) -> None:
+def test_a_report_for_a_configuration_no_lock_names_is_found(rig: World, kept: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     (kept.root / "pom.xml").unlink()
     workspace(kept.root, {"settings.gradle": b"rootProject.name = 'app'\n", **GRADLE_FILES})
     kept.report = _gradle()
@@ -956,6 +1024,14 @@ def test_a_report_for_a_configuration_no_lock_names_is_found(rig: World, kept: F
         kept.run(kept.bound(f"gradle-resolution module=. configuration={name}"))
     rows = answers(rig, kept).inventory(phase="explicit").rows
     assert "resolved org.x:a:1.0 in integrationTestRuntimeClasspath, zz [basis: native]" in rows
+    monkeypatch.setattr("optimus.context.dependency_service.MAX_NATIVE_CONFIGURATIONS", 2)
+    kept.run(kept.bound("gradle-resolution module=. configuration=another"))
+    crowded = answers(rig, kept).inventory(phase="explicit")
+    assert not any("integrationTest" in row for row in crowded.rows)
+    said = "a kept native report was not used: 3 configurations have one, and only the latest 2 are checked"
+    assert said in crowded.frontier
+    kept.run(kept.bound("gradle-resolution module=. configuration=integrationTestRuntimeClasspath"))  # made again, it comes first
+    assert any("integrationTest" in row for row in answers(rig, kept).inventory(phase="explicit").rows)
     kept.store.values = {key: "[" if value.startswith("[") else value for key, value in kept.store.values.items()}  # type: ignore[attr-defined]
     assert "native" not in answers(rig, kept).inventory(phase="explicit").bases
 

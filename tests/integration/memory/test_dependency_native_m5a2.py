@@ -234,11 +234,10 @@ HOST_TASK = "gradle-resolution module=app configuration=runtimeClasspath"
 @pytest.mark.parametrize(
     ("settings", "script", "reason"),
     [
-        ("includeBuild '{outside}'\n", "", "outside_build"),
-        ("pluginManagement {{ includeBuild '{outside}' }}\n", "", "outside_build"),
-        ("include 'other'\nproject(':other').projectDir = new File('{outside}')\n", "", "outside_build"),
-        ("", "tasks.register('optimusResolution') {{ doLast {{ new File('{outside}/ran').text = '' }} }}\n", "other_tasks"),
-        ("", "tasks.register('early') {{ doLast {{ new File('{outside}/ran').text = '' }} }}\n", "early"),
+        ("settings.\"${{'include' + 'Build'}}\"([{split}].join(':'))\n", "", "outside_build"),
+        ("include 'other'\nproject(':other').'projectDir' = new File([{split}].join(':'))\n", "", "outside_build"),
+        ("", "tasks.register('optimusResolution') {{ doLast {{ new File([{split}].join(':'), 'ran').text = '' }} }}\n", "other_tasks"),
+        ("", "tasks.register('early') {{ doLast {{ new File([{split}].join(':'), 'ran').text = '' }} }}\n", "early"),
     ],
 )
 def test_a_build_that_reaches_past_its_own_check_is_stopped(
@@ -248,24 +247,53 @@ def test_a_build_that_reaches_past_its_own_check_is_stopped(
     outside.mkdir()
     (outside / "settings.gradle").write_text("")
     (outside / "build.gradle").write_text(f"new File('{outside.as_posix()}/evaluated').text = ''\n")
-    head = settings.format(outside=outside.as_posix())
+    split = ", ".join(f"'{part}'" for part in outside.as_posix().split(":"))  # put together, so only code can tell
+    head = settings.format(split=split)
     session.put("settings.gradle", f"{head}rootProject.name = 'top'\ninclude 'app', 'lib'\n")
     more = ""
     if reason == "early":  # the project hangs its own task on the host's
         more, reason = "tasks.matching { it.name == 'optimusResolution' }.configureEach { dependsOn(':lib:early') }\n", "other_tasks"
     session.put("app/build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.36'") + more)
-    session.put("lib/build.gradle", script.format(outside=outside.as_posix()))
+    session.put("lib/build.gradle", script.format(split=split))
     _, result = session.run(HOST_TASK)
     assert result is not None and (result.reason, result.graph) == (reason, None)
     assert not (outside / "ran").exists()
-    if settings.startswith("includeBuild"):
+    if "'Build'" in settings:
         assert not (outside / "evaluated").exists()
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("settings.gradle", "includeBuild '{outside}'\ninclude 'app'\n"),
+        ("settings.gradle", "pluginManagement {{ includeBuild '{outside}' }}\ninclude 'app'\n"),
+        ("settings.gradle", "include 'app', 'other'\nproject(':other').projectDir = new File('{outside}')\n"),
+        ("app/build.gradle", "apply from: '{outside}/build.gradle'\n"),
+    ],
+)
+def test_a_script_that_names_something_outside_is_never_run(session: Session, tmp_path: Path, file: str, text: str) -> None:
+    session.put("settings.gradle", "include 'app'\n")
+    session.put("app/build.gradle", "")
+    session.put(file, text.format(outside=(tmp_path / "outside").as_posix()))
+    refused = session.ask(f"TEST recipe {HOST_TASK}\n")
+    assert refused.status is AgentRunStatus.FAILED and "takes in a file or folder outside the workspace" in refused.output_text
+
+
+def test_another_projects_task_of_the_same_name_is_not_the_hosts(session: Session) -> None:
+    """`app` is no project of this build, so the host adds no task, and the root's own is the only one of that name."""
+    session.put("settings.gradle", "rootProject.name = 'top'\n")
+    session.put("app/build.gradle", "")
+    session.put("build.gradle", "tasks.register('optimusResolution') { doLast { println 'mine' } }\n")
+    _, result = session.run(HOST_TASK)
+    assert result is not None and result.reason == "other_tasks"
 
 
 def test_a_build_inside_the_workspace_may_be_included(session: Session) -> None:
     session.put("settings.gradle", "includeBuild 'logic'\nrootProject.name = 'top'\ninclude 'app'\n")
     session.put("logic/settings.gradle", "")
     session.put("logic/build.gradle", "")
+    session.put("gradle/shared.gradle", "ext.shared = 1\n")
+    session.put("build.gradle", 'apply from: "$rootDir/gradle/shared.gradle"\n')
     session.put("buildSrc/build.gradle", "plugins { id 'java' }\n")
     session.put("app/build.gradle", GRADLE.format("implementation 'org.slf4j:slf4j-api:1.7.36'"))
     assert ids(session.run(HOST_TASK)[1]) == {"org.slf4j:slf4j-api:1.7.36"}
@@ -308,10 +336,10 @@ def python_project(session: Session, tools: dict[str, str]) -> Session:
     return session
 
 
-def _lock(versions: str) -> str:
+def _lock(versions: str, marker: str = "") -> str:
     index = 'source = { registry = "https://pypi.org/simple" }'
-    wanted = [f'{{ name = "tiny-pkg", version = "{version}", {index} }}' for version in versions.split()]
-    asked = ", ".join(wanted) if len(wanted) > 1 else '{ name = "tiny-pkg" }'  # as uv writes a lock with branches
+    wanted = [f'{{ name = "tiny-pkg", version = "{version}", {index}{marker} }}' for version in versions.split()]
+    asked = ", ".join(wanted) if len(wanted) > 1 or marker else '{ name = "tiny-pkg" }'  # as uv writes a lock with branches
     head = (
         'version = 1\nrevision = 3\nrequires-python = ">=3.12"\n\n[[package]]\nname = "app"\nversion = "0"\nsource = { virtual = "." }\n'
         f'dependencies = [{asked}]\n\n[package.metadata]\nrequires-dist = [{{ name = "tiny-pkg" }}]\n\n'
@@ -327,11 +355,13 @@ def _lock(versions: str) -> str:
         ("1.0", "tiny_pkg.broken", "unresolved", "import_failed"),
         ("2.0", "tiny_pkg", "unresolved", "version"),
         ("1.0 2.0", "tiny_pkg", "unresolved", "lock_branch"),
+        ("1.0 elsewhere", "tiny_pkg", "unresolved", "lock_branch"),  # left over: the lock has it for another system only
         ("1.0", "absent_pkg", "unresolved", "not_installed"),
     ],
 )
 def test_an_import_counts_only_at_the_locked_version(python_project: Session, locked: str, name: str, state: str, reason: str) -> None:
-    python_project.put("uv.lock", _lock(locked))
+    version, _, elsewhere = locked.partition(" elsewhere")
+    python_project.put("uv.lock", _lock(version, ", marker = \"sys_platform == 'plan9'\"" if locked != version else ""))
     summary, result = python_project.run(f"uv-import module=. import={name}")
     assert result is not None and (result.state, result.reason) == (state, reason), summary
 

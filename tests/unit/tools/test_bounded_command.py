@@ -88,6 +88,20 @@ def test_a_command_already_stopped_is_never_launched(monkeypatch, left, stop, ou
     assert stopped.value.outcome == outcome
 
 
+def test_a_deadline_that_passes_while_the_cancellation_is_read_is_seen(monkeypatch):
+    monkeypatch.setattr(process_tree, "popen", lambda *_args, **_kwargs: pytest.fail("launched"))
+    with pytest.raises(CommandStopped, match="timed out before it started"):
+        run_bounded([sys.executable, "-c", "pass"], deadline=time.monotonic() + 0.05, cancelled=lambda: time.sleep(0.2) is not None)
+
+
+def test_a_command_that_fills_its_output_file_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(process_tree, "MAX_OUTPUT_FILE_BYTES", 1000)
+    code = "import time; print('x' * 2000, flush=True); time.sleep(60)"
+    with open(tmp_path / "log", "xb") as log, pytest.raises(CommandStopped) as stopped:
+        run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 50, cancelled=_never, output=log)
+    assert stopped.value.outcome == "output_limit"
+
+
 def test_output_can_go_to_a_file_and_not_to_memory(tmp_path):
     code = "import sys; print('out', flush=True); print('err', file=sys.stderr)"
     with open(tmp_path / "log", "xb") as log:

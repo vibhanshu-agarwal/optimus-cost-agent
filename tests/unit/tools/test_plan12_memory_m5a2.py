@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1100,7 +1101,7 @@ def test_case_8_is_supported_only_by_an_independent_run_that_agrees(tmp_path: Pa
     assert set(report.values()) == {"PASS"}, report
     faults = (
         *("file-changed", "file-added", "node-dropped", "node-doubled", "edge-dropped", "edge-moved", "scope-flipped"),
-        *("path-unproven", "path-scope-flipped"),
+        *("path-unproven", "path-scope-flipped", "path-scope-corrected"),
     )
     assert {f"c8:native-{fault}-in-run" for fault in faults} <= set(report)
     for name, faulty in ev2._native_faults(loaded):
@@ -1116,6 +1117,27 @@ def test_a_trees_test_part_is_outside_the_graph_it_is_compared_with(tmp_path: Pa
         "edges": [[ROOT, DEP_A], [ROOT, DEP_B], [ROOT, "org.t:t:1"]],
     }
     assert ev2.native_word(_native(tmp_path, **tested)[0], CAPTURED) == "supported"
+
+
+def test_a_scope_the_run_states_takes_the_place_of_the_one_its_tree_implies() -> None:
+    """A compile node the tree prints under `b`, whose path there is runtime: a product with both scopes on that path is not proven."""
+    from optimus.context.dependency_native import input_manifest
+
+    report = {
+        "root": "r",
+        "files": {},
+        "nodes": [["b", "compile"], ["x", "compile"]],
+        "edges": [["r", "b"], ["b", "x"]],
+        "unprinted": [["r", "x", "compile"], ["b", "x", "runtime"]],
+    }
+
+    def agrees(*edges: tuple[str, str, str]) -> bool:
+        closure = SimpleNamespace(nodes=["r", "b", "x"], edges=[SimpleNamespace(source=a, target=b, scope=c) for a, b, c in edges])
+        return ev2.native_agrees(report, input_manifest(ev2._native_recipe(), {}), closure)
+
+    proven = (("r", "b", "compile"), ("r", "x", "compile"), ("b", "x", "runtime"))
+    assert agrees(*proven)
+    assert not agrees(*proven, ("b", "x", "compile"))
 
 
 @pytest.mark.parametrize(

@@ -909,7 +909,7 @@ def _filtered(replay: Any) -> Any:
 def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
     manifest, the same nodes, the same edges each with the scope of its path, printed or not, and each node's scope the one the product
-    gives it. The tree's test and provided part is outside the graph (`omissions`)."""
+    gives it. A printed edge has its node's scope unless `unprinted` states what it has instead. The tree's test and provided part is outside the graph (`omissions`)."""
     from optimus.context.dependency_native import input_manifest
 
     root = report["root"]
@@ -917,6 +917,7 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     nodes = {node: scope for node, scope in listed.items() if scope not in ("test", "provided")}
     edges = {(source, target) for source, target in report["edges"] if target in nodes or target not in listed}
     unprinted = {(source, target, scope) for source, target, scope in report["unprinted"]}
+    stated = {(source, target) for source, target, _scope in unprinted}
     product = {(str(edge.source), str(edge.target), edge.scope) for edge in closure.edges}
     scopes: dict[str, str] = {}
     for edge in closure.edges:  # Maven's choice: a direct declaration's scope, else the widest one that reaches the node
@@ -930,7 +931,7 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         and len(listed) == len(report["nodes"])
         and {root, *nodes} == {str(node) for node in closure.nodes}
         and edges <= {(source, target) for source, target, _scope in product}
-        and unprinted <= product <= unprinted | {(source, target, nodes.get(target)) for source, target in edges}
+        and product == unprinted | {(source, target, nodes.get(target)) for source, target in edges - stated}
         and set(nodes) == {target for _source, target in edges}
         and nodes == scopes
     )
@@ -1512,6 +1513,9 @@ def _native_faults(loaded: Verified) -> list[tuple[str, Verified]]:
             "path-unproven": {"unprinted": report["unprinted"][1:]},
             "path-scope-flipped": {
                 "unprinted": [[a, b, "runtime" if scope == "compile" else "compile"] for a, b, scope in report["unprinted"]]
+            },
+            "path-scope-corrected": {  # the run saw a printed edge with another scope than the product gives it
+                "unprinted": [*report["unprinted"], *([a, b, "runtime"] for a, b in report["edges"][:1])]
             },
             "edge-moved": {"edges": [[target, source] for source, target in report["edges"]]},
             "scope-flipped": {"nodes": [[n, "runtime" if scope == "compile" else "compile"] for n, scope in report["nodes"]]},

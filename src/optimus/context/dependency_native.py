@@ -29,6 +29,7 @@ from typing import IO, Any, Final, Protocol
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
+from context_engine.gradle_dependency import reaches_outside
 from context_engine.native_answers import NATIVE_INPUT, NATIVE_LABEL, NativeReport
 from context_engine.native_reports import (
     MAX_REPORT_BYTES,
@@ -40,7 +41,7 @@ from context_engine.native_reports import (
     maven_graph,
     maven_project_risk,
 )
-from context_engine.uv_dependency import UvRejected, parse_uv_lock
+from context_engine.uv_dependency import UvRejected, parse_uv_lock, target_environment, versions_for
 from optimus.guardrails.file_policy import POLICY_VERSION, FilePolicy, reachable_path
 from optimus.guardrails.native_recipe import (
     COMPILE,
@@ -52,7 +53,7 @@ from optimus.guardrails.native_recipe import (
     Recipe,
     parse_recipe,
 )
-from optimus.runtime.process_tree import CommandStopped
+from optimus.runtime.process_tree import MAX_OUTPUT_FILE_BYTES, CommandStopped
 
 _log = logging.getLogger(__name__)
 
@@ -60,7 +61,6 @@ MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
 _CLEANUP_SECONDS: Final = 5.0
-_MAX_LOG_BYTES: Final = 64 * 1024 * 1024
 _KEY: Final = "odeps:v1:native:"
 _UTC: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
@@ -86,7 +86,8 @@ _MAVEN_OPTION: Final = re.compile(
     r"-P[A-Za-z0-9_.,!?+-]+|-T[0-9.]+C?|-B|--batch-mode|-ntp|--no-transfer-progress|-D(?:revision|sha1|changelist)=[A-Za-z0-9_.-]*"
 )
 _WRAPPER_VERSION: Final = re.compile(r"^distributionUrl\s*=.*?/gradle-([0-9][A-Za-z0-9.-]*?)-(?:bin|all)\.zip\s*$", re.M)
-_OTHER_JDK: Final = re.compile(r"^[ \t\f]*org\.gradle\.java\.home(?:[ \t\f=:]|$)", re.M)
+_PROPERTY_KEY: Final = re.compile(r"[ \t\f]*((?:\\.|[^\\ \t\f=:])*)", re.S)
+_GRADLE_SCRIPT: Final = re.compile(r"\.gradle(?:\.[a-z]+)?$")
 _VERSION: Final = re.compile(r"[0-9][A-Za-z0-9.+_-]{0,40}")
 
 REASONS: Final = {
@@ -108,7 +109,7 @@ REASONS: Final = {
     "tool_unreadable": "an installed tool could not be read in full",
     "plugin_missing": "the reviewed Maven dependency plugin is not in the local repository",
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
-    "outside_build": "the Gradle build takes in a folder outside the workspace",
+    "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
     "parent_unread": "a parent POM the project names is hidden, above the workspace, or not named pom.xml",
@@ -124,7 +125,7 @@ REASONS: Final = {
     "ambiguous": "more than one installed package provides that name",
     "not_locked": "the package that provides it is not a registry package of uv.lock",
     "version": "the installed version is not the locked one",
-    "lock_branch": "uv.lock has several versions of it for different environments, and this check cannot tell which applies here",
+    "lock_branch": "uv.lock does not say that exactly one version of it applies to this environment",
     "import_failed": "the package is installed at its locked version, but importing it failed",
     "environment_changed": "the tool or its settings changed while it ran",
     "copy_failed": "the workspace copy could not be made",
@@ -223,6 +224,10 @@ class NativeChecks:
         """What the recipe would rest on now, for an answer: a tool file already read is taken as unchanged by its size and time."""
         return self._prepare(replace(recipe, binding=None), planned={}, check=check, trust_times=True)
 
+    def forget_times(self) -> None:
+        """Read every tool file again the next time, whatever its size and time say: an approval is about to rest on it."""
+        self._seen.clear()
+
     # the reports kept ---------------------------------------------------------------------------------------------------------------
 
     def _key(self, recipe: Recipe) -> str:
@@ -239,9 +244,10 @@ class NativeChecks:
         recipe = prepared.recipe
         try:
             self._store.write(self._key(recipe), f"{_sha(body.encode())}:{body}")
-            if recipe.name == GRADLE_RESOLUTION and recipe["configuration"] not in (known := self.configurations(recipe["module"])):
+            if recipe.name == GRADLE_RESOLUTION:
                 # shortcut: two checks that end together can lose one name here; running that check again restores it
-                self._store.write(self._names_key(recipe["module"]), json.dumps([*known, recipe["configuration"]]))
+                names = dict.fromkeys((recipe["configuration"], *self.configurations(recipe["module"])))
+                self._store.write(self._names_key(recipe["module"]), json.dumps(list(names)))
         except Exception as error:  # noqa: BLE001 - the check itself succeeded; only its report is not kept, and its result says so
             _log.warning("a native report could not be kept: %s", type(error).__name__)
             return False
@@ -251,7 +257,7 @@ class NativeChecks:
         return self._key(Recipe(GRADLE_RESOLUTION, (("module", module),)))
 
     def configurations(self, module: str) -> tuple[str, ...]:
-        """The Gradle configurations a report was kept for. Names only: each report is still read and checked by its own key."""
+        """The Gradle configurations a report was kept for, the latest first. Names only: each report is still read and checked by its own key."""
         try:
             names = json.loads((self._store.read(self._names_key(module)) if self._store else None) or "[]")
         except ValueError:
@@ -266,6 +272,7 @@ class NativeChecks:
         Raises `store_unread` or `store_damaged` when one may be there and cannot be used."""
         if self._store is None:
             return None
+        check()  # a read of the store can wait too
         try:
             value = self._store.read(self._key(recipe))
         except Exception as error:
@@ -339,7 +346,7 @@ class NativeChecks:
                 raise NativeUnavailable("too_large" if _size(self._root / path) > MAX_BYTES - total else "file_unreadable")
             total += len(data)
             files[path] = _sha(data)
-            if path.rsplit("/", 1)[-1] in _KEPT:
+            if path.rsplit("/", 1)[-1] in _KEPT or recipe.name == GRADLE_RESOLUTION and _GRADLE_SCRIPT.search(path):
                 kept[path] = data
             if sink is not None:
                 sink(path, data)
@@ -429,14 +436,22 @@ class NativeChecks:
         java, jdk, java_version = self._jdk()
         if recipe.name == GRADLE_RESOLUTION:
             for path, data in kept.items():
+                check()
+                if _GRADLE_SCRIPT.search(path) and reaches_outside(path, data):
+                    raise NativeUnavailable("outside_build")
                 if path.endswith("gradle-daemon-jvm.properties") or (path.endswith("gradle.properties") and _names_jdk(data)):
                     raise NativeUnavailable("gradle_jdk")
             home, version, entry = self._gradle(kept.get(_under(root, "gradle/wrapper/gradle-wrapper.properties")))
             user = self._gradle_user_home()
-            scripts = sorted((user / "init.d").glob("*")) if (user / "init.d").is_dir() else []
-            outside = [user / "gradle.properties", user / "init.gradle", user / "init.gradle.kts", *scripts]
+            scripts = [user / "init.gradle", user / "init.gradle.kts", *_scripts_in(user / "init.d")]
+            if any(
+                file.is_file() and reaches_outside(file.name, _bytes(file), copied=False)
+                for file in (*scripts, *_scripts_in(home / "init.d"))
+            ):
+                raise NativeUnavailable("outside_build")
+            outside = [user / "gradle.properties", *scripts]
             settings = {file.relative_to(user).as_posix(): self._outside(file) for file in outside}
-            if (user / "gradle.properties").is_file() and _names_jdk((user / "gradle.properties").read_bytes()):
+            if (user / "gradle.properties").is_file() and _names_jdk(_bytes(user / "gradle.properties")):
                 raise NativeUnavailable("gradle_jdk")
             name, writes = "Gradle", self._shown(user)
             digests = {"tool": tree(home), "jdk": tree(jdk)}
@@ -536,9 +551,11 @@ class NativeChecks:
             "config": self._outside(config),
             "packages": _sha("\n".join(names).encode()),
         }
-        version = re.search(r"^version(?:_info)?\s*=\s*([0-9][0-9A-Za-z.]*)", _text(config), re.M)
-        label = f"uv with the project's Python {version.group(1)}" if version else "uv with the project's Python"
-        return _Tool(label, "", Path(found).resolve().as_posix(), python.as_posix(), "", root, digests, "", {})
+        version = re.search(r"^version(?:_info)?\s*=\s*([0-9]+\.[0-9]+\.[0-9]+)", _text(config), re.M)
+        kind = re.search(r"^implementation\s*=\s*(\w+)", _text(config), re.M)
+        exact = version.group(1) if version and (kind is None or kind.group(1).lower() == "cpython") else ""
+        label = f"uv with the project's Python {exact}" if exact else "uv with the project's Python"
+        return _Tool(label, exact, Path(found).resolve().as_posix(), python.as_posix(), "", root, digests, "", {})
 
     def _check_mvn_folder(self, root: str, kept: Mapping[str, bytes]) -> None:
         if _under(root, ".mvn/jvm.config") in kept or _under(root, ".mvn/extensions.xml") in kept:
@@ -666,7 +683,9 @@ class NativeChecks:
             if left:
                 raise CommandStopped(stopped.outcome, f"{stopped}{left}", left_files=True) from stopped
             raise
-        return replace(result, note=f"{result.note}{left}")
+        if left:  # what it found is said, and what it left is an effect
+            raise CommandStopped("files_left", f"{result.text}{left}", left_files=True)
+        return result
 
     def _run_in(
         self, scratch: Path, recipe: Recipe, execute: Execute, *, check: Callable[[], None], cancelled: Callable[[], bool]
@@ -686,7 +705,7 @@ class NativeChecks:
             for name, text in _HOST_FILES.items():
                 (scratch / "host" / name).write_text(text, encoding="utf-8", newline="\n")
             if recipe.name == UV_IMPORT:
-                locked = _locked(work / _under(prepared.invocation.root, "uv.lock"))
+                locked = _locked(work / _under(prepared.invocation.root, "uv.lock"), prepared.tool.version)
                 (scratch / "host" / "lock.json").write_text(json.dumps(locked), encoding="utf-8")
             log = open(scratch / "out" / "log", "xb")  # noqa: SIM115 - closed below, once the tool has ended
         except NativeUnavailable as refused:
@@ -700,7 +719,12 @@ class NativeChecks:
             here = scratch.as_posix()
             invocation = replace(prepared.invocation, scratch=here)
             env = {name: value.replace(_SCRATCH, str(scratch) if name != "PATH" else here) for name, value in prepared.env.items()}
-            finished = execute(invocation, env, log)
+            try:
+                finished = execute(invocation, env, log)
+            except CommandStopped as stopped:
+                if stopped.outcome == "output_limit":
+                    return NativeResult("unresolved", "report_too_large")
+                raise
         try:
             result = self._result(recipe, finished, scratch, prepared.build_files)
             # it has run: `check` would say that nothing did
@@ -728,7 +752,7 @@ class NativeChecks:
             return _import_result(data)
         if recipe.name == MAVEN_TREE:
             judge = self._maven_risk(recipe, kept)
-            log = _read_whole(scratch / "out" / "log", _MAX_LOG_BYTES).decode("utf-8", "replace")
+            log = _read_whole(scratch / "out" / "log", MAX_OUTPUT_FILE_BYTES).decode("utf-8", "replace")
             check_maven_log(log, realm=frozenset(_pins()), output=report.as_posix())
             graph = maven_graph(data)
             judge(graph)
@@ -740,14 +764,16 @@ class NativeChecks:
 def _read_whole(path: Path, limit: int) -> bytes:
     """A file the tool wrote: a plain file of at most `limit` bytes, so nothing it left there can hold or fill this process."""
     try:
-        facts = path.lstat()
-        if not stat.S_ISREG(facts.st_mode):
-            raise NativeUnavailable("malformed")
-        if facts.st_size > limit:
-            raise NativeUnavailable("report_too_large")
-        return path.read_bytes()
+        # the open file is what is looked at, and opening a pipe does not wait for its writer
+        with open(os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise NativeUnavailable("malformed")
+            data = handle.read(limit + 1)
     except OSError:
         raise NativeUnavailable("malformed") from None
+    if len(data) > limit:
+        raise NativeUnavailable("report_too_large")
+    return data
 
 
 def _names_jdk(properties: bytes) -> bool:
@@ -755,8 +781,18 @@ def _names_jdk(properties: bytes) -> bool:
     text = re.sub(r"\r\n?", "\n", properties.decode("latin-1"))
     text = re.sub(r"^[ \t\f]*[#!].*$", "", text, flags=re.M)  # a comment does not go on past its line, even after a backslash
     text = re.sub(r"(?<!\\)((?:\\\\)*)\\\n[ \t\f]*", r"\1", text)
-    text = re.sub(r"\\u([0-9A-Fa-f]{4})", lambda found: chr(int(found.group(1), 16)), text)
-    return _OTHER_JDK.search(text.replace("\\", "")) is not None
+    for line in text.split("\n"):
+        found = _PROPERTY_KEY.match(line)
+        assert found is not None
+        key = re.sub(r"\\u([0-9A-Fa-f]{4})", lambda code: chr(int(code.group(1), 16)), found.group(1))
+        if key.replace("\\", "") == "org.gradle.java.home":
+            return True
+    return False
+
+
+def _scripts_in(folder: Path) -> list[Path]:
+    """The init scripts Gradle takes from an `init.d` folder: those with a script's extension."""
+    return sorted(file for file in folder.glob("*") if _GRADLE_SCRIPT.search(file.name)) if folder.is_dir() else []
 
 
 _KEPT: Final = frozenset(path.rsplit("/", 1)[-1] for paths in _BUILD_INPUTS.values() for path in paths)
@@ -799,6 +835,13 @@ def _text(file: Path) -> str:
         raise NativeUnavailable("tool_unreadable") from None
 
 
+def _bytes(file: Path) -> bytes:
+    try:
+        return file.read_bytes()
+    except OSError:
+        raise NativeUnavailable("tool_unreadable") from None
+
+
 def _entries(folder: Path) -> list[Path]:
     try:
         return sorted(entry for entry in folder.iterdir() if entry.suffix in (".dist-info", ".pth", ".egg-link"))
@@ -832,16 +875,18 @@ def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
     return ". ".join(parts) + "."
 
 
-def _locked(lock: Path) -> dict[str, list[str]]:
+def _locked(lock: Path, python: str) -> dict[str, dict[str, list[str]]]:
+    """Every registry version the lock holds, and those that apply to the project's own environment: none when its Python is unknown."""
+    everywhere: dict[str, list[str]] = {}
     try:
-        packages = parse_uv_lock(lock.read_bytes()).packages
+        parsed = parse_uv_lock(lock.read_bytes())
+        for package in parsed.packages:
+            if package.indexed and package.version:
+                everywhere.setdefault(package.name, []).append(package.version)
+        target = target_environment(python=python, platform=sys.platform, machine=platform.machine()) if python else None
+        return {"locked": everywhere, "here": versions_for(parsed, target) if target else {}}
     except UvRejected:
         raise NativeUnavailable("lock_unread") from None
-    found: dict[str, list[str]] = {}
-    for package in packages:
-        if package.indexed and package.version:
-            found.setdefault(package.name, []).append(package.version)
-    return found
 
 
 _IMPORT_REASONS: Final = ("not_installed", "ambiguous", "not_locked", "version", "lock_branch", "import_failed")
@@ -897,16 +942,20 @@ def refuse = { reason ->
 }
 def inside = { folders -> if (!folders.every { it.canonicalFile.toPath().startsWith(work) }) refuse('outside_build') }
 
-// before an included build is evaluated, where this Gradle says so; checked again below by its public interface
+// the host has read every script for what it names; this catches what code put together, some of it only once evaluated
+def own = []
 gradle.settingsEvaluated { settings -> if (settings.hasProperty('includedBuilds')) inside(settings.includedBuilds*.rootDir) }
 gradle.taskGraph.whenReady { graph ->
     inside(gradle.includedBuilds*.projectDir + gradle.rootProject.allprojects*.projectDir)
-    if (gradle.parent == null && graph.allTasks*.name != ['optimusResolution']) refuse('other_tasks')
+    if (gradle.parent == null) {
+        def tasks = graph.allTasks
+        if (own.size() != 1 || tasks.size() != 1 || !tasks[0].is(own[0].get())) refuse('other_tasks')
+    }
 }
 
 gradle.allprojects { project ->
     if (project.projectDir.canonicalFile == wanted) {
-        project.tasks.register('optimusResolution') {
+        own << project.tasks.register('optimusResolution') {
             doLast {
                 def label = { id ->
                     if (id instanceof ModuleComponentIdentifier) return "${id.group}:${id.module}:${id.version}".toString()
@@ -947,7 +996,7 @@ import re
 import sys
 
 
-def check(name, locked):
+def check(name, locked, here):
     found = sorted({re.sub(r"[-_.]+", "-", d).lower() for d in metadata.packages_distributions().get(name.split(".")[0], [])})
     if len(found) != 1:
         return ("ambiguous" if found else "not_installed"), "", ""
@@ -956,8 +1005,11 @@ def check(name, locked):
         return "not_locked", found[0], version
     if version not in locked[found[0]]:
         return "version", found[0], version
-    if len(set(locked[found[0]])) > 1:
+    applies = here.get(found[0], [])
+    if len(applies) != 1:
         return "lock_branch", found[0], version
+    if version != applies[0]:
+        return "version", found[0], version
     try:
         importlib.import_module(name)
     except BaseException:
@@ -966,7 +1018,7 @@ def check(name, locked):
 
 
 with open(sys.argv[2], encoding="utf-8") as handle:
-    state, distribution, version = check(sys.argv[1], json.load(handle))
+    state, distribution, version = check(sys.argv[1], **json.load(handle))
 with open(sys.argv[3], "w", encoding="utf-8") as handle:
     json.dump({"state": state, "distribution": distribution, "version": version}, handle)
 """,

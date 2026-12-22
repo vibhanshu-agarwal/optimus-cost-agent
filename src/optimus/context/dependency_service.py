@@ -487,6 +487,8 @@ class DependencyService:
 
     def verify(self, receipt: str) -> str | None:
         """The offline approval check of a stored plan's receipt: no Gateway call (Task 4, A2), and one deadline for all of it."""
+        if self._native is not None and NATIVE_INPUT in receipt:
+            self._native.forget_times()  # the first report checked reads its tool in full, and the others can rest on that
         stop_at = time.monotonic() + VERIFY_SECONDS
         reader = workspace_reader(self._policy)
 
@@ -1004,8 +1006,11 @@ class DependencySession:
             found, unused = [], ""
             try:
                 with self.run.charged(phase) as check:
-                    if wanted:  # what was kept comes first, so the bound never hides a report
-                        wanted = list(dict.fromkeys((*self.native.configurations(module or "."), *wanted)))[:MAX_NATIVE_CONFIGURATIONS]
+                    if wanted:  # what was kept comes first, the latest before the others
+                        reported = self.native.configurations(module or ".")
+                        if len(reported) > MAX_NATIVE_CONFIGURATIONS:
+                            unused = f"{len(reported)} configurations have one, and only the latest {MAX_NATIVE_CONFIGURATIONS} are checked"
+                        wanted = list(dict.fromkeys((*reported, *wanted)))[:MAX_NATIVE_CONFIGURATIONS]
                     for command in [(*words, f"configuration={item}") for item in wanted] or [words]:
                         if (recipe := parse_recipe(command)) is None:
                             continue  # a folder name no recipe can spell, so none has run there
@@ -1016,11 +1021,15 @@ class DependencySession:
                             if refused.reason == "store_unread":
                                 raise  # each try would wait for it again
                             unused = str(refused)
+                    seen = estimate.selection.reads if isinstance(estimate, Estimate) else self._gradle_reads
+                    if found and any(_digest(self._read_file, path) != digest for path, digest in seen.items()):
+                        found, unused = [], "the workspace has changed since this answer's own files were read"
             except NativeUnavailable as refused:
                 unused = str(refused)
             except DependencyStop:
                 self._report_unused = "there was no time to check it"  # not remembered: a later phase may look again
                 return ()
+            found.sort(key=lambda report: report.configuration)  # one order, whenever each was made
             self._reports[name, module] = tuple(found), unused
         reports, self._report_unused = self._reports[name, module]
         return reports

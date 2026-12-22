@@ -25,6 +25,7 @@ from context_engine.uv_dependency import (
     uv_inventory_result,
     uv_status,
     uv_why_result,
+    versions_for,
 )
 
 PYPI = '{ registry = "https://pypi.org/simple" }'
@@ -1922,3 +1923,12 @@ def test_a_diff_shows_a_move_beside_another_change() -> None:
     moved = "changed foo 1.0, 2.0 -> 1.0, 3.0 (another address or revision of its source) [basis: lock]"
     assert uv_diff_result(forked("a", "2.0"), forked("b", "3.0")).rows[1:] == (moved,)
     assert uv_diff_result(forked("a", "2.0"), forked("a", "3.0")).rows[1:] == ("changed foo 1.0, 2.0 -> 1.0, 3.0 [basis: lock]",)
+
+
+def test_the_versions_a_lock_can_put_in_one_environment() -> None:
+    lock = parse_uv_lock(LOCK)
+    old = versions_for(lock, target_environment(python="3.11.4", platform="linux"))
+    new = versions_for(lock, target_environment(python="3.12.4", platform="win32"))
+    assert (old["numpy"], new["numpy"]) == (["1.26.4"], ["2.1.0"])
+    assert "colorama" not in old and new["colorama"] == ["0.4.6"]
+    assert {"orjson", "ruff", "pytest", "internal-auth", "psycopg-binary"} <= old.keys()  # any extra and group, and what a member brings

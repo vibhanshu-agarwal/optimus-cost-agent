@@ -76,6 +76,13 @@ def _stop_unconfirmed(monkeypatch):
     monkeypatch.setattr(_RealRunner, "_shell", broken_pipe)
 
 
+def _files_left(monkeypatch):
+    def left(self, command):
+        raise process_tree.CommandStopped("files_left", "compiled; its copy of the workspace could not be removed", left_files=True)
+
+    monkeypatch.setattr(_RealRunner, "_shell", left)
+
+
 def _containment_failed(monkeypatch):
     def refuse(args, **kwargs):
         raise process_tree.ContainmentError("injected: the job refused the process")
@@ -89,6 +96,7 @@ TEST_STOPS = {
     "TEST_NOT_STARTED": _not_started,
     "TEST_STOP_UNCONFIRMED": _stop_unconfirmed,
     "TEST_CONTAINMENT_FAILED": _containment_failed,
+    "TEST_FILES_LEFT": _files_left,
 }
 
 

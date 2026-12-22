@@ -1180,6 +1180,28 @@ def _declared_key(requirement: Requirement, extra: str, sources: Mapping[str, st
     )
 
 
+def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
+    """The versions of each registry package the lock can put in an environment of its projects on ``target``, with any of their extras
+    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out."""
+    found: dict[str, list[str]] = {}
+    done: set[tuple[int, str]] = set()
+    queue = [(package, extra) for package in lock.packages if package.source == "workspace" for extra in ("", *package.optional)]
+    grouped = [edge for package in lock.packages if package.source == "workspace" for edges in package.groups.values() for edge in edges]
+    while queue or grouped:
+        edges: Iterable[LockEdge] = grouped
+        if not grouped:
+            package, extra = queue.pop()
+            if (id(package), extra) in done:
+                continue
+            done.add((id(package), extra))
+            if not extra and package.indexed and package.version:
+                found.setdefault(package.name, []).append(package.version)
+            edges = package.optional.get(extra, ()) if extra else package.dependencies
+        queue += [(lock.package(edge), extra) for edge in edges if _decide(edge.marker, target) for extra in ("", *edge.extras)]
+        grouped = []
+    return found
+
+
 def _root(lock: UvLock, member: str) -> LockPackage:
     name = _canon(member)
     roots = [package for package in lock.packages if package.name == name and package.source == "workspace"]

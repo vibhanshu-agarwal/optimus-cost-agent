@@ -762,6 +762,67 @@ def scan_build(path: str, data: bytes, catalog: Catalog | None = None) -> Gradle
     )
 
 
+# --- what a build script takes in ----------------------------------------------------------------------------------------
+
+_BUILD_FILES = ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
+_FOLDER = r"(?:(?:rootProject|project|settings)\s*\.\s*)?(?:rootDir|projectDir|settingsDir)"
+_FILE_CALL = r"(?:(?:rootProject|project|settings|layout)\s*\.\s*)?(?:file|uri)"
+# a quick look first: most build scripts hold none of these
+_MAY_REACH = re.compile(r"""\bfrom\b|includeBuild|rojectDir|\.\.|['"](?:[A-Za-z]:|file:|/)""")
+_TAKES = re.compile(r"(?:\bapply\b.*?\bfrom\b\s*[:=]?|\bincludeBuild\b|\bprojectDir\s*=(?!=)|\bsetProjectDir\b)\s*", re.S)
+_BLOCK_FROM = re.compile(r"from\b\s*[=:]?\s*(.*)$", re.S)
+_TAKEN = re.compile(
+    rf"""\(*\s*(?:{_FILE_CALL}\s*\(\s*|(?:new\s+)?File\s*\(\s*(?P<folder>{_FOLDER})\s*,\s*|(?P<resolved>{_FOLDER})\s*\.\s*resolve\s*\(\s*)?"""
+    rf"""(?P<quote>['"])(?P<start>\$(?:{_FOLDER}|\{{\s*{_FOLDER}\s*\}})/)?(?P<path>[^'"$\\:]*)(?P=quote)\s*\)*""",
+    re.S,
+)
+_OUTSIDE_LITERAL = re.compile(
+    r"""['"](?:[A-Za-z]:[\\/]|file:)|\b(?:file|files|fileTree|uri|url|File|dirs?|from|get|of)\s*[(:=]?\s*['"][\\/]"""
+)
+
+
+def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
+    """Whether this build script names a file, a script or a build that is not in the workspace, or that cannot be told from its text.
+    ``copied`` is False for a person's own Gradle script, whose neighbours are not in the workspace either. A path that code puts
+    together is not seen here: such code is the project's own."""
+    if len(data) > MAX_BUILD_BYTES:
+        return True
+    text = data.decode("utf-8-sig", "replace")
+    if _MAY_REACH.search(text) is None:
+        return False
+    folder, _, name = path.rpartition("/")
+
+    def leaves(written: str) -> bool:
+        parts = written.replace("\\", "/").split("/")
+        depth = len(folder.split("/")) if folder and copied and name in _BUILD_FILES else 0  # another script's paths start elsewhere
+        for part in parts:
+            depth += -1 if part == ".." else part not in ("", ".")
+            if depth < 0:
+                return True
+        return False
+
+    def taken(argument: str) -> bool:
+        found = _TAKEN.match(argument)
+        if found is None or argument[found.end() :].strip()[:1] not in ("", ",", ")", "]", "{", "}"):
+            return False
+        placed = found["folder"] or found["resolved"] or found["start"]
+        if placed:
+            return not found["path"].startswith("/") and ".." not in found["path"].split("/")
+        return copied and not found["path"].startswith("/") and not leaves(found["path"])
+
+    applying = False
+    for kind, segment in _continued(_segments(text)):
+        arguments = [segment[found.end() :] for found in _TAKES.finditer(segment)]
+        if applying and (found := _BLOCK_FROM.match(segment)):
+            arguments.append(found.group(1))
+        applying = kind == "open" and segment in ("apply", "project.apply", "rootProject.apply") or applying and kind == "statement"
+        if not all(map(taken, arguments)) or _OUTSIDE_LITERAL.search(segment):
+            return True
+        if any(".." in literal and leaves(literal[1:-1]) for literal in _LITERAL_TEXT.findall(segment)):
+            return True
+    return False
+
+
 def _segments(text: str) -> list[tuple[Literal["open", "close", "statement"], str, int]]:
     """Split source into statements, block openings and closings, skipping comments and keeping strings whole.
 

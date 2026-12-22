@@ -8633,6 +8633,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.context.dependency_native:_read_whole:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): opens the tool's report or log in the run's scratch folder for one bounded read; its text is parsed, never shown or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_report_that_grows_after_it_was_looked_at_is_still_cut",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.context.dependency_native:_remove:logger_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when a run's scratch folder could not be removed: the exception's type name, its error number and that folder's own random name; no workspace path or file name.",

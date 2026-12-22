@@ -22,6 +22,7 @@ from context_engine.gradle_dependency import (
     parse_catalog,
     parse_lockfile,
     parse_settings,
+    reaches_outside,
     scan_build,
 )
 
@@ -620,3 +621,55 @@ def test_a_byte_order_mark_hides_no_statement() -> None:
         parse_catalog(mark + b'[versions]\nlib = "1"\n')
     with pytest.raises(GradleRejected, match="lockfile_malformed"):
         parse_lockfile(mark + b"a.b:c:1=x\nempty=\n")
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "outside"),
+    [
+        ("build.gradle", "apply plugin: 'java'\nrepositories { mavenCentral(); maven { url 'https://x.example/r' } }", False),
+        ("build.gradle", "apply from: 'gradle/a.gradle'", False),
+        ("build.gradle", "apply(from: file('gradle/a.gradle'))", False),
+        ("build.gradle", 'apply from: "${rootProject.projectDir}/gradle/a.gradle", to: this', False),
+        ("app/build.gradle.kts", 'apply(from = rootProject.file("gradle/a.gradle.kts"))', False),
+        ("app/build.gradle", "apply from: '../gradle/a.gradle'", False),
+        ("build.gradle", "apply { from 'gradle/a.gradle' }", False),
+        ("settings.gradle", "includeBuild('logic') { dependencySubstitution { } }", False),
+        ("app/settings.gradle", "includeBuild '../logic'", False),
+        ("settings.gradle", "project(':a').projectDir = new File(settingsDir, 'x/a')", False),
+        ("settings.gradle.kts", 'project(":a").projectDir = rootDir.resolve("x/a")', False),
+        ("build.gradle", "tasks.register('c', Copy) { from sourceSets.main.output; from({ x }) }", False),
+        ("build.gradle.kts", "tasks.jar.apply { from(configurations.runtimeClasspath.get()) }", False),
+        ("build.gradle", "// apply from: '/x/a.gradle'\ndef r = 'a/../b'\nif (p.projectDir == q) {}", False),
+        ("build.gradle", "apply from: '/x/a.gradle'", True),
+        ("build.gradle", "apply from: 'C:/x/a.gradle'", True),
+        ("build.gradle", "apply from: '../a.gradle'", True),
+        ("app/build.gradle", "apply from: '../../a.gradle'", True),
+        ("gradle/a.gradle", "apply from: '../b.gradle'", True),  # it starts from the project that applies it
+        ("build.gradle", "apply from: 'https://x.example/a.gradle'", True),
+        ("build.gradle", "apply from: shared", True),
+        ("build.gradle", "apply from: 'gradle/' + name", True),
+        ("build.gradle", 'apply from: "$shared/a.gradle"', True),
+        ("build.gradle", 'apply from: "$rootDir/../a.gradle"', True),
+        ("build.gradle", "apply {\n  plugin 'java'\n  from shared\n}", True),
+        ("build.gradle", "subprojects({ apply from: 'a.gradle'\n apply from: shared })", True),
+        ("build.gradle.kts", 'apply(from = uri("file:///x/a.gradle.kts"))', True),
+        ("settings.gradle", "includeBuild '../logic'", True),
+        ("settings.gradle", "pluginManagement { includeBuild(logic) }", True),
+        ("settings.gradle", "project(':a').projectDir = file('../a')", True),
+        ("settings.gradle", "project(':a').setProjectDir(new File('/x/a'))", True),
+        ("settings.gradle", "libs { from(files('../../libs.versions.toml')) }", True),
+        ("build.gradle", "dependencies { implementation files('/x/a.jar') }", True),
+        ("build.gradle", "repositories { maven { url 'file:/x/r' } }", True),
+    ],
+)
+def test_what_a_build_script_names_outside_the_workspace(path: str, text: str, outside: bool) -> None:
+    assert reaches_outside(path, text.encode()) is outside
+
+
+def test_a_build_script_too_long_to_read_counts_as_reaching_outside() -> None:
+    assert reaches_outside("build.gradle", b"x" * (MAX_BUILD_BYTES + 1))
+
+
+def test_a_persons_own_script_has_no_neighbours_in_the_workspace() -> None:
+    assert reaches_outside("init.gradle", b"apply from: 'a.gradle'", copied=False)
+    assert not reaches_outside("init.gradle", b'allprojects { apply from: "$rootDir/a.gradle" }', copied=False)
