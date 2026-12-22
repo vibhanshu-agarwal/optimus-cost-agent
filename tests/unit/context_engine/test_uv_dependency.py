@@ -1985,6 +1985,38 @@ dependencies = [{ name = "idna" }]
     assert _here(lock) == {"tool": ["2.0"], "mine": ["1.0"]}
 
 
+COMMIT = "0" * 40
+
+
+@pytest.mark.parametrize(
+    ("asked", "taken", "other"),
+    [
+        ('directory = "../a"', 'directory = "../a"', 'directory = "../b"'),
+        ('editable = "../a"', 'editable = "../a"', 'directory = "../a"'),
+        ('path = "../a.whl"', 'path = "../a.whl"', 'path = "../b.whl"'),
+        ('url = "https://h.example/a.zip"', 'url = "https://h.example/a.zip"', 'url = "https://h.example/b.zip"'),
+        (
+            'url = "https://h.example/a.zip", subdirectory = "x"',
+            'url = "https://h.example/a.zip", subdirectory = "x"',
+            'url = "https://h.example/a.zip", subdirectory = "y"',
+        ),
+        (
+            'git = "https://h.example/r?rev=v1"',
+            f'git = "https://h.example/r?rev=v1#{COMMIT}"',
+            f'git = "https://h.example/r?rev=v2#{COMMIT}"',
+        ),
+        ('git = "https://h.example/r"', f'git = "https://h.example/r#{COMMIT}"', f'git = "https://h.example/s#{COMMIT}"'),
+    ],
+)
+def test_a_root_group_takes_the_very_source_it_asks_for(asked: str, taken: str, other: str) -> None:
+    lock = f'[manifest]\n[manifest.dependency-groups]\ndev = [{{ name = "helper", {asked} }}, {{ name = "ruff", specifier = "==1.0" }}]\n'
+    row = '[[package]]\nname = "helper"\nversion = "{}"\nsource = {{ {} }}\ndependencies = [{{ name = "{}" }}]\n'
+    lock += row.format("1", taken, "idna") + row.format("2", other, "tool")
+    lock += "".join(_ROW.format(*item.split()) for item in ("ruff 1.0", "idna 3.7", "tool 1.0"))
+    assert _here(lock) == {"ruff": ["1.0"], "idna": ["3.7"]}
+    assert _here(lock.replace(asked, 'directory = "../c"', 1)) == {"ruff": ["1.0"]}  # neither: the rest still counts
+
+
 @pytest.mark.parametrize(
     ("head", "applies"),
     [

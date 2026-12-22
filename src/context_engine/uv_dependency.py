@@ -1182,16 +1182,19 @@ def _declared_key(requirement: Requirement, extra: str, sources: Mapping[str, st
 
 def _may_be(package: LockPackage, specifier: str, reference: str) -> bool:
     """Whether a locked package can be what a requirement asks for, by its range and its source."""
+    kind, _, value = package.source_key.partition("=")
     if reference and not reference.startswith("index "):
-        return not package.indexed
-    index = _index_reference(package.source_key.partition("=")[2])
+        plain, _, folder = value.partition("#subdirectory=")
+        source = {"git": value.partition("#")[0]} if kind == "git" else {kind: plain, "subdirectory": folder}
+        return not package.indexed and _locked_reference(source) == reference
+    index = _index_reference(value)
     return package.indexed and reference in ("", index) and _specifiers(specifier).contains(package.version or "", prereleases=True)
 
 
 def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
     """The versions of each registry package the lock can put in an environment of its projects on ``target``, with any of their extras
-    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out. None is
-    given where the lock does not say which one a workspace's own group takes."""
+    and groups. A package reached only through a marker that is false there, or that cannot be decided, is left out, and so
+    is one a workspace's own group asks for when the lock does not say which it takes."""
     supported = [_decide(_marker(text), target) for text in _list(lock.settings.get("environments", []))]
     python = lock.requires_python
     if supported and not any(supported) or python is not None and not python.contains(target["python_full_version"], prereleases=True):
@@ -1204,9 +1207,7 @@ def versions_for(lock: UvLock, target: Environment) -> dict[str, list[str]]:
     for name, extras, specifier, marker, _extra, reference in (key for keys in lock.root_groups.values() for key in keys):
         if _decide(_marker(marker) if marker else None, target):
             rows = [package for package in lock.rows.get(name, {}).values() if _may_be(package, specifier, reference)]
-            if len(rows) != 1:
-                return {}
-            queue += [(rows[0], extra) for extra in ("", *filter(None, extras.split(",")))]
+            queue += [(package, extra) for package in rows if len(rows) == 1 for extra in ("", *filter(None, extras.split(",")))]
     while queue or grouped:
         edges: Iterable[LockEdge] = grouped
         if not grouped:

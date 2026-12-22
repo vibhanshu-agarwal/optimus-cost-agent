@@ -17,6 +17,7 @@ import re
 import tomllib
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Literal
 
 from context_engine.dependency_evidence import (
@@ -770,8 +771,8 @@ _FOLDER = r"(?:(?:rootProject|project|settings)\s*\.\s*)?(?:rootDir|projectDir|s
 _OWNER = r"rootProject|project|settings|layout"
 # a quick look first: most build scripts hold none of these
 _MAY_REACH = re.compile(
-    r"""\bfrom\b|includeBuild|includeFlat|rojectDir|uildFileName|gitRepository|\.\.|arentFile|Dir\s*\.\s*(?:parent|getParent)|/\\/"""
-    r"""|['"](?:[A-Za-z]:|file:|[\\/])"""
+    r"""\bfrom\b|includeBuild|includeFlat|rojectDir|uildFileName|gitRepository|\.\.|arentFile|Dir\s*\.\s*(?:parent|getParent)"""
+    r"""|\\|file:|['"$]/|['"][A-Za-z]:"""
 )
 _TAKES = re.compile(r"(?:\bapply\b.*?\bfrom\b\s*[:=]?|\bincludeBuild\b|\bprojectDir\s*=(?!=)|\bsetProjectDir\b)\s*", re.S)
 _APPLY_BLOCKS = ("apply", "project.apply", "rootProject.apply")
@@ -791,13 +792,22 @@ _ELSEWHERE = re.compile(
     r"\b(?:rootProject|rootDir|settingsDirectory|parent|allprojects|subprojects|childProjects)\b|\bproject\s*\("
 )  # than this script's folder
 _ABOVE_ROOT = re.compile(
-    r"\b(?:rootDir|settingsDir)(?:ectory\s*\.\s*asFile)?\s*\.\s*(?:parent|getParent)|\bgitRepository\b|[(\[=,:]\s*/\\/"
+    r"\b(?:rootDir|settingsDir)(?:ectory\s*\.\s*asFile)?\s*\.\s*(?:parent|getParent)|\bgitRepository\b"
+    r"|(?:^|[\s(\[=,:])/(?:\\/|[A-Za-z]:|file:|\.\.)|\\/\.\."  # Groovy's literal between slashes
 )
 _UP = r"(?:\s*\.\s*(?:asFile|parentFile|parent|getParentFile\s*\(\s*\)|getParent\s*\(\s*\)))"
 _CLIMB = re.compile(rf"\bprojectDir(?:ectory)?\b{_UP}+")
+_BASE = re.compile(r"\bprojectDir(?:ectory)?\b")
 _CHAINED = re.compile(r"\)\s*\.\s*(?:dir|file|resolve)\s*\(")
 # a path from the file system's root, whatever takes it: a pattern such as '\\d+' is none
-_ROOTED = re.compile(r"/+[^/\s]|(?:\\\\)+\w(?:[\w-]|[\w.-]*\\\\\w)|[A-Za-z]:[\\/]|file:")
+_ROOTED = re.compile(r"/+[^/\s]|(?:\\\\)+\w(?:[\w-]|[\w.-]*\\\\\w)|[A-Za-z]:[\\/]|(?:[a-z]+:)*file:")
+_BARE = re.compile(r"/+|(?:\\\\)+|[A-Za-z]:[^:]*")  # a root or a drive alone: a path, unless a text is put together or taken apart with it
+_TEXT_CALL = re.compile(
+    r"\.\s*(?:join\w*|split|tokenize|replace\w*|starts\w*|ends\w*|contains|equals|(?:last)?[iI]ndexOf|substring\w*|remove\w*|trim\w*)\s*\([^()]*$"
+)
+_DOLLAR = re.compile(r"[\s(\[=,:]\$/")  # Groovy's literal between $/ and /$, which is not read here
+# a character of a path that is written as a number: \u002F, or \57 in Groovy
+_ESCAPE = re.compile(r"\\(?:u+([0-9A-Fa-f]{4})|([0-3]?[0-7]{1,2})|.)", re.S)
 _ROOTED_TEXT = re.compile(r"""['"](?:[\\/]|[A-Za-z]:[\\/]|file:)""")
 _NO_INPUT = re.compile(r"(?:\w+\.)*(?:excludes?|into|contextPath|description)\s*[(=]?\s*'_*'(?:\s*,\s*'_*')*\s*\)?")  # as `code` has it
 _PATTERN = re.compile(r"""[=(,~\[]\s*/(?![/*])[^/\n]*['"]""")  # Groovy's own, with a quote in it
@@ -810,6 +820,10 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
     if len(data) > MAX_BUILD_BYTES:
         return True
     text = data.decode("utf-8-sig", "replace")
+    if any(" " < chr(int(found[1] or found[2], 16 if found[1] else 8)) <= "~" for found in _ESCAPE.finditer(text) if found[1] or found[2]):
+        return True
+    if _DOLLAR.search(text) is not None:
+        return True
     if _MAY_REACH.search(text) is None:
         return False
     folder, _, name = path.rpartition("/")
@@ -830,6 +844,11 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
             if depth < 0:
                 return True
         return False
+
+    def bare(found: re.Match[str], code: str) -> bool:
+        before, after = code[: found.start()].rstrip(), code[found.end() :].lstrip()
+        joined = before.endswith(("+", "==", "!=")) or after.startswith(("+", "==", "!=")) or _TEXT_CALL.search(before)
+        return not joined and _BARE.fullmatch(found[0][1:-1]) is not None
 
     def taken(argument: str, script: bool) -> bool:
         found = _TAKEN.match(argument)
@@ -866,12 +885,16 @@ def reaches_outside(path: str, data: bytes, *, copied: bool = True) -> bool:
         literals = [literal[1:-1] for literal in _LITERAL_TEXT.findall(segment)]
         if not _NO_INPUT.fullmatch(code) and (any(map(_ROOTED.match, literals)) or not exact and _ROOTED_TEXT.search(segment)):
             return True
-        climbs = [literal for literal in literals if ".." in re.split(r"[\\/:]", literal)]
-        above = "../" * max((found[0].count("arent") for found in _CLIMB.finditer(code)), default=0)
-        if above or _CHAINED.search(code):  # one path in several steps
-            climbs.append(above + "/".join(climbs))
-        if any(map(leaves, climbs)) or any(climbs) and elsewhere and not settings:
+        if not _NO_INPUT.fullmatch(code) and any(bare(found, code) for found in _LITERAL_TEXT.finditer(segment)):
             return True
+        starts = [0, *(found.start() for found in _BASE.finditer(code)), len(code)]
+        for start, end in pairwise(starts):  # one path each, which may climb in several steps
+            climbs = [text[1:-1] for text in _LITERAL_TEXT.findall(segment[start:end]) if ".." in re.split(r"[\\/:]", text[1:-1])]
+            above = "../" * max((found[0].count("arent") for found in _CLIMB.finditer(code[start:end])), default=0)
+            if above or _CHAINED.search(code[start:end]):
+                climbs.append(above + "/".join(climbs))
+            if any(map(leaves, climbs)) or any(climbs) and elsewhere and not settings:
+                return True
         if kind == "open":
             blocks.append(segment)
     return False

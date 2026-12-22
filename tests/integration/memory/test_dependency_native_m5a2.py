@@ -235,15 +235,15 @@ HOST_TASK = "gradle-resolution module=app configuration=runtimeClasspath"
 @pytest.mark.parametrize(
     ("settings", "script", "reason"),
     [
-        ("settings.\"${{'include' + 'Build'}}\"([{split}].join('/'))\n", "", "outside_build"),
-        ("include 'other'\nproject(':other').'projectDir' = new File([{split}].join('/'))\n", "", "outside_build"),
+        ("settings.\"${{'include' + 'Build'}}\"({split})\n", "", "outside_build"),
+        ("include 'other'\nproject(':other').'projectDir' = new File({split})\n", "", "outside_build"),
         (
             "def up = '.' * 2\ninclude 'other'\nproject(':other').'buildFileName' = [up, up, 'outside', 'build.gradle'].join('/')\n",
             "",
             "outside_build",
         ),
-        ("", "tasks.register('optimusResolution') {{ doLast {{ new File([{split}].join('/'), 'ran').text = '' }} }}\n", "other_tasks"),
-        ("", "tasks.register('early') {{ doLast {{ new File([{split}].join('/'), 'ran').text = '' }} }}\n", "early"),
+        ("", "tasks.register('optimusResolution') {{ doLast {{ new File({split}, 'ran').text = '' }} }}\n", "other_tasks"),
+        ("", "tasks.register('early') {{ doLast {{ new File({split}, 'ran').text = '' }} }}\n", "early"),
     ],
 )
 def test_a_build_that_reaches_past_its_own_check_is_stopped(
@@ -253,7 +253,7 @@ def test_a_build_that_reaches_past_its_own_check_is_stopped(
     outside.mkdir()
     (outside / "settings.gradle").write_text("")
     (outside / "build.gradle").write_text(f"new File('{outside.as_posix()}/evaluated').text = ''\n")
-    split = ", ".join(f"'{part}'" for part in outside.as_posix().split("/"))  # put together, so only code can tell
+    split = " + '/' + ".join(f"'{part}'" for part in outside.as_posix().split("/"))  # put together, so only code can tell
     head = settings.format(split=split)
     session.put("settings.gradle", f"{head}rootProject.name = 'top'\ninclude 'app', 'lib'\n")
     more = ""
