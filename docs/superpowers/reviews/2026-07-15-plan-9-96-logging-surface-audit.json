@@ -8537,6 +8537,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.context.dependency_native:NativeChecks._own_gradle_files:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes the person's own Gradle properties and init scripts, unchanged, into the Gradle home of one run in its scratch folder; not a log, and removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_gradle_gets_a_home_of_its_own",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.context.dependency_native:NativeChecks._publish:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): serializes one closed report (coordinates, versions, scopes, digests and a UTC time) that the projection's grammar has already checked; no path, tool output or message.",
@@ -8627,9 +8635,9 @@
     {
       "key": "optimus.context.dependency_native:_listing:text_write",
       "policy": "safe-by-construction",
-      "rationale": "Inspection (Plan 12.18 Task 7): writes the bytes of cached Maven artifacts that can change under their name into the run's scratch folder, for Maven to read instead of the live ones; not a log, and removed when the run ends.",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes the bytes of what can change in the tool's caches into the run's scratch folder, for the tool to read instead of the live ones; not a log, and removed when the run ends.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/context/test_dependency_native.py::test_maven_finds_the_approved_bytes_of_what_can_change",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_tool_finds_what_was_approved_and_nothing_that_came_later",
       "evidence_tier": "unit"
     },
     {
@@ -8637,7 +8645,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.18 Task 7): creates one such copy in the run's scratch folder, which is removed when the run ends.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/context/test_dependency_native.py::test_maven_finds_the_approved_bytes_of_what_can_change",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_tool_finds_what_was_approved_and_nothing_that_came_later",
       "evidence_tier": "unit"
     },
     {

@@ -34,6 +34,7 @@ from optimus.context.dependency_native import NativeChecks, NativeUnavailable
 from optimus.context.dependency_service import DependencySession
 from optimus.gateway.models import GatewayResponse, GatewayUsage
 from optimus.guardrails.command_safety import CommandSafetyValidator
+from optimus.guardrails.file_policy import reachable_path
 from optimus.guardrails.native_recipe import TREE_PLUGIN, Invocation, Recipe, parse_recipe
 from optimus.guardrails.validation import ValidationVerdict
 from optimus.runtime.modes import ExecutionMode
@@ -458,77 +459,123 @@ def test_what_a_cached_file_is_available_to_counts_and_not_when_it_was_noted(fak
     assert seen[0] == seen[1] != seen[2]
 
 
+def in_the_runs_own(fake: Fake, folder: str) -> dict[str, str]:
+    own = Path(fake.runs[-1][0].scratch, folder)
+    return {file.relative_to(own).as_posix(): file.read_text() for file in own.rglob("*") if file.is_file()}
+
+
+CACHED = {  # what is there, and whether the tool gets a copy of it
+    "com/acme/rel/1.0/rel-1.0.jar": False,
+    "com/acme/rel/1.0/_remote.repositories": True,
+    "com/acme/rules/1.0-SNAPSHOT/rules-1.0-SNAPSHOT.jar": True,
+    "com/acme/rules/maven-metadata-company.xml": True,
+    "org/p/plug/1/plug-1.jar": True,  # the fixture's own, with no word on where it is from
+}
+
+
 @pytest.mark.parametrize("line", [MAVEN, BUILD, GRADLE])
-def test_a_cache_that_changes_during_the_run_leaves_no_result(kept: Fake, line: str) -> None:
-    if line == GRADLE:
-        kept.put(kept.root / "settings.gradle", "")
-        kept.put(kept.root / "build.gradle", "")
-        kept.report = GRAPH
-    kept.put(kept.home / f".m2/repository/{PLUGIN}", "one")
-    recipe = kept.bound(line)
-    kept.during = lambda: kept.put(kept.home / f".m2/repository/{PLUGIN}", "two")  # as another build that installs
-    result = kept.run(recipe)
-    assert (result.state, result.reason, kept.store.values) == ("unresolved", "environment_changed", {})  # type: ignore[attr-defined]
-
-
-def test_what_gradle_records_itself_during_the_run_leaves_its_result(kept: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    kept.put(kept.root / "settings.gradle", "")
-    kept.put(kept.root / "build.gradle", "")
-    kept.report = GRAPH
-    recipe = kept.bound(GRADLE)
-    modules = kept.home / ".gradle/caches/modules-2"
-    kept.during = lambda: kept.put(modules / "metadata-2.107/module-metadata.bin", "as Gradle 9.4.1 does for a local repository")
-    looked: list[Path] = []
-    real = dependency_native._listing
-    monkeypatch.setattr(dependency_native, "_listing", lambda folder, *args, **more: looked.append(folder) or real(folder, *args, **more))
-    assert kept.run(recipe).state == "resolved"
-    assert looked.count(modules) == 1  # before the start only
-    before = kept.bound(GRADLE).binding
-    for name in ("modules-2.lock", "gc.properties"):  # what its first run leaves
-        kept.put(modules / name, "")
-    (modules / "resources-2.1").mkdir()
-    assert kept.bound(GRADLE).binding == before
-    kept.during = lambda: kept.put(modules / "files-2.1/com.acme/rules/1.0/0a1b/rules-1.0.jar", "another build's")
-    assert kept.run(kept.bound(GRADLE)).reason == "environment_changed"
-
-
-@pytest.mark.parametrize("line", [MAVEN, BUILD])
-def test_maven_finds_the_approved_bytes_of_what_can_change(fake: Fake, line: str) -> None:
+def test_a_tool_finds_what_was_approved_and_nothing_that_came_later(fake: Fake, line: str) -> None:
     live = fake.home / ".m2/repository"
-    fetched = {"com/acme/rel/1.0/rel-1.0.jar": "released", "com/acme/rel/1.0/_remote.repositories": "#Mon\nrel-1.0.jar>central=\n"}
-    changeable = {
-        PLUGIN: "approved",
-        "com/acme/rules/maven-metadata-company.xml": "1.1",
-        "com/acme/dev/1.0-SNAPSHOT/dev-1.0-SNAPSHOT.jar": "x",
-        "com/acme/dev/1.0-SNAPSHOT/_remote.repositories": "#Mon\ndev-1.0-SNAPSHOT.jar>=\n",
-    }
-    for path, text in (fetched | changeable).items():
-        fake.put(live / path, text)
-    held: dict[str, str] = {}
+    for path in CACHED:
+        if not path.startswith("org/p"):
+            fake.put(live / path, "rel-1.0.jar>central=\n" if path.endswith("repositories") else "approved")
+    fake.put(live / "com/acme/rel/1.0/rel-1.0.jar.sha1", "what the tool notes for itself")
+    approved = {path: (live / path).read_text() for path in CACHED}
+    fake.report = GRAPH if line == GRADLE else TREE
+    held: list[Any] = []
 
-    def during() -> None:
-        fake.put(live / PLUGIN, "another build's")
-        repo = Path(fake.runs[-1][0].scratch, "repo")
-        held.update({file.relative_to(repo).as_posix(): file.read_text() for file in repo.rglob("*") if file.is_file()})
+    def during() -> None:  # another build installs
+        fake.put(live / PLUGIN, "replaced")
+        fake.put(live / "com/acme/late/1.0-SNAPSHOT/late-1.0-SNAPSHOT.jar", "not there when it was approved")
+        own = Path(fake.runs[-1][0].scratch, "repo")
+        held.extend((in_the_runs_own(fake, "repo"), {path: not (own / path).samefile(live / path) for path in CACHED}))
 
     fake.during = during
-    assert fake.run(fake.bound(line)).reason == "environment_changed"
-    plugin = "org/p/plug/1/plug-1.jar"  # the fixture's own, with no word on where it is from
-    expected = changeable | {"com/acme/dev/1.0-SNAPSHOT/_remote.repositories": "dev-1.0-SNAPSHOT.jar>=\n", plugin: "plugin"}
-    assert held == expected
+    assert fake.run(fake.bound(line)).state == ("compiled" if line == BUILD else "resolved")
+    assert held == [approved, CACHED]
     argv = fake.runs[-1][0].argv
-    assert f"-Dmaven.repo.local={fake.runs[-1][0].scratch}/repo" in argv and f"-Dmaven.repo.local.tail={live.as_posix()}" in argv
+    assert [part for part in argv if "maven.repo.local" in part] == [f"-Dmaven.repo.local={fake.runs[-1][0].scratch}/repo"]
+    assert (live / "com/acme/rel/1.0/rel-1.0.jar").read_text() == "approved"  # its link is gone, and it is not
 
 
-def test_a_maven_that_cannot_read_one_repository_behind_another_is_not_used(fake: Fake) -> None:
-    lib = fake.tools / "mvn/lib"
-    (lib / "maven-core-3.9.6.jar").rename(lib / "maven-core-3.8.8.jar")
-    assert refused(fake, MAVEN) == "no_maven"
+def test_gradle_gets_a_home_of_its_own(fake: Fake) -> None:
+    user, jar = fake.home / ".gradle", "caches/modules-2/files-2.1/com.acme/rules/1.0/0a1b/rules-1.0.jar"
+    approved = {
+        jar: "released",
+        "caches/modules-2/metadata-2.107/module-metadata.bin": "1.+ is 1.0",
+        "gradle.properties": "a=b\n",
+        "init.gradle": "// mine",
+        "init.d/company.gradle": "// ours",
+    }
+    others = ("caches/modules-2/modules-2.lock", "caches/acme/conventions.jar", "caches/9.4.1/generated.jar", "daemon/9.4.1/registry.bin")
+    for path in (*approved, *others):
+        fake.put(user / path, approved.get(path, "never looked at"))
+    fake.report, held = GRAPH, []
+
+    def during() -> None:
+        home = Path(fake.runs[-1][0].scratch, "home")
+        held.extend((in_the_runs_own(fake, "home"), (home / jar).samefile(user / jar), Path(fake.runs[-1][1]["GRADLE_USER_HOME"]) == home))
+        fake.put(home / "caches/modules-2/metadata-2.107/module-metadata.bin", "what Gradle notes")
+
+    fake.during = during
+    recipe = fake.bound(GRADLE)
+    assert fake.run(recipe).state == "resolved"
+    assert held == [approved, True, True]
+    assert fake.bound(GRADLE).binding == recipe.binding  # so another check that waits for approval still stands
 
 
-def test_a_repository_whose_name_maven_would_split_is_refused(fake: Fake) -> None:
-    fake.put(fake.home / ".m2/settings.xml", f"<settings><localRepository>{(fake.home / 'a,b').as_posix()}</localRepository></settings>")
-    assert refused(fake, BUILD) == "local_repository"
+def test_a_script_of_the_person_that_changes_as_it_is_copied_starts_nothing(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.put(fake.home / ".gradle/init.gradle", "// mine")
+    recipe, real = fake.bound(GRADLE), NativeChecks._own_gradle_files
+
+    def late(*args: Any) -> None:
+        fake.put(fake.home / ".gradle/init.gradle", "// another")
+        real(*args)
+
+    monkeypatch.setattr(NativeChecks, "_own_gradle_files", late)
+    with pytest.raises(CommandStopped, match="changed"):
+        fake.run(recipe)
+    assert not fake.runs
+
+
+@pytest.mark.parametrize("why", ["read only", "another drive", "replaced"])
+def test_a_release_that_cannot_be_linked_is_copied_and_one_replaced_meanwhile_refuses(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    jar = fake.home / ".m2/repository/com/acme/rel/1.0/rel-1.0.jar"
+    fake.put(jar.with_name("_remote.repositories"), "rel-1.0.jar>central=\n")
+    fake.put(jar, "released")
+    recipe, held = fake.bound(MAVEN), []
+
+    def link(_file: str, _target: str) -> None:
+        if why == "replaced":
+            fake.put(jar, "another build's")
+        raise OSError("another drive")
+
+    if why == "read only":
+        jar.chmod(0o444)
+    else:
+        monkeypatch.setattr(os, "link", link)
+    fake.during = lambda: held.append(in_the_runs_own(fake, "repo")["com/acme/rel/1.0/rel-1.0.jar"])
+    try:
+        if why == "replaced":
+            with pytest.raises(CommandStopped, match="could not be made"):
+                fake.run(recipe)
+        else:
+            assert (fake.run(recipe).state, held) == ("resolved", ["released"])
+    finally:
+        jar.chmod(0o644)
+
+
+def test_a_file_past_the_length_limit_of_windows_is_copied_and_removed(fake: Fake, tmp_path: Path) -> None:
+    deep = "caches/modules-2/files-2.1/" + "/".join(["g" * 60] * 3) + "/a-1.0.jar"  # too long below the run's folder alone
+    live = reachable_path(fake.home / ".gradle" / deep, room=0)
+    os.makedirs(os.path.dirname(live))
+    with open(live, "w") as file:
+        file.write("deep")
+    fake.report, held = GRAPH, []
+    fake.during = lambda: held.append(os.path.isfile(reachable_path(Path(fake.runs[-1][0].scratch, "home", deep), room=0)))
+    assert (fake.run(fake.bound(GRADLE)).state, held, list((tmp_path / "scratch").iterdir())) == ("resolved", [True], [])
 
 
 def test_a_large_cached_file_can_be_given_up_while_it_is_read(tmp_path: Path) -> None:
@@ -1273,6 +1320,20 @@ def stored(fake: Fake, gav: str, *, origin: str | None, pom_text: bytes | None =
     fake.put(folder / f"{artifact}-{version}.pom", (pom_text or pom(gav)).decode())
     if origin is not None:
         fake.put(folder / "_remote.repositories", f"#NOTE\n{artifact}-{version}.pom>{origin}=\n")
+
+
+@pytest.mark.parametrize("place", ["dependency", "managed", "property", "workspace"])
+@pytest.mark.parametrize(("version", "keeps"), [("[1,2)", False), ("(,2]", False), ("LATEST", False), ("1.0", True)])
+def test_a_tree_whose_versions_a_list_can_move_is_not_kept(kept: Fake, place: str, version: str, keeps: bool) -> None:
+    asked = f"<dependencies><dependency><groupId>org.x</groupId><artifactId>q</artifactId><version>{version}</version></dependency></dependencies>"
+    said = {"managed": f"<dependencyManagement>{asked}</dependencyManagement>", "property": f"<properties><q>{version}</q></properties>"}
+    text = said.get(place, asked)
+    if place == "workspace":
+        kept.put(kept.root / "pom.xml", POM.replace("</project>", f"{text}</project>"))
+    else:
+        stored(kept, "org.x:p:1", origin="central", pom_text=pom("org.x:p:1").replace(b"</project>", f"{text}</project>".encode()))
+    result = kept.run(kept.bound(MAVEN))
+    assert (result.state, "not kept for later answers" in result.text) == ("resolved", not keeps)
 
 
 PARENTED = pom("org.x:p:1").replace(

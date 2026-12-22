@@ -393,10 +393,10 @@ class FilePolicy:
         return "present", data
 
 
-def reachable_path(path: Path | str) -> str:
+def reachable_path(path: Path | str, *, room: int = _WINDOWS_PATH_ROOM) -> str:
     """The spelling to open a path with: itself, or the extended form on Windows once it nears the length limit."""
     text = os.fspath(path)
-    return _extended(text) if sys.platform == "win32" and len(text) >= _WINDOWS_PATH_ROOM else text
+    return _extended(text) if sys.platform == "win32" and len(text) >= room else text
 
 
 def _extended(text: str) -> str:

@@ -315,10 +315,20 @@ def _is_parent(beside: PomModel, parent: Parent) -> bool:
     return (beside.group or group or "", beside.artifact, beside.version or version) == (parent.group, parent.artifact, parent.version)
 
 
+_CHOSEN: Final = re.compile(r"[\[(]\s*[0-9,]|(?:LATEST|RELEASE)$")
+
+
 def pom_sources(data: bytes) -> tuple[tuple[str, str, str], ...]:
     """The imported BOMs a POM's model is made from, any profile's too, and last its parent. A part that needs a property of another POM
-    still holds its `${`. Raises `PomRejected`."""
+    still holds its `${`. Raises `PomRejected`, also for a dependency whose version is chosen from a list that can grow."""
     model = project_pom(data)
+    parts = [model.dependencies, model.dependency_management]
+    for profile in model.profiles:
+        parts += [profile.dependencies, profile.dependency_management]
+    asked = [item.version or "" for part in parts for item in part]
+    # a property may be for a dependency of another POM
+    if any(_CHOSEN.match(text.strip()) for text in (*asked, *(value for _, value in model.properties))):
+        raise PomRejected("version_from_a_list")
     group = model.group or (model.parent.group if model.parent else "")
     version = model.version or (model.parent.version if model.parent else "")
     properties = {**dict(model.properties), "project.groupId": group, "project.version": version}

@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -26,7 +27,7 @@ from functools import cache
 from importlib import resources
 from io import BufferedReader, BufferedWriter
 from pathlib import Path
-from typing import IO, Any, Final, Protocol
+from typing import IO, Any, Final, Protocol, cast
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
@@ -68,11 +69,12 @@ MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _MAX_OUTSIDE: Final = 64 * 1024 * 1024  # one file read whole from outside the workspace
 _MAX_CACHED: Final = 1_000_000  # files and folders of a tool's caches
-_FETCHED: Final = "files-2.1"  # of Gradle's module cache; there a file's own path holds its hash
 _ORIGINS: Final = "_remote.repositories"
 _BOOKKEEPING: Final = (
     "resolver-status.properties",
     ".lastUpdated",
+    ".sha1",
+    ".md5",
     ".lock",
     ".part",
     "gc.properties",
@@ -133,7 +135,7 @@ REASONS: Final = {
     "gradle_jdk": "the Gradle build names its own JDK",
     "no_jdk": "no JDK was found; set JAVA_HOME to one",
     "no_settings": "the Gradle build has no settings file; Gradle would look for one above the workspace",
-    "no_maven": "no Maven 3.9 was found on PATH",
+    "no_maven": "no Maven 3 was found on PATH",
     "no_gradle": "no installed Gradle matches the project's wrapper",
     "no_uv": "uv was not found on PATH",
     "no_environment": "the project has no .venv, or the Python it was made from is gone",
@@ -141,7 +143,7 @@ REASONS: Final = {
     "tool_unreadable": "an installed tool could not be read in full",
     "plugin_missing": "the reviewed Maven dependency plugin is not in the local repository",
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
-    "changing_build": "a plugin or version catalog of the Gradle build can change under its version, or lies outside the workspace",
+    "changing_build": "a plugin or version catalog of the Gradle build comes from a folder that was not looked at",
     "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
@@ -185,7 +187,7 @@ class _Tool:
     entry: str
     root: str
     digests: Mapping[str, str]
-    writes: str
+    reads: str
     settings: Mapping[str, str]
     changing: bool = False  # a Gradle script speaks of changing modules
     repository: str = ""  # Maven's local one; empty when a Gradle check cannot tell where it is
@@ -203,8 +205,7 @@ class Prepared:
     facts: str
     tool: _Tool
     build_files: Mapping[str, bytes]
-    caches: str = ""  # the artifacts
-    records: str = ""  # Gradle's own of them, which a run writes to
+    caches: str = ""
 
     @property
     def binding(self) -> str:
@@ -214,7 +215,7 @@ class Prepared:
     @property
     def approval(self) -> str:
         """The same and the caches as they lie now: what the tool loads from there, a snapshot plugin say, is what was approved."""
-        return _sha(f"{self.binding}\0{self.caches}\0{self.records}".encode())
+        return _sha(f"{self.binding}\0{self.caches}".encode())
 
 
 @dataclass(frozen=True)
@@ -426,7 +427,7 @@ class NativeChecks:
             home=self._home.as_posix(),
             root=tool.root,
             scratch=_SCRATCH,
-            repository=tool.repository if recipe.name in (MAVEN_TREE, COMPILE) else "",
+            repository=bool(tool.repository),
         )
         env = self._child_environment(recipe, tool, _SCRATCH)
         environment = {
@@ -445,21 +446,28 @@ class NativeChecks:
         )
 
     def _with_caches(self, prepared: Prepared, check: Callable[[], None], into: Path | None = None) -> Prepared:
-        """`into` is where Maven is to find what can change under its name: the very bytes that are compared here."""
+        """`into` gets caches of its own for the tool, made of the very files that are compared here."""
         if prepared.recipe.name == UV_IMPORT:
             return prepared
-        modules = self._gradle_user_home() / "caches" / "modules-2" if prepared.recipe.name == GRADLE_RESOLUTION else None
-        # Gradle's own records say, among the rest, which version a moving request selects
-        records = _listing(modules, check, lambda *_: True, skip=modules / _FETCHED) if modules else ""
-        return replace(prepared, caches=self._artifacts(prepared, check, into), records=records)
+        listed = []
+        if prepared.tool.repository:
+            listed.append(_listing(Path(prepared.tool.repository), check, _changeable, into / "repo" if into else None))
+        if prepared.recipe.name == GRADLE_RESOLUTION:  # its own records say, among the rest, which version a moving request selects
+            modules = self._gradle_user_home() / "caches" / "modules-2"
+            listed.append(_listing(modules, check, _is_record, into / "home" / "caches" / "modules-2" if into else None))
+        return replace(prepared, caches=_canonical(listed))
 
-    def _artifacts(self, prepared: Prepared, check: Callable[[], None], into: Path | None = None) -> str:
-        if prepared.recipe.name == UV_IMPORT:
-            return ""
-        listed = [_listing(Path(prepared.tool.repository), check, _changeable, into=into)] if prepared.tool.repository else []
-        if prepared.recipe.name == GRADLE_RESOLUTION:
-            listed.append(_listing(self._gradle_user_home() / "caches" / "modules-2" / _FETCHED, check, lambda *_: False))
-        return _canonical(listed)
+    def _own_gradle_files(self, prepared: Prepared, home: Path) -> None:
+        """The person's properties and scripts, for the Gradle home of this run."""
+        user = self._gradle_user_home()
+        for file in (user / "gradle.properties", *_user_scripts(user)):
+            name = file.relative_to(user).as_posix()
+            if prepared.tool.settings[name] != "absent":
+                data = _contents(file)
+                if _sha(data) != prepared.tool.settings[name]:
+                    raise NativeUnavailable("environment_changed")
+                with _new(home / name) as copy:
+                    copy.write(data)
 
     def _build_root(self, recipe: Recipe, files: frozenset[str]) -> str:
         module = recipe["module"]
@@ -519,7 +527,7 @@ class NativeChecks:
                     _reject_moved(data)
             home, version, entry = self._gradle(kept.get(_under(root, "gradle/wrapper/gradle-wrapper.properties")))
             user = self._gradle_user_home()
-            scripts = [user / "init.gradle", user / "init.gradle.kts", *_scripts_in(user / "init.d")]
+            scripts = _user_scripts(user)
             if any(
                 file.is_file() and reaches_outside(file.name, _bytes(file), copied=False)
                 for file in (*scripts, *_scripts_in(home / "init.d"))
@@ -539,17 +547,15 @@ class NativeChecks:
                 places = _places(repository, user)
             except NativeUnavailable:  # a build that uses Maven Central alone never looks there; no report is kept
                 repository, places = None, _places(user)
-            name, writes = "Gradle", self._shown(user)
+            name, reads = "Gradle", self._shown(user)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": places}
         else:
             changing = False
             home, version, entry = self._maven()
             self._check_mvn_folder(root, kept)
             repository = self._local_repository(home)
-            if "," in repository.as_posix():  # Maven would take it for two
-                raise NativeUnavailable("local_repository")
             settings = {name: self._outside(self._home / ".m2" / name) for name in _MAVEN_SETTINGS}
-            name, writes = "Maven", self._shown(repository)
+            name, reads = "Maven", self._shown(repository)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             if recipe.name == COMPILE:
                 digests["parents"] = self._outside_parents(root, kept, repository, home)
@@ -563,7 +569,7 @@ class NativeChecks:
             entry.as_posix(),
             root,
             digests,
-            writes,
+            reads,
             settings,
             changing=changing,
             repository=repository.as_posix() if repository else "",
@@ -588,8 +594,8 @@ class NativeChecks:
             home = Path(found).resolve().parent.parent
             boot, core = sorted((home / "boot").glob("plexus-classworlds-*.jar")), sorted((home / "lib").glob("maven-core-*.jar"))
             version = core[0].stem.removeprefix("maven-core-") if len(core) == 1 else ""
-            # Maven 4 reads settings and extension files this check does not bind; before 3.9 it cannot read one repository behind another
-            if len(boot) == 1 and version.startswith("3.9.") and _VERSION.fullmatch(version) and (home / "bin" / "m2.conf").is_file():
+            # Maven 4 reads settings and extension files this check does not bind
+            if len(boot) == 1 and version.startswith("3.") and _VERSION.fullmatch(version) and (home / "bin" / "m2.conf").is_file():
                 return home, version, boot[0]
         raise NativeUnavailable("no_maven")
 
@@ -810,7 +816,7 @@ class NativeChecks:
             env["JAVA_HOME"] = str(java.parent)
             path.insert(0, str(java))
         if recipe.name == GRADLE_RESOLUTION:
-            env["GRADLE_USER_HOME"] = str(self._gradle_user_home())
+            env["GRADLE_USER_HOME"] = f"{scratch}/home"
         return {**env, "PATH": os.pathsep.join(path)}
 
     def _shown(self, path: Path) -> str:
@@ -864,10 +870,11 @@ class NativeChecks:
                 handle.write(data)
 
         try:
-            for name in ("work", "repo", "host", "out", "temp", "cache"):
+            for name in ("work", "repo", "home", "host", "out", "temp", "cache"):
                 (scratch / name).mkdir()
-            into = scratch / "repo" if recipe.name in (MAVEN_TREE, COMPILE) else None
-            prepared = self._with_caches(self._prepare(recipe, planned={}, sink=copy, check=check), check, into)
+            prepared = self._with_caches(self._prepare(recipe, planned={}, sink=copy, check=check), check, scratch)
+            if recipe.name == GRADLE_RESOLUTION:
+                self._own_gradle_files(prepared, scratch / "home")
             for name, text in _HOST_FILES.items():
                 (scratch / "host" / name).write_text(text, encoding="utf-8", newline="\n")
             if recipe.name == UV_IMPORT:
@@ -894,8 +901,7 @@ class NativeChecks:
         try:
             result = self._result(recipe, finished, scratch, prepared.build_files)
             after = self._tool(recipe, invocation.root, prepared.build_files, check=unless_cancelled, trust_times=True)
-            # the tools read their live caches: another build may have installed there since the look before the start
-            if after != prepared.tool or self._artifacts(prepared, unless_cancelled) != prepared.caches:
+            if after != prepared.tool:
                 raise NativeUnavailable("environment_changed")
         except (NativeUnavailable, ReportRefused) as refused:
             return NativeResult("unresolved", refused.reason)
@@ -989,56 +995,79 @@ def _changeable(folder: Path, files: list[str], check: Callable[[], None]) -> bo
     return not release or folder.name.upper().endswith("SNAPSHOT") or _put_here(folder.parent, folder.name, check)
 
 
+def _is_record(folder: Path, _files: list[str], _check: Callable[[], None]) -> bool:
+    """Of Gradle's module cache, all but the artifacts: the path of one of those holds its hash."""
+    return "files-2.1" not in folder.parts
+
+
 def _listing(
-    folder: Path,
-    check: Callable[[], None],
-    read: Callable[[Path, list[str], Callable[[], None]], bool],
-    skip: Path | None = None,
-    into: Path | None = None,
+    folder: Path, check: Callable[[], None], read: Callable[[Path, list[str], Callable[[], None]], bool], into: Path | None = None
 ) -> str:
     """Every file of a cache by its path, size and time: whatever is fetched or installed there again changes it. Those of the folders
-    that `read` names go by content too, and
-    `into` gets a copy of them."""
+    that `read` names go by content too. `into` gets the same files: a copy of those, and a link to each of the others."""
     found: list[str] = []
+    links: list[tuple[str, os.stat_result]] = []
     waiting, seen = [str(folder)] if folder.is_dir() else [], 0
+
+    def link(entry: tuple[str, os.stat_result]) -> None:
+        (file, facts), target = entry, reachable_path(cast(Path, into) / Path(entry[0]).relative_to(folder))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        try:
+            if not facts.st_mode & stat.S_IWRITE:  # Windows would not let the link be removed
+                raise OSError
+            os.link(reachable_path(file), target)
+        except OSError:  # another drive, say
+            shutil.copyfile(reachable_path(file), target)
+        now = os.stat(reachable_path(file))
+        if (now.st_size, now.st_mtime_ns) != (facts.st_size, facts.st_mtime_ns):
+            raise OSError("replaced")
+
     try:
         while waiting:
-            here, files, noted = Path(waiting.pop()), list[str](), list[str]()
-            with os.scandir(here) as entries:
+            here, files, noted = Path(waiting.pop()), dict[str, os.stat_result](), None
+            with os.scandir(reachable_path(here)) as entries:
                 for entry in entries:
                     check()
                     seen += 1
                     if seen > _MAX_CACHED:
                         raise NativeUnavailable("tool_unreadable")
+                    path = str(here / entry.name)
                     if entry.is_dir():
-                        if skip is None or Path(entry.path) != skip:
-                            waiting.append(entry.path)
+                        waiting.append(path)
                     elif entry.name == _ORIGINS:  # says to which repositories a file is available, and when it was written
                         noted = _origins(here)
-                        found.append("\0".join([entry.path, *sorted(noted)]))
+                        found.append("\0".join([path, *sorted(noted)]))
                     elif not entry.name.endswith(_BOOKKEEPING):
-                        facts = entry.stat()
-                        found.append(f"{entry.path}\0{facts.st_size}\0{facts.st_mtime_ns}")
-                        files.append(entry.path)
-            whole = bool(files) and read(here, files, check)
-            if whole and noted and into is not None:
-                with _new(into / here.relative_to(folder) / _ORIGINS) as copy:
+                        files[path] = facts = entry.stat()
+                        found.append(f"{path}\0{facts.st_size}\0{facts.st_mtime_ns}")
+            if noted is not None and into is not None:
+                with _new(into / here.relative_to(folder) / _ORIGINS) as copy:  # Maven writes to it in place
                     copy.write("".join(f"{line}\n" for line in noted).encode())
-            for file in files:
+            whole = bool(files) and read(here, list(files), check)
+            for file, facts in files.items():
                 if not whole and not os.path.basename(file).startswith("maven-metadata"):  # Maven's list of versions, wherever it lies
+                    links.append((file, facts))
                     continue
                 digest = hashlib.sha256()
                 target = nullcontext() if into is None else _new(into / Path(file).relative_to(folder))
-                with _plain(Path(file)) as handle, target as copy:
+                with _plain(Path(reachable_path(file))) as handle, target as own:
                     while data := handle.read(1 << 20):  # in parts: one may be gigabytes
                         check()
                         digest.update(data)
-                        if copy is not None:
-                            copy.write(data)
+                        if own is not None:
+                            own.write(data)
                 found.append(f"{file}\0{digest.hexdigest()}")
+        if into is not None:
+            with ThreadPoolExecutor(8) as pool:  # there are thousands, and each waits for the disk
+                for _ in pool.map(link, links):
+                    check()
     except OSError:
         raise NativeUnavailable("tool_unreadable" if into is None else "copy_failed") from None
     return _sha("\n".join(sorted(found)).encode("utf-8", "surrogatepass"))
+
+
+def _user_scripts(user: Path) -> list[Path]:
+    return [user / "init.gradle", user / "init.gradle.kts", *_scripts_in(user / "init.d")]
 
 
 def _places(*folders: Path) -> str:
@@ -1194,10 +1223,7 @@ def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
         parts.append(f"It uses your own {', '.join(used)}")
     if scripts := sum("/" in name for name in tool.settings):
         parts.append(f"It runs your own {scripts} script{'s' if scripts > 1 else ''} in init.d")
-    if recipe.name == GRADLE_RESOLUTION:
-        parts.append(f"It may write to {tool.writes}, and takes the released artifacts there as unchanged")
-    else:
-        parts.append(f"It reads {tool.writes}, takes the released artifacts there as unchanged and uses copies of the others")
+    parts.append(f"It uses a copy of the caches in {tool.reads}, and takes the released artifacts there as unchanged")
     return ". ".join(parts) + "."
 
 
@@ -1238,7 +1264,7 @@ def _remove(scratch: Path) -> bool:
     until = time.monotonic() + _CLEANUP_SECONDS
     while True:
         try:
-            shutil.rmtree(reachable_path(scratch))
+            shutil.rmtree(reachable_path(scratch, room=0))  # what lies deep in it may be past the length limit
             return True
         except FileNotFoundError:
             return True
@@ -1270,10 +1296,10 @@ def refuse = { reason ->
     new File(output.parentFile, reason).text = ''
     throw new GradleException(reason)
 }
-// what decides the build itself, a plugin or a version catalog, is not in the report's graph. When it can change under its name, as a
-// moving version or as a file from a folder elsewhere, it is refused before its code is loaded. What the report is about does not run:
-// there a moving version only keeps the report from being kept, as does a folder elsewhere that a plugin could have come from
-def fixed = [work, new File(gradle.gradleUserHomeDir, 'caches').canonicalFile.toPath(), gradle.gradleHomeDir.canonicalFile.toPath()]
+// what decides the build itself, a plugin or a version catalog, is not in the report's graph: say when it can change under its name,
+// as a moving version, or as anything from a folder elsewhere. A file that is not from this run's own folders was not looked at: it is
+// refused before its code is loaded
+def fixed = [work.parent, gradle.gradleHomeDir.canonicalFile.toPath()]
 def reporting = []
 def moving = { new File(output.parentFile, 'moving_inputs').text = '' }
 def moves = { version -> version.toUpperCase().endsWith('SNAPSHOT') || version.startsWith('latest.') || version.any { '[](),+'.contains(it) } }
@@ -1281,15 +1307,12 @@ gradle.addListener(new DependencyResolutionListener() {
     void beforeResolve(ResolvableDependencies dependencies) {}
     void afterResolve(ResolvableDependencies dependencies) {
         def result = dependencies.resolutionResult
-        def changes = result.allComponents.any { it.id instanceof ModuleComponentIdentifier && moves(it.id.version) } ||
+        if (result.allComponents.any { it.id instanceof ModuleComponentIdentifier && moves(it.id.version) } ||
             result.allDependencies.any { it.requested instanceof ModuleComponentSelector && moves(it.requested.version) } ||
-            dependencies.dependencies.any { it instanceof ExternalModuleDependency && it.changing }
-        if (reporting) {
-            if (changes) moving()
-            return
-        }
+            dependencies.dependencies.any { it instanceof ExternalModuleDependency && it.changing }) moving()
+        if (reporting) return
         def files = dependencies.artifactView { view -> view.lenient(true) }.files
-        if (changes || files.any { file -> !fixed.any { file.canonicalFile.toPath().startsWith(it) } }) refuse('changing_build')
+        if (files.any { file -> !fixed.any { file.canonicalFile.toPath().startsWith(it) } }) refuse('changing_build')
     }
 })
 def buildInputs = { repositories ->

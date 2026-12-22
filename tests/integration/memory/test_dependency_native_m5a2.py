@@ -311,8 +311,8 @@ def published(session: Session, name: str, version: str) -> None:
     ("version", "asked", "kept"), [("1.0", "1.0", True), ("1.0-SNAPSHOT", "1.0-SNAPSHOT", False), ("1.0", "1.+", False)]
 )
 @pytest.mark.parametrize("place", ["catalog", "settings", "build", "buildSrc"])
-def test_a_build_that_takes_a_moving_version_is_refused_before_it_is_loaded(
-    session: Session, tmp_path: Path, place: str, version: str, asked: str, kept: bool
+def test_a_report_whose_build_takes_a_moving_version_is_not_kept(
+    session: Session, place: str, version: str, asked: str, kept: bool
 ) -> None:
     if place == "catalog" and asked == "1.+":
         pytest.skip("Gradle takes one exact version of a catalog")
@@ -322,22 +322,30 @@ def test_a_build_that_takes_a_moving_version_is_refused_before_it_is_loaded(
     script = f"buildscript {{ {repository}\ndependencies {{ classpath 'com.acme:lib:{asked}' }} }}\n"
     catalog = f"versionCatalogs {{ create('deps') {{ from('com.acme:catalog:{asked}') }} }}"
     settings = {"catalog": f"dependencyResolutionManagement {{ {repository}\n{catalog} }}\n", "settings": script}
-    outside = " + '/' + ".join(f"'{part}'" for part in tmp_path.as_posix().split("/"))  # put together, so only code can tell
-    ran = f"new File({outside}, 'ran').text = ''\n"
-    session.put("settings.gradle", settings.get(place, "") + (ran if place == "settings" and not kept else ""))
-    session.put("build.gradle", (script if place == "build" else "") + GRADLE.format(SLF4J_GRADLE) + ran)
+    session.put("settings.gradle", settings.get(place, ""))
+    session.put("build.gradle", (script if place == "build" else "") + GRADLE.format(SLF4J_GRADLE))
     if place == "buildSrc":
         inner = "repositories { maven { url = uri('../repo') } }"
         session.put(
             "buildSrc/build.gradle", f"plugins {{ id 'java' }}\n{inner}\ndependencies {{ implementation 'com.acme:lib:{asked}' }}\n"
         )
     summary, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
-    if kept:
-        assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"} and "not kept for later answers" not in summary
-        assert (tmp_path / "ran").exists()
-        return
-    assert result is not None and (result.reason, result.graph) == ("changing_build", None)
-    assert not (tmp_path / "ran").exists()
+    assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
+    assert ("not kept for later answers" not in summary) is kept
+
+
+def test_code_that_was_not_looked_at_is_not_loaded(session: Session, tmp_path: Path) -> None:
+    """A JAR in a corner of the person's own Gradle home; the build file says whether it sees it."""
+    jar = tmp_path / "gradle-home/caches/acme/conventions.jar"
+    jar.parent.mkdir(parents=True)
+    with zipfile.ZipFile(jar, "w") as made:
+        made.writestr("marker.txt", "")
+    script = 'buildscript { dependencies { classpath files("${gradle.gradleUserHomeDir}/caches/acme/conventions.jar") } }\n'
+    seen = "if (buildscript.classLoader.getResource('marker.txt') != null) throw new GradleException('loaded')\n"
+    session.put("settings.gradle", "")
+    session.put("build.gradle", script + GRADLE.format(SLF4J_GRADLE) + seen)
+    _, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
+    assert ids(result) == {"org.slf4j:slf4j-api:1.7.36"}
 
 
 def test_a_plugin_from_a_folder_elsewhere_is_refused_before_it_is_loaded(session: Session, tmp_path: Path) -> None:
@@ -350,48 +358,6 @@ def test_a_plugin_from_a_folder_elsewhere_is_refused_before_it_is_loaded(session
     session.put("build.gradle", script + GRADLE.format(SLF4J_GRADLE) + f"new File({outside}, 'ran').text = ''\n")
     _, result = session.run("gradle-resolution module=. configuration=runtimeClasspath")
     assert result is not None and (result.reason, (tmp_path / "ran").exists()) == ("changing_build", False)
-
-
-def test_maven_takes_the_copies_before_the_live_repository(session: Session, tools: dict[str, str], tmp_path: Path) -> None:
-    """What the host relies on and Maven does not document: the first repository wins, for a POM and for a list of versions."""
-    scratch, live = tmp_path / "s", tmp_path / "live"
-
-    def put(repository: Path, name: str, version: str, slf4j: str, listed: str) -> None:
-        folder = repository / "com/acme" / name / version
-        folder.mkdir(parents=True, exist_ok=True)
-        text = SLF4J.replace("1.7.36", slf4j)
-        ids = f"<groupId>com.acme</groupId><artifactId>{name}</artifactId><version>{version}</version><packaging>pom</packaging>"
-        (folder / f"{name}-{version}.pom").write_text(
-            f"<project><modelVersion>4.0.0</modelVersion>{ids}<dependencies>{text}</dependencies></project>"
-        )
-        versions = "".join(f"<version>{one}</version>" for one in listed.split())
-        (folder.parent / "maven-metadata-local.xml").write_text(
-            f"<metadata><groupId>com.acme</groupId><artifactId>{name}</artifactId><versioning><versions>{versions}</versions></versioning></metadata>"
-        )
-
-    put(scratch / "repo", "dev", "1.0-SNAPSHOT", "1.7.36", "1.0-SNAPSHOT")
-    put(live, "dev", "1.0-SNAPSHOT", "2.0.0", "1.0-SNAPSHOT")
-    put(live, "rng", "1.2", "2.0.0", "1.1 1.2")
-    put(live, "rng", "1.1", "1.7.36", "1.1 1.2")
-    (scratch / "repo/com/acme/rng").mkdir()
-    text = (live / "com/acme/rng/maven-metadata-local.xml").read_text()
-    (scratch / "repo/com/acme/rng/maven-metadata-local.xml").write_text(text.replace("<version>1.2</version>", ""))
-    for name in ("work", "out", "temp"):
-        (scratch / name).mkdir()
-    wanted = "".join(
-        f"<dependency><groupId>com.acme</groupId><artifactId>{name}</artifactId><version>{version}</version><type>pom</type></dependency>"
-        for name, version in (("dev", "1.0-SNAPSHOT"), ("rng", "[1,2)"))
-    )
-    (scratch / "work/pom.xml").write_text(POM.format(name="app", more="", dependencies=wanted))
-    recipe = parse_recipe(("recipe", "maven-tree", "module=."))
-    assert recipe is not None
-    bound = session.checks._prepare(replace(recipe, binding=None), planned={"pom.xml": (scratch / "work/pom.xml").read_bytes()})
-    both = f"{live.as_posix()},{bound.tool.repository}"
-    command = replace(bound.invocation, scratch=scratch.as_posix(), repository=both).argv
-    done = subprocess.run(command, cwd=scratch / "work", capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
-    assert done.returncode == 0, done.stdout[-2000:]
-    report = (scratch / "out/report.json").read_text(encoding="utf-8")
-    assert '"1.7.36"' in report and '"1.1"' in report and '"2.0.0"' not in report and '"1.2"' not in report
 
 
 def test_a_check_leaves_the_approval_of_the_next_one_standing(session: Session) -> None:
