@@ -45,12 +45,12 @@ def _central(managed: str = "") -> dict[str, bytes]:
         return f"<dependencyManagement><dependencies>{rows}</dependencies></dependencyManagement>"
 
     starters = [f"{BOOT}:spring-boot-starter-{name}:4.0.11" for name in STARTERS]
-    config = f"{CLOUD}:spring-cloud-starter-config:5.0.1"
+    config, validator = f"{CLOUD}:spring-cloud-starter-config:5.0.1", "org.hibernate.validator:hibernate-validator:9.1.0.Final"
     served = dict(
         [
-            pom(f"{BOOT}:spring-boot-starter-parent:4.0.11", manage(*starters) + managed, "pom"),
+            pom(f"{BOOT}:spring-boot-starter-parent:4.0.11", manage(*starters, validator) + managed, "pom"),
             pom(starters[0], "<description>Web (deprecated in favor of spring-boot-starter-webmvc)</description>"),
-            *map(pom, [*starters[1:], config, f"{BOOT}:spring-boot-starter-webmvc:4.0.11"]),
+            *map(pom, [*starters[1:], config, validator, f"{BOOT}:spring-boot-starter-webmvc:4.0.11"]),
             pom(f"{CLOUD}:spring-cloud-dependencies:2025.1.6", manage(config), "pom"),
         ]
     )
