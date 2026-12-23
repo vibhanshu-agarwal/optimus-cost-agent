@@ -23,7 +23,7 @@ from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a_evaluate as m5a1
 from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json
-from tools.testing import coverage_products
+from tools.testing import coverage_products, run_context
 
 PREFLIGHT_SCHEMA: Final = "plan12-memory-m5a2.preflight.v1"
 GOLD_SCHEMA: Final = "plan12-memory-m5a2.gold.v1"
@@ -218,27 +218,27 @@ def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> list[b
 
 
 def _suite(loaded: ev2.Verified, evidence: Sequence[bytes], receipt: Mapping[str, Any]) -> None:
-    """The full suite's output, then the coverage gate's report, its coverage export and the session's own record: one whole run of
-    this candidate, bound by the repository's own rules, whose one allowed problem is a failed test that has an issue."""
+    """The coverage gate's report of the full suite, its coverage export, the session's own record and every test phase it recorded:
+    one whole run of this candidate, bound by the repository's own rules, whose one allowed problem is a failed test with an issue."""
     try:
-        output, report, coverage, record = evidence
-        text = "\n".join(output.decode("utf-8", "replace").splitlines()).rpartition("short test summary info")[2]  # tests print their own
-        [ended] = re.findall(r"^(?:=+ )?((?:\d+ \w+, )*\d+ \w+) in [\d.]+s\b", text, re.M)
-        counts = {word: int(count) for count, word in (one.split(" ") for one in ended.split(", "))}
-        told = re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", text, re.M)
+        report, coverage, record, phases = evidence
         ran, session = strict_json(report), strict_json(record)
+        rows = [strict_json(line) for line in phases.splitlines()]
+        folders = {Path(str(one.get("kit_path") or one.get("path"))).parent.name for one in receipt["evidence"][2:]}
+        told = {row["node"] for row in rows if row["outcome"] == "failed"}  # not from the printed log: tests print runs of their own
         side = coverage_products.Side("suite", ran, coverage, (session,), str(receipt.get("utc_offset")))
         problems = coverage_products._side_problems(side, [])
         if told:  # that one alone: a coverage floor missed beside it reads otherwise
             problems = [one for one in problems if not one.startswith("suite: the gate failed (full suite exit 1),")]
-        if sum(counts.get(word, 0) for word in ("failed", "error", "errors")) != len(told) or session["run_id"].encode() not in output:
-            problems.append("the output is not all of that session's")
+        counts = (len({row["node"] for row in rows}), len(rows))
+        if counts != (session["selected"], session["streams"]["phases"]) or folders != {session["run_id"]}:  # a phase names no run
+            problems.append("the phases are not all of that session's")
         if candidate(loaded.repository, ran["run"]["git_head"]) != receipt["candidate"]:
             problems.append("the run was of another candidate")
     except (AttributeError, KeyError, TypeError, ValueError, subprocess.CalledProcessError) as error:
         raise Refused(f"receipt suite does not hold one whole run: {_where(error)}") from None
     issues = receipt.get("judged") or {}
-    if (receipt["verdict"] == "FAIL") is not bool(told) or set(issues) != set(told):
+    if (receipt["verdict"] == "FAIL") is not bool(told) or {run_context._node(one) for one in issues} != told:
         problems.append("its verdict is not the run's, or not each failed test is judged")
     if not all(re.search(r"#\d+", str(one)) for one in issues.values()):
         problems.append("a failed test is judged under no issue")

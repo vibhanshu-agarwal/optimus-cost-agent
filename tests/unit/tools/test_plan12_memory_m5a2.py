@@ -3494,30 +3494,33 @@ def _spent(kit: Path) -> bool:
     return key.with_name(f"opened-{_hex(key.read_bytes()).removeprefix('hex:')}.json").exists()
 
 
-_FAILED = "FAILED tests/a.py::b[x y]\r\n1 failed, 1 passed, 3 warnings in 9.1s (0:00:09)\r\n"  # as Windows writes it, with no reason
+_BROKEN = products._UNIVERSE[1]
 
 
-def _suite_run(kit: Path, output: str = _FAILED, exit_code: int = 1, run: Any = None, **report: Any) -> list[dict[str, str]]:
-    """What a full suite leaves: its output, the coverage gate's report, the coverage export and the session's own record."""
+def _suite_run(
+    kit: Path, failed: bool = True, run: Any = None, phases: Any = None, folder: str = "", **report: Any
+) -> list[dict[str, str]]:
+    """What a full suite leaves: the coverage gate's report, the coverage export, the session's own record and its test phases."""
+    rows = [{"node": products.run_context._node(name), "when": when, "outcome": "passed"} for name in products._UNIVERSE for when in "sct"]
+    if failed:
+        rows[4]["outcome"] = "failed"
     coverage = ev1.canonical({"meta": products._meta(products._DURING)})
-    session = products._full_run(exit_status=exit_code, **(run or {}))
-    told = products._gate_report(hashlib.sha256(coverage).hexdigest(), passed=not exit_code, **report)
-    text = (
-        f"= run={products._full_run()['run_id']} =\n1 failed, 2 passed in 0.1s\n= short test summary info =\n{output}"  # a test's own run
-    )
-    held = {"out": text.encode(), "gate": ev1.canonical(told), "cov": coverage, "run": ev1.canonical(session)}
-    paths = {name: f"kit/logs/{name}-{_hex(data)[4:20]}" for name, data in held.items()}
+    session = products._full_run(exit_status=int(failed), streams={"phases": len(rows)}, **(run or {}))
+    told = products._gate_report(hashlib.sha256(coverage).hexdigest(), passed=not failed, **report)
+    held = {"gate": ev1.canonical(told), "cov": coverage, "run": ev1.canonical(session)}
+    held["phases"] = b"".join(json.dumps(row).encode() + b"\n" for row in (phases(rows) if phases else rows))
+    paths = {name: f"kit/logs/{_hex(data)[4:20]}/{folder or session['run_id']}/{name}" for name, data in held.items()}
     return [{"kit_path": paths[name], **_write(kit.parent / paths[name], data)} for name, data in held.items()]
 
 
 def _floor(kit: Path) -> list[dict[str, str]]:
     """A run whose coverage is below a floor too: that is no failed test."""
     evidence = _suite_run(kit)
-    path = kit.parent / evidence[1]["kit_path"]
+    path = kit.parent / evidence[0]["kit_path"]
     told = json.loads(path.read_bytes())
     told["verdict"]["failures"].append("optimus 79% < 80%")
     under = "kit/logs/gate-under.json"
-    return [evidence[0], {"kit_path": under, **_write(kit.parent / under, ev1.canonical(told))}, *evidence[2:]]
+    return [{"kit_path": under, **_write(kit.parent / under, ev1.canonical(told))}, *evidence[1:]]
 
 
 def _offset() -> str:
@@ -3539,7 +3542,7 @@ def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str
         body = {"schema": qualify.RECEIPT_SCHEMA, "name": name, "candidate": "hex:" + "e" * 64, "release": "asked and given"}
         body |= {"verdict": "PASS", "evidence": [log]}
         if name == "suite":  # it failed, and the receipt says how that was judged
-            body |= {"verdict": "FAIL", "judged": {"tests/a.py::b[x y]": "the ceiling, #1"}, "evidence": _suite_run(kit)}
+            body |= {"verdict": "FAIL", "judged": {_BROKEN: "the ceiling, #1"}, "evidence": _suite_run(kit)}
             body |= {"utc_offset": _offset()}
         if name in own:
             told = f"kit/logs/{name}-{_hex(ev1.canonical(own[name]))[4:20]}.json"
@@ -3715,20 +3718,24 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
                 {"evidence": _suite_run(kit)[:3]},
                 {"evidence": _suite_run(kit)[::-1]},
                 {"evidence": _suite_run(kit, run={"completeness": "TRUNCATED"})},  # judged, and its record is still not whole
-                {"evidence": _suite_run(kit, run={"run_id": "20261005T010000-522-c0c0c0"})},  # another session's output
                 {"evidence": _suite_run(kit, worktree_dirty=True)},
                 {"evidence": _suite_run(kit, coverage={"coverage_json_sha256": "0" * 64})},
                 {"evidence": _suite_run(kit, git_head="b" * 40, git_head_after="b" * 40, run={"head": "b" * 40})},  # another candidate's
                 {"evidence": _floor(kit)},
-                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n= 2 failed, 22 passed in 9.1s =\n")},  # one is not named
-                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n= 22 passed, 1 error in 9.1s =\nERROR c\n")},
-                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n")},  # cut off
-                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n1 failed, 22 passed\n")},
-                {"evidence": _suite_run(kit, "= 22 passed in 9.1s =\n")},
+                {"evidence": _suite_run(kit, phases=lambda rows: rows[:-1])},  # cut off
+                {"evidence": _suite_run(kit, folder="20261005T010000-522-c0c0c0")},  # another session's
+                {"evidence": _suite_run(kit, phases=lambda rows: [*rows[3:], *rows[3:]])},  # a test is missing
+                {"evidence": _suite_run(kit, phases=lambda rows: [{**row, "outcome": "passed"} for row in rows])},  # the failure is
+                {"evidence": _suite_run(kit, False)},
                 {"utc_offset": None},
+                {
+                    "verdict": "PASS",
+                    "judged": {},
+                    "evidence": _suite_run(kit, phases=lambda rows: [{**row, "outcome": "passed"} for row in rows]),
+                },
                 {"verdict": "PASS"},
                 {"judged": None},
-                {"judged": {"tests/a.py::b[x y]": "pending review"}},
+                {"judged": {_BROKEN: "pending review"}},
                 {"judged": {"tests/a.py::c": "#1"}},
             )
         ),
@@ -3758,7 +3765,7 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
     ]
     loaded = _load(repo, kit)
     qualify.check_opening(loaded, good)
-    passed = receipt("suite", verdict="PASS", judged={}, evidence=_suite_run(kit, "= 22 passed in 9.1s =\n", 0))
+    passed = receipt("suite", verdict="PASS", judged={}, evidence=_suite_run(kit, False))
     qualify.check_opening(loaded, {**good, **passed})
     for change, reason in cases:
         with pytest.raises(ev2.Refused, match=reason):
