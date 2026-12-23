@@ -7,6 +7,7 @@ or process cleanup -- must still close that runtime, and the original failure mu
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 from unittest.mock import create_autospec
 
@@ -279,3 +280,76 @@ def test_an_end_turn_passes_only_when_the_turn_completed(result, passes):
     assert (message == "") is passes
     if not passes:
         assert "outcome='failed'" in message and "runStopReason='WRITE_DIRECTIVE_NOT_EXECUTED'" in message
+
+
+@pytest.mark.parametrize("plan_only", [True, False])
+@pytest.mark.parametrize("problem", ["undecodable", "dangling", "absent"])
+def test_an_unusable_latest_pointer_refuses_operator_verification_after_owned_cleanup(monkeypatch, tmp_path, plan_only, problem):
+    from optimus.agent import state_store
+
+    runtime, client, pool = _runtime()
+    _store_for(monkeypatch, runtime)
+
+    async def read_latest(key):
+        if key != "agent:plan:run-1:latest" or problem == "absent":
+            return {}
+        value = b"PRIVATE_POINTER_VALUE\xff" if problem == "undecodable" else b"PRIVATE_POINTER_VALUE"
+        return {b"plan_hash": value}
+
+    runtime.client.hgetall.side_effect = read_latest
+    env = {"OPTIMUS_REDIS_URL": "redis://127.0.0.1:6379/0"}
+    monkeypatch.setattr(operator_verify, "apply_local_defaults", lambda environ, **kw: env)
+    monkeypatch.setattr(operator_verify, "build_acp_subprocess_env", lambda *, operator_environ: dict(operator_environ))
+    monkeypatch.setattr(operator_verify, "_delete_plan_keys", lambda *_args: None)
+    monkeypatch.setattr(
+        operator_verify, "_run_prompt_turn", lambda **kwargs: ({"result": {"stopReason": "end_turn"}}, "run-1", "completed")
+    )
+
+    class _Session:
+        def __init__(self, *, process, transcript):
+            pass
+
+        def send(self, message):
+            pass
+
+        def wait_for_response(self, request_id, *, deadline):
+            return {"result": {"protocolVersion": 1, "sessionId": "session-1"}}
+
+        def close_stdin(self):
+            pass
+
+        def terminate(self):
+            pass
+
+    monkeypatch.setattr(operator_verify.process_tree, "popen", lambda *a, **k: object())
+    monkeypatch.setattr(operator_verify, "NdjsonSubprocessSession", _checked_session_factory(_Session))
+    config = replace(_config(tmp_path), plan_only=plan_only)
+
+    with pytest.raises(ValueError, match="PLAN_POINTER_UNREADABLE") as refused:
+        operator_verify.run_operator_live_session(config, environ=env, transcript=operator_verify.E2eAcpTranscriptWriter())
+
+    assert type(refused.value) is state_store.LatestPlanPointerUnreadable
+    assert "PRIVATE_POINTER_VALUE" not in str(refused.value)
+    assert runtime.state is RedisRuntimeState.CLOSED and client.count == 1 and pool.count == 1
+
+
+def test_operator_verification_cli_prints_the_safe_pointer_refusal_and_writes_the_transcript(monkeypatch, tmp_path, capsys):
+    from optimus.agent.state_store import LatestPlanPointerUnreadable
+
+    monkeypatch.setattr(operator_verify, "resolve_agent_model", lambda *args, **kwargs: "glm-5.2")
+    monkeypatch.setattr(operator_verify, "collect_preflight_checks", lambda *args, **kwargs: ())
+    monkeypatch.setattr(operator_verify, "format_preflight_table", lambda checks: "")
+
+    def refuse(*args, **kwargs):
+        failure = LatestPlanPointerUnreadable("invalid_utf8")
+        failure.add_note("PRIVATE_POINTER_VALUE")
+        raise failure
+
+    monkeypatch.setattr(operator_verify, "run_operator_live_session", refuse)
+    workspace, transcript = tmp_path / "workspace", tmp_path / "transcript.json"
+
+    assert operator_verify.main(["--workspace-root", str(workspace), "--transcript-path", str(transcript)], repository_root=tmp_path) == 3
+
+    output = capsys.readouterr()
+    assert "PLAN_POINTER_UNREADABLE" in output.err and "PRIVATE_POINTER_VALUE" not in output.err
+    assert transcript.exists() and "PASS:" not in output.out

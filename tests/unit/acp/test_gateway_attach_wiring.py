@@ -434,3 +434,77 @@ def test_an_agent_under_the_same_approval_can_reuse_what_run_gateway_starts(monk
     )
     assert expected is not None
     assert _served_by_real_gateway(monkeypatch, spawned["argv"], spawned["env"], keyring).identity == expected
+
+
+@pytest.mark.parametrize("flags", [[], ["--check-config", "--strict"]], ids=["panel", "strict"])
+def test_an_early_owned_gateway_exit_explains_the_failure_without_running_a_normal_host(launch, monkeypatch, tmp_path, capsys, flags):
+    marker = b"private-child-output"
+    spawned = []
+
+    def spawn(*args, stdout, **kwargs):
+        stdout.write(marker)
+        stdout.flush()
+        spawned.append(1)
+        return SimpleNamespace(pid=42, returncode=2, poll=lambda: 2)
+
+    monkeypatch.setattr(local_infra.subprocess, "Popen", spawn)
+    monkeypatch.setattr(local_infra, "_tcp_reachable", lambda *args: False)
+
+    assert acp_main.main([*flags, "--workspace-root", str(tmp_path)]) == (2 if flags else 0)
+
+    assert spawned == [1]
+    assert launch["built"] == [] and launch["preflight"] == [] and launch["delivery"] == []
+    err = capsys.readouterr().err
+    assert "GATEWAY_CHILD_EXITED_EARLY" in err and ".optimus/local-gateway.log" in err
+    assert marker.decode() not in err
+    assert marker in (tmp_path / ".optimus" / "local-gateway.log").read_bytes()
+    if flags:
+        assert launch["served"] == []
+        return
+
+    [server] = launch["served"]
+    assert isinstance(server, GatewayRefusalServer)
+    [initialized] = server._answer({"id": 1, "method": "initialize"})
+    assert initialized["result"]["protocolVersion"] == 1
+    [session] = server._answer({"id": 2, "method": "session/new"})
+    session_id = session["result"]["sessionId"]
+    for prompt_id in (3, 4):
+        [update, result] = server._answer({"id": prompt_id, "method": "session/prompt", "params": {"sessionId": session_id}})
+        text = update["params"]["update"]["content"]["text"]
+        assert "GATEWAY_CHILD_EXITED_EARLY" in text and ".optimus/local-gateway.log" in text and "restart" in text
+        assert marker.decode() not in text
+        assert result["result"] == {"stopReason": "end_turn"}
+
+
+@pytest.mark.parametrize("compatible", [True, False])
+def test_an_early_owned_gateway_exit_still_authenticates_a_concurrent_listener(launch, monkeypatch, tmp_path, capsys, compatible):
+    spawned = []
+    verified = []
+
+    def spawn(*args, **kwargs):
+        spawned.append(1)
+        return SimpleNamespace(pid=42, returncode=2, poll=lambda: 2)
+
+    def verify(*args, expected, **kwargs):
+        verified.append(expected)
+        if not compatible:
+            raise _REFUSAL
+
+    monkeypatch.setattr(local_infra.subprocess, "Popen", spawn)
+    monkeypatch.setattr(local_infra, "_tcp_reachable", lambda *args: bool(spawned))
+    monkeypatch.setattr(local_infra, "verify_local_gateway", verify)
+
+    assert acp_main.main(["--workspace-root", str(tmp_path)]) == 0
+
+    assert spawned == [1] and len(verified) == 1 and isinstance(verified[0], gi.GatewayIdentity)
+    err = capsys.readouterr().err
+    assert "GATEWAY_CHILD_EXITED_EARLY" not in err
+    if compatible:
+        [built] = launch["built"]
+        assert built["borrowed_gateway_check"]() is True
+        assert launch["delivery"] == ["start"]
+    else:
+        [server] = launch["served"]
+        assert isinstance(server, GatewayRefusalServer)
+        assert launch["built"] == [] and launch["delivery"] == []
+        assert _REFUSAL.code in err and _REFUSAL.user_message in err

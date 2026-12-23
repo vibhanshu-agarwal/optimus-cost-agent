@@ -29,9 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from optimus_model_policy.binding import BindingError, packaged_defaults, trusted_snapshot
+from optimus_model_policy.binding import BindingError, load_launch_registry, packaged_defaults, trusted_snapshot
 from optimus_model_policy.experimental import HAIKU_ATTACHED_HASH, HAIKU_QUALIFICATION_HASH
-from optimus_model_policy.registry import RegistryError, RegistrySnapshot, load_registry
+from optimus_model_policy.registry import RegistryError, RegistrySnapshot
 
 __all__ = [
     "TEST_PROFILE_LITERAL_NAME",
@@ -117,7 +117,7 @@ def compose_test_profile_snapshot(name: str) -> RegistrySnapshot:
     if profile.override is None or profile.effective_hash is None:
         raise BindingError("TEST_PROFILE_UNAVAILABLE", profile.unavailable_reason or "not available")
     try:
-        snapshot = load_registry(packaged_defaults(), _override_path(profile))
+        snapshot = load_launch_registry(packaged_defaults(), _override_path(profile))
     except RegistryError as exc:
         raise BindingError("TEST_PROFILE_INVALID", type(exc).__name__) from exc
     if snapshot.policy.fixture:

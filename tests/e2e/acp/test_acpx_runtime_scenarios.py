@@ -36,6 +36,7 @@ from optimus.acp.operator_paths import WorkspaceRuntimeRootError, require_worksp
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
 from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
 from tests.support.acp_memory_slot import ledger_down, ledger_up
+from tests.support.acp_refusal import assert_wire_refusal
 from tests.support.acp_scenarios import (
     ANSWER,
     FIXTURE,
@@ -121,6 +122,8 @@ def _source_state(scenario: Path) -> dict[str, Any]:
     assert len(head) == 40, f"no repository head: {head!r}"
     hashes = {name: hashlib.sha256((FIXTURE / name).read_bytes()).hexdigest() for name in INPUTS}
     hashes[scenario.name] = hashlib.sha256(scenario.read_bytes()).hexdigest()
+    hashes["acp_refusal.py"] = hashlib.sha256((REPO / "tests/support/acp_refusal.py").read_bytes()).hexdigest()
+    hashes["acp_refusal_lock.py"] = hashlib.sha256((REPO / "tests/support/acp_refusal_lock.py").read_bytes()).hexdigest()
     return {"head": head, "status": git(["status", "--porcelain", "--untracked-files=no"], REPO), "sha256": hashes}
 
 
@@ -177,11 +180,24 @@ def _wait_for_stub(stub: subprocess.Popen[bytes], log: Path, port: int) -> None:
     raise RuntimeError("the stub provider did not report ready")
 
 
-def _drive(node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, manifest: dict[str, Any], seconds: float) -> None:
+def _drive(
+    node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, manifest: dict[str, Any], seconds: float, *, refusal: bool = False
+) -> None:
     """Start the runner as one job, wait, then end the whole job and confirm it is empty."""
     with (out / "runner-stdout.txt").open("wb") as stdout, (out / "runner-stderr.txt").open("wb") as stderr:
         runner = popen(
-            [node, str(FIXTURE / "runner.mjs"), str(scenario), str(slot.workspace), str(launcher), str(out)],
+            [node, str(FIXTURE / "runner.mjs"), str(scenario), str(slot.workspace), str(launcher), str(out)]
+            + (
+                [
+                    sys.executable,
+                    str(
+                        resolve_trusted_operator_roots(platform_name=sys.platform).approval_runtime_root / "locks" / "approval-service.lock"
+                    ),
+                    str(REPO / "tests/support/acp_refusal_lock.py"),
+                ]
+                if refusal
+                else []
+            ),
             stdin=subprocess.DEVNULL,
             stdout=stdout,
             stderr=stderr,
@@ -327,10 +343,13 @@ def _redis_custody(slot: Slot, out: Path, sid: str) -> dict[str, Any]:
 
 
 def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
-    scenario_path = SCENARIO_DIR / f"{name}.json"
+    scenario_path = FIXTURE / "refusal.json" if name == "refusal" else SCENARIO_DIR / f"{name}.json"
     scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
     problems = scenario_problems(name, scenario)
     assert not problems, f"{scenario_path.name}: " + "; ".join(problems)
+    refusal = scenario.get("setup_refusal") == "lock_contention"
+    if refusal and os.environ.get("TEST_ACP_REFUSAL_LOCK") != "1":
+        pytest.skip("set TEST_ACP_REFUSAL_LOCK=1 only in an authorized exclusive approvals-lock window")
     pool = serving(slots, scenario.get("needs", []))  # Plan 12.16 Task 5: a slot whose features equal the scenario's needs
     if not pool:
         pytest.skip(f"no slot of {SLOT_ENV} serves needs {scenario.get('needs', [])} (tests/support/acp_memory_slot.py)")
@@ -366,7 +385,7 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
                 _wait_for_stub(stub, out / "stub-requests.ndjson", slot.stub_port)
                 fixture = _start_fixture(slot, scenario, out) if "dependency_fixture" in slot.features else None
                 try:
-                    _drive(node, slot, scenario_path, launcher, out, manifest, runner_seconds)
+                    _drive(node, slot, scenario_path, launcher, out, manifest, runner_seconds, refusal=refusal)
                 finally:
                     if fixture is not None:
                         manifest["fixture"] = _stop_fixture(fixture)
@@ -377,8 +396,10 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
             while not (_port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)) and time.monotonic() < released:
                 time.sleep(0.2)
             manifest["ports_released"] = _port_is_free(slot.gateway_port) and _port_is_free(slot.stub_port)
-            session = _session_reply(out)
-            if session.startswith("refused-"):
+            session = None if refusal else _session_reply(out)
+            if refusal:
+                manifest["setup_refusal"] = True
+            elif session.startswith("refused-"):
                 manifest["refused"] = session  # nothing to read back: the refusal is reported below, in Optimus's words
             else:
                 manifest["redis"] = _redis_custody(slot, out, session)
@@ -406,6 +427,15 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
         if manifest["artifacts"]["results.json"]
         else {"error": "no results.json"}
     )
+    if refusal:
+        assert results.get("lockError") is None, f"lock helper failed: {results}; evidence {out}"
+        assert results.get("lockExit") == 0, f"lock helper did not exit cleanly: {results}; evidence {out}"
+        assert manifest["runner_exit"] == 2 and results.get("error"), f"expected session/new error; evidence {out}"
+        assert results.get("lockAcquired") is True and results.get("lockHeldAtReply") is True and results.get("lockError") is None, (
+            f"lock was not held: {results}; evidence {out}"
+        )
+        assert_wire_refusal(_ndjson(out / "wire.ndjson"))
+        return _evidence(scenario, out) | {"seed": seed}
     # A launch the agent refused (its own gate, e.g. REDIS_IDENTITY_UNCONFIRMED) answers session/new with a "refused-"
     # session, explains itself in its first prompt reply and answers mode or config changes with an error: say that
     # once, before any runner error a refused session causes, instead of every step failing on its own.
@@ -893,3 +923,14 @@ def test_reset_keeps_a_case_variant_runtime_root_even_when_git_is_case_sensitive
     slot.reset_workspace()
     assert (workspace / ".OPTIMUS" / "launch-audit.ndjson").is_file()
     assert not (workspace / "stray.txt").exists()
+
+
+@pytest.mark.skipif(os.environ.get("TEST_ACP_REFUSAL_LOCK") != "1", reason="exclusive approvals-lock window not selected")
+def test_refused_client_mcp_setup_over_acpx(runs) -> None:
+    """Opt-in: acquire the shared lock only in a separately authorized exclusive window."""
+    run = runs("refusal")
+    assert run["results"]["acpxVersion"] == json.loads((FIXTURE / "package.json").read_text(encoding="utf-8"))["dependencies"]["acpx"]
+    provenance = [row for row in run["trace"] if row.get("message") == "debug trace session provenance"]
+    assert len(provenance) == 1
+    assert Path(provenance[0]["data"]["optimus_acp_file"]).resolve().is_relative_to((REPO / "src").resolve())
+    assert run["stub"] == []

@@ -144,7 +144,7 @@
 | Owner | Reviewer CLI invocation prefix | Owner's stronger second opinion | Never call through the CLI |
 |---|---|---|---|
 | Claude | Codex: `codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="high"' -s read-only` | latest Fable 5.x | GPT-6.x Astra |
-| Codex | Claude: `claude -p --model claude-opus-5-5 --effort high --permission-mode plan` | latest GPT-6.x Astra | Fable 5.x |
+| Codex | Claude: `claude -p --model claude-opus-5-6 --effort high --permission-mode plan` | GPT-6.3 Astra | Fable 5.x |
 
 - Pass the model and effort explicitly on every reviewer CLI call, including resumed sessions; never rely on a CLI's default model. If the named model fails, report it, and do not substitute another model without operator direction.
 - For a stronger second opinion, the owner uses its own vendor's model from the table. Never reach the other vendor's premium model through its CLI: it is expensive, and its usage is not visible to the operator.

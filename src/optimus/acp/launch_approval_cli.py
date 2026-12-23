@@ -61,6 +61,7 @@ from optimus.acp.operator_paths import (
     WorkspaceRuntimeRootError,
     bootstrap_workspace_runtime_root,
     resolve_authorized_operator_paths,
+    resolve_workspace_root,
 )
 from optimus.acp.trusted_paths import (
     TrustedOperatorRoots,
@@ -306,9 +307,8 @@ def main(argv: list[str] | None = None) -> int:
         _parse_args(["--help"])
         return 0
 
-    workspace_root = Path(args.workspace_root).resolve()
-
     try:
+        workspace_root = resolve_workspace_root(Path(args.workspace_root))
         if args.command == "approve":
             return _cmd_approve(
                 workspace_root,
@@ -1175,7 +1175,7 @@ def _cmd_run_gateway(
     """
     _require_tty()
 
-    config_root = workspace_root.resolve()
+    config_root = resolve_workspace_root(workspace_root)
     env_gateway_path = config_root / ".env.gateway"
     if not env_gateway_path.is_file():
         print(
