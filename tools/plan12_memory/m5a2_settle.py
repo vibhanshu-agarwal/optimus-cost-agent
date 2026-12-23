@@ -109,8 +109,8 @@ def _cited(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[st
             found = [r for r in replies if r[0].endswith("/v1/query" if name else "/v1/querybatch") and (r[1] == ask or not name)]
             said = (seen[part]["response_sha256"], seen[part]["request_started_utc"])  # of one reply, not each of some reply
             yield "live_observations", said, {(digest, time) for _url, _request, digest, time in found}
-            for _url, request, digest, _time in found:
-                if digest == said[0]:  # what it quotes of that reply is there
+            for _url, request, digest, time in found:
+                if (digest, time) == said:  # what it quotes of that reply is there
                     yield from (("live_observations", one, [its]) for one, its in _of(part, seen, request, bodies[digest]))
 
 

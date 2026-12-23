@@ -19,6 +19,7 @@ import pytest
 
 from context_engine import gradle_dependency
 from context_engine.dependency_evidence import SUPPORT_SCHEMA
+from tests.unit.tools import test_coverage_products as products
 from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a2_qualify as qualify
@@ -104,7 +105,9 @@ def _head(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev2, "_codec_blob", lambda repository: "c" * 40)
     monkeypatch.setattr(ev2, "_changed_files", lambda repository, *bound: "")
     monkeypatch.setattr(ev2, "_foreign_code", lambda repository: "")
-    monkeypatch.setattr(qualify, "candidate", lambda repository: "hex:" + "e" * 64)
+    monkeypatch.setattr(
+        qualify, "candidate", lambda repository, commit="HEAD": "hex:" + ("e" if commit in ("HEAD", "a" * 40) else "0") * 64
+    )
 
 
 def _load(repo: Path, kit: Path, output: Path | None = None) -> ev2.Verified:
@@ -3491,11 +3494,35 @@ def _spent(kit: Path) -> bool:
     return key.with_name(f"opened-{_hex(key.read_bytes()).removeprefix('hex:')}.json").exists()
 
 
-def _suite_run(kit: Path, output: str = "", coverage: Any = None) -> list[dict[str, str]]:
-    output = output or "FAILED tests/a.py::b[x y] - assert 1 - 2\n= 1 failed, 22 passed, 3 skipped in 9.1s =\n"
-    held = {"out": output.encode(), "cov": ev1.canonical(coverage or {"totals": {"covered_lines": 3}})}
+_FAILED = "FAILED tests/a.py::b[x y]\r\n1 failed, 1 passed, 3 warnings in 9.1s (0:00:09)\r\n"  # as Windows writes it, with no reason
+
+
+def _suite_run(kit: Path, output: str = _FAILED, exit_code: int = 1, run: Any = None, **report: Any) -> list[dict[str, str]]:
+    """What a full suite leaves: its output, the coverage gate's report, the coverage export and the session's own record."""
+    coverage = ev1.canonical({"meta": products._meta(products._DURING)})
+    session = products._full_run(exit_status=exit_code, **(run or {}))
+    told = products._gate_report(hashlib.sha256(coverage).hexdigest(), passed=not exit_code, **report)
+    text = (
+        f"= run={products._full_run()['run_id']} =\n1 failed, 2 passed in 0.1s\n= short test summary info =\n{output}"  # a test's own run
+    )
+    held = {"out": text.encode(), "gate": ev1.canonical(told), "cov": coverage, "run": ev1.canonical(session)}
     paths = {name: f"kit/logs/{name}-{_hex(data)[4:20]}" for name, data in held.items()}
     return [{"kit_path": paths[name], **_write(kit.parent / paths[name], data)} for name, data in held.items()]
+
+
+def _floor(kit: Path) -> list[dict[str, str]]:
+    """A run whose coverage is below a floor too: that is no failed test."""
+    evidence = _suite_run(kit)
+    path = kit.parent / evidence[1]["kit_path"]
+    told = json.loads(path.read_bytes())
+    told["verdict"]["failures"].append("optimus 79% < 80%")
+    under = "kit/logs/gate-under.json"
+    return [evidence[0], {"kit_path": under, **_write(kit.parent / under, ev1.canonical(told))}, *evidence[2:]]
+
+
+def _offset() -> str:
+    text = products._DURING.astimezone().strftime("%z")
+    return f"{text[:3]}:{text[3:]}"
 
 
 def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str, Any]:
@@ -3513,6 +3540,7 @@ def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str
         body |= {"verdict": "PASS", "evidence": [log]}
         if name == "suite":  # it failed, and the receipt says how that was judged
             body |= {"verdict": "FAIL", "judged": {"tests/a.py::b[x y]": "the ceiling, #1"}, "evidence": _suite_run(kit)}
+            body |= {"utc_offset": _offset()}
         if name in own:
             told = f"kit/logs/{name}-{_hex(ev1.canonical(own[name]))[4:20]}.json"
             body |= {"evidence": [{"kit_path": told, **_write(kit.parent / told, ev1.canonical(own[name]))}]}
@@ -3681,15 +3709,23 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
         (receipt("redis", verdict="FAIL", disposition="known"), "no released run"),
         (receipt("suite", verdict="UNKNOWN"), "no released run"),
         *(
-            (receipt("suite", **told), "judged under an issue")
+            (receipt("suite", **told), "receipt suite does not hold")
             for told in (
                 {"evidence": [good["native"]["plain"]] * 2},
-                {"evidence": _suite_run(kit)[:1]},
+                {"evidence": _suite_run(kit)[:3]},
                 {"evidence": _suite_run(kit)[::-1]},
-                {"evidence": _suite_run(kit, coverage={"totals": {}})},
+                {"evidence": _suite_run(kit, run={"completeness": "TRUNCATED"})},  # judged, and its record is still not whole
+                {"evidence": _suite_run(kit, run={"run_id": "20261005T010000-522-c0c0c0"})},  # another session's output
+                {"evidence": _suite_run(kit, worktree_dirty=True)},
+                {"evidence": _suite_run(kit, coverage={"coverage_json_sha256": "0" * 64})},
+                {"evidence": _suite_run(kit, git_head="b" * 40, git_head_after="b" * 40, run={"head": "b" * 40})},  # another candidate's
+                {"evidence": _floor(kit)},
                 {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n= 2 failed, 22 passed in 9.1s =\n")},  # one is not named
+                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n= 22 passed, 1 error in 9.1s =\nERROR c\n")},
                 {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n")},  # cut off
+                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n1 failed, 22 passed\n")},
                 {"evidence": _suite_run(kit, "= 22 passed in 9.1s =\n")},
+                {"utc_offset": None},
                 {"verdict": "PASS"},
                 {"judged": None},
                 {"judged": {"tests/a.py::b[x y]": "pending review"}},
@@ -3722,7 +3758,7 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
     ]
     loaded = _load(repo, kit)
     qualify.check_opening(loaded, good)
-    passed = receipt("suite", verdict="PASS", judged={}, evidence=_suite_run(kit, "= 22 passed in 9.1s =\n"))
+    passed = receipt("suite", verdict="PASS", judged={}, evidence=_suite_run(kit, "= 22 passed in 9.1s =\n", 0))
     qualify.check_opening(loaded, {**good, **passed})
     for change, reason in cases:
         with pytest.raises(ev2.Refused, match=reason):
@@ -3856,7 +3892,7 @@ def test_the_questions_are_the_roster_asked_in_full_and_hold_no_answer(tmp_path:
         ({"graph": {**graph, "inputs": {**graph["inputs"], "ask": {}}}}, "graph: does not say what to ask"),
         *(
             ({"uv": _form("uv-inventory", inputs={"ask": {"module": ".", "target": {"groups": groups}}})}, "uv: a target that is not")
-            for groups in (["docs", "dev"], ["dev", "dev"])
+            for groups in (["docs", "dev"], ["dev", "dev"], ["Dev_Test"])
         ),
         ({"readers": {**readers, "inputs": {**readers["inputs"], "ask": {"x": 1}}}}, "readers: the question does not say"),
         ({"readers": {**readers, "inputs": {**readers["inputs"], "controls": ["gone"]}}}, "no pinned control gone"),

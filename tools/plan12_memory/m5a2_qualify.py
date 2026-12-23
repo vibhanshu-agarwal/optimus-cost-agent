@@ -16,11 +16,14 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any, Final
 
+from packaging.utils import canonicalize_name
+
 from context_engine.maven_model import parse_coordinate
 from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a_evaluate as m5a1
 from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json
+from tools.testing import coverage_products
 
 PREFLIGHT_SCHEMA: Final = "plan12-memory-m5a2.preflight.v1"
 GOLD_SCHEMA: Final = "plan12-memory-m5a2.gold.v1"
@@ -38,9 +41,9 @@ RUNTIME_FLOOR: Final = 24
 WARM_SECONDS: Final = 5
 
 
-def candidate(repository: Path) -> str:
+def candidate(repository: Path, commit: str = "HEAD") -> str:
     """One digest of every tracked byte a run executes or is pinned by. A record added elsewhere does not change it."""
-    command = ["git", "-C", str(repository), "ls-tree", "-r", "HEAD", "--", *CANDIDATE]
+    command = ["git", "-C", str(repository), "ls-tree", "-r", commit, "--", *CANDIDATE]
     return sha256(subprocess.run(command, capture_output=True, check=True).stdout)
 
 
@@ -70,8 +73,8 @@ def check_questions(loaded: ev2.Verified) -> None:
             faults.append(f"{name}: does not say what to ask")
         target = (form["inputs"].get("ask") or {}).get("target")
         lists = [one for one in target.values() if isinstance(one, list)] if isinstance(target, dict) else []
-        if any(one != sorted(set(one)) for one in lists):  # an answer lists them so, and is compared with these
-            faults.append(f"{name}: a target that is not in the rule's order")
+        if any(one != sorted({canonicalize_name(str(word)) for word in one}) for one in lists):  # an answer lists them so
+            faults.append(f"{name}: a target that is not in the rule's order and spelling")
         if str(form["mirrors"]) in ("5", "6") and graph_beside(questions, form) is None:
             faults.append(f"{name}: no question for the graph its answer points into")
         controls = form["inputs"].get("controls", [])
@@ -210,22 +213,37 @@ def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> list[b
         raise Refused(f"receipt {name} names no evidence")
     data = [_entry(loaded, one, f"receipt {name}'s evidence") for one in evidence]
     if name == "suite":
-        _suite(data, failed, receipt.get("judged"))
+        _suite(loaded, data, receipt)
     return data
 
 
-def _suite(evidence: Sequence[bytes], failed: bool, judged: Any) -> None:
-    """The full suite's own output, then its coverage report as JSON: it ran, and the issue of each test that failed is named."""
+def _suite(loaded: ev2.Verified, evidence: Sequence[bytes], receipt: Mapping[str, Any]) -> None:
+    """The full suite's output, then the coverage gate's report, its coverage export and the session's own record: one whole run of
+    this candidate, bound by the repository's own rules, whose one allowed problem is a failed test that has an issue."""
     try:
-        output, coverage = (data.decode("utf-8", "replace") for data in evidence)
-        said = re.findall(r"^=* ?(?:(\d+) failed, )?\d+ passed\b", output, re.M)
-        tests = set(re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", output, re.M))
-        whole = len(said) == 1 and int(said[0] or 0) == len(tests) and strict_json(coverage.encode())["totals"]["covered_lines"] > 0
-    except KeyError, TypeError, ValueError:
-        whole = False
-    issues = judged if isinstance(judged, dict) else {}
-    if not whole or failed is not bool(tests) or set(issues) != tests or not all(re.search(r"#\d+", str(one)) for one in issues.values()):
-        raise Refused("receipt suite is not of one whole run with its coverage, each failed test judged under an issue")
+        output, report, coverage, record = evidence
+        text = "\n".join(output.decode("utf-8", "replace").splitlines()).rpartition("short test summary info")[2]  # tests print their own
+        [ended] = re.findall(r"^(?:=+ )?((?:\d+ \w+, )*\d+ \w+) in [\d.]+s\b", text, re.M)
+        counts = {word: int(count) for count, word in (one.split(" ") for one in ended.split(", "))}
+        told = re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", text, re.M)
+        ran, session = strict_json(report), strict_json(record)
+        side = coverage_products.Side("suite", ran, coverage, (session,), str(receipt.get("utc_offset")))
+        problems = coverage_products._side_problems(side, [])
+        if told:  # that one alone: a coverage floor missed beside it reads otherwise
+            problems = [one for one in problems if not one.startswith("suite: the gate failed (full suite exit 1),")]
+        if sum(counts.get(word, 0) for word in ("failed", "error", "errors")) != len(told) or session["run_id"].encode() not in output:
+            problems.append("the output is not all of that session's")
+        if candidate(loaded.repository, ran["run"]["git_head"]) != receipt["candidate"]:
+            problems.append("the run was of another candidate")
+    except (AttributeError, KeyError, TypeError, ValueError, subprocess.CalledProcessError) as error:
+        raise Refused(f"receipt suite does not hold one whole run: {_where(error)}") from None
+    issues = receipt.get("judged") or {}
+    if (receipt["verdict"] == "FAIL") is not bool(told) or set(issues) != set(told):
+        problems.append("its verdict is not the run's, or not each failed test is judged")
+    if not all(re.search(r"#\d+", str(one)) for one in issues.values()):
+        problems.append("a failed test is judged under no issue")
+    if problems:
+        raise Refused(f"receipt suite does not hold: {'; '.join(problems)}")
 
 
 def _own_record(evidence: Sequence[bytes], schema: str, digest: str, label: str) -> dict[str, Any]:

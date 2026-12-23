@@ -460,6 +460,10 @@ def test_a_digest_or_a_time_is_the_one_of_the_source_that_its_field_names(tmp_pa
         assert [field for field, one, gives in cited if one not in gives] == ["live_observations"], change
     more = reply(osv + "batch", {"queries": ask, "page": 2}, 5, "[]")  # a digest of one reply and the time of another are of none
     paged = dataclasses.replace(loaded, controls={**controls, "replies": {"kind": "transport", "payload": [*transport, more]}})
+    twin = reply(osv + "batch", {"queries": [ask[0]]}, 5, slots)  # the same body to another request, at another time
+    twins = dataclasses.replace(loaded, controls={**controls, "replies": {"kind": "transport", "payload": [*transport, twin]}})
+    cited = settle._cited(twins, {"mirrors": "7", "inputs": synthetic}, {"live_observations": seen})
+    assert all(one in gives for _field, one, gives in cited)
     for second, right in ((told[2]["request_started_utc"], True), (more["observed_utc"], False)):
         mixed = {"live_observations": {**seen, "batch": {**seen["batch"], "request_started_utc": second}}}
         cited = settle._cited(paged, {"mirrors": "7", "inputs": synthetic}, mixed)
