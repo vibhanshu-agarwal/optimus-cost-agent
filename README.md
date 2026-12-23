@@ -176,8 +176,22 @@ or PR and record it in `.github/dependency-audit-exceptions.json`. Each record
 requires `package`, `version`, `advisory` (the reported ID, matched case-insensitively), `rationale`,
 `owner` (GitHub login), `approval` (issue or PR URL), and `expires`
 (`YYYY-MM-DD`, effective at 00:00 UTC). Reviewers verify the recorded approval.
-Each exception covers one exact pin and advisory. Expired, malformed and
-duplicate records fail the audit. Remove the record when the fix lands.
+Each exception covers one exact pin and primary advisory ID. An exception is
+stale when its expiry date is at or before the later of the UTC dates at scan
+start and at the audit decision. Malformed and duplicate records always fail.
+
+| Audit result | Effect |
+| --- | --- |
+| Active exception matches a finding | The exact finding receives exception credit. |
+| Stale record matches a live finding | The record receives zero credit, a stale warning is emitted, and the unexcepted finding blocks the audit. |
+| Stale record has no matching finding | The record receives zero credit and a stale warning is emitted. The audit can pass if the scan is complete and there are no unexcepted findings. |
+| Invalid policy or incomplete audit | The audit fails. |
+
+The named owner removes the record when the fixed version is pinned. Record any
+remaining stale warning on the owning issue and target triage within one working
+day. A live unexcepted finding blocks every PR and main until it is fixed or a
+fresh exception is independently reviewed and explicitly approved. Exceptions
+never renew automatically.
 
 The required CI secret-scan step enumerates Git-tracked text files under every
 `src/` package and runs the scanner over that inventory. It rejects an empty

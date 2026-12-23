@@ -1,6 +1,6 @@
 import json
 import sys
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from subprocess import CompletedProcess
 from types import SimpleNamespace
 
@@ -124,8 +124,7 @@ def exception_record():
     }
 
 
-def policy(tmp_path, *records):
-    path = tmp_path / "exceptions.json"
+def write_policy(path, *records):
     path.write_text(json.dumps({"exceptions": records}), encoding="utf-8")
     return path
 
@@ -133,43 +132,59 @@ def policy(tmp_path, *records):
 def test_exact_pin_and_advisory_required(tmp_path, exception_record):
     today = date(2026, 11, 24)
     advisory = {("pillow", "13.0.0", "PYSEC-2026-1")}
-    base = audit.read_exceptions(policy(tmp_path), today)
-    assert advisory - base == advisory
-    reviewed = audit.read_exceptions(policy(tmp_path, exception_record), today)
-    assert not (advisory - reviewed)
+    path = tmp_path / "exceptions.json"
+    assert audit.read_exceptions(write_policy(path)) == {}
+    reviewed = audit.read_exceptions(write_policy(path, exception_record))
+    assert reviewed == {("pillow", "13.0.0", "PYSEC-2026-1"): date(2026, 12, 1)}
+    active, stale = audit.partition_exceptions(reviewed, today)
+    assert active == advisory
+    assert not stale
     for field, value in [
         ("package", "colorama"),
         ("version", "13.1.0"),
         ("advisory", "PYSEC-2026-2"),
     ]:
         edited = exception_record | {field: value}
-        exemptions = audit.read_exceptions(policy(tmp_path, edited), today)
-        assert advisory - exemptions == advisory
+        exceptions = audit.read_exceptions(write_policy(path, edited))
+        active, stale = audit.partition_exceptions(exceptions, today)
+        assert advisory.isdisjoint(active)
+        assert not stale
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("field", "value", "reason"),
     [
-        ("expires", "2026-11-24"),
-        ("expires", "20261125"),
-        ("expires", "2026-02-30"),
-        ("owner", 42),
-        ("owner", ""),
-        ("rationale", " "),
-        ("approval", "https://example.org/700"),
+        ("expires", "20261125", "invalid exception expiry date"),
+        ("expires", "2026-02-30", "invalid exception expiry date"),
+        ("expires", "1900-02-29", "invalid exception expiry date"),
+        ("expires", " ", "incomplete exception record"),
+        ("owner", 42, "incomplete exception record"),
+        ("owner", "", "incomplete exception record"),
+        ("owner", "bad owner", "invalid exception owner"),
+        ("rationale", " ", "incomplete exception record"),
+        ("approval", "https://example.org/700", "invalid exception approval reference"),
+        ("approval", "https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/5#fragment", "invalid exception approval reference"),
+        ("advisory", "PYSEC-2026-1\n::error::private", "invalid advisory ID"),
+        ("package", "pillow / private", "invalid dependency pin"),
+        ("version", "13.0.0\n::error::private", "invalid dependency pin"),
     ],
 )
-def test_exception_requires_current_review_metadata(tmp_path, exception_record, field, value):
-    path = policy(tmp_path, exception_record | {field: value})
-    with pytest.raises(audit.AuditError):
-        audit.read_exceptions(path, date(2026, 11, 24))
+def test_exception_requires_current_review_metadata(exception_path, exception_record, monkeypatch, capsys, field, value, reason):
+    freeze_audit_clock(monkeypatch, datetime(2026, 12, 2, tzinfo=UTC))
+    write_policy(exception_path, exception_record | {field: value})
+    monkeypatch.setattr(audit, "scan", lambda *_: pytest.fail("invalid policy reached the scan"))
+
+    assert audit.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"Dependency audit failed: {reason}\n"
 
 
 def test_duplicate_exceptions_are_invalid(tmp_path, exception_record):
     normalized_duplicate = exception_record | {"package": "Pillow", "advisory": "pysec-2026-1"}
-    path = policy(tmp_path, exception_record, normalized_duplicate)
+    path = write_policy(tmp_path / "exceptions.json", exception_record, normalized_duplicate)
     with pytest.raises(audit.AuditError, match="duplicate"):
-        audit.read_exceptions(path, date(2026, 11, 24))
+        audit.read_exceptions(path)
 
 
 @pytest.mark.parametrize("field", ["owner", "extra"])
@@ -179,7 +194,7 @@ def test_exception_requires_exact_fields(tmp_path, exception_record, field):
     else:
         exception_record[field] = "unexpected"
     with pytest.raises(audit.AuditError, match="incomplete"):
-        audit.read_exceptions(policy(tmp_path, exception_record), date(2026, 11, 24))
+        audit.read_exceptions(write_policy(tmp_path / "exceptions.json", exception_record))
 
 
 @pytest.mark.parametrize(
@@ -187,13 +202,18 @@ def test_exception_requires_exact_fields(tmp_path, exception_record, field):
     [
         ('{"exceptions": [], "extra": true}', "invalid exception policy"),
         ('{"exceptions": [], "exceptions": []}', "duplicate JSON field"),
+        ('{"exceptions": [{"owner": "one", "owner": "two"}]}', "duplicate JSON field"),
+        ('{"exceptions": [', "could not read, parse or complete the audit"),
     ],
 )
-def test_exception_document_rejects_extra_or_duplicate_keys(tmp_path, document, reason):
-    path = tmp_path / "exceptions.json"
-    path.write_text(document, encoding="utf-8")
-    with pytest.raises(audit.AuditError, match=reason):
-        audit.read_exceptions(path, date(2026, 11, 24))
+def test_exception_document_rejects_extra_or_duplicate_keys(exception_path, monkeypatch, capsys, document, reason):
+    exception_path.write_text(document, encoding="utf-8")
+    monkeypatch.setattr(audit, "scan", lambda *_: pytest.fail("invalid policy reached the scan"))
+
+    assert audit.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"Dependency audit failed: {reason}\n"
 
 
 @pytest.fixture
@@ -202,6 +222,188 @@ def exception_path(lockfile, monkeypatch):
     directory = lockfile.parent / ".github"
     directory.mkdir()
     return directory / "dependency-audit-exceptions.json"
+
+
+def freeze_audit_clock(monkeypatch, scan_start, decision=None):
+    clock = iter((scan_start, scan_start if decision is None else decision))
+
+    class FrozenTime:
+        @staticmethod
+        def now(tz):
+            assert tz is UTC
+            return next(clock)
+
+    monkeypatch.setattr(audit, "datetime", FrozenTime)
+
+
+@pytest.mark.parametrize(
+    ("expires", "excepted", "expected_stderr"),
+    [
+        pytest.param(
+            "2000-02-27",
+            0,
+            "Expired exception: pillow==13.0.0 PYSEC-2026-1\nUnexcepted advisory: pillow==13.0.0 PYSEC-2026-1\n",
+            id="yesterday",
+        ),
+        pytest.param(
+            "2000-02-28",
+            0,
+            "Expired exception: pillow==13.0.0 PYSEC-2026-1\nUnexcepted advisory: pillow==13.0.0 PYSEC-2026-1\n",
+            id="today",
+        ),
+        pytest.param("2000-02-29", 1, "", id="tomorrow-leap-day"),
+    ],
+)
+def test_cli_counts_only_exceptions_that_are_still_current(
+    exception_path, exception_record, monkeypatch, capsys, expires, excepted, expected_stderr
+):
+    freeze_audit_clock(monkeypatch, datetime(2000, 2, 28, tzinfo=UTC))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    write_policy(exception_path, exception_record | {"expires": expires})
+    audited = []
+
+    def scan(pins, _temp):
+        audited.append(pins.copy())
+        return {("pillow", "13.0.0", "PYSEC-2026-1")}
+
+    monkeypatch.setattr(audit, "scan", scan)
+    assert audit.main() == (0 if excepted else 1)
+    assert audited == [{("colorama", "0.4.6"), ("pillow", "13.0.0"), ("pillow", "13.1.0")}]
+    captured = capsys.readouterr()
+    summary = f"Dependency audit: 3 pins audited, 1 advisories, {excepted} excepted\n"
+    annotation = "::warning::Expired dependency-audit exceptions: 1. See the audit log and .github/dependency-audit-exceptions.json.\n"
+    assert captured.out == (summary if excepted else summary + annotation)
+    assert captured.err == expected_stderr
+
+
+@pytest.mark.parametrize(
+    ("scan_start", "decision"),
+    [
+        pytest.param(
+            datetime(2000, 2, 28, 23, 59, 59, tzinfo=UTC),
+            datetime(2000, 2, 29, tzinfo=UTC),
+            id="expires-during-scan",
+        ),
+        pytest.param(
+            datetime(2000, 2, 29, tzinfo=UTC),
+            datetime(2000, 2, 28, 23, 59, 59, tzinfo=UTC),
+            id="backward-clock",
+        ),
+    ],
+)
+def test_cli_uses_later_utc_date_for_expiry(exception_path, exception_record, monkeypatch, capsys, scan_start, decision):
+    freeze_audit_clock(monkeypatch, scan_start, decision)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    write_policy(exception_path, exception_record | {"expires": "2000-02-29"})
+    monkeypatch.setattr(audit, "scan", lambda *_: {("pillow", "13.0.0", "PYSEC-2026-1")})
+
+    assert audit.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == "Dependency audit: 3 pins audited, 1 advisories, 0 excepted\n"
+    assert captured.err == ("Expired exception: pillow==13.0.0 PYSEC-2026-1\nUnexcepted advisory: pillow==13.0.0 PYSEC-2026-1\n")
+
+
+@pytest.mark.parametrize(
+    ("findings", "unexcepted"),
+    [
+        pytest.param(set(), "", id="advisory-absent"),
+        pytest.param({("pillow", "13.1.0", "PYSEC-2026-1")}, "Unexcepted advisory: pillow==13.1.0 PYSEC-2026-1\n", id="different-version"),
+        pytest.param(
+            {("pillow", "13.0.0", "CVE-2026-1234")}, "Unexcepted advisory: pillow==13.0.0 CVE-2026-1234\n", id="different-primary-id"
+        ),
+    ],
+)
+def test_cli_reports_stale_key_independent_of_current_findings(exception_path, exception_record, monkeypatch, capsys, findings, unexcepted):
+    freeze_audit_clock(monkeypatch, datetime(2000, 2, 29, tzinfo=UTC))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    write_policy(exception_path, exception_record | {"expires": "2000-02-28"})
+    monkeypatch.setattr(audit, "scan", lambda *_: findings)
+
+    assert audit.main() == int(bool(unexcepted))
+    captured = capsys.readouterr()
+    assert captured.out == f"Dependency audit: 3 pins audited, {len(findings)} advisories, 0 excepted\n"
+    assert captured.err == ("Expired exception: pillow==13.0.0 PYSEC-2026-1\n" + unexcepted)
+
+
+@pytest.mark.parametrize("github_actions", [False, True], ids=["local", "actions"])
+def test_cli_reports_only_sorted_stale_keys_and_fixed_annotation(exception_path, exception_record, monkeypatch, capsys, github_actions):
+    freeze_audit_clock(monkeypatch, datetime(2000, 2, 29, tzinfo=UTC))
+    if github_actions:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    else:
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    stale = exception_record | {
+        "package": "Pillow",
+        "advisory": "pysec-2026-1",
+        "expires": "2000-02-28",
+        "rationale": "Private fixture metadata\n::error::unexpected annotation",
+    }
+    removed = stale | {"package": "Old_Package", "version": "v1.0"}
+    active = exception_record | {"package": "colorama", "version": "0.4.6", "expires": "2000-03-01"}
+    write_policy(exception_path, stale, removed, active)
+    findings = {("pillow", "13.0.0", "PYSEC-2026-1"), ("pillow", "13.1.0", "PYSEC-2026-2"), ("colorama", "0.4.6", "PYSEC-2026-1")}
+    monkeypatch.setattr(audit, "scan", lambda *_: findings)
+
+    assert audit.main() == 1
+    captured = capsys.readouterr()
+    summary = "Dependency audit: 3 pins audited, 3 advisories, 1 excepted\n"
+    annotation = "::warning::Expired dependency-audit exceptions: 2. See the audit log and .github/dependency-audit-exceptions.json.\n"
+    assert captured.out == (summary + annotation if github_actions else summary)
+    assert captured.err == (
+        "Expired exception: old-package==1.0 PYSEC-2026-1\n"
+        "Expired exception: pillow==13.0.0 PYSEC-2026-1\n"
+        "Unexcepted advisory: pillow==13.0.0 PYSEC-2026-1\n"
+        "Unexcepted advisory: pillow==13.1.0 PYSEC-2026-2\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("expiry", "duplicate_expiry"),
+    [
+        pytest.param("2000-02-29", "2000-03-01", id="stale-then-active"),
+        pytest.param("2000-03-01", "2000-02-29", id="active-then-stale"),
+        pytest.param("2000-02-27", "2000-02-29", id="stale-then-stale"),
+    ],
+)
+def test_cli_rejects_normalized_duplicates_before_scan(exception_path, exception_record, monkeypatch, capsys, expiry, duplicate_expiry):
+    freeze_audit_clock(monkeypatch, datetime(2000, 2, 29, tzinfo=UTC))
+    first = exception_record | {"package": "Sample_Package", "advisory": "PYSEC-2026-1", "expires": expiry}
+    duplicate = first | {"package": "sample-package", "advisory": "pysec-2026-1", "expires": duplicate_expiry}
+    write_policy(exception_path, first, duplicate)
+    monkeypatch.setattr(audit, "scan", lambda *_: pytest.fail("duplicate policy reached the scan"))
+
+    assert audit.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "Dependency audit failed: duplicate advisory exception\n"
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        pytest.param(
+            CompletedProcess([], audit.INVALID_PYPI_RESPONSE, "", "private upstream data"),
+            "could not verify PyPI release advisory data",
+            id="unavailable",
+        ),
+        pytest.param(report(dependency()), "auditor returned 1 of 2 expected pins", id="missing-pin"),
+        pytest.param(
+            CompletedProcess([], 0, "private malformed report", ""),
+            "could not read, parse or complete the audit",
+            id="malformed",
+        ),
+    ],
+)
+def test_cli_keeps_scan_failure_visible_with_stale_exception(exception_path, exception_record, monkeypatch, capsys, result, message):
+    freeze_audit_clock(monkeypatch, datetime(2000, 2, 29, tzinfo=UTC))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    write_policy(exception_path, exception_record | {"expires": "2000-02-28"})
+    monkeypatch.setattr(audit.subprocess, "run", lambda *_, **__: result)
+
+    assert audit.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"Dependency audit failed: {message}\n"
 
 
 def test_cli_audits_all_batches_and_keeps_vendor_output_private(exception_path, monkeypatch, capsys):
@@ -224,20 +426,14 @@ def test_cli_audits_all_batches_and_keeps_vendor_output_private(exception_path, 
     assert audit.main() == 1
     assert calls == [["colorama==0.4.6", "pillow==13.0.0"], ["pillow==13.1.0"]]
     captured = capsys.readouterr()
-    assert "3 pins audited, 1 advisories, 0 excepted" in captured.out
+    assert captured.out == "Dependency audit: 3 pins audited, 1 advisories, 0 excepted\n"
     assert captured.err == "Unexcepted advisory: pillow==13.1.0 PYSEC-2026-1\n"
 
 
 @pytest.mark.parametrize("has_unexcepted", [False, True])
 def test_cli_applies_only_the_reviewed_exception(exception_path, exception_record, monkeypatch, capsys, has_unexcepted):
-    class FrozenTime:
-        @staticmethod
-        def now(tz):
-            return datetime(2000, 1, 1, tzinfo=tz)
-
-    monkeypatch.setattr(audit, "datetime", FrozenTime)
-    reviewed_exception = exception_record | {"expires": "2000-01-02"}
-    exception_path.write_text(json.dumps({"exceptions": [reviewed_exception]}), encoding="utf-8")
+    freeze_audit_clock(monkeypatch, datetime(2000, 1, 1, tzinfo=UTC))
+    write_policy(exception_path, exception_record | {"expires": "2000-01-02"})
     findings = {("pillow", "13.0.0", "PYSEC-2026-1")}
     if has_unexcepted:
         findings.add(("pillow", "13.1.0", "PYSEC-2026-1"))
@@ -245,7 +441,7 @@ def test_cli_applies_only_the_reviewed_exception(exception_path, exception_recor
 
     assert audit.main() == int(has_unexcepted)
     captured = capsys.readouterr()
-    assert f"3 pins audited, {len(findings)} advisories, 1 excepted" in captured.out
+    assert captured.out == f"Dependency audit: 3 pins audited, {len(findings)} advisories, 1 excepted\n"
     assert captured.err == ("Unexcepted advisory: pillow==13.1.0 PYSEC-2026-1\n" if has_unexcepted else "")
 
 

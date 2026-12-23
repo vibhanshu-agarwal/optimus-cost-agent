@@ -4867,17 +4867,17 @@
     {
       "key": "tools.check_dependency_audit:main:stderr_export",
       "policy": "safe-by-construction",
-      "rationale": "Only fixed diagnostics, pin counts and normalized public package, version and advisory IDs reach stderr. Raw tool output and exception metadata stay private.",
-      "sanitizer": "validated public identities or fixed diagnostics; no raw auditor output retention",
-      "test_node": "tests/unit/tools/test_check_dependency_audit.py::test_cli_audits_all_batches_and_keeps_vendor_output_private",
+      "rationale": "Expired and unexcepted messages contain only validated, normalized public package names, versions and primary advisory IDs. Audit failures use fixed diagnostics or validated public names and counts. Raw policy and auditor data, expiry dates, owners, rationale and approval references are excluded. The test_cli_audits_all_batches_and_keeps_vendor_output_private test also verifies that raw vendor output stays private.",
+      "sanitizer": "validated public identities, numeric counts or fixed diagnostics",
+      "test_node": "tests/unit/tools/test_check_dependency_audit.py::test_cli_reports_only_sorted_stale_keys_and_fixed_annotation",
       "evidence_tier": "unit"
     },
     {
       "key": "tools.check_dependency_audit:main:stdout_export",
       "policy": "safe-by-construction",
-      "rationale": "Only the audited pin, advisory and accepted exception counts reach stdout.",
-      "sanitizer": "validated public identities or fixed diagnostics; no raw auditor output retention",
-      "test_node": "tests/unit/tools/test_check_dependency_audit.py::test_cli_audits_all_batches_and_keeps_vendor_output_private",
+      "rationale": "Stdout carries only audited pin, advisory and active match counts. On Actions a single fixed annotation adds the stale count and a static direction to the audit log and policy file. No record, finding or upstream text enters the annotation.",
+      "sanitizer": "numeric counts and fixed messages only",
+      "test_node": "tests/unit/tools/test_check_dependency_audit.py::test_cli_reports_only_sorted_stale_keys_and_fixed_annotation",
       "evidence_tier": "unit"
     },
     {
