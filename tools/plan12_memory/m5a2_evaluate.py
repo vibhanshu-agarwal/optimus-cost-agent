@@ -584,13 +584,15 @@ def _session(
     name: str,
     rows: Mapping[tuple[str, str, str], Mapping[str, Any]] | None = None,
     outage: str | None = None,
+    clock: int | None = None,
 ) -> Iterator[tuple[Any, dict[str, Any]]]:
     """The host's dependency service over `files` and `exchanges`. A request nothing answers makes the case unprojected
-    when the session closes: an unmatched fixture is never a product answer (design D5). `outage` is why it has no support rows."""
+    when the session closes: an unmatched fixture is never a product answer (design D5). `outage` is why it has no support rows,
+    `clock` the time it starts at, else the corpus's own."""
     transport = _counted(exchanges, name)
     # a release file captured later fills a gap and never moves the clock: every other reply would be stale by it
     times = [reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None]
-    start = max((at for at in times if not _late(loaded, at)), default=max(times, default=None))
+    start = clock or max((at for at in times if not _late(loaded, at)), default=max(times, default=None))
     record: dict[str, Any] = {
         "hits": transport.hits,
         "misses": transport.misses,
@@ -622,8 +624,14 @@ def mirror_session(
     # a case whose subject is a real group (case 3: only Boot starters have notes) still never answers over a capture
     if shared and {url for _method, url, _digest in exchanges} & {row.get("url") for row in loaded.index["exchanges"]}:
         raise Unprojected("a synthetic reply for a URL the corpus also serves")
+    # a mirror is one moment, its own replies': no rule tells its author that a reply is out of date (Fable's code review, 3 and 4)
+    times = [reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None]
+    clock = max(times, default=None)
+    if clock is not None and clock - min(times) > 3_600_000:  # the product's shortest limit is six hours
+        raise Unprojected("a mirror's replies were observed more than an hour apart")
     # every advice asks for Spring Cloud's versions and, for a Boot version, Initializr: a mirror may not make up what was captured
-    exchanges |= {k: reply for k, reply in corpus_exchanges(loaded).items() if k[1].startswith(ADVICE_ASKS) and k not in exchanges}
+    asked = {k: reply for k, reply in corpus_exchanges(loaded).items() if k[1].startswith(ADVICE_ASKS) and k not in exchanges}
+    exchanges |= {k: reply if clock is None else dataclasses.replace(reply, observed_ms=clock) for k, reply in asked.items()}
     environ = dict(m5a1._APPROVED_POLICY)
     if direct:
         environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE"] = "true"
@@ -633,7 +641,7 @@ def mirror_session(
         environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS"] += ",pypi.org"
         environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "".join(f",pypi.{name}" for name in names)
     encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
-    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows) as (session, record):
+    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows, clock=clock) as (session, record):
         record["synthetic_groups"] = groups
         yield session, record
 
@@ -1006,13 +1014,16 @@ def _filtered(replay: Any) -> Any:
 def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
     manifest, the same nodes, the same edges each with the scope of its path, printed or not, and each node's scope the one the product
-    gives it. A printed edge has its node's scope unless `unprinted` states what it has instead. The tree's test and provided part is outside the graph (`omissions`)."""
+    gives it. A printed edge has its node's scope unless `unprinted` states what it has instead. The tree's test and provided part is outside
+    the graph (`omissions`), but not a component Maven keeps below it because that is nearer: it widens that one to its runtime path's scope."""
     from optimus.context.dependency_native import input_manifest
 
     root = report["root"]
     listed = {node: scope for node, scope in report["nodes"]}
     nodes = {node: scope for node, scope in listed.items() if scope not in ("test", "provided")}
-    edges = {(source, target) for source, target in report["edges"] if target in nodes or target not in listed}
+    edges = {
+        (source, target) for source, target in report["edges"] if source in {root, *nodes} and (target in nodes or target not in listed)
+    }
     unprinted = {(source, target, scope) for source, target, scope in report["unprinted"]}
     stated = {(source, target) for source, target, _scope in unprinted}
     product = {(str(edge.source), str(edge.target), edge.scope) for edge in closure.edges}
@@ -1029,7 +1040,7 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         and {root, *nodes} == {str(node) for node in closure.nodes}
         and edges <= {(source, target) for source, target, _scope in product}
         and product == unprinted | {(source, target, nodes.get(target)) for source, target in edges - stated}
-        and set(nodes) == {target for _source, target in edges}
+        and set(nodes) == {target for _source, target in edges | stated}
         and nodes == scopes
     )
 
@@ -1362,14 +1373,25 @@ def _observe2(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
     unknown = form["inputs"].get("unknown_starter")
     if not isinstance(unknown, str) or not unknown:
         raise Unprojected("a case 2 form without an unknown starter")
-    advice, result, estimate, _record = _advised(loaded, form)
+    advice, result, estimate, record = _advised(loaded, form)
+    if unknown in _mapped_starters(loaded, record, advice.baseline.boot):
+        raise Unprojected("Initializr maps the unknown starter")
     stopped = estimate.closure.frontier or result.frontier
-    record = {
+    observed = {
         **_classified(advice, result),
         "unknown_capability": {"declared": any(unknown in declaration for declaration in advice.declarations)},
         "coverage": m5a1.codec.word("coverage", "incomplete" if stopped else "complete"),
     }
-    return successor_notes(record, _estimate_notes(estimate), str(estimate.root))
+    return successor_notes(observed, _estimate_notes(estimate), str(estimate.root))
+
+
+def _mapped_starters(loaded: Verified, record: Mapping[str, Any], boot: str) -> frozenset[str]:
+    """The starter ids in the Initializr reply the session read for ``boot``."""
+    from context_engine.dependency_evidence import parse_boot_dependencies
+
+    url = f"https://start.spring.io/dependencies?bootVersion={boot}"
+    bodies = [corpus_exchanges(loaded)[key].body for key in dict.fromkeys(record["matched"]) if key[1] == url]
+    return frozenset(name for body in bodies for name in parse_boot_dependencies(body, boot).starters)
 
 
 def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
@@ -1468,7 +1490,9 @@ def impact_record(result: Any, made: Sequence[tuple[Sequence[Any], Any]]) -> dic
         [(changes, impact)] = made
         if tuple(rows[1:]) != impact_rows(impact):
             raise Unprojected("the impact rows shown are not the comparison's")
-        record["changed"] = [[change.key, change.before, change.after] for change in changes]
+        record["changed"] = sorted(
+            [change.key, change.before, change.after] for change in changes
+        )  # the product reads imported groups first
         record["types"] = sorted(
             ({"name": u.name, "change": "removed" if u.removed else "differs", "files": sorted(u.files)} for u in impact.types),
             key=lambda entry: entry["name"],

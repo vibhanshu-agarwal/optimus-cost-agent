@@ -1229,6 +1229,31 @@ def test_a_scope_the_run_states_takes_the_place_of_the_one_its_tree_implies() ->
     assert not agrees(*proven, ("b", "x", "compile"))
 
 
+def test_a_component_kept_below_a_test_dependency_is_still_in_the_graph() -> None:
+    """Fable's code review, 2: Maven keeps the nearest `x`, below the test `t`, and widens it to the scope of its farther compile path."""
+    from optimus.context.dependency_native import input_manifest
+
+    report = {
+        "root": "r",
+        "files": {},
+        "nodes": [["a", "compile"], ["b", "compile"], ["t", "test"], ["x", "compile"], ["y", "compile"]],
+        "edges": [["r", "a"], ["a", "b"], ["r", "t"], ["t", "x"], ["x", "y"]],
+        "unprinted": [["b", "x", "compile"]],
+    }
+
+    def agrees(*edges: tuple[str, str], **change: Any) -> bool:
+        closure = SimpleNamespace(
+            nodes=["r", "a", "b", "x", "y"], edges=[SimpleNamespace(source=a, target=b, scope="compile") for a, b in edges]
+        )
+        return ev2.native_agrees({**report, **change}, input_manifest(ev2._native_recipe(), {}), closure)
+
+    right = (("r", "a"), ("a", "b"), ("b", "x"), ("x", "y"))
+    assert agrees(*right)
+    assert not agrees(*right, ("t", "x"))  # the test part's own request is no edge of the graph
+    assert not agrees(*right[:-1])
+    assert not agrees(*right, unprinted=[])  # nothing says which runtime path reaches `x`
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -2729,7 +2754,8 @@ def test_case_2_tells_current_stale_and_missing_rows_apart(tmp_path: Path) -> No
     controls = ev2.regression_controls(loaded, {name: forms[name] for name in facts})
     assert set(controls.values()) == {"PASS"}, controls
     known = {**forms["plain"], "inputs": {**forms["plain"]["inputs"], "unknown_starter": "cloud-config-client"}}
-    assert ev2.project_form(loaded, known, {})["unknown_capability"] == {"declared": False}  # the declaration names the artifact
+    with pytest.raises(ev2.Unprojected, match="Initializr maps the unknown starter"):  # a declaration names the artifact, not this id
+        ev2.project_form(loaded, known, {})
     both = {**forms["outage"], "inputs": {**forms["outage"]["inputs"], "controls": ["current"]}}
     with pytest.raises(ev2.Unprojected, match="outage names support rows"):
         ev2.project_form(loaded, both, {})
@@ -2873,6 +2899,16 @@ def test_an_impact_in_another_wording_is_no_answer(tmp_path: Path) -> None:
         ev2.impact_record(dataclasses.replace(result, status="failed"), made)
 
 
+def test_an_impacts_changes_are_sorted_whatever_the_project_imports(tmp_path: Path) -> None:
+    """Fable's code review, 1: the product compares imported groups first, the rule says sorted."""
+    result, [(changes, impact)] = ev2._observe_impact(
+        _java_world(tmp_path), _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"})
+    )
+    other = dataclasses.replace(changes[0], key="a.tools:kit")
+    record = ev2.impact_record(result, [((*changes, other), impact)])
+    assert [change[0] for change in record["changed"]] == ["a.tools:kit", f"{A}:lib"]
+
+
 def _impact_rows(impact: Any) -> tuple[str, ...]:
     from context_engine.dependency_impact import impact_rows
 
@@ -2999,6 +3035,37 @@ def test_the_generated_controls_reach_every_scored_field(kind: str) -> None:
     for label, wrong, gate in runs:
         scored = ev2.score(kind, wrong, base, codec2.SHAPES[kind], ev2.mirror_cell(kind))
         assert scored["status"] == "FAIL" and gate in scored["gates"], (label, scored)
+
+
+def test_a_mirrors_clock_is_its_own_replies(tmp_path: Path) -> None:
+    """Fable's code review, 3 and 4: a mirror's replies were judged at the corpus's time or at their own, by their date alone, and
+    no rule tells an author that one is out of date."""
+    from optimus_gateway.dependency_fixture import _epoch_ms
+
+    loaded = _java_world(tmp_path)
+    form = _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"})
+    before = ev2.project_form(loaded, form, {})
+
+    def dated(when: str, of: tuple[str, ...] = ("models", "jars")) -> ev2.Verified:
+        controls = dict(loaded.controls)
+        for name in of:
+            controls[name] = {**controls[name], "payload": [{**row, "observed_utc": when} for row in controls[name]["payload"]]}
+        return dataclasses.replace(loaded, controls=controls)
+
+    clocks: list[Any] = []
+    real = ev1._host_session
+
+    def seen(world: Any, files: Any, transport: Any, policy: Any, start: Any, *rest: Any) -> Any:
+        clocks.append((start, {reply.observed_ms for reply in transport.exchanges.values()}))
+        return real(world, files, transport, policy, start, *rest)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ev1, "_host_session", seen)
+        for when in ("2026-11-01T09:00:00.000000Z", "2027-03-01T09:00:00.000000Z"):  # before the corpus, and after the evaluation date
+            assert ev2.project_form(dated(when), form, {}) == before
+            assert clocks.pop() == (_epoch_ms(when), {_epoch_ms(when)})
+    with pytest.raises(ev2.Unprojected, match="more than an hour apart"):
+        ev2.project_form(dated("2026-11-01T09:00:00.000000Z", ("jars",)), form, {})
 
 
 def test_a_release_file_captured_later_fills_a_gap_and_never_moves_the_clock(tmp_path: Path) -> None:
