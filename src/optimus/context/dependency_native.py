@@ -37,6 +37,7 @@ from context_engine.maven_model import MAX_POM_BYTES, CoordinateRejected, PomRej
 from context_engine.native_answers import NATIVE_INPUT, NATIVE_LABEL, NativeReport
 from context_engine.native_reports import (
     MAX_REPORT_BYTES,
+    Copied,
     NativeGraph,
     ReportRefused,
     check_maven_log,
@@ -153,7 +154,7 @@ REASONS: Final = {
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
     "changing_build": "a plugin or version catalog of the Gradle build comes from a folder that was not looked at",
     "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
-    "hidden_marker": "the project looks for a file that is in the workspace but not in the copy",
+    "hidden_marker": "the project uses a file that an ignore rule or the file policy keeps out of the copy",
     "outside_maven": "the Maven build, or your Maven settings, use a file or folder outside the workspace, or one they do not name plainly",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
@@ -600,7 +601,7 @@ class NativeChecks:
                     raise NativeUnavailable("outside_maven")
             except OSError, ReportRefused:
                 raise NativeUnavailable("local_repository") from None
-            name, reads, copied = "Maven", self._shown(repository), self._copied(files)
+            name, reads, copied = "Maven", self._shown(repository), self._copied(files, check)
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             digests["elsewhere"] = self._elsewhere(repository, jdk.resolve(), home.resolve(), check, trust_times=trust_times)
             if recipe.name == COMPILE:
@@ -707,11 +708,21 @@ class NativeChecks:
         base = Path(stated.get("home", ""))
         # what that Python itself runs when uv asks it for its version
         own = [base / "Lib"] if sys.platform == "win32" else sorted(base.parent.glob("lib/python*"))
-        names = [
-            f"{entry.name}:{self._outside(entry) if entry.suffix in ('.pth', '.py') else ''}"
-            for folder in packages
-            for entry in _entries(folder)
-        ] + [self._outside(folder / "sitecustomize.py") for folder in own]
+        names = (
+            [
+                f"{entry.name}:{self._outside(entry) if entry.suffix in ('.pth', '.py') else ''}"
+                for folder in packages
+                for entry in _entries(folder)
+            ]
+            + [  # they say which package a module is of, and its version
+                f"{file.parent.name}/{file.name}:{self._file_digest(file, trust_times=trust_times)}"
+                for folder in packages
+                for entry in _entries(folder)
+                for file in (entry / "METADATA", entry / "RECORD", entry / "top_level.txt", entry / "direct_url.json")
+                if file.is_file()
+            ]
+            + [self._outside(folder / "sitecustomize.py") for folder in own]
+        )
         digests = {
             "uv": self._file_digest(Path(found).resolve(), trust_times=trust_times),
             "python": self._file_digest(python, trust_times=trust_times),
@@ -786,17 +797,46 @@ class NativeChecks:
             return True
         return False
 
-    def _copied(self, files: Mapping[str, str]) -> Callable[[str], bool]:
-        """Whether the copy has what the workspace has at a path: it lacks what the file policy leaves out, and empty folders."""
+    def _copied(self, files: Mapping[str, str], check: Callable[[], None]) -> Copied:
+        """What the copy has: it lacks what the file policy leaves out, and empty folders."""
         there = {
             os.path.normcase(os.path.join(*(path.split("/")[:length] or ["."]))) for path in files for length in range(path.count("/") + 2)
         }
 
-        def copied(path: str) -> bool:
+        def copied(path: str, below: str | None = None) -> bool:
             path = os.path.normpath(path.lstrip("/\\"))
-            return os.path.normcase(path) in there or not os.path.lexists(self._root / path)
+            if below is None:
+                return os.path.normcase(path) in there or not os.path.lexists(self._root / path)
+            for folder, _, names in os.walk(self._root / path, followlinks=True):
+                check()
+                inner = os.path.relpath(folder, self._root)
+                if any(
+                    name.lower().endswith(below) and os.path.normcase(os.path.normpath(os.path.join(inner, name))) not in there
+                    for name in names
+                ):
+                    return False
+            return True
 
         return copied
+
+    def _reject_left_out(self, taken: bytes, files: Mapping[str, str], check: Callable[[], None]) -> None:
+        """Refuses what Gradle answered when a project that took part has a build file, or a repository a file, that the copy lacks."""
+        copied = self._copied(files, check)
+        try:
+            named = [(kind, path or ".") for kind, path in map(json.loads, taken.decode().splitlines())]
+        except ValueError, TypeError:
+            raise NativeUnavailable("malformed") from None
+        for kind, path in named:
+            check()
+            if kind == "repository":
+                if not copied(path) or not copied(path, ""):
+                    raise NativeUnavailable("hidden_marker")
+                continue
+            for folder in (path, _under(path, "buildSrc")):
+                here = self._root / folder
+                scripts = [name for name in os.listdir(here) if _GRADLE_SCRIPT.search(name)] if here.is_dir() else []
+                if not all(copied(_under(folder, name)) for name in (*scripts, *_BUILD_INPUTS[GRADLE_RESOLUTION])):
+                    raise NativeUnavailable("hidden_input")
 
     def _outside_parents(
         self,
@@ -805,7 +845,7 @@ class NativeChecks:
         repository: Path,
         settings: list[bytes],
         check: Callable[[], None],
-        copied: Callable[[str], bool],
+        copied: Copied,
     ) -> str:
         """The parents `compile` takes from the local repository, by content. It answers for one JDK, so nothing it is made from may name
         another, or a compiler program."""
@@ -1098,7 +1138,7 @@ class NativeChecks:
                 raise CommandStopped("cancelled", "cancelled")
 
         try:
-            result = self._result(recipe, finished, scratch, prepared.build_files)
+            result = self._result(recipe, finished, scratch, prepared, unless_cancelled)
             after = self._tool(recipe, invocation.root, prepared.build_files, prepared.files, check=unless_cancelled, trust_times=True)
             if after != prepared.tool:
                 raise NativeUnavailable("environment_changed")
@@ -1125,7 +1165,9 @@ class NativeChecks:
                 return replace(result, note=f"{result.note}; the report may not have been kept for later answers")
         return result
 
-    def _result(self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, kept: Mapping[str, bytes]) -> NativeResult:
+    def _result(
+        self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, prepared: Prepared, check: Callable[[], None]
+    ) -> NativeResult:
         report = scratch / "out" / "report.json"
         if finished.returncode != 0:
             for reason in ("changing_build", "outside_build", "other_tasks"):  # the host's own init script stopped the build
@@ -1138,12 +1180,13 @@ class NativeChecks:
         if recipe.name == UV_IMPORT:
             return _import_result(data)
         if recipe.name == MAVEN_TREE:
-            judge = self._maven_risk(recipe, kept)
+            judge = self._maven_risk(recipe, prepared.build_files)
             log = _read_whole(scratch / "out" / "log", MAX_OUTPUT_FILE_BYTES).decode("utf-8", "replace")
             check_maven_log(log, realm=frozenset(_pins()), output=report.as_posix())
             graph = maven_graph(data)
             judge(graph)
         else:
+            self._reject_left_out(_read_whole(scratch / "out" / "taken", MAX_REPORT_BYTES), prepared.files, check)
             graph = gradle_graph(data)
         return NativeResult("resolved", note=f": {len(graph.nodes) - 1} selected components", graph=graph)
 
@@ -1560,6 +1603,19 @@ def buildInputs = { repositories ->
     if (repositories.any { (it.hasProperty('url') && it.url?.scheme == 'file' && elsewhere(new File(it.url))) ||
             (it.hasProperty('dirs') && it.dirs.any(elsewhere)) }) moving()
 }
+// the host compares each project and repository that took part with what the workspace has there
+def taken = { kind, folders ->
+    folders.collect { it.canonicalFile.toPath() }.findAll { it.startsWith(work) }.each {
+        def path = work.relativize(it).toString().replace(File.separator, '/')
+        new File(output.parentFile, 'taken').append(JsonOutput.toJson([kind, path]) + '\\n', 'UTF-8')
+    }
+}
+def takenFrom = { repositories ->
+    taken('repository', repositories.collectMany {
+        def urls = [it.hasProperty('url') ? it.url : null] + (it.hasProperty('artifactUrls') ? it.artifactUrls : [])
+        urls.findAll { url -> url?.scheme == 'file' }.collect { url -> new File(url) } + (it.hasProperty('dirs') ? it.dirs : [])
+    })
+}
 def inside = { folders -> if (!folders.every { it.canonicalFile.toPath().startsWith(work) }) refuse('outside_build') }
 
 // the host has read every script for what it names; these catch what code put together, a project's place before it is evaluated
@@ -1569,6 +1625,9 @@ gradle.settingsEvaluated { settings ->
     buildInputs(settings.pluginManagement.repositories)
     buildInputs(settings.buildscript.repositories)
     def shared = settings.hasProperty('dependencyResolutionManagement') ? settings.dependencyResolutionManagement : null
+    takenFrom(settings.pluginManagement.repositories)
+    takenFrom(settings.buildscript.repositories)
+    if (shared) takenFrom(shared.repositories)
     if (shared && (gradle.parent != null || shared.hasProperty('versionCatalogs') && shared.versionCatalogs.size() > 0)) {
         buildInputs(shared.repositories)
     }
@@ -1576,10 +1635,15 @@ gradle.settingsEvaluated { settings ->
 gradle.projectsEvaluated {
     gradle.rootProject.allprojects.each {
         buildInputs(it.buildscript.repositories)
+        takenFrom(it.buildscript.repositories)
+        takenFrom(it.repositories)
         if (gradle.parent != null) buildInputs(it.repositories)  // buildSrc, or an included build
     }
 }
-gradle.projectsLoaded { inside(gradle.rootProject.allprojects.collectMany { [it.projectDir, it.buildFile] }) }
+gradle.projectsLoaded {
+    taken('project', gradle.rootProject.allprojects*.projectDir)
+    inside(gradle.rootProject.allprojects.collectMany { [it.projectDir, it.buildFile] })
+}
 gradle.taskGraph.whenReady { graph ->
     inside(gradle.includedBuilds*.projectDir)
     if (gradle.parent == null) {
@@ -1679,6 +1743,9 @@ def check(name, locked, here, taken_for):
     found = sorted({re.sub(r"[-_.]+", "-", d).lower() for d in metadata.packages_distributions().get(name.split(".")[0], [])})
     if len(found) != 1:
         return ("ambiguous" if found else "not_installed"), "", ""
+    own = str(getattr(metadata.distribution(found[0]), "_path", ""))
+    if not own or not all(within(os.path.join(own, name)) for name in ("", "METADATA", "RECORD", "top_level.txt", "direct_url.json")):
+        return "other_source", found[0], ""  # what it says of itself is written elsewhere
     version = metadata.version(found[0])
     if found[0] not in locked:
         return "not_locked", found[0], version

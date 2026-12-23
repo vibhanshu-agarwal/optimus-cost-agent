@@ -165,6 +165,7 @@ class Fake:
         self.exit = 0
         self.runs: list[tuple[Invocation, dict[str, str], dict[str, bytes]]] = []
         self.during: Any = lambda: None
+        self.taken: list[tuple[str, str]] = [("project", "")]
 
     @staticmethod
     def put(file: Path, text: str) -> None:
@@ -178,6 +179,8 @@ class Fake:
         output = f"{invocation.scratch}/out/report.json"
         if self.report is not None:
             Path(output).write_text(json.dumps(self.report), encoding="utf-8")
+        taken = "".join(json.dumps(one) + "\n" for one in self.taken)
+        Path(invocation.scratch, "out/taken").write_text(taken, encoding="utf-8")
         realm = "".join(f"[DEBUG]   Included: {name}\n" for name in dependency_native._pins())
         log = f"[DEBUG] Populating class realm plugin>{TREE_PLUGIN}\n{realm}{MOJO.format(output=output)}{self.log}"
         output_to.write(log.encode())
@@ -356,6 +359,7 @@ COMPILER = (
     "</configuration></plugin></plugins></build>"
 )
 LIFECYCLE = "<build><plugins><plugin><artifactId>maven-{}-plugin</artifactId><configuration>{}</configuration></plugin></plugins></build>"
+TOP = "<groupId>org.y</groupId><artifactId>top</artifactId><version>1</version>"
 CHILD = "<parent><groupId>org.y</groupId><artifactId>top</artifactId><version>1</version><relativePath/></parent>"
 
 
@@ -778,6 +782,101 @@ def test_a_marker_for_plugins_alone_matters_to_compile_only(fake: Fake) -> None:
     assert fake.bound(MAVEN).binding and refused(fake, BUILD) == "hidden_marker"
 
 
+SHOWN = "<build><plugins><plugin><artifactId>maven-dependency-plugin</artifactId><configuration><excludes>v:x</excludes></configuration></plugin></plugins></build>"
+
+
+@pytest.mark.parametrize("more", [SHOWN, "<build><extensions><extension><artifactId>e</artifactId></extension></extensions></build>"])
+def test_a_marker_that_changes_what_the_tree_says_matters(fake: Fake, more: str) -> None:
+    fake.put(fake.root / ".git/HEAD", "")
+    said = ON_A_FILE.format("${basedir}/.git").replace("</activation>", f"</activation>{more}")
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{said}</project>"))
+    assert refused(fake, MAVEN) == "hidden_marker"
+
+
+@pytest.mark.parametrize(("marker", "fine"), [("../repo", False), ("repo", True)])
+def test_a_parents_marker_may_not_leave_the_copy_from_its_own_folder(fake: Fake, marker: str, fine: bool) -> None:
+    said = ON_A_FILE.format(f"${{basedir}}/{marker}").replace("</activation>", f"</activation>{BROUGHT}")
+    above = POM.replace("<groupId>g</groupId><artifactId>app</artifactId><version>1-SNAPSHOT</version>", TOP)
+    fake.put(fake.root / "pom.xml", above.replace("</project>", f"<packaging>pom</packaging>{said}</project>"))
+    child = CHILD.replace("<relativePath/>", "<relativePath>../../pom.xml</relativePath>")
+    fake.put(fake.root / "apps/web/pom.xml", POM.replace("</project>", f"{child}</project>"))
+    if fine:
+        assert fake.bound("maven-tree module=apps/web").binding
+    else:
+        assert refused(fake, "maven-tree module=apps/web") == "outside_maven"
+
+
+@pytest.mark.parametrize("name", ["revision", "sha1", "changelist"])
+def test_a_path_with_a_version_from_the_command_line_is_not_settled(fake: Fake, name: str) -> None:
+    fake.put(fake.root / ".mvn/maven.config", f"-D{name}=2\n")
+    more = SDK.format(f"${{basedir}}/vendor/sdk-${{{name}}}.jar") + f"<properties><{name}>1</{name}></properties>"
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{more}</project>"))
+    assert refused(fake, MAVEN) == "outside_maven"
+
+
+@pytest.mark.parametrize(
+    ("more", "hidden", "fine"),
+    [
+        (SOURCES.format("generated"), "generated/A.java", False),
+        ("", "src/main/java/gen/A.java", False),
+        ("", "src/main/java/.DS_Store", True),
+        (SOURCES.format("empty"), "empty/", True),
+        ("", "src/test/java/A.java", True),
+        ("", "src/main/resources/local.properties", True),
+        ("", "target/generated-sources/A.java", True),
+        ("<build><filters><filter>own.properties</filter></filters></build>", "own.properties", False),
+        (LIFECYCLE.format("compiler", "<arg>-processorpath</arg><arg>lib/p.jar</arg>"), "lib/p.jar", False),
+        (LIFECYCLE.format("compiler", "<compileSourceRoot>more</compileSourceRoot>"), "more/A.java", False),
+        (LIFECYCLE.format("compiler", "<generatedSourcesDirectory>target/made</generatedSourcesDirectory>"), "target/made/A.java", True),
+    ],
+)
+def test_compile_needs_every_source_in_the_copy(fake: Fake, more: str, hidden: str, fine: bool) -> None:
+    fake.put(fake.root / "src/main/java/B.java", "")
+    fake.put(fake.root / "more/B.java", "")
+    fake.put(fake.root / ".gitignore", f"{hidden}\n")
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{more}</project>"))
+    if hidden.endswith("/"):
+        (fake.root / hidden).mkdir()
+    else:
+        fake.put(fake.root / hidden, "")
+    assert fake.bound(MAVEN).binding
+    if fine:
+        assert fake.bound(BUILD).binding
+    else:
+        assert refused(fake, BUILD) == "hidden_marker"
+
+
+def test_a_jdks_file_is_none_of_the_workspace(fake: Fake) -> None:
+    fake.put(fake.root / ".gitignore", "release\n")
+    fake.put(fake.root / "release", "")
+    said = ON_A_FILE.format("${java.home}/release").replace("</activation>", f"</activation>{BROUGHT}")
+    fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{said}</project>"))
+    assert fake.bound(MAVEN).binding
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "hidden", "reason"),
+    [
+        ("repository", "vendor", "vendor/v/sdk/1/sdk-1.pom", "hidden_marker"),
+        ("repository", "vendor", "other/sdk-1.pom", ""),
+        ("project", "lib", "lib/build.gradle", "hidden_input"),
+        ("project", "lib", "lib/own.gradle.kts", "hidden_input"),
+        ("project", "lib", "lib/gradle.properties", "hidden_input"),
+        ("project", "lib", "lib/local.properties", ""),
+        ("project", "lib", "other/build.gradle", ""),
+        ("project", "", "buildSrc/build.gradle", "hidden_input"),
+    ],
+)
+def test_what_took_part_in_a_gradle_build_must_be_in_the_copy(fake: Fake, kind: str, path: str, hidden: str, reason: str) -> None:
+    fake.report = GRAPH
+    fake.put(fake.root / ".gitignore", f"/{hidden}\n")
+    fake.put(fake.root / hidden, "")
+    fake.put(fake.root / "vendor/readme", "")
+    fake.taken = [(kind, path)]
+    result = fake.run(fake.bound(GRADLE))
+    assert (result.state, result.reason) == (("unresolved", reason) if reason else ("resolved", ""))
+
+
 @pytest.mark.parametrize("name", ["maven.repo.local", "java.io.tmpdir", "user.dir", "user.home", "java.home"])
 def test_a_property_with_a_name_of_the_hosts_settles_nothing(fake: Fake, tmp_path: Path, name: str) -> None:
     more = SDK.format(f"${{{name}}}/com/x.jar") + f"<properties><{name}>/opt/unused</{name}></properties>"
@@ -799,7 +898,7 @@ def test_no_more_parents_are_read_than_the_limit() -> None:
 
     app = {"pom.xml": POM.replace("</project>", f"{CHILD}</project>").encode()}
     with pytest.raises(ReportRefused, match="pom_unread"):
-        compiler_risk("pom.xml", app, released, lambda _: False, copied=lambda _: True)
+        compiler_risk("pom.xml", app, released, lambda _: False, copied=lambda *_: True)
     assert len(read) < 40
 
 

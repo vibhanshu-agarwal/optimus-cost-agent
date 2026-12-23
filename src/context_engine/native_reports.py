@@ -6,13 +6,14 @@ is refused whole; a part of one is never kept."""
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from html import escape
 from html.entities import name2codepoint
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
@@ -406,10 +407,15 @@ _UNSET: Final = re.compile(r"\$\{env\.(?!SYSTEM|WINDIR|TE?MP|PATH|PROCESSOR|LC_|
 _SUPPLIED: Final = re.compile(
     r"maven\.(?:home|conf|repo\.local|build\.version)|settings\.security|output(?:Type|File)|classworlds\.conf|library\.jansi\.path|"
     r"java\.(?:home|io\.tmpdir|class\.path|library\.path|vendor(?:\..+)?)|user\..+|(?:file|path|line)\.(?:separator|encoding)|"
-    r"sun\..+|env\..+"
+    r"sun\..+|env\..+|revision|sha1|changelist"  # the last three from the project's own .mvn/maven.config
 )
 _SHAPES: Final = {"dependencies", "dependencyManagement", "properties", "distributionManagement", "repositories"}
 Released = Callable[[str, str, str], bytes | None]
+
+
+class Copied(Protocol):
+    def __call__(self, path: str, below: str | None = None) -> bool:
+        """Whether the copy has what the workspace has at a path; with `below`, each file under it whose name ends so."""
 
 
 def reject_outside(
@@ -419,33 +425,57 @@ def reject_outside(
     settings: Iterable[bytes] = (),
     *,
     compiles: bool,
-    copied: Callable[[str], bool],
+    copied: Copied,
 ) -> None:
     """Refuses a module of which Maven itself would read or write a path outside the workspace copy: a system dependency, the file that
     switches a profile on, and for `compile` the folders of the build. Its parents count, from its own folder, and so do the properties
-    of `settings`. What another plugin does with its settings is the project's own build code. Refuses too when a path of the workspace
-    decides about a profile or a dependency and `copied` says that the copy lacks what is there."""
+    of `settings`. What another plugin does with its settings is the project's own build code. Refuses too when `copied` says that the
+    copy lacks what is there: for a profile or a system dependency, and for `compile` its sources and what the compiler is told of."""
     named = _with_parents(pom, files.get(pom), files, released)
     chain = [document for _, document in named]
     values = _values([*chain, *map(_xml, settings)])
     values["java.home"] = {_ROOT, *values.get("java.home", ())}  # looked at in full for the approval
     depth = pom.count("/")
     for document in chain:
-        for text, several in _maven_paths(document, compiles=compiles):
+        for _, text, several in _maven_paths(document, compiles=compiles):
             for one in _spelled(text, values):
                 # an argument can hold a path, or several; one that starts with a drive leads there
                 parts = [word for word in re.split(r"[\s=,;:\"']+", one) if word.strip("\\/")] if several else [one]
                 if (several and re.search(r"(?:^|[\s=,;:\"'])[A-Za-z]:", one)) or any(_leaves(part, depth) for part in parts):
                     raise ReportRefused("outside_maven")
     own = pom.rpartition("/")[0]
+    values["java.home"] = {_NO_PLACE}  # none of the workspace's
+
+    def lies(one: str, folders: set[str]) -> set[str]:
+        # the build's root is the module's folder or one above it
+        above = {"/".join(own.split("/")[:length]) for length in range(own.count("/") + 2)} if one.startswith(_ROOT) else folders
+        return set() if one.startswith(_NO_PLACE) else {posixpath.normpath(f"./{folder}/{one.lstrip(_ROOT + _MODULE)}") for folder in above}
+
     for source, document in named:
-        folders = {own, source.rpartition("/")[0]} if isinstance(source, str) else {own}  # a switch counts from the POM that has it
-        for field in _file_fields(document, every=compiles):
+        beside = source if isinstance(source, str) else None
+        for field in _file_fields(document, (lambda _: True) if compiles else _shows):
+            switch = _tag(field) != "systemPath"  # it counts from the POM that has it
             for one in _spelled((field.text or "").strip(), values):
-                # the build's root is the module's folder or one above it
-                above = {"/".join(own.split("/")[:length]) for length in range(own.count("/") + 2)} if one.startswith(_ROOT) else folders
-                if not all(copied(f"{folder}/{one.lstrip(_ROOT + _MODULE)}") for folder in above):
+                if switch and beside is not None and _leaves(one, beside.count("/")):
+                    raise ReportRefused("outside_maven")
+                if not all(map(copied, lies(one, {own, beside.rpartition("/")[0]} if switch and beside is not None else {own}))):
                     raise ReportRefused("hidden_marker")
+    if not compiles:
+        return
+    made = {path for one in _spelled("${project.build.directory}", values) for path in lies(one, {own})}
+    asked = {path for one in _spelled("${project.build.sourceDirectory}", values) for path in lies(one, {own})}  # by default too
+    for tag, text, several in (path for document in chain for path in _maven_paths(document, compiles=True)):
+        if tag not in ("filter", "configuration"):
+            continue
+        for one in _spelled(text, values):
+            words = [word for word in re.split(r"[\s=,;:\"']+", one) if word.strip("\\/")] if several else [one]
+            paths = {path for word in words for path in lies(word, {own})}
+            paths = {path for path in paths if not any(f"{path}/".startswith(f"{folder}/") for folder in made)}  # the build makes them
+            if not all(map(copied, paths)):
+                raise ReportRefused("hidden_marker")
+            asked |= paths
+    if not all(copied(path, ".java") for path in asked):
+        raise ReportRefused("hidden_marker")
 
 
 def pom_note(data: bytes) -> tuple[str, bool, bool]:
@@ -464,9 +494,21 @@ def pom_note(data: bytes) -> tuple[str, bool, bool]:
     return "" if parent is None else (parent.text or "").strip(), bool(named), any("${" in text for text in named)
 
 
-def _file_fields(document: Any, *, every: bool = False) -> list[Any]:
-    """Where a POM names a file that Maven looks at: a system dependency, or the switch of a profile, `every` one or those that can change
-    what the POM brings."""
+def _brings(profile: Any) -> bool:
+    """Whether a profile can change what its POM brings."""
+    return not _SHAPES.isdisjoint(map(_tag, profile))
+
+
+def _shows(profile: Any) -> bool:
+    """The same, or what the tree plugin says of it."""
+    return _brings(profile) or any(
+        _tag(element) in ("extension", "extensions") or (element.text or "").strip() == "maven-dependency-plugin"
+        for element in profile.iter()
+    )
+
+
+def _file_fields(document: Any, wanted: Callable[[Any], bool] = _brings) -> list[Any]:
+    """Where a POM names a file that Maven looks at: a system dependency, or the switch of a `wanted` profile."""
     profiles = document.findall("{*}profiles/{*}profile")
     plugins = "{*}build/{*}plugins/{*}plugin/", "{*}build/{*}pluginManagement/{*}plugins/{*}plugin/"
     fields = [
@@ -476,7 +518,7 @@ def _file_fields(document: Any, *, every: bool = False) -> list[Any]:
         for field in part.findall(f"{place}{{*}}dependencies/{{*}}dependency/{{*}}systemPath")
     ]
     for profile in profiles:
-        if every or not _SHAPES.isdisjoint(map(_tag, profile)):
+        if wanted(profile):
             fields += [field for file in profile.findall("{*}activation/{*}file") for field in file if _tag(field) in ("exists", "missing")]
     if len(fields) > _MAX_SPELLINGS:
         raise ReportRefused("outside_maven")
@@ -630,8 +672,8 @@ def switches_on_a_file(data: bytes) -> bool:
     return any(True for _ in _maven_paths(_xml(data), compiles=False))
 
 
-def _maven_paths(document: Any, *, compiles: bool) -> Iterator[tuple[str, bool]]:
-    """Each path Maven itself takes from a POM, and whether the text may hold several among other words."""
+def _maven_paths(document: Any, *, compiles: bool) -> Iterator[tuple[str, str, bool]]:
+    """The kind of each path Maven itself takes from a POM, its text, and whether the text may hold several among other words."""
     above = {child: element for element in document.iter() for child in element}
     for element in document.iter():
         tag, parent = _tag(element), above.get(element)
@@ -646,11 +688,11 @@ def _maven_paths(document: Any, *, compiles: bool) -> Iterator[tuple[str, bool]]
                 or (tag == "filter" and holder == "filters")
             )
         ):
-            yield (element.text or "").strip(), False
+            yield tag, (element.text or "").strip(), False
         elif compiles and tag == "plugin" and any(_tag(i) == "artifactId" and (i.text or "").strip() in _LIFECYCLE for i in element):
             for item in element.iter():
                 if _tag(item) == "configuration":
-                    yield from ((value.text or "", True) for value in item.iter())
+                    yield from (("configuration", value.text or "", True) for value in item.iter())
 
 
 def _spelled(text: str, values: Mapping[str, set[str]]) -> Iterator[str]:
@@ -694,7 +736,7 @@ def compiler_risk(
     exists: Callable[[str], bool],
     settings: Iterable[bytes] = (),
     *,
-    copied: Callable[[str], bool],
+    copied: Copied,
 ) -> dict[str, bytes]:
     """Refuses a reactor of which any POM names a compiler of its own, a parent from the local repository included: `released` reads one.
     Returns those parents. `exists` is `maven_project_risk`'s."""

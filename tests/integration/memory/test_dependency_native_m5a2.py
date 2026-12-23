@@ -533,6 +533,27 @@ def test_another_projects_task_of_the_same_name_is_not_the_hosts(session: Sessio
     assert result is not None and result.reason == "other_tasks"
 
 
+@pytest.mark.parametrize(
+    ("hidden", "reason"),
+    [("repo/", "hidden_marker"), ("lib/build.gradle", "hidden_input"), ("", "")],
+)
+@pytest.mark.parametrize("place", ["project", "settings"])
+def test_gradle_does_not_answer_for_a_workspace_the_copy_lacks_a_part_of(session: Session, hidden: str, reason: str, place: str) -> None:
+    """Without that part Gradle has an answer too, another one."""
+    published(session, "lib", "1.0")
+    repository = 'repositories { maven { url = uri("$rootDir/repo") } }\n'
+    shared = f"dependencyResolutionManagement {{ {repository} }}\n" if place == "settings" else ""
+    session.put("settings.gradle", f"includeBuild 'logic'\n{shared}rootProject.name = 'top'\ninclude 'app', 'lib'\n")
+    session.put("logic/settings.gradle", "")
+    session.put("logic/build.gradle", "")
+    session.put("lib/build.gradle", "")
+    session.put("app/build.gradle", GRADLE.format(SLF4J_GRADLE) + (repository if place == "project" else ""))
+    session.put("lib/readme", "")
+    session.put(".gitignore", f"build/\n{hidden}\n")
+    _, result = session.run(HOST_TASK)
+    assert result is not None and (result.state, result.reason) == (("unresolved", reason) if reason else ("resolved", ""))
+
+
 def test_a_build_inside_the_workspace_may_be_included(session: Session) -> None:
     session.put("settings.gradle", "includeBuild 'logic'\nrootProject.name = 'top'\ninclude 'app'\n")
     session.put("logic/settings.gradle", "")
@@ -641,7 +662,7 @@ def test_nothing_of_the_environment_runs_before_the_import(python_project: Sessi
     assert result is not None and (result.state, ran.exists()) == ("imported", False), summary
 
 
-@pytest.mark.parametrize("which", ["package", "module", "part", "every package"])
+@pytest.mark.parametrize("which", ["package", "module", "part", "every package", "metadata"])
 def test_an_installed_file_that_is_a_link_to_a_checkout_is_not_run(python_project: Session, tmp_path: Path, which: str) -> None:
     site, ran = python_project.site, tmp_path / "ran"  # type: ignore[attr-defined]
     live = tmp_path / "checkout"
@@ -652,6 +673,9 @@ def test_an_installed_file_that_is_a_link_to_a_checkout_is_not_run(python_projec
         (tmp_path / "shared/tiny_pkg/__init__.py").write_text(touch)
         shutil.rmtree(site)
         _link(site, tmp_path / "shared")
+    elif which == "metadata":  # which would say what version it is
+        shutil.move(site / "tiny_pkg-1.0.dist-info", tmp_path / "metadata")
+        _link(site / "tiny_pkg-1.0.dist-info", tmp_path / "metadata")
     elif which == "package":
         (live / "__init__.py").write_text(touch)
         shutil.rmtree(site / "tiny_pkg")
