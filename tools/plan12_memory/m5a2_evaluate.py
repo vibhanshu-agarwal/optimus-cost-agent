@@ -88,6 +88,9 @@ NATIVE_KEYS: Final = {  # one independent native run, projected by whoever ran i
     # with another scope: it prints a component once, under its widest scope. Never from this product, and never by following a component
     # again on another path: Maven reads it once, where its tree keeps it (ADR-060's two readings; round 176's first report took the other).
     "unprinted": list,
+    # [requester, component, the scope the requester's own model gives it] for every printed edge the two trees leave open (`_open_edges`),
+    # from the POMs the run used: Maven prints a component under its widest scope, not under the one its nearest requester asks for.
+    "requested": list,
     "tool": str,
     "executor": str,
     "observed_utc": str,
@@ -244,7 +247,7 @@ def _native_shape(name: str, report: Any) -> None:
     if (
         not typed
         or report["recipe"] != NATIVE_RECIPE
-        or not (rows("nodes", 2) and rows("edges", 2) and rows("unprinted", 3))
+        or not (rows("nodes", 2) and rows("edges", 2) and rows("unprinted", 3) and rows("requested", 3))
         or not all(isinstance(digest, str) for digest in report["files"].values())
         or set(report["workspace"]) not in ({"corpus_root"}, {"controls"})
     ):
@@ -485,7 +488,8 @@ def corpus_exchanges(loaded: Verified) -> dict[tuple[str, str, str], Any]:
         else:
             continue
         observed = _epoch_ms(row["started_utc"])
-        if _late(loaded, observed) and _RELEASED.search(row["url"]) is None:  # a list or a mapping would answer for another day
+        # a list or a mapping would answer for another day, and so would a file's absence
+        if _late(loaded, observed) and (status != 200 or _RELEASED.search(row["url"]) is None):
             raise Refused(f"captured after the evaluation date, and it can change: {row['url']}")
         out.setdefault(("GET", row["url"], _request_digest(None)), Reply(status, body, observed))
     return out
@@ -584,19 +588,22 @@ def _session(
     name: str,
     rows: Mapping[tuple[str, str, str], Mapping[str, Any]] | None = None,
     outage: str | None = None,
+    clock: int | None = None,
 ) -> Iterator[tuple[Any, dict[str, Any]]]:
     """The host's dependency service over `files` and `exchanges`. A request nothing answers makes the case unprojected
-    when the session closes: an unmatched fixture is never a product answer (design D5). `outage` is why it has no support rows."""
+    when the session closes: an unmatched fixture is never a product answer (design D5). `outage` is why it has no support rows,
+    `clock` the time it starts at, else the corpus's own."""
     transport = _counted(exchanges, name)
     # a release file captured later fills a gap and never moves the clock: every other reply would be stale by it
     times = [reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None]
-    start = max((at for at in times if not _late(loaded, at)), default=max(times, default=None))
+    start = clock or max((at for at in times if not _late(loaded, at)), default=max(times, default=None))
     record: dict[str, Any] = {
         "hits": transport.hits,
         "misses": transport.misses,
         "policy_sha256": sha256(policy.projection().encode("utf-8")),
         "rows": dict(rows or {}),
         "files": dict(files),
+        "clock": start,
         "matched": transport.hits,  # every request answered, in order (M5a-1's `matched`)
     }
     support = support_rows(loaded) if outage is None else outage
@@ -639,7 +646,7 @@ def mirror_session(
         environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS"] += ",pypi.org"
         environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "".join(f",pypi.{name}" for name in names)
     encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
-    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows) as (session, record):
+    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows, clock=clock) as (session, record):
         record["synthetic_groups"] = groups
         yield session, record
 
@@ -1009,10 +1016,18 @@ def _filtered(replay: Any) -> Any:
     return dataclasses.replace(replay, result=dataclasses.replace(replay.result, notes=projectable(replay.result.notes)))
 
 
+def _open_edges(root: str, nodes: Mapping[str, str], edges: Iterable[tuple[str, str]], report: Mapping[str, Any]) -> set[tuple[str, str]]:
+    """The printed edges whose own scope no tree shows: the component is printed as compile, and another request of it is compile too."""
+    stated = {(source, target) for source, target, _scope in report["unprinted"]}
+    wide = {target for _source, target, scope in report["unprinted"] if scope == "compile"}
+    return {(s, t) for s, t in edges if s != root and (s, t) not in stated and nodes.get(t) == "compile" and t in wide}
+
+
 def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
     manifest, the same nodes, the same edges each with the scope of its path, printed or not, and each node's scope the one the product
-    gives it. A printed edge has its node's scope unless `unprinted` states what it has instead. The tree's test and provided part is outside
+    gives it. A printed edge has its node's scope unless `unprinted` states what it has instead, or `requested` where the trees leave it open:
+    a report silent on one of those, or unable to prove it, agrees with nothing. The tree's test and provided part is outside
     the graph (`omissions`), but not a component Maven keeps below it because that is nearer: it widens that one to its runtime path's scope."""
     from optimus.context.dependency_native import input_manifest
 
@@ -1024,6 +1039,12 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     }
     unprinted = {(source, target, scope) for source, target, scope in report["unprinted"]}
     stated = {(source, target) for source, target, _scope in unprinted}
+    asked = {(source, target): scope for source, target, scope in report["requested"]}
+
+    def scope(source: str, target: str) -> str | None:
+        wanted = asked.get((source, target))
+        return nodes.get(target) if wanted is None else "runtime" if "runtime" in (wanted, nodes.get(source)) else wanted
+
     product = {(str(edge.source), str(edge.target), edge.scope) for edge in closure.edges}
     scopes: dict[str, str] = {}
     for edge in closure.edges:  # Maven's choice: a direct declaration's scope, else the widest one that reaches the node
@@ -1036,8 +1057,9 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         inputs == input_manifest(_native_recipe(), report["files"])
         and len(listed) == len(report["nodes"])
         and {root, *nodes} == {str(node) for node in closure.nodes}
-        and edges <= {(source, target) for source, target, _scope in product}
-        and product == unprinted | {(source, target, nodes.get(target)) for source, target in edges - stated}
+        and len(asked) == len(report["requested"])
+        and set(asked) == _open_edges(root, nodes, edges, report)
+        and product == unprinted | {(source, target, scope(source, target)) for source, target in edges - stated}
         and set(nodes) == {target for _source, target in edges | stated}
         and nodes == scopes
     )
@@ -1118,7 +1140,7 @@ def _project7(observed: Mapping[str, Any], form: Mapping[str, Any]) -> dict[str,
 
 
 def _observe8(loaded: Verified, form: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str, ...], str]:
-    """M5a-1's two reader variants, each in its own session; the static one's conflict rows carry the labels."""
+    """M5a-1's two reader variants, each in its own session; the conflict rows of both carry the labels."""
     controls = m5a1.mirror_controls(form)
     files = {name: loaded.controls[name]["payload"]["files"] for name in controls if name in loaded.controls}
     pairs = [(s, n) for s in files for n in files if s != n and files[s].items() < files[n].items()]
@@ -1131,7 +1153,8 @@ def _observe8(loaded: Verified, form: Mapping[str, Any]) -> tuple[dict[str, Any]
             result = session.conflicts(phase="explicit")
         observed[variant] = {"labels": result.labels, "notes": estimate.closure.notes}
         if variant == "static":
-            rows, root = tuple(result.rows), str(estimate.root)
+            root = str(estimate.root)
+        rows += tuple(result.rows)
     return observed, rows, root
 
 
@@ -1351,6 +1374,8 @@ def _advised(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, Any, 
         estimate = session.estimate(phase="explicit")
     if result.status == "failed" or len(made) != 1:
         raise Unprojected("the advice path built no single advice")
+    if basis_faults(split_bases(row_labels(result.rows))[1], mirror_cell("1")):
+        raise Unprojected("a row outside the advice's bases")
     return made[0], result, estimate, record
 
 
@@ -1372,24 +1397,32 @@ def _observe2(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(unknown, str) or not unknown:
         raise Unprojected("a case 2 form without an unknown starter")
     advice, result, estimate, record = _advised(loaded, form)
-    if unknown in _mapped_starters(loaded, record, advice.baseline.boot):
+    mapped = _mapped_starters(loaded, record, advice.baseline.boot)
+    if unknown in mapped:
         raise Unprojected("Initializr maps the unknown starter")
+    known = {mapped[name][:2] for name in form["inputs"].get("starters") or () if name in mapped}
+    if advice.candidate is not None:
+        known.add(advice.candidate.key)
+    declared = {(xml.get("groupId"), xml.get("artifactId")) for xml in map(m5a1._dependency_xml, advice.declarations)}
     stopped = estimate.closure.frontier or result.frontier
     observed = {
         **_classified(advice, result),
-        "unknown_capability": {"declared": any(unknown in declaration for declaration in advice.declarations)},
+        "unknown_capability": {"declared": bool(declared - known)},  # a declaration no starter Initializr maps accounts for
         "coverage": m5a1.codec.word("coverage", "incomplete" if stopped else "complete"),
     }
     return successor_notes(observed, _estimate_notes(estimate), str(estimate.root))
 
 
-def _mapped_starters(loaded: Verified, record: Mapping[str, Any], boot: str) -> frozenset[str]:
-    """The starter ids in the Initializr reply the session read for ``boot``."""
-    from context_engine.dependency_evidence import parse_boot_dependencies
+def _mapped_starters(loaded: Verified, record: Mapping[str, Any], boot: str) -> Mapping[str, tuple[str, str, str | None]]:
+    """The starters in the Initializr reply the session read for ``boot``; none in a reply the product cannot read either."""
+    from context_engine.dependency_evidence import EvidenceInvalid, parse_boot_dependencies
 
     url = f"https://start.spring.io/dependencies?bootVersion={boot}"
-    bodies = [corpus_exchanges(loaded)[key].body for key in dict.fromkeys(record["matched"]) if key[1] == url]
-    return frozenset(name for body in bodies for name in parse_boot_dependencies(body, boot).starters)
+    reply = next((corpus_exchanges(loaded)[key] for key in record["matched"] if key[1] == url), None)
+    try:
+        return {} if reply is None else parse_boot_dependencies(reply.body, boot).starters
+    except EvidenceInvalid:
+        return {}
 
 
 def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
@@ -1413,6 +1446,9 @@ def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
     )
     world: Any = dataclasses.replace(loaded, contract=contract)
     record = m5a1.project_case1(world, advice, result, kept, seen["matched"], root)
+    bom, starter = (set(m5a1._dependency_xml(text)) for text in advice.declarations)
+    if bom != set(record["managed_syntax"]["cloud_bom_declaration"]) or starter != {"groupId", "artifactId"}:
+        raise Unprojected("a declaration with other elements than the rule's: a managed starter has no version")
     record = {key: value for key, value in record.items() if key not in ("current_support", "derivation")}
     facts = dict(advice.facts)
     for name, fact, words in (
@@ -1429,7 +1465,6 @@ def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
 
 # --- Task 10: the project impact of an upgrade, and the imports a plan adds -------------------------------------------------------
 
-_IMPACT_OF: Final = re.compile(r"impact of: .+ \[basis: declared\]")
 _NO_CHANGE: Final = {
     "impact: this change alters no artifact of the runtime path [basis: estimate]": "no_change",
     "impact: no changed artifact was identified [basis: estimate]": "not_identified",
@@ -1474,20 +1509,25 @@ def _observe_impact(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, lis
     return result, made
 
 
-def impact_record(result: Any, made: Sequence[tuple[Sequence[Any], Any]]) -> dict[str, Any]:
-    """The impact an advice shows. Its lists are the typed comparison's, which the rows must render; whatever its rows and its
+def impact_record(result: Any, made: Sequence[tuple[Sequence[Any], Any]], target: str) -> dict[str, Any]:
+    """The impact of moving to ``target`` an advice shows. Its lists are the typed comparison's, which the rows must render; whatever its rows and its
     limits do not say in a known form is no answer (Fable 5.2, round 176, M2)."""
     from context_engine.dependency_impact import impact_rows
 
     rows = [row for row in result.rows if row.startswith("impact")]
-    if result.status == "failed" or not rows or _IMPACT_OF.fullmatch(rows[0]) is None:
+    if result.status == "failed" or not rows or not rows[0].startswith("impact of: "):
         raise Unprojected("the advice shows no impact of the change")
+    key, _, version = target.rpartition(":")
+    if re.search(rf"\s{re.escape(key)}(?::| at ){re.escape(version)}(?:\s.*)? \[basis: declared\]$", rows[0]) is None:
+        raise Unprojected("the advice shows the impact of another change")
     complete = not any(line.startswith("impact ") for line in result.frontier)
     record: dict[str, Any] = {name: [] for name in ("changed", "types", "properties", "tests", "modules")}
     if made:
         [(changes, impact)] = made
         if tuple(rows[1:]) != impact_rows(impact):
             raise Unprojected("the impact rows shown are not the comparison's")
+        if any(" " in (version or "") for change in changes for version in (change.before, change.after)):
+            raise Unprojected("a changed artifact with no version: the rules have no word for what a stop hides")
         record["changed"] = sorted(
             [change.key, change.before, change.after] for change in changes
         )  # the product reads imported groups first
@@ -1555,7 +1595,11 @@ _ELSEWHERE: Final = re.compile(r"(?P<key>\S+:\S+) \S+, the estimated version, do
 
 def grounding_record(report: Any, plan: str) -> dict[str, Any]:
     """What the check says of each import the plan adds. Files and backticked names it also resolved are no imports."""
-    imported = set(re.findall(r"^\s*import\s+(?:static\s+)?([\w$.]+)\s*;", plan, re.M))
+    imports = re.findall(r"^\s*import\s+(?:static\s+)?([\w$.]+?)(?:\.\*)?\s*;[^\S\n]*$", plan, re.M)
+    written = plan[plan.find("\nWRITE ") :]
+    if len(imports) != len(re.findall(r"\bimport\b", written)):  # one the product reads and this does not would go unscored
+        raise Unprojected("the plan writes an import in another form")
+    imported = set(imports)  # a wildcard's package too: no rule gives it an entry, so one it gets is a fault
     found = [{"name": name, "state": "found", "versions": []} for name in report.resolved if name in imported]
     found += [{"name": name, "state": "unchecked", "versions": []} for name in report.unchecked]
     for name, where in report.other_version.items():
@@ -1597,14 +1641,22 @@ _NOTE_ROW: Final = re.compile(
 )
 
 
+_STARTER_POM: Final = re.compile(r"/org/springframework/boot/spring-boot-starter[^/]*/.+\.pom$")
+
+
 def _observe3(loaded: Verified, form: Mapping[str, Any]) -> Any:
     """The advice over the form's controls or its corpus workspace; its silence counts only when it looked for notes."""
     if _corpus_root(form) is None:
         opened = mirror_session(loaded, m5a1.mirror_controls(form), shared=frozenset({BOOT_GROUP}))
     else:
         opened = _graph_session(loaded, form)
-    with opened as (session, _record):
+    with opened as (session, record):
         result = session.advice(phase="explicit")
+    if _corpus_root(form) is not None:  # the product dates a POM when it reads it, the rule when it was observed
+        replies = corpus_exchanges(loaded)
+        read = {key for key in record["matched"] if _STARTER_POM.search(key[1])}
+        if old := sorted(key[1] for key in read if record["clock"] - replies[key].observed_ms >= 86_400_000):
+            raise Unprojected(f"a starter's POM was captured a day before the evaluation's clock: {old[0]}")
     if result.status == "failed" or result.notes_complete is None:
         raise Unprojected("the advice failed or chose no module: its silence is no claim")
     return result
@@ -1654,7 +1706,7 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
     if kind == "operations":
         return {"rows": _observe_operations(loaded, form)}
     if kind == "impact":
-        return impact_record(*_observe_impact(loaded, form))
+        return impact_record(*_observe_impact(loaded, form), form["inputs"]["target"])
     if kind == "grounding":
         return grounding_record(_observe_grounding(loaded, form), form["inputs"]["plan"])
     if kind == "6":
@@ -1966,13 +2018,17 @@ def _native_faults(loaded: Verified) -> list[tuple[str, Verified]]:
             "path-scope-corrected": {  # the run saw a printed edge with another scope than the product gives it
                 "unprinted": [*report["unprinted"], *([a, b, "runtime"] for a, b in report["edges"][:1])]
             },
+            "request-unproven": {"requested": report["requested"][1:]},
+            "request-flipped": {
+                "requested": [[a, b, "runtime" if scope == "compile" else "compile"] for a, b, scope in report["requested"]]
+            },
             "edge-moved": {"edges": [[target, source] for source, target in report["edges"]]},
             "scope-flipped": {"nodes": [[n, "runtime" if scope == "compile" else "compile"] for n, scope in report["nodes"]]},
         }
         out += [
             (f"native-{fault}-in-{name}", dataclasses.replace(loaded, native={**loaded.native, name: {**report, **change}}))
             for fault, change in (faults.items() if report["nodes"] else ())
-            if report["unprinted"] or not fault.startswith("path-")
+            if (report["unprinted"] or not fault.startswith("path-")) and (report["requested"] or not fault.startswith("request-"))
         ]
     return out
 
@@ -1983,7 +2039,8 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
     forms. M5a-1's mutation sets carry over, minus its note-key mutations, which the successor's note mutations replace."""
     out: dict[str, str] = {}
 
-    def judge(label: str, gates: set[str], kind: str, expected: Mapping[str, Any], produce: Any) -> None:
+    def judge(label: str, gates: set[str], kind: str, expected: Mapping[str, Any], produce: Any, field: str | None = None) -> None:
+        """With ``field``, only the comparison of that field counts: a convention or a shape may trip the same gate."""
         try:
             scored = score(kind, expected, produce(), codec2.SHAPES[kind], mirror_cell(kind))
         except Unprojected:
@@ -1991,7 +2048,8 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
         except Refused:
             scored = {"status": "FAIL", "gates": ["refused"]}
         tripped = set(scored["gates"])
-        out[label] = "PASS" if scored["status"] == "FAIL" and tripped & gates else f"FAIL: tripped {sorted(tripped)}"
+        compared = field is None or field in scored.get("differs", ())
+        out[label] = "PASS" if scored["status"] == "FAIL" and tripped & gates and compared else f"FAIL: tripped {sorted(tripped)}"
 
     for name, form in sorted(forms.items()):
         kind = str(form.get("mirrors"))
@@ -2027,7 +2085,9 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
         elif kind == "4":
             runs += [r for r in m5a1._graph_rejections(base) if not r[0].startswith("note")]
         elif kind in ("1", "2", "support", "impact", "grounding", "operations"):
-            runs += _support_rejections(base) if kind == "support" else _field_rejections(kind, base)
+            runs += _support_rejections(base) if kind == "support" else []
+            for label, wrong, gate in _field_rejections(kind, base) if kind != "support" else ():
+                judge(f"{name}:{label}", {gate}, kind, wrong, fixed, field=re.split("[.-]", label)[0])
             for label, produce, gate in _other_questions(loaded, form, product):
                 judge(f"{name}:{label}", {gate}, kind, base, produce)
             if kind == "operations":  # wrong on both sides at once

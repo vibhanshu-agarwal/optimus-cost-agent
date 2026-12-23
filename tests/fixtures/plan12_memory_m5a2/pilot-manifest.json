@@ -89,7 +89,7 @@
  "native_reports": {
   "web": {
    "kit_path": "round-176-p1218-cp3-forms/native/web.json",
-   "sha256": "hex:2839742ba237d519c4b229a2134790ada5594d28c853e9464590cd9ce0d82c5f"
+   "sha256": "hex:b81877776e8d9a1b0504ceae36f61fd3023498af28b33f873bb38fdc3f36a008"
   }
  },
  "pilot": {

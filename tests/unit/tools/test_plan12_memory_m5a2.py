@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -1166,6 +1167,7 @@ def _native(tmp: Path, **change: Any) -> tuple[ev2.Verified, dict[str, Any]]:
         "nodes": [[DEP_A, "compile"], [DEP_B, "compile"]],
         "edges": [[ROOT, DEP_A], [ROOT, DEP_B]],
         "unprinted": [[DEP_B, DEP_A, "compile"]],
+        "requested": [],
         "tool": "maven 3.9.6, maven-dependency-plugin 3.11.0",
         "executor": "a person who is not this product",
         "observed_utc": AT,
@@ -1218,6 +1220,7 @@ def test_a_scope_the_run_states_takes_the_place_of_the_one_its_tree_implies() ->
         "nodes": [["b", "compile"], ["x", "compile"]],
         "edges": [["r", "b"], ["b", "x"]],
         "unprinted": [["r", "x", "compile"], ["b", "x", "runtime"]],
+        "requested": [],
     }
 
     def agrees(*edges: tuple[str, str, str]) -> bool:
@@ -1239,6 +1242,7 @@ def test_a_component_kept_below_a_test_dependency_is_still_in_the_graph() -> Non
         "nodes": [["a", "compile"], ["b", "compile"], ["t", "test"], ["x", "compile"], ["y", "compile"]],
         "edges": [["r", "a"], ["a", "b"], ["r", "t"], ["t", "x"], ["x", "y"]],
         "unprinted": [["b", "x", "compile"]],
+        "requested": [],
     }
 
     def agrees(*edges: tuple[str, str], **change: Any) -> bool:
@@ -1254,6 +1258,59 @@ def test_a_component_kept_below_a_test_dependency_is_still_in_the_graph() -> Non
     assert not agrees(*right, unprinted=[])  # nothing says which runtime path reaches `x`
 
 
+def test_a_kept_components_scope_is_not_taken_for_its_nearest_requests() -> None:
+    """Codex's code review, 1: `a` asks for `x` as runtime, the farther `c` as compile. Maven keeps `x` below `a` and prints it as compile."""
+    from optimus.context.dependency_native import input_manifest
+
+    report = {
+        "root": "r",
+        "files": {},
+        "nodes": [["a", "compile"], ["b", "compile"], ["c", "compile"], ["x", "compile"]],
+        "edges": [["r", "a"], ["a", "x"], ["r", "b"], ["b", "c"]],
+        "unprinted": [["c", "x", "compile"]],
+        "requested": [["a", "x", "runtime"]],
+    }
+
+    def agrees(nearest: str, requester: str = "compile", **change: Any) -> bool:
+        edges = (("r", "a", requester), ("a", "x", nearest), ("r", "b", "compile"), ("b", "c", "compile"), ("c", "x", "compile"))
+        closure = SimpleNamespace(
+            nodes=["r", "a", "b", "c", "x"], edges=[SimpleNamespace(source=a, target=b, scope=c) for a, b, c in edges]
+        )
+        return ev2.native_agrees({**report, **change}, input_manifest(ev2._native_recipe(), {}), closure)
+
+    assert agrees("runtime") and not agrees("compile")
+    assert agrees("compile", requested=[["a", "x", "compile"]])
+    for unproven in ([], [["a", "x", "unproven"]], [["a", "x", "runtime"], ["b", "c", "compile"]], [["a", "x", "runtime"]] * 2):
+        assert not agrees("runtime", requested=unproven) and not agrees("compile", requested=unproven)
+    below_runtime = [[node, "runtime" if node == "a" else scope] for node, scope in report["nodes"]]
+    below = {"requester": "runtime", "nodes": below_runtime, "requested": [["a", "x", "compile"]]}
+    assert agrees("runtime", **below) and not agrees("compile", **below)  # what a runtime component asks for is runtime
+
+
+def test_both_case_8_variants_carry_their_rows_bases(tmp_path: Path) -> None:
+    """Codex's code review, 5: only the static variant's rows were read, so a native claim on the other's could pass."""
+    loaded, form = _native(tmp_path)
+    real = ev1._host_session
+
+    @contextlib.contextmanager
+    def claiming(world: Any, files: Any, *rest: Any) -> Any:
+        with real(world, files, *rest) as session:
+            if "extra.txt" not in files:
+                yield session
+                return
+            asked = session.conflicts
+            claim = "conflict: none [basis: native]"
+            tampered = SimpleNamespace(
+                estimate=session.estimate, conflicts=lambda **k: dataclasses.replace(asked(**k), rows=(*asked(**k).rows, claim))
+            )
+            yield tampered
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ev1, "_host_session", claiming)
+        record = ev2.project_form(loaded, form, CAPTURED)
+    assert "answer [basis: native]" in record["labels"]
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -1261,6 +1318,7 @@ def test_a_component_kept_below_a_test_dependency_is_still_in_the_graph() -> Non
         {"recipe": "compile module=."},
         {"nodes": [["a"]]},
         {"unprinted": [["a", "b"]]},
+        {"requested": [["a", "b"]]},
         {"workspace": {}},
         {"executor": ""},
         {"files": {"pom.xml": 1}},
@@ -2731,6 +2789,36 @@ def test_case_1_reads_its_mapping_from_the_corpus_and_its_support_from_the_forms
     )
 
 
+@contextlib.contextmanager
+def _advice_changed(**change: Any) -> Any:
+    """The product building another advice: each named field made from its own value."""
+    from optimus.context import dependency_service as service
+
+    real = service.advise_cloud
+
+    def changed(*args: Any, **kwargs: Any) -> Any:
+        made = real(*args, **kwargs)
+        return dataclasses.replace(made, **{name: make(getattr(made, name)) for name, make in change.items()})
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(service, "advise_cloud", changed)
+        yield
+
+
+def test_an_advice_whose_declarations_or_rows_break_a_rule_is_no_answer(tmp_path: Path) -> None:
+    """Codex's code review, 2 and 5: a starter with a version still passed, and so did a row resting on another basis."""
+    loaded, forms = _advice_world(tmp_path)
+    versioned = _advice_changed(declarations=lambda own: (own[0], own[1].replace("</artifactId>", "</artifactId><version>9.9</version>")))
+    with versioned, pytest.raises(ev2.Unprojected, match="other elements"):
+        ev2.project_form(loaded, forms["one"], {})
+    real = ev2.row_labels
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ev2, "row_labels", lambda rows: sorted([*real(rows), "answer [basis: native]"]))
+        for name in ("one", "plain"):
+            with pytest.raises(ev2.Unprojected, match="outside the advice's bases"):
+                ev2.project_form(loaded, forms[name], {})
+
+
 def test_case_2_tells_current_stale_and_missing_rows_apart(tmp_path: Path) -> None:
     """Fable's design review, M1: M5a-1 judged a stale snapshot and an outage, and no public form did."""
     loaded, forms = _advice_world(tmp_path)
@@ -2754,6 +2842,13 @@ def test_case_2_tells_current_stale_and_missing_rows_apart(tmp_path: Path) -> No
     controls = ev2.regression_controls(loaded, {name: forms[name] for name in facts})
     assert set(controls.values()) == {"PASS"}, controls
     known = {**forms["plain"], "inputs": {**forms["plain"]["inputs"], "unknown_starter": "cloud-config-client"}}
+    odd = {**forms["plain"], "inputs": {**forms["plain"]["inputs"], "unknown_starter": "config"}}  # Codex, 3: part of a name another id has
+    assert ev2.project_form(loaded, odd, {})["unknown_capability"] == {"declared": False}
+    gone = [{**r, "status": 404, "body_path": None} if "?bootVersion" in r["url"] else r for r in loaded.index["exchanges"]]
+    lost = ev2.project_form(dataclasses.replace(loaded, index={**loaded.index, "exchanges": gone}), forms["plain"], {})
+    assert lost["unknown_capability"] == {"declared": False}
+    with _advice_changed(declarations=lambda own: (*own, own[-1].replace("cloud-starter-config", "cloud-teleport"))):
+        assert ev2.project_form(loaded, forms["plain"], {})["unknown_capability"] == {"declared": True}
     with pytest.raises(ev2.Unprojected, match="Initializr maps the unknown starter"):  # a declaration names the artifact, not this id
         ev2.project_form(loaded, known, {})
     both = {**forms["outage"], "inputs": {**forms["outage"]["inputs"], "controls": ["current"]}}
@@ -2882,7 +2977,7 @@ def test_an_impact_in_another_wording_is_no_answer(tmp_path: Path) -> None:
     loaded = _java_world(tmp_path)
     result, made = ev2._observe_impact(loaded, _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"}))
     at = next(i for i, row in enumerate(result.rows) if row.startswith("impact"))
-    assert ev2.impact_record(result, made)["outcome"] == "uses"
+    assert ev2.impact_record(result, made, f"{A}:lib:2")["outcome"] == "uses"
     [(changes, impact)] = made
     odd = dataclasses.replace(impact, properties=(dataclasses.replace(impact.properties[0], what="listed twice"),))
     for rows, calls, reason in (
@@ -2894,9 +2989,9 @@ def test_an_impact_in_another_wording_is_no_answer(tmp_path: Path) -> None:
         ((*result.rows[: at + 1], *_impact_rows(odd)), [(changes, odd)], "outside its known forms"),
     ):
         with pytest.raises(ev2.Unprojected, match=reason):
-            ev2.impact_record(dataclasses.replace(result, rows=tuple(rows)), calls)
+            ev2.impact_record(dataclasses.replace(result, rows=tuple(rows)), calls, f"{A}:lib:2")
     with pytest.raises(ev2.Unprojected, match="no impact"):
-        ev2.impact_record(dataclasses.replace(result, status="failed"), made)
+        ev2.impact_record(dataclasses.replace(result, status="failed"), made, f"{A}:lib:2")
 
 
 def test_an_impacts_changes_are_sorted_whatever_the_project_imports(tmp_path: Path) -> None:
@@ -2905,8 +3000,21 @@ def test_an_impacts_changes_are_sorted_whatever_the_project_imports(tmp_path: Pa
         _java_world(tmp_path), _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"})
     )
     other = dataclasses.replace(changes[0], key="a.tools:kit")
-    record = ev2.impact_record(result, [((*changes, other), impact)])
+    record = ev2.impact_record(result, [((*changes, other), impact)], f"{A}:lib:2")
     assert [change[0] for change in record["changed"]] == ["a.tools:kit", f"{A}:lib"]
+
+
+def test_an_impact_no_rule_can_write_or_of_another_change_is_no_answer(tmp_path: Path) -> None:
+    """Codex's code review, 7: what a new stop may hide has no word in the rules, and the header may name another change."""
+    target = f"{A}:lib:2"
+    result, [(changes, impact)] = ev2._observe_impact(_java_world(tmp_path), _form("impact", inputs={**JAVA_INPUTS, "target": target}))
+    assert ev2.impact_record(result, [(changes, impact)], target)["outcome"] == "uses"
+    for hidden in ("below a new stop", "more than one version"):
+        with pytest.raises(ev2.Unprojected, match="no version"):
+            ev2.impact_record(result, [((dataclasses.replace(changes[0], after=hidden),), impact)], target)
+    for other in (f"{A}:lib:3", f"{A}:li:2", f"{A}:lib:22"):
+        with pytest.raises(ev2.Unprojected, match="another change"):
+            ev2.impact_record(result, [(changes, impact)], other)
 
 
 def _impact_rows(impact: Any) -> tuple[str, ...]:
@@ -2941,6 +3049,13 @@ def test_a_grounding_form_says_where_each_added_import_was_found(tmp_path: Path)
     assert set(controls.values()) == {"PASS"}, controls
     assert {"g:imports-dropped", "g:imports.state-changed", "g:imports.versions-dropped", "g:another-plan"} <= set(controls)
     report = ev2._observe_grounding(loaded, form)
+    for odd in ("import /* c */ lib.Kept;", "import lib.Kept; import lib.Gone;", "/* c */ import lib.Kept;"):  # Codex's code review, 6
+        with pytest.raises(ev2.Unprojected, match="another form"):
+            ev2.grounding_record(report, PLAN.replace("import lib.Kept;", odd))
+    wild = PLAN.replace("import lib.Kept;", "import lib.Kept;\nimport lib.gear.*;")
+    assert ev2.grounding_record(report, wild) == {"imports": record["imports"]}
+    claimed = dataclasses.replace(report, resolved=(*report.resolved, "lib.gear"))
+    assert ev2.grounding_record(claimed, wild) != {"imports": record["imports"]}  # a wildcard has no entry, so one it gets is a fault
     reworded = dataclasses.replace(report, other_version={"lib.Fresh": "only lib 2 has it"})
     with pytest.raises(ev2.Unprojected, match="outside its known form"):
         ev2.grounding_record(reworded, PLAN)
@@ -2995,6 +3110,11 @@ def test_an_operations_form_scores_each_answer_under_its_own_cell(tmp_path: Path
     assert {"o:rows-dropped", "o:rows.3-changed", "o:a-call-left-out", "o:shared-native-claim"} <= set(controls)
     for row in (["uv", "why", "answer", "estimate"], ["gradle", "why", "answer", "native-only"], ["uv", "nothing", "answer", "lock"]):
         assert [gate for gate, _fault in ev2.conventions("operations", {"rows": [row]})] == ["labels"], row
+    real = ev2.score_record  # Codex's code review, 8: a control that only the cell rule trips proves nothing about the comparison
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ev2, "score_record", lambda *a: {**real(*a), "status": "PASS", "differs": [], "gates": []})
+        blind = ev2.regression_controls(loaded, {"o": form})
+    assert blind["o:rows.3-changed"].startswith("FAIL") and blind["o:shared-native-claim"] == "PASS"
     refused = {**form, "inputs": {**form["inputs"], "calls": [{**form["inputs"]["calls"][3], "version": "$"}]}}
     with pytest.raises(ev2.Unprojected, match="maven diff has no answer"):
         ev2.project_form(loaded, refused, {})
@@ -3067,6 +3187,10 @@ def test_a_mirrors_clock_is_its_own_replies(tmp_path: Path) -> None:
         for when in ("2026-11-01T09:00:00.000000Z", "2027-03-01T09:00:00.000000Z"):  # before the corpus, and after the evaluation date
             assert ev2.project_form(dated(when), form, {}) == before
             assert clocks.pop() == (_epoch_ms(when), {_epoch_ms(when)})
+        loaded = dated("2026-12-11T23:45:00.000000Z", ("models",))  # Codex's code review, 4: over the evaluation date's midnight
+        loaded = dated("2026-12-12T00:15:00.000000Z", ("jars",))
+        assert ev2.project_form(loaded, form, {}) == before
+        assert clocks.pop()[0] == _epoch_ms("2026-12-12T00:15:00.000000Z")
     with pytest.raises(ev2.Unprojected, match="more than an hour apart"):
         ev2.project_form(dated("2026-11-01T09:00:00.000000Z", ("jars",)), form, {})
 
@@ -3086,3 +3210,25 @@ def test_a_release_file_captured_later_fills_a_gap_and_never_moves_the_clock(tmp
     for wanted in ("start.spring.io/dependencies", "maven-metadata.xml"):
         with pytest.raises(ev1.Refused, match="it can change"):
             ev2.project_form(dated(wanted), forms["one"], {})
+    late = dated("spring-cloud-starter-config")
+    missing = [{**r, "status": 404, "body_path": None} if r["started_utc"].startswith("2027") else r for r in late.index["exchanges"]]
+    with pytest.raises(ev1.Refused, match="it can change"):  # Codex's code review, 4: a file missing later was perhaps there before
+        ev2.project_form(dataclasses.replace(late, index={**late.index, "exchanges": missing}), forms["one"], {})
+
+
+def test_a_captured_starters_note_a_day_older_than_the_clock_is_not_scored(tmp_path: Path) -> None:
+    """Codex's code review, 4: the product dates a POM when it reads it, the rule when it was observed."""
+    starter = f"{BOOT}:spring-boot-starter-one:4.1.3"
+    listed = f"{CENTRAL}org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml"
+    repo, kit, _ = _world(tmp_path, rows=[*_served(ROOT, (starter,)), *_served(starter), (listed, 404, b"")])
+    loaded = _load(repo, kit)
+    form = _form("3", inputs={"corpus_root": ROOT})
+    assert ev2.project_form(loaded, form, {})["release_notes"] == []
+
+    def dated(when: str) -> ev2.Verified:
+        rows = [{**row, "started_utc": when} if "spring-boot-starter-one" in row["url"] else row for row in loaded.index["exchanges"]]
+        return dataclasses.replace(loaded, index={**loaded.index, "exchanges": rows})
+
+    assert ev2.project_form(dated("2026-12-10T10:00:01.000000Z"), form, {})["release_notes"] == []
+    with pytest.raises(ev2.Unprojected, match="a day before"):
+        ev2.project_form(dated("2026-12-10T10:00:00.000000Z"), form, {})
