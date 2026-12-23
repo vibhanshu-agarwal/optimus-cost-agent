@@ -102,7 +102,7 @@ def _head(monkeypatch: pytest.MonkeyPatch) -> None:
     """HEAD holds the manifest as written and the codec the manifest pins, unless a test says otherwise."""
     monkeypatch.setattr(ev2, "_head_blob", lambda repository, path: (repository / path).read_bytes())
     monkeypatch.setattr(ev2, "_codec_blob", lambda repository: "c" * 40)
-    monkeypatch.setattr(ev2, "_changed_files", lambda repository: "")
+    monkeypatch.setattr(ev2, "_changed_files", lambda repository, *bound: "")
     monkeypatch.setattr(ev2, "_foreign_code", lambda repository: "")
     monkeypatch.setattr(qualify, "candidate", lambda repository: "hex:" + "e" * 64)
 
@@ -303,6 +303,8 @@ def test_code_that_differs_from_head_is_never_scored(tmp_path: Path, monkeypatch
     assert _load(repo, kit).custody["code"] == "PASS"
     _write(repo / "notes.txt", b"")  # nothing runs it
     assert _load(repo, kit).custody["code"] == "PASS"
+    _write(repo / "tests/integration/test_tier.py", b"")  # a run before the opening executes it, a rehearsal does not
+    assert "test_tier" in _REAL_CHANGED_FILES(repo, qualify.CANDIDATE) and not _REAL_CHANGED_FILES(repo)
     for path in (codec, repo / "src/new.py"):
         _write(path, b"A = 2\n")
         with pytest.raises(ev2.Refused, match="code"):
@@ -3502,6 +3504,8 @@ def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str
     for name in qualify.RECEIPTS:
         body = {"schema": qualify.RECEIPT_SCHEMA, "name": name, "candidate": "hex:" + "e" * 64, "release": "asked and given"}
         body |= {"verdict": "PASS", "evidence": [log]}
+        if name == "suite":  # it failed, and the receipt says how that was judged
+            body |= {"verdict": "FAIL", "disposition": "one known failure, #1", "evidence": [log, log]}
         if name in own:
             told = f"kit/logs/{name}-{_hex(ev1.canonical(own[name]))[4:20]}.json"
             body |= {"evidence": [{"kit_path": told, **_write(kit.parent / told, ev1.canonical(own[name]))}]}
@@ -3619,7 +3623,10 @@ def test_a_report_beside_the_key_or_a_candidate_that_moved_spends_nothing(tmp_pa
             _qualify(repo, kit, _cp3(repo, kit), output, monkeypatch)
     real = qualify.preflight
     for at, (module, name, new) in enumerate(
-        ((qualify, "candidate", lambda repository: "hex:" + "1" * 64), (ev2, "_changed_files", lambda repository: " M x"))
+        (
+            (qualify, "candidate", lambda repository: "hex:" + "1" * 64),
+            (ev2, "_changed_files", lambda repository, *bound: " M x" if "tests" in str(bound) else ""),
+        )
     ):
         with monkeypatch.context() as patch, pytest.raises(ev2.Refused, match="changed while"):
 
@@ -3631,6 +3638,16 @@ def test_a_report_beside_the_key_or_a_candidate_that_moved_spends_nothing(tmp_pa
             patch.setattr(qualify, "preflight", then)
             _qualify(repo, kit, _cp3(repo, kit), tmp_path / f"{at}.json", monkeypatch)
     assert [file.name for file in beside.iterdir()] == ["gold.json"]
+    with monkeypatch.context() as patch, pytest.raises(ev2.Refused, match="the key: missing"):
+
+        def lose(*args: Any) -> Any:
+            report = real(*args)
+            (beside / "gold.json").rename(tmp_path / "gold.json")
+            return report
+
+        patch.setattr(qualify, "preflight", lose)
+        _qualify(repo, kit, _cp3(repo, kit), tmp_path / "lost.json", monkeypatch)
+    assert list(beside.iterdir()) == []
 
 
 def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3653,7 +3670,10 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
         ({"receipts": {k: v for k, v in good["receipts"].items() if k != "redis"}}, "every receipt"),
         ({"native": {}}, "every receipt"),
         ({"native": {**good["native"], "plain": gone}}, "native run's plain"),
-        (receipt("redis", verdict="FAIL"), "no released run"),
+        (receipt("redis", verdict="FAIL", disposition="known"), "no released run"),
+        (receipt("suite", disposition=""), "no released run"),
+        (receipt("suite", verdict="UNKNOWN"), "no released run"),
+        (receipt("suite", evidence=[good["native"]["plain"]]), "not all of it"),
         (receipt("acpx", release=""), "no released run"),
         (receipt("native", candidate="hex:" + "1" * 64), "another candidate"),
         (receipt("gateway", name="redis"), "that run"),

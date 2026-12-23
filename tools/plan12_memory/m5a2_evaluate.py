@@ -125,9 +125,8 @@ def _head_blob(repository: Path, path: str) -> bytes:
     return subprocess.run(["git", "-C", str(repository), "cat-file", "blob", f"HEAD:{path}"], capture_output=True, check=True).stdout
 
 
-def _changed_files(repository: Path) -> str:
+def _changed_files(repository: Path, bound: Sequence[str] = ("src", "tools/plan12_memory", "uv.lock", "pyproject.toml")) -> str:
     """What differs from HEAD of all that a run executes or is pinned by: the pins name HEAD's bytes, and Python runs the files'."""
-    bound = ("src", "tools/plan12_memory", "uv.lock", "pyproject.toml")
     command = ["git", "-C", str(repository), "status", "--porcelain", "--untracked-files=all", "--", *bound]
     return " ".join(subprocess.run(command, capture_output=True, text=True, check=True).stdout.split())
 

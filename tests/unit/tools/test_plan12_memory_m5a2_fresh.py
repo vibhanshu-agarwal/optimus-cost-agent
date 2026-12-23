@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 from collections.abc import Mapping
@@ -56,7 +57,9 @@ def _central(managed: str = "") -> dict[str, bytes]:
     served |= {url + ".sha1": hashlib.sha1(body, usedforsecurity=False).hexdigest().encode() for url, body in served.items()}
     served[PAGE] = b'{"bootVersion": {"values": [{"id": "4.0.11"}]}}'
     train = {"groupId": CLOUD, "artifactId": "spring-cloud-dependencies", "version": "2025.1.6"}
-    served[MAPPING] = json.dumps({"bootVersion": "4.0.11", "dependencies": {}, "boms": {"spring-cloud": train}}).encode()
+    client = {"groupId": CLOUD, "artifactId": "spring-cloud-starter-config", "bom": "spring-cloud"}
+    mapped = {"bootVersion": "4.0.11", "dependencies": {"cloud-config-client": client}, "boms": {"spring-cloud": train}}
+    served[MAPPING] = json.dumps(mapped).encode()
     served[LISTING] = (
         f"<metadata><groupId>{CLOUD}</groupId><artifactId>spring-cloud-dependencies</artifactId>"
         "<versioning><versions><version>2025.1.6</version></versions></versioning></metadata>"
@@ -120,6 +123,10 @@ def _index(kit: Path) -> dict[str, Any]:
         (PAGE, b"{}", "initializr_capabilities"),
         (MAPPING, b'{"bootVersion": "4.0.11", "dependencies": {}}', "spring-cloud"),
         (MAPPING, b'{"bootVersion": "4.0.10", "dependencies": {}}', "initializr_dependencies"),
+        (MAPPING, _central()[MAPPING].replace(b"cloud-config-client", b"cloud-config-server"), "no stable train with the Config Client"),
+        (MAPPING, _central()[MAPPING].replace(b"starter-config", b"config-client"), "no stable train with the Config Client"),
+        (MAPPING, _central()[MAPPING].replace(b"cloud-dependencies", b"cloud-other"), "no stable train with the Config Client"),
+        (MAPPING, _central()[MAPPING].replace(b"2025.1.6", b"2025.1.6-RC1"), "no stable train with the Config Client"),
         (LISTING, b"<metadata/>", "publication_identity"),
         (LISTING, _central()[LISTING].replace(b"2025.1.6", b"2025.1.5"), "does not list"),
     ],
@@ -162,17 +169,44 @@ def test_a_missing_file_is_no_whole_capture_and_costs_nothing_else(tmp_path: Pat
         assert len(_index(tmp_path / name)) > 10  # without that starter the workspace needs no other collection
 
 
-def test_the_replacement_that_a_starters_own_note_names_is_read(tmp_path: Path) -> None:
-    note = {f"{BOOT}:spring-boot-starter-web:4.0.11": {"replacement": f"{BOOT}:spring-boot-starter-webmvc:4.0.11", "read": True}}
-    assert _capture(tmp_path / "kit", _central())["notes"] == note
+def _described(served: dict[str, bytes], url: str, old: bytes, new: bytes) -> dict[str, bytes]:
+    assert old in served[url]
+    body = served[url].replace(old, new)
+    return served | {url: body, url + ".sha1": hashlib.sha1(body, usedforsecurity=False).hexdigest().encode()}
+
+
+def test_the_replacement_that_a_declared_starters_own_note_names_is_read(tmp_path: Path) -> None:
+    [note] = _capture(tmp_path / "kit", _central())["notes"]
+    assert (
+        f"deprecated in favor of {BOOT}:spring-boot-starter-webmvc" in note or "deprecated in favor of spring-boot-starter-webmvc" in note
+    )
     record = _capture(tmp_path / "gone", _central(), {MVC: 404})
-    assert [one["read"] for one in record["notes"].values()] == [False] and not record["complete"] and record["stopped"] is None
-    assert not any(walk["frontier"] for walk in record["walks"].values()) and WEB in _index(tmp_path / "gone")
-    served = _central()
-    served[WEB] = served[WEB].replace(b"starter-webmvc)", b"starter-actuator)")  # another name, and nothing asked for beside it
-    served[WEB + ".sha1"] = hashlib.sha1(served[WEB], usedforsecurity=False).hexdigest().encode()
-    record = _capture(tmp_path / "other", served)
+    assert record["missing_proofs"] == [f"{BOOT}:spring-boot-starter-webmvc:4.0.11"] and "unknown" in record["notes"][0]
+    assert not record["complete"] and record["stopped"] is None and WEB in _index(tmp_path / "gone")
+    assert not any(walk["frontier"] for walk in record["walks"].values())
+    other = _described(_central(), WEB, b"starter-webmvc)", b"starter-actuator)")  # another name, and nothing asked for beside it
+    record = _capture(tmp_path / "other", other)
     assert record["complete"] and MVC not in _index(tmp_path / "other")
+    doubtful = _described(_central(), MVC, b"</project>", b"<description>itself deprecated</description></project>")
+    record = _capture(tmp_path / "doubtful", doubtful)  # read whole, and it proves nothing: the record says so
+    assert record["complete"] and "unknown: the replacement's own description" in record["notes"][0]
+    # a note on a starter that no workspace declares is nobody's question
+    inner = _described(_central(), WEB, b"</project>", _DEEP)
+    deep = WEB.replace("starter-web", "starter-deep")
+    inner |= {
+        deep: _pom(f"{BOOT}:spring-boot-starter-deep:4.0.11").replace(
+            b"</project>", b"<description>Deep (deprecated in favor of spring-boot-starter-gone)</description></project>"
+        )
+    }
+    inner |= {deep + ".sha1": hashlib.sha1(inner[deep], usedforsecurity=False).hexdigest().encode()}
+    record = _capture(tmp_path / "deep", inner)
+    assert record["complete"] and deep in _index(tmp_path / "deep") and len(record["notes"]) == 1
+
+
+_DEEP = (
+    f"<dependencies><dependency><groupId>{BOOT}</groupId><artifactId>spring-boot-starter-deep</artifactId><version>4.0.11</version>"
+    "</dependency></dependencies></project>"
+).encode()
 
 
 def test_the_capture_refuses_other_projects_and_no_release(tmp_path: Path) -> None:
@@ -414,6 +448,41 @@ def test_a_digest_or_a_time_is_the_one_of_the_source_that_its_field_names(tmp_pa
             assert path[0] in refuted, (kind, path)
         quotes += len(said)
     assert quotes == 12 + 2 + 3 + 6
+    more = reply(osv + "batch", {"queries": ask, "page": 2}, 5)  # a digest of one reply and the time of another are of none
+    paged = dataclasses.replace(loaded, controls={**controls, "replies": {"kind": "transport", "payload": [*transport, more]}})
+    seen = answers["7"][1]["live_observations"]
+    for second, right in ((told[2]["request_started_utc"], True), (more["observed_utc"], False)):
+        mixed = {"live_observations": {**seen, "batch": {**told[2], "request_started_utc": second}}}
+        cited = settle._cited(paged, {"mirrors": "7", "inputs": synthetic}, mixed)
+        assert all(one in gives for _field, one, gives in cited) is right
+    two = [*rows, {**rows[0], "url": sources["config_starter"].replace("5.0.1", "5.0.2"), "body_sha256": sha("x")}]
+    unsure = dataclasses.replace(loaded, index={"exchanges": two})
+    inputs, answer = answers["1"]
+    wrong = [one for _field, one, gives in settle._cited(unsure, {"mirrors": "1", "inputs": inputs}, answer) if one not in gives]
+    assert wrong == [answer["evidence_sha256"]["config_starter"]]  # which of two captured versions is managed, no source says
+
+
+def test_an_answer_does_not_choose_what_its_question_asks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every word that a question says instead of its answer, on the practice answers: another one there is refuted."""
+    monkeypatch.setattr(settle, "_cited", lambda loaded, question, answer: ())
+    forms = json.loads((FIXTURES / "pilot-forms.json").read_bytes())["forms"]
+    seen = set()
+    for form in forms.values():
+        kind = form["mirrors"]
+        if kind not in ev2.ASKED or kind in ("5", "8"):
+            continue
+        answer = {key: value for key, value in form.items() if key not in qualify.QUESTION_KEYS}
+        ask = {path: functools.reduce(lambda value, part: value[part], path.split("."), form) for path in ev2.ASKED[kind]}
+        for path in (None, *ask):
+            other = {"group": "x"} if path == "target" else "x:other:1"
+            inputs = {**form["inputs"], "ask": {**ask, path: other} if path else ask}
+            questions = {"q": {"mirrors": kind, "inputs": inputs}, "graph": {"mirrors": "4", "inputs": form["inputs"]}}
+            world = dataclasses.replace(_loaded(tmp_path), questions=questions)
+            found = settle.refuted(world, "q", {"q": answer, "graph": GRAPH}, ({*_said(answer).values()}, json.dumps(answer)))
+            # what the small graph here says of a conflict's paths is another test's
+            assert (path is None and (not found or kind == "6")) or (path is not None and path.split(".")[0] in found), (kind, path, found)
+            seen.add((kind, path))
+    assert len(seen) == sum(1 + len(ev2.ASKED[kind]) for kind in ("6", "7", "gradle-inventory", "uv-inventory"))
 
 
 def test_what_no_source_decides_is_one_closed_choice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

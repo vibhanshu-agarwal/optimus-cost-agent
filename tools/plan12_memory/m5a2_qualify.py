@@ -31,7 +31,7 @@ CP3_PATH: Final = "reports/plan12-memory-m5a2/cp3.json"
 QUESTION_KEYS: Final = frozenset({"mirrors", "inputs", "conventions_sha256"})
 ROSTER: Final[Mapping[str, int]] = {**dict.fromkeys(ev2.PILOT_KINDS, 1), "2": 2, "4": 2, "impact": 2}
 CANDIDATE: Final = ("src", "tools", "tests", "uv.lock", "pyproject.toml")  # the plan's set and what the runs before the opening execute
-RECEIPTS: Final = ("acpx", "gateway", "native", "pilot", "redis", "reviews", "timing")
+RECEIPTS: Final = ("acpx", "gateway", "native", "pilot", "redis", "reviews", "suite", "timing")
 NATIVE_EVIDENCE: Final = ("plain", "repository", "settings", "tool", "verbose")  # what the offline Maven run ran with and printed
 RUNTIME_FLOOR: Final = 24
 WARM_SECONDS: Final = 5
@@ -197,11 +197,13 @@ def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> list[b
         raise Refused(f"receipt {name} is no {RECEIPT_SCHEMA} of that run")
     if receipt.get("candidate") != digest:
         raise Refused(f"receipt {name} is of another candidate")
-    if receipt.get("verdict") != "PASS" or not receipt.get("release"):
+    # the full suite's failure stays one: its receipt says how it was judged instead of claiming a pass
+    judged = name == "suite" and receipt.get("verdict") == "FAIL" and receipt.get("disposition")
+    if not (receipt.get("verdict") == "PASS" or judged) or not receipt.get("release"):
         raise Refused(f"receipt {name} shows no released run that passed")
     evidence = receipt.get("evidence")
-    if not isinstance(evidence, list) or not evidence:
-        raise Refused(f"receipt {name} names no evidence")
+    if not isinstance(evidence, list) or len(evidence) < (2 if name == "suite" else 1):  # the suite's output and its coverage
+        raise Refused(f"receipt {name} names no evidence, or not all of it")
     return [_entry(loaded, one, f"receipt {name}'s evidence") for one in evidence]
 
 
@@ -267,11 +269,12 @@ def _key_file(loaded: ev2.Verified) -> Path:
 
 
 def _open(loaded: ev2.Verified, approved: str) -> Any:
-    """Spend the key, then read it, if the code is still what the receipts are about. The record stands beside the key, so every
-    checkout and every output folder sees it."""
-    if candidate(loaded.repository) != approved or ev2._changed_files(loaded.repository):
+    """Spend the key, then read what it says, if the code is still what the receipts are about and the key's own bytes are in hand.
+    The record stands beside the key, so every checkout and every output folder sees it."""
+    if candidate(loaded.repository) != approved or ev2._changed_files(loaded.repository, CANDIDATE):
         raise Refused("the candidate changed while its preflight ran")
     pin, key = loaded.manifest["gold"], _key_file(loaded)
+    data = _entry(loaded, pin, "the key")
     record = {"gold_sha256": pin["sha256"], "manifest_sha256": loaded.manifest_sha256, "candidate": approved}
     try:
         with key.with_name(f"opened-{pin['sha256'].removeprefix('hex:')}.json").open("xb") as file:
@@ -279,8 +282,8 @@ def _open(loaded: ev2.Verified, approved: str) -> Any:
     except FileExistsError as error:
         raise Refused("this key has been opened: there is no second opening") from error
     try:
-        gold = strict_json(_entry(loaded, pin, "the key"))
-    except ValueError, OSError, Refused:
+        gold = strict_json(data)
+    except ValueError:
         return None
     answers = gold.get("answers") if isinstance(gold, dict) and gold.get("schema") == GOLD_SCHEMA else None
     whole = isinstance(answers, dict) and set(answers) == set(loaded.questions or {})

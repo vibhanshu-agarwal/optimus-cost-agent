@@ -73,6 +73,8 @@ def _cited(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[st
         }
         wanted = {name: at(start, ".pom") for name, start in sources.items()}
         wanted |= {f"{name}_sidecar": at(start, ".pom.sha1") for name, start in sources.items()}
+        for name in ("config_starter", "config_starter_sidecar"):  # with two versions captured, nothing here says which one is managed
+            wanted[name] = wanted[name] if len(wanted[name]) == 1 else set()
         wanted |= {
             "cloud_descriptor": root,
             "cloud_train_metadata": at(pom(answer["cloud_bom"]).rsplit("/", 2)[0] + "/maven-metadata.xml"),
@@ -91,8 +93,8 @@ def _cited(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[st
             package, version = seen[name].rsplit(":", 1) if name else ("", "")
             ask = {"package": {"ecosystem": "Maven", "name": package}, "version": version}
             found = [r for r in replies if r[0].endswith("/v1/query" if name else "/v1/querybatch") and (r[1] == ask or not name)]
-            yield "live_observations", seen[part]["response_sha256"], {digest for _url, _request, digest, _time in found}
-            yield "live_observations", seen[part]["request_started_utc"], {time for *_reply, time in found}
+            said = (seen[part]["response_sha256"], seen[part]["request_started_utc"])  # of one reply, not each of some reply
+            yield "live_observations", said, {(digest, time) for _url, _request, digest, time in found}
 
 
 def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple[int, ...] = (0,)) -> Iterator[list[int]]:
@@ -107,6 +109,7 @@ def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple
 def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set[str], str]) -> set[str]:
     """The fields of one answer that a source contradicts:
     a digest, a time or an identity that no pinned byte gives, or a digest or a time of another source than the one the field names;
+    another module, target or coordinate than the question asks for;
     a reference to another graph than the one beside it;
     a captured graph that is not the Maven run's, or one listed in another order than the rule's: the scorer reads it as the same graph,
     but every index into it is wrong;
@@ -128,6 +131,8 @@ def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set
         out |= {field for field, said, gives in _cited(loaded, question, answer) if said not in gives}
     except KeyError, TypeError, ValueError, AttributeError:
         out |= {"evidence_sha256", "release_notes", "unmanaged", "live_observations"} & set(answer)
+    if question["mirrors"] not in ("5", "8"):  # what the question asks is not the answer's to choose; 5's is a place in the graph, below
+        out |= _differs(str(question["mirrors"]), answer, {key: ev2.asked({**question, **answer})[key] for key in answer})
     beside = f"cases.{qualify.graph_beside(questions, question)}.coordinates"
     if question["mirrors"] == "5" and answer.get("coordinates_ref") != beside:
         out.add("coordinates_ref")

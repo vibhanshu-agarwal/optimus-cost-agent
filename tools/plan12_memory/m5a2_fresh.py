@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any, Final
 
 from context_engine.dependency import ModelUnavailable, walk_maven_closure
-from context_engine.dependency_evidence import parse_boot_dependencies, parse_capabilities, parse_publication
-from context_engine.maven_model import Coordinate, PomModel, PomRejected, coordinate, parse_coordinate, project_pom
-from optimus.context.dependency_release_notes import eligible, parse_note
+from context_engine.dependency_evidence import parse_boot_dependencies, parse_capabilities, parse_publication, stability
+from context_engine.maven_model import Coordinate, PomModel, PomRejected, parse_coordinate, project_pom
+from optimus.context.dependency_release_notes import NoteRead, eligible, release_notes
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a2_qualify as qualify
 from tools.plan12_memory import m5a_probe as probe
@@ -33,6 +33,10 @@ PAUSES: Final = (2.0, 10.0)  # before a second and a third try
 CAPTURED: Final = "live/probe-1"  # below the kit: where the evaluator looks for a workspace's own descriptor
 BOOT: Final = "org.springframework.boot"
 CLOUD_BOM: Final = "org.springframework.cloud:spring-cloud-dependencies"
+CONFIG: Final = (
+    "cloud-config-client",
+    ("org.springframework.cloud", "spring-cloud-starter-config", "spring-cloud"),
+)  # as Initializr maps it
 TRAIN: Final = b"mapped-train"  # in the cloud workspace, where the capture writes the version
 
 
@@ -80,8 +84,11 @@ def _mapped(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> 
     train that Initializr maps to this Boot version written in: an advice on another train would ask for that one's files too."""
     parse_capabilities(_page(guard, "https://start.spring.io/", INITIALIZR_JSON))
     pages = f"https://start.spring.io/dependencies?bootVersion={boot}"
-    train = parse_boot_dependencies(_page(guard, pages, INITIALIZR_JSON), boot).boms["spring-cloud"].version
-    group, artifact = CLOUD_BOM.split(":")
+    mapping = parse_boot_dependencies(_page(guard, pages, INITIALIZR_JSON), boot)
+    bom, (group, artifact) = mapping.boms["spring-cloud"], CLOUD_BOM.split(":")
+    train = bom.version
+    if bom.key != (group, artifact) or stability(train) != "stable" or mapping.starters.get(CONFIG[0]) != CONFIG[1]:
+        raise Stop(f"Initializr maps no stable train with the Config Client: {bom}")
     listing = _page(guard, f"{probe.CENTRAL}/{group.replace('.', '/')}/{artifact}/maven-metadata.xml", "application/xml")
     if train not in parse_publication(listing, group, artifact):
         raise Stop(f"Central does not list the mapped train {train}")
@@ -89,8 +96,9 @@ def _mapped(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> 
 
 
 def crawl(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> dict[str, Any]:
-    """The runtime closure of each workspace, then the replacement that a starter's own note names, which an answer has to prove. No
-    file is asked for twice. ``complete`` only when nothing was missing: what is missing never discards what was read."""
+    """The runtime closure of each workspace, then what a release-note answer on its declared starters reads. No file is asked for
+    twice. ``complete`` only when nothing was missing, which never discards what was read; a note may be there and still prove nothing:
+    ``notes`` holds the product's own rows."""
     reader = probe.CentralReader(guard, workspaces)
     kept: dict[Coordinate, PomModel] = {}
 
@@ -99,24 +107,31 @@ def crawl(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> di
             kept[identity] = reader(identity)
         return kept[identity]
 
-    walks, notes = {}, {}
+    missing: list[str] = []
+
+    def proofs(wanted: list[Coordinate]) -> dict[Coordinate, NoteRead | str]:
+        out: dict[Coordinate, NoteRead | str] = {}
+        for identity in wanted:
+            try:
+                model = read(identity)
+                out[identity] = NoteRead(model.description, model.description_unusable, "", 0)
+            except ModelUnavailable, PomRejected:
+                out[identity] = "not captured"
+                missing.append(str(identity))
+        return out
+
+    walks = {}
     for root in workspaces:
         walk = walk_maven_closure((root,), read)
         walks[str(root)] = {
             "nodes": len(walk.nodes),
             "frontier": [{"reason": stop.reason, "subject": stop.subject} for stop in walk.frontier],
         }
-    for starter, model in list(kept.items()):
-        replacement = parse_note(starter.artifact, model.description)[0] if eligible(starter.group, starter.artifact) else None
-        if replacement is not None:
-            proof = coordinate(BOOT, replacement, starter.version)
-            try:
-                read(proof)
-                notes[str(starter)] = {"replacement": str(proof), "read": True}
-            except ModelUnavailable, PomRejected:
-                notes[str(starter)] = {"replacement": str(proof), "read": False}
-    whole = all(walk["nodes"] and not walk["frontier"] for walk in walks.values()) and all(note["read"] for note in notes.values())
-    return {"walks": walks, "notes": notes, "stopped": reader.stopped, "complete": whole}
+    declared = {(one.group, one.artifact) for data in workspaces.values() for one in project_pom(data).dependencies}
+    starters = sorted(one for one in kept if one.key in declared and eligible(*one.key))
+    notes = [note.row for note in release_notes(starters, proofs, 0)]
+    whole = not missing and all(walk["nodes"] and not walk["frontier"] for walk in walks.values())
+    return {"walks": walks, "notes": notes, "missing_proofs": missing, "stopped": reader.stopped, "complete": whole}
 
 
 def capture(poms: Sequence[Path], kit: Path, transport: probe.Transport, release: str, **guarded: Any) -> dict[str, Any]:
@@ -208,7 +223,7 @@ def main(argv: Sequence[str] | None = None, transport: Callable[[], probe.Transp
         raise Refused(f"the capture runs committed code only: {changed}")
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     record = capture(args.workspace, args.kit, transport(), f"{args.release} (code at {head})")
-    print(json.dumps({key: record.get(key) for key in ("sends", "stopped", "complete", "walks", "notes")}))
+    print(json.dumps({key: record.get(key) for key in ("sends", "stopped", "complete", "walks", "notes", "missing_proofs")}))
     return 0 if record["complete"] else 1
 
 
