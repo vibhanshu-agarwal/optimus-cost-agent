@@ -1256,6 +1256,16 @@ def test_a_component_kept_below_a_test_dependency_is_still_in_the_graph() -> Non
     assert not agrees(*right, ("t", "x"))  # the test part's own request is no edge of the graph
     assert not agrees(*right[:-1])
     assert not agrees(*right, unprinted=[])  # nothing says which runtime path reaches `x`
+    two = [["a", "x", "runtime"], ["b", "x", "compile"]]
+    closure = SimpleNamespace(
+        nodes=["r", "a", "b", "x", "y"],
+        edges=[
+            SimpleNamespace(source=a, target=b, scope="runtime" if (a, b) == ("a", "x") else "compile") for a, b in (*right, ("a", "x"))
+        ],
+    )
+    assert not ev2.native_agrees(
+        {**report, "unprinted": two}, input_manifest(ev2._native_recipe(), {}), closure
+    )  # which of the two is `x`'s path?
 
 
 def test_a_kept_components_scope_is_not_taken_for_its_nearest_requests() -> None:
@@ -1301,15 +1311,18 @@ def test_what_a_widened_component_asks_for_stays_open() -> None:
         "unprinted": [["c", "x", "compile"], ["c", "y", "compile"]],
     }
 
-    def agrees(kept: str, below: str) -> bool:
+    def agrees(kept: str, below: str, alone: bool = False) -> bool:
         edges = [("r", "a", "compile"), ("a", "x", kept), ("x", "y", below), ("r", "b", "compile"), ("b", "c", "compile")]
-        edges += [("c", "x", "compile"), ("c", "y", "compile")]
+        edges += [("c", "x", "compile")] if alone else [("c", "x", "compile"), ("c", "y", "compile")]
         closure = SimpleNamespace(nodes=["r", *"abcxy"], edges=[SimpleNamespace(source=a, target=b, scope=c) for a, b, c in edges])
         asked = {**report, "requested": [["a", "x", kept], ["x", "y", "compile"]]}
+        if alone:  # Codex's third code review, 1: nothing else asks for `y`, so its edge is not even an open one
+            asked = {**asked, "requested": [["a", "x", kept]], "unprinted": [["c", "x", "compile"]]}
         return ev2.native_agrees(asked, input_manifest(ev2._native_recipe(), {}), closure)
 
     assert agrees("compile", "compile")
     assert not agrees("runtime", "compile") and not agrees("runtime", "runtime")
+    assert agrees("compile", "compile", alone=True) and not agrees("runtime", "compile", alone=True)
 
 
 def test_both_case_8_variants_carry_their_rows_bases(tmp_path: Path) -> None:
@@ -2835,7 +2848,14 @@ def test_an_advice_whose_declarations_or_rows_break_a_rule_is_no_answer(tmp_path
     loaded, forms = _advice_world(tmp_path)
     versioned = _advice_changed(declarations=lambda own: (own[0], own[1].replace("</artifactId>", "</artifactId><version>9.9</version>")))
     second = _advice_changed(declarations=lambda own: (own[0].replace("</dependencies>", f"{own[1]}</dependencies>"), own[1]))
-    for odd in (versioned, second):  # Codex's second code review: the parser took the first dependency and left the next unseen
+    bare = _advice_changed(declarations=lambda own: (own[0][own[0].index("<dependency>") : own[0].index("</dependencies>")], own[1]))
+    wrapped = _advice_changed(declarations=lambda own: (own[0], f"<dependencyManagement>{own[1]}</dependencyManagement>"))
+    for odd in (
+        versioned,
+        second,
+        bare,
+        wrapped,
+    ):  # the last two: its third, 3, the right fields in the wrong place; Codex's second code review: the parser took the first dependency and left the next unseen
         with odd, pytest.raises(ev2.Unprojected, match="other elements"):
             ev2.project_form(loaded, forms["one"], {})
     teleport = _advice_changed(
@@ -3122,6 +3142,13 @@ def test_a_grounding_form_says_where_each_added_import_was_found(tmp_path: Path)
     again = "Keep `lib.Kept`.\n\nWRITE " + JAVA_MAIN + "\npackage app;\n\nimport lib.Kept;\nimport lib.Fresh;\n\npublic class Use {\n}\n"
     _report, new = ev2._observe_grounding(loaded, {**form, "inputs": {**form["inputs"], "plan": again}})
     assert new == {"lib.Fresh"}  # the file imported the other before
+    nested = again.replace("import lib.Kept;", "import static lib.Kept.*;\nimport lib.Kept;")
+    controls = json.loads(json.dumps(loaded.controls))
+    [files] = [c["payload"]["files"] for c in controls.values() if c["kind"] == "reader" and JAVA_MAIN in c["payload"]["files"]]
+    files[JAVA_MAIN] = files[JAVA_MAIN].replace("import lib.Kept;", "import static lib.Kept.*;")
+    held = dataclasses.replace(loaded, controls=controls)
+    _report, new = ev2._observe_grounding(held, {**form, "inputs": {**form["inputs"], "plan": nested}})
+    assert new == {"lib.Kept", "lib.Fresh"}  # Codex's third code review, 2: the file had only what is inside `lib.Kept`
     report, added = ev2._observe_grounding(loaded, {**form, "inputs": {**form["inputs"], "plan": wild}})
     claimed = dataclasses.replace(report, resolved=(*report.resolved, "lib.gear"))
     assert ev2.grounding_record(claimed, added) != {"imports": record["imports"]}  # a wildcard has no entry, so one it gets is a fault

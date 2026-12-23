@@ -1027,9 +1027,10 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
     manifest, the same nodes, the same edges each with the scope of its path, printed or not, and each node's scope the one the product
     gives it. A printed edge has its node's scope unless `unprinted` states what it has instead, or `requested` where the trees leave it open:
-    a report silent on one of those, or unable to prove it, agrees with nothing, and neither does one that needs what a component asks for when
-    Maven prints that component wider than its own kept path: no tree shows that path's scope. The tree's test and provided part is outside
-    the graph (`omissions`), but not a component Maven keeps below it because that is nearer: it widens that one to its runtime path's scope."""
+    a report silent on one of those, or unable to prove it, agrees with nothing, and neither does one where a component that asks for others is
+    printed wider than its own path, kept or, below the test part, any that may be it: no tree shows what that path gives those others.
+    The tree's test and provided part is outside the graph (`omissions`), but not a component Maven keeps below it because that is
+    nearer: it widens that one to its runtime path's scope."""
     from optimus.context.dependency_native import input_manifest
 
     root = report["root"]
@@ -1047,7 +1048,10 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         return nodes.get(target) if wanted is None else "runtime" if "runtime" in (wanted, nodes.get(source)) else wanted
 
     product = {(str(edge.source), str(edge.target), edge.scope) for edge in closure.edges}
-    kept = {target: scope(source, target) for source, target in edges - stated}
+    kept = {target: {scope(source, target)} for source, target in edges - stated}
+    others: dict[str, set[str | None]] = {}
+    for _source, target, stated_scope in unprinted:
+        others.setdefault(target, set()).add(stated_scope)
     scopes: dict[str, str] = {}
     for edge in closure.edges:  # Maven's choice: a direct declaration's scope, else the widest one that reaches the node
         target = str(edge.target)
@@ -1062,7 +1066,7 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         and len(asked) == len(report["requested"])
         and set(asked) == _open_edges(root, nodes, edges, report)
         and set(asked.values()) <= {"compile", "runtime"}
-        and all(kept.get(source) == nodes.get(source) for source, _target in asked)
+        and all((kept.get(source) or others.get(source)) == {nodes[source]} for source, _target in edges | stated if source in nodes)
         and product == unprinted | {(source, target, scope(source, target)) for source, target in edges - stated}
         and nodes == scopes
     )
@@ -1401,12 +1405,21 @@ def _recorded_map() -> Iterator[dict[str, tuple[str, str, str | None]]]:
         yield taken
 
 
-def _declared(text: str) -> list[tuple[list[str], tuple[str | None, str | None]]]:
-    """Every dependency of one rendered declaration: its elements' names, and its group and artifact."""
+def _elements(text: str) -> list[Any]:
+    """One rendered declaration's elements by name, each followed by those inside it, in no order."""
     import xml.etree.ElementTree as ET  # noqa: S405 (the product's own rendering, never a reply body)
 
-    found = ET.fromstring(text).iter("dependency")
-    return [([child.tag for child in one], (one.findtext("groupId"), one.findtext("artifactId"))) for one in found]
+    def names(element: ET.Element) -> list[Any]:
+        return [element.tag, *sorted((names(child) for child in element), key=str)]
+
+    return names(ET.fromstring(text))
+
+
+def _declared(text: str) -> list[tuple[str | None, str | None]]:
+    """The group and artifact of every dependency in one rendered declaration."""
+    import xml.etree.ElementTree as ET  # noqa: S405 (the product's own rendering, never a reply body)
+
+    return [(one.findtext("groupId"), one.findtext("artifactId")) for one in ET.fromstring(text).iter("dependency")]
 
 
 def _classified(advice: Any, result: Any) -> dict[str, Any]:
@@ -1433,7 +1446,7 @@ def _observe2(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
     known = {mapped[name][:2] for name in form["inputs"].get("starters") or () if name in mapped}
     if advice.candidate is not None:
         known.add(advice.candidate.key)
-    declared = {key for text in advice.declarations for _elements, key in _declared(text)}
+    declared = {key for text in advice.declarations for key in _declared(text)}
     stopped = estimate.closure.frontier or result.frontier
     observed = {
         **_classified(advice, result),
@@ -1464,8 +1477,11 @@ def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
     )
     world: Any = dataclasses.replace(loaded, contract=contract)
     record = m5a1.project_case1(world, advice, result, kept, seen["matched"], root)
-    elements = [sorted(names) for text in advice.declarations for names, _key in _declared(text)]
-    if elements != [sorted(record["managed_syntax"]["cloud_bom_declaration"]), ["artifactId", "groupId"]]:
+    bom = [
+        "dependencyManagement",
+        ["dependencies", ["dependency", *([name] for name in sorted(record["managed_syntax"]["cloud_bom_declaration"]))]],
+    ]
+    if [_elements(text) for text in advice.declarations] != [bom, ["dependency", ["artifactId"], ["groupId"]]]:
         raise Unprojected("a declaration with other elements than the rule's: a managed starter has no version")
     record = {key: value for key, value in record.items() if key not in ("current_support", "derivation")}
     facts = dict(advice.facts)
@@ -1614,7 +1630,7 @@ def _observe_grounding(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, 
         before, after = (read_java(change.path, "", text or "") for text in (change.before, change.after))
         if after.unread:
             raise Unprojected("the plan writes an import that cannot be read")
-        added = frozenset(name for name, _wildcard in after.imports) - {name for name, _wildcard in before.imports}
+        added = frozenset(name for name, _wildcard in set(after.imports) - set(before.imports))
         return turn.ground(form["inputs"]["plan"], plan=True), added
 
 
