@@ -402,7 +402,7 @@ def test_maven_reads_the_settings_that_were_approved(session: Session, tmp_path:
     monkeypatch.setattr(
         NativeChecks,
         "_result",
-        lambda self, r, f, scratch, k: ran.append((scratch / "out/report.json").read_bytes()) or result(self, r, f, scratch, k),
+        lambda self, r, f, scratch, *more: ran.append((scratch / "out/report.json").read_bytes()) or result(self, r, f, scratch, *more),
     )
     session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("org.slf4j", "slf4j-api", "${slf4j}")))
     _, after = session.run("maven-tree module=.")
@@ -448,7 +448,7 @@ def test_a_file_that_appears_as_maven_starts_brings_nothing(
     monkeypatch.setattr(
         NativeChecks,
         "_result",
-        lambda self, r, f, scratch, k: ran.append((scratch / "out/report.json").read_bytes()) or result(self, r, f, scratch, k),
+        lambda self, r, f, scratch, *more: ran.append((scratch / "out/report.json").read_bytes()) or result(self, r, f, scratch, *more),
     )
     session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("p1218.fixture", "lib", "1")))
     _, after = session.run("maven-tree module=.")
