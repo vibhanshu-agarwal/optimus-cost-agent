@@ -1,5 +1,5 @@
 {
- "manifest_sha256": "hex:f0c30dc5fced28e19e999d3653fabd64d2ae256c2c64d81f5905f082828271fb",
+ "manifest_sha256": "hex:e6c131a0a3c2a80ce58e0c70bf2a0e9914c111a3792cfa994e875a845f23b4d3",
  "pilot": {
   "controls": {
    "advisories:1-batch-and-singleton-swapped": "PASS",
@@ -249,6 +249,8 @@
    "native:native-path-scope-corrected-in-web": "PASS",
    "native:native-path-scope-flipped-in-web": "PASS",
    "native:native-path-unproven-in-web": "PASS",
+   "native:native-request-flipped-in-web": "PASS",
+   "native:native-request-unproven-in-web": "PASS",
    "native:native-scope-flipped-in-web": "PASS",
    "native:note-added": "PASS",
    "native:note-duplicated": "PASS",
