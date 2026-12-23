@@ -268,7 +268,10 @@ def test_an_api_only_the_other_version_has_is_flagged_and_blocks_nothing(java: t
     sent, stored = len(java[0].sent()), planned.record()
     report = planned.turn.ground(planned.result.output_text, plan=True)
     assert report.other_version == {"org.x.lib.New": "org.x:lib 2, the estimated version, does not have it; 3 does"}
-    assert {"org.x.lib.Both", "com.acme.Near.x"} <= set(report.resolved) and report.unchecked == ("org.y.Unknown",)
+    assert "org.x.lib.Both" in report.resolved and report.unchecked == (
+        "com.acme.Near.x",
+        "org.y.Unknown",
+    )  # a static member is not decided
     assert "org.x.lib.Old" not in (*report.resolved, *report.unchecked)  # the file imported it before this plan
     note = report.note() or ""
     assert "org.x.lib.New" in note and "other artifacts were not checked" in note and "Unknown" not in note
@@ -302,6 +305,30 @@ def test_an_import_is_grounded_by_a_declaration_its_source_set_sees(
     (java[1] / path).write_text(text, encoding="utf-8")
     report = _planned(java, _java_plan(f"import {name};")).turn.ground(_java_plan(f"import {name};"), plan=True)
     assert (name in report.resolved, report.unchecked) == (found, () if found else (name,))
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("import com.acme.b.T.run;", False),  # a method, which no plain import can name
+        ("import static com.acme.b.T.run;", False),  # an instance method
+        ("import static com.acme.b.T.of;", False),  # true, and still not decided
+        ("import static com.acme.b.T.In;", False),
+        ("import com.acme.b.T.T;", False),  # its constructor
+        ("import com.acme.b.T.In;", True),
+        ("import org.x.lib.Both;", True),
+        ("import static org.x.lib.Both.gone;", False),  # a JAR's facts hold top-level types only
+        ("import org.x.lib.Both.Gone;", False),
+    ],
+)
+def test_only_a_type_is_ever_grounded(java: tuple[World, Path], line: str, found: bool) -> None:
+    """Codex's CP2 confirmation round, finding 3: any symbol of the right name was enough, and `static` was dropped."""
+    file = java[1] / MAIN / "com/acme/b/T.java"
+    file.parent.mkdir(parents=True)
+    file.write_text("package com.acme.b;\nclass T { T() {} void run() {} static void of() {} interface In {} }\n", encoding="utf-8")
+    report = _planned(java, "DEPS: advice org.x:lib 3", _java_plan(line)).turn.ground(_java_plan(line), plan=True)
+    name = line.removesuffix(";").split()[-1]
+    assert (name in report.resolved, report.unchecked, report.other_version) == (found, () if found else (name,), {})
 
 
 def test_a_test_sees_its_modules_main_sources(java: tuple[World, Path]) -> None:

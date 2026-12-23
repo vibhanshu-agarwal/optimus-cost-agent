@@ -195,6 +195,7 @@ def test_at_no_size_do_notes_or_their_notice_displace_a_row(tmp_path: Path, monk
             result = session.advice(phase="explicit")
             assert {*plain.rows, *plain.frontier} <= set(render(result, size).splitlines()), size
             seen.add(len(_notes(result)))
+            assert result.notes_complete is (len(_notes(result)) == 1), size  # even where the notice itself has no room
     assert seen == {0, 1}
 
 

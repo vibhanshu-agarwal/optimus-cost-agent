@@ -38,7 +38,7 @@ _MAX_YAML_NODES = 20_000
 _MAX_NAME = 512  # characters of one import, package or key; what is longer is counted as unread
 _AMBIGUOUS = "ambiguous, provided by "
 _MAX_PARTS = 64  # dotted parts looked at in one name
-_IMPORT = re.compile(r"import\s+(?:static\s+)?([\w$.]+)")
+_IMPORT = re.compile(r"import\s+(static\s+)?([\w$.]+)")
 _PACKAGE = re.compile(r"(?:^|[ )])package ([\w$.]+)$")
 _TOKEN = re.compile(r"//|/\*|\"{3}|[\"'(){]")
 _CLOSE = {"//": "\n", "/*": "*/"}
@@ -61,6 +61,7 @@ class SourceFile:
     package: str
     imports: tuple[tuple[str, bool], ...]  # (dotted name, whether it ends in `.*`)
     unread: int  # import statements outside the supported form, or past its bounds
+    members: frozenset[str] = frozenset()  # the names a static import brings in
 
     @property
     def test(self) -> bool:
@@ -169,6 +170,7 @@ def read_java(path: str, module: str, text: str) -> SourceFile:
     """The package and imports of one Java file: everything before its first type body."""
     package = ""
     imports: dict[tuple[str, bool], None] = {}
+    members: set[str] = set()
     header, closed = _header(text.lstrip("\ufeff"))
     unread = 0 if closed else 1
     for statement in header.split(";"):
@@ -179,12 +181,14 @@ def read_java(path: str, module: str, text: str) -> SourceFile:
             unread += 1
         elif statement.startswith("import"):
             named = _IMPORT.fullmatch(statement.removesuffix(".*")) if len(statement) <= _MAX_NAME else None
-            entry = (named[1], statement.endswith(".*")) if named is not None else None
+            entry = (named[2], statement.endswith(".*")) if named is not None else None
             if entry is not None and (entry in imports or len(imports) < MAX_IMPORTS):
                 imports[entry] = None
+                if named is not None and named[1] and not entry[1]:
+                    members.add(entry[0])
             else:
                 unread += 1
-    return SourceFile(path, module, package, tuple(imports), unread)
+    return SourceFile(path, module, package, tuple(imports), unread, frozenset(members))
 
 
 def is_config(path: str) -> bool:

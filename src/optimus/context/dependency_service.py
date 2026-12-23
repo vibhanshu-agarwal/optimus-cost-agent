@@ -1254,7 +1254,7 @@ class DependencySession:
         if isinstance(estimate, GradleEstimate) and (starters or limits or base.boot) and _unread_lines(estimate.scan):
             limits.append("release notes: the build file has lines that could not be read; a starter there has no note")
         if not notes and not limits:
-            return out
+            return replace(out, notes_complete=True)
 
         def shown(kept: list[Note]) -> OperationResult:
             left = len(notes) - len(kept)
@@ -1265,6 +1265,7 @@ class DependencySession:
                 rows=(*out.rows, *(note.row for note in kept)),
                 citations=merged_citations((*out.citations, *(source for note in kept for source in note.citations))),
                 frontier=(*out.frontier, *limits, *room),
+                notes_complete=not limits and not room,
                 extra_models={**out.extra_models, **{name: sha for note in kept for name, sha in note.models}},
             )
 
@@ -1272,6 +1273,7 @@ class DependencySession:
             if fits(found := shown(list(notes[:count])), RESULT_MAX_BYTES):
                 return found
         # not even the notice fits: the advice stands as it was, marked partial when that costs none of its rows
+        out = replace(out, notes_complete=False)
         marked = replace(out, status="partial" if out.status == "ok" else out.status)
         return marked if fits(marked, RESULT_MAX_BYTES) else out
 
@@ -1538,7 +1540,7 @@ class DependencySession:
     def api_versions(self, path: str, names: Iterable[str]) -> tuple[set[str], dict[str, str]]:
         """What the JARs this run has already read say of the dotted ``names`` a file at ``path`` would import (#258): those in the
         version its module's estimate selects, and those only another version of the same artifact has, each with where. The rest are
-        not decided. Types only: the facts hold no members."""
+        not decided. Top-level types only: the facts hold neither members nor nested types, so a name inside a type is not decided."""
         modules = [
             (posixpath.dirname(estimate.selection.module.path), estimate)
             for estimate in self._estimates.values()
@@ -1562,8 +1564,9 @@ class DependencySession:
                 facts = by_version.get(used) if used is not None else None
                 if facts is None:
                     continue
-                if named_type(name, facts.classes) is not None:
-                    here.add(name)
+                if (held := named_type(name, facts.classes)) is not None:
+                    if ".".join(held) == name:
+                        here.add(name)
                 elif not part_read(facts) and (others := sorted(v for v, f in by_version.items() if named_type(name, f.classes))):
                     elsewhere[name] = f"{':'.join(key)} {used}, the estimated version, does not have it; {', '.join(others)} does"
         return here, {name: where for name, where in elsewhere.items() if name not in here}

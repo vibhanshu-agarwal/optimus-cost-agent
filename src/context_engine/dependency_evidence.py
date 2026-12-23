@@ -662,6 +662,7 @@ class OperationResult:
     # what the rows rest on beyond the module's own estimate, for the approval receipt: workspace path and artifact -> sha256
     extra_inputs: Mapping[str, str] = field(default_factory=dict)
     extra_models: Mapping[str, str] = field(default_factory=dict)
+    notes_complete: bool | None = None  # whether every declared Boot starter's own note was looked at; None when none was looked for
 
     @property
     def bases(self) -> tuple[Basis | None, ...]:

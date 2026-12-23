@@ -2485,8 +2485,22 @@ def test_case_3_never_scores_a_starter_nobody_read_as_silence(tmp_path: Path, mo
         return dataclasses.replace(result, rows=(*result.rows, "y" * 7000))
 
     monkeypatch.setattr(DependencySession, "advice", full)
-    with pytest.raises(ev2.Unprojected, match="no room"):
-        ev2.project_form(loaded, form, {})
+    assert ev2.project_form(loaded, form, {}) == silent  # a full answer that read every starter is no less complete
+
+
+def test_case_3_never_takes_an_answer_that_chose_no_module_for_silence(tmp_path: Path) -> None:
+    """Codex's CP2 confirmation round, finding 5."""
+    controls = _note_controls()
+    files = controls["reader"]["payload"]["files"]
+    module = files["pom.xml"]
+    files["pom.xml"] = (
+        "<project><modelVersion>4.0.0</modelVersion><groupId>dev.test.alpha.workspace</groupId><artifactId>all</artifactId>"
+        "<version>1.0.0</version><packaging>pom</packaging><modules><module>a</module><module>b</module></modules></project>"
+    )
+    files |= {f"{name}/pom.xml": module.replace("<artifactId>root<", f"<artifactId>{name}<") for name in "ab"}
+    repo, kit, _ = _world(tmp_path, rows=_served(f"{BOOT}:spring-boot:4.1.3"), control_files=controls)
+    with pytest.raises(ev2.Unprojected, match="no module"):
+        ev2.project_form(_load(repo, kit), {**FORM, "mirrors": "3"}, {})
 
 
 def test_case_3_refuses_another_basis_even_when_both_sides_agree(tmp_path: Path) -> None:

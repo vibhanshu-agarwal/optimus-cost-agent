@@ -1278,28 +1278,21 @@ _NOTE_ROW: Final = re.compile(
 
 
 def _observe3(loaded: Verified, form: Mapping[str, Any]) -> Any:
-    """The advice over the form's controls or its corpus workspace."""
+    """The advice over the form's controls or its corpus workspace; its silence counts only when it looked for notes."""
     if _corpus_root(form) is None:
         opened = mirror_session(loaded, m5a1.mirror_controls(form), shared=frozenset({BOOT_GROUP}))
     else:
         opened = _graph_session(loaded, form)
     with opened as (session, _record):
         result = session.advice(phase="explicit")
-    if result.status == "failed":
-        raise Unprojected("the advice failed: its silence is no claim")
+    if result.status == "failed" or result.notes_complete is None:
+        raise Unprojected("the advice failed or chose no module: its silence is no claim")
     return result
 
 
 def _note_claims(result: Any) -> dict[str, Any]:
-    from context_engine.dependency_evidence import fits
-    from optimus.context.dependency_service import RESULT_MAX_BYTES
-
     claims: list[dict[str, Any]] = []
     rows = [row for row in result.rows if row.startswith("release note: ")]
-    unread = [stop for stop in result.frontier if stop.startswith("release notes: ")]
-    # an answer too full to say what it left out only calls itself partial, or nothing at all
-    if not rows and not unread and not fits(dataclasses.replace(result, frontier=(*result.frontier, "x" * 1024)), RESULT_MAX_BYTES):
-        raise Unprojected("the answer has no room to say whether it left a release note out")
     for row in rows:
         match = _NOTE_ROW.fullmatch(row)
         if match is None:
@@ -1316,7 +1309,7 @@ def _note_claims(result: Any) -> dict[str, Any]:
                 "basis": basis,
             }
         )
-    return {"release_notes": claims, "coverage": m5a1.codec.word("coverage", "incomplete" if unread else "complete")}
+    return {"release_notes": claims, "coverage": m5a1.codec.word("coverage", "complete" if result.notes_complete else "incomplete")}
 
 
 def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:

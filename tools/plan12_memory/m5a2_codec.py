@@ -532,8 +532,8 @@ _CASE3: Final = _rules(
         "coverage",
         "scored",
         "completeness",
-        "the advice's `release notes` stops",
-        "words:coverage. `incomplete` when the answer says that a declared starter's note may be missing or be another version's: a"
+        "the advice's own word on its notes",
+        "words:coverage. `incomplete` when a declared starter's note may be missing or be another version's: a"
         " starter without a readable version, more than 16 starters, an entry left out for room, a Gradle build file with a line that"
         " could not be read, or a Gradle starter whose version no lock entry gives; else `complete`. No entry with `complete` is the"
         " one way to say that the declared starters' POMs say nothing.",

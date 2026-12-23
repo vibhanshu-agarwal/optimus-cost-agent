@@ -146,6 +146,9 @@ class GroundingReport:
         return "; ".join(parts) or None
 
 
+_TYPE_KINDS: Final = frozenset({"class", "interface", "enum", "record", "annotation"})  # as `parse_file` describes a Java type
+
+
 def _source_root(path: str, package: str) -> str | None:
     """The folder a Java file's package starts in, or None when the file is not where its package says."""
     folder, inside = posixpath.dirname(path), package.replace(".", "/")
@@ -1246,11 +1249,17 @@ class MemoryTurn:
             data = text.encode() if path == change.path else self._read(path)
             if data is None or read_java(path, "", data.decode("utf-8", "replace")).package != package:
                 return False
-            return any(record.symbol == symbol for record in parse_file(path, data).records)
+            types = (r for r in parse_file(path, data).records if (r.description or "").partition(" ")[0] in _TYPE_KINDS)
+            return any(record.symbol == symbol for record in types)
 
-        found = {name for name in change.imports if any(declares(path, *wanted) for path, wanted in files(name).items())}
+        # what a static import brings in is a member: neither the parser nor a JAR's facts say that one exists and is static
+        members = read_java(change.path, "", text).members
+        found = {
+            name for name in change.imports if name not in members and any(declares(path, *wanted) for path, wanted in files(name).items())
+        }
         names = [name for name in change.imports if name not in found]
         here, elsewhere = (set(), {}) if self.dependencies is None else self.dependencies.api_versions(change.path, names)
+        here -= members
         resolved.update(dict.fromkeys(name for name in change.imports if name in found or name in here))
         return tuple(name for name in names if name not in here and name not in elsewhere), elsewhere
 
