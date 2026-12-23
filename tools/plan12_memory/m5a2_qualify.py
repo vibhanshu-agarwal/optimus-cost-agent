@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from context_engine.maven_model import parse_coordinate
+from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a_evaluate as m5a1
 from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json
@@ -21,6 +22,7 @@ from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sh
 PREFLIGHT_SCHEMA: Final = "plan12-memory-m5a2.preflight.v1"
 GOLD_SCHEMA: Final = "plan12-memory-m5a2.gold.v1"
 CP3_SCHEMA: Final = "plan12-memory-m5a2.cp3.v1"
+TIMING_SCHEMA: Final = "plan12-memory-m5a2.timing.v1"
 RECEIPT_SCHEMA: Final = "plan12-memory-m5a2.receipt.v1"
 QUALIFICATION_SCHEMA: Final = "plan12-memory-m5a2.qualification.v1"
 CP3_PATH: Final = "reports/plan12-memory-m5a2/cp3.json"
@@ -84,13 +86,19 @@ def reached(forms: Mapping[str, Mapping[str, Any]]) -> dict[str, bool]:
     def some(kind: str, test: Any) -> bool:
         return any(test(form) for form in by[kind])
 
-    def slots(form: Mapping[str, Any]) -> set[str]:
-        return set(form["live_observations"]["batch"]["slot_statuses"])
+    def coded(domain: str, words: Any) -> set[str | None]:  # an author may write any word the scorer reads as the same
+        return {codec2.code_for(domain, str(word)) for word in words}
+
+    def two(test: Any) -> bool:
+        return some("2", lambda f: bool(f["inputs"].get("unknown_starter")) and test(f))
 
     return {
-        "1": some("1", lambda f: f["recommendation"] == "recommended" and bool(f["config_starter"])),
-        "2": some("2", lambda f: f["inputs"].get("outage") is True) and some("2", lambda f: f["cloud_support"]["status"] == "stale"),
-        "3": some("3", lambda f: any(n["verdict"] == "deprecated" and n["replacement"] for n in f["release_notes"])),
+        "1": some("1", lambda f: coded("recommendation", [f["recommendation"]]) == {"recommended"} and bool(f["config_starter"])),
+        "2": two(lambda f: f["inputs"].get("outage") is True)
+        and two(lambda f: coded("support_status", [f["cloud_support"]["status"]]) == {"stale"}),
+        "3": some(
+            "3", lambda f: any(coded("note_verdict", [n["verdict"]]) == {"deprecated"} and n["replacement"] for n in f["release_notes"])
+        ),
         "4": some("4", lambda f: f["runtime_dependency_count"] >= RUNTIME_FLOOR and not f["frontier"]),
         "5": some("5", lambda f: bool(f["paths"]["direct"]) and bool(f["paths"]["multi_hop"])),
         "6": some(
@@ -102,14 +110,15 @@ def reached(forms: Mapping[str, Mapping[str, Any]]) -> dict[str, bool]:
                 and bool(f["managed"]["management_source"] and f["managed"]["representative_paths"])
             ),
         ),
-        "7": some("7", lambda f: {"matched", "no match"} < slots(f)),
+        "7": some("7", lambda f: {"matched", "no_match"} < coded("slot_status", f["live_observations"]["batch"]["slot_statuses"])),
         "8": some("8", lambda f: f["actual_native_comparison"] == ev2.NATIVE_SUPPORTED),
         "gradle-inventory": some("gradle-inventory", lambda f: bool(f["declarations"] and f["lock"] and f["unresolved"])),
         "uv-inventory": some("uv-inventory", lambda f: bool(f["target"]["groups"] and f["target"]["extras"] and f["frontier"])),
         "support": some("support", lambda f: f["unsupported_pairing"] != "none"),
-        "impact": some("impact", lambda f: bool(f["types"] and f["properties"]))
-        and some("impact", lambda f: f["outcome"] == "not_identified"),
-        "grounding": {"found", "unchecked", "other_version"} <= {one["state"] for f in by["grounding"] for one in f["imports"]},
+        "impact": some("impact", lambda f: coded("impact_outcome", [f["outcome"]]) == {"uses"} and bool(f["types"] and f["properties"]))
+        and some("impact", lambda f: coded("impact_outcome", [f["outcome"]]) == {"not_identified"}),
+        "grounding": {"found", "unchecked", "other_version"}
+        <= coded("import_state", (one["state"] for f in by["grounding"] for one in f["imports"])),
         "operations": some("operations", lambda f: bool(f["rows"])),
     }
 
@@ -215,16 +224,19 @@ def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
     for name in NATIVE_EVIDENCE:
         _entry(loaded, native[name], f"the native run's {name}")
     read = {name: _receipt(loaded, name, receipts[name], digest) for name in RECEIPTS}
-    timing = read["timing"]
-    graph = graph_question(loaded)
-    walked = ev2.project_form(loaded, graph, loaded.questions or {})
-    warm = timing.get("warm_seconds")
+    [evidence, *more] = read["timing"]["evidence"]
+    try:  # the numbers of the run, not of who tells about it
+        timing = strict_json(_entry(loaded, evidence, "the timing run's record"))
+    except ValueError:
+        timing = None
+    warm = timing.get("warm_seconds") if isinstance(timing, dict) and not more else None
     if (
-        timing.get("corpus_index_sha256") != loaded.contract["corpus_index_sha256"]
-        or timing.get("root") != graph["inputs"]["corpus_root"]
-        or timing.get("nodes") != len(walked["coordinates"])
-        or timing.get("frontier") != walked["frontier"]
-        or not isinstance(warm, int | float)
+        not isinstance(warm, int | float)
+        or timing.get("schema") != TIMING_SCHEMA
+        or timing.get("candidate") != digest
+        or timing.get("corpus_index_sha256") != loaded.contract["corpus_index_sha256"]
+        or timing.get("root") != graph_question(loaded)["inputs"]["corpus_root"]
+        or timing.get("passed") is not True
         or not 0 < warm <= WARM_SECONDS
     ):
         raise Refused("the timing run is not a warm walk of this graph within its limit")
@@ -249,37 +261,53 @@ def _open(loaded: ev2.Verified) -> Any:
     return answers if whole and all(isinstance(one, dict) and not set(one) & QUESTION_KEYS for one in answers.values()) else None
 
 
-def qualify(loaded: ev2.Verified, cp3: Any) -> dict[str, Any]:
-    """The one opening. Everything that can refuse does so first; after it, whatever happens is a result."""
+def qualify(loaded: ev2.Verified, cp3: Any, output: Path) -> dict[str, Any]:
+    """The one opening. Everything that can refuse does so first, a place for the report included; after it, whatever happens is a
+    result, and each one is in ``output`` before the next question is scored."""
     check_opening(loaded, cp3)
     ready = preflight(loaded, cp3.get("product_faults"))
     if not ready["passed"]:
         raise Refused("the preflight does not pass: " + json.dumps({k: ready[k] for k in ("questions", "reached")}, sort_keys=True))
-    answers = _open(loaded)
     questions = loaded.questions or {}
     results: dict[str, dict[str, Any]] = {}
-    forms = {name: {**questions[name], **answers[name]} for name in questions} if answers is not None else {}
-    for name, form in sorted(forms.items()):
-        try:
-            scored = ev2.evaluate_form(loaded, name, form, forms)
-            results[name] = {key: scored[key] for key in ("status", "gates", "differs")}
-        except Unprojected:
-            results[name] = {"status": "FAIL", "gates": ["unprojected"], "differs": []}
-        except Exception as error:  # noqa: BLE001 - the key is spent: a crash is this question's result, by its type alone
-            results[name] = {"status": "ERROR", "gates": ["evaluator"], "differs": [], "error": type(error).__name__}
-    passed = bool(results) and all(result["status"] == "PASS" for result in results.values())
-    return {
+    report = {
         "schema": QUALIFICATION_SCHEMA,
         "manifest_sha256": loaded.manifest_sha256,
         "gold_sha256": loaded.manifest["gold"]["sha256"],
         "candidate": ready["candidate"],
         "preflight": ready,
-        "gold_opened": True,
-        "key": "read" if answers is not None else "not the pinned record of an answer to each question",
+        "gold_opened": False,
+        "key": "not read",
         "questions": results,
-        "verdict": "QUALIFIED" if passed else "NOT QUALIFIED until each failure is attributed",
-        "passed": passed,
+        "verdict": "INCOMPLETE: the run ended before its last question",
+        "passed": False,
     }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("xb") as file:
+
+        def keep(**now: Any) -> None:
+            report.update(now)
+            file.seek(0)
+            file.write(canonical(report))
+            file.truncate()
+            file.flush()
+
+        keep()
+        answers = _open(loaded)
+        keep(gold_opened=True, key="read" if answers is not None else "not the pinned record of an answer to each question")
+        forms = {name: {**questions[name], **answers[name]} for name in questions} if answers is not None else {}
+        for name, form in sorted(forms.items()):
+            try:
+                scored = ev2.evaluate_form(loaded, name, form, forms)
+                results[name] = {key: scored[key] for key in ("status", "gates", "differs")}
+            except Unprojected:
+                results[name] = {"status": "FAIL", "gates": ["unprojected"], "differs": []}
+            except (Exception, SystemExit) as error:  # noqa: BLE001 - the key is spent: a crash or a refusal is this question's result
+                results[name] = {"status": "ERROR", "gates": ["evaluator"], "differs": [], "error": type(error).__name__}
+            keep()
+        passed = bool(results) and all(result["status"] == "PASS" for result in results.values())
+        keep(passed=passed, verdict="QUALIFIED" if passed else "NOT QUALIFIED until each failure is attributed")
+    return report
 
 
 def read_cp3(repository: Path) -> Any:

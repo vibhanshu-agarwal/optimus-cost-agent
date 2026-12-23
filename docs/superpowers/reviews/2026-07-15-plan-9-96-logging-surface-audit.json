@@ -5873,6 +5873,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a2_qualify:keep:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the qualification report as it grows, one question at a time: names of questions, fields and gates, verdicts and digests; no answer's value is in it.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_the_key_opens_once_and_its_report_holds_verdicts_alone",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_qualify:qualify:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the qualification report as it grows, one question at a time: names of questions, fields and gates, verdicts and digests; no answer's value is in it.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_the_key_opens_once_and_its_report_holds_verdicts_alone",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m5a2_settle:main:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "Inspection: prints the names of questions and fields, a digest and verdicts while the held-out key is settled; no answer's value is in the report.",

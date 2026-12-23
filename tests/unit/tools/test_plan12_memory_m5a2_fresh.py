@@ -47,7 +47,6 @@ def _central(managed: str = "") -> dict[str, bytes]:
         [
             pom(f"{BOOT}:spring-boot-starter-parent:4.0.11", manage(*starters) + managed, "pom"),
             *map(pom, [*starters, config, f"{BOOT}:spring-boot-starter-webmvc:4.0.11"]),
-            pom(f"{CLOUD}:spring-cloud-dependencies:2025.1.5", manage(config), "pom"),
             pom(f"{CLOUD}:spring-cloud-dependencies:2025.1.6", manage(config), "pom"),
         ]
     )
@@ -58,11 +57,15 @@ def _central(managed: str = "") -> dict[str, bytes]:
     return served
 
 
-def _capture(kit: Path, served: Mapping[str, bytes], statuses: Mapping[str, int] | None = None) -> dict[str, Any]:
+def _capture(kit: Path, served: Mapping[str, bytes], statuses: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """``statuses``: what a URL answers instead, or a list of its answers one after another; a word there is a cut connection."""
     now = [0.0]
 
     def transport(_method: str, url: str, _headers: Any, _body: Any, _deadline: float, _limit: int) -> probe.Reply:
         status = (statuses or {}).get(url, 200 if url in served else 404)
+        status = status.pop(0) if isinstance(status, list) else status
+        if isinstance(status, str):
+            raise probe.Stop(status)
         return probe.Reply(status, "text/xml", served.get(url, b""))
 
     return fresh.capture(POMS, kit, transport, "released", clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
@@ -71,34 +74,59 @@ def _capture(kit: Path, served: Mapping[str, bytes], statuses: Mapping[str, int]
 def test_the_capture_asks_for_each_file_once_and_its_index_loads(tmp_path: Path) -> None:
     served = _central()
     record = _capture(tmp_path / "kit", served)
-    assert record["stopped"] is None and {root: walk["frontier"] for root, walk in record["walks"].items()} == {
-        "com.example.fresh:ledger-service:1.0.0": [],
-        "com.example.fresh:config-reader:1.0.0": [],
-        f"{CLOUD}:spring-cloud-dependencies:2025.1.6": [],
-    }
+    assert (
+        record["stopped"] is None
+        and record["complete"]
+        and {root: walk["frontier"] for root, walk in record["walks"].items()}
+        == {
+            "com.example.fresh:ledger-service:1.0.0": [],
+            "com.example.fresh:config-reader:1.0.0": [],
+        }
+    )
     index = json.loads((tmp_path / "kit" / "corpus-index.json").read_bytes())
     asked = [row["url"] for row in index["exchanges"]]
-    assert sorted(asked) == sorted(served)  # the train Initializr maps, the one the workspace names, the renamed starter; nothing twice
+    assert sorted(asked) == sorted(served)  # the mapped train, the renamed starter; nothing twice
     custody: dict[str, str] = {}
     bodies = ev2._bodies(index, tmp_path / "kit", custody)
-    assert set(ev2._roots(index, bodies, tmp_path / "kit", custody)) == set(index["workspace_roots"])
+    roots = ev2._roots(index, bodies, tmp_path / "kit", custody)
+    assert set(roots) == set(index["workspace_roots"])
     assert custody == {"corpus_bodies": "PASS", "workspace_roots": "PASS"}
+    cloud = roots["com.example.fresh:config-reader:1.0.0"]
+    assert cloud == POMS[1].read_bytes().replace(b"mapped-train", b"2025.1.6")  # an advice on another train would ask for its files
     with pytest.raises(probe.Refused, match="fresh"):
         _capture(tmp_path / "kit", served)
 
 
+WEB = f"{probe.CENTRAL}/org/springframework/boot/spring-boot-starter-web/4.0.11/spring-boot-starter-web-4.0.11.pom"
+
+
 @pytest.mark.parametrize(
-    "url",
+    ("url", "status", "sends"),
     [
-        "https://start.spring.io/",
-        f"{probe.CENTRAL}/org/springframework/boot/spring-boot-starter-web/4.0.11/spring-boot-starter-web-4.0.11.pom",
+        ("https://start.spring.io/", 429, 1),
+        (WEB, 429, None),
+        (WEB, 503, None),
+        (WEB, "transport_TimeoutError", None),
+        (WEB, "deadline", None),
     ],
 )
-def test_a_refused_request_ends_the_capture_with_a_record_and_no_index(tmp_path: Path, url: str) -> None:
-    record = _capture(tmp_path / "kit", _central(), {url: 429})
-    assert "status_429" in record["stopped"] and record["exchanges"][-1]["url"] == url
+def test_a_refused_request_ends_the_capture_with_a_record_and_no_index(tmp_path: Path, url: str, status: Any, sends: int | None) -> None:
+    record = _capture(tmp_path / "kit", _central(), {url: status})
+    assert str(status) in record["stopped"] and record["exchanges"][-1]["url"] == url and not record["complete"]
+    assert sends in (None, record["sends"])
+    assert len(record["tried_again"]) == (2 if status in (503, "transport_TimeoutError") else 0)
     assert json.loads((tmp_path / "kit" / fresh.CAPTURED / "capture.json").read_bytes()) == record
     assert not (tmp_path / "kit" / "corpus-index.json").exists()
+
+
+def test_a_cut_connection_is_tried_again_and_a_missing_file_is_no_whole_capture(tmp_path: Path) -> None:
+    record = _capture(tmp_path / "kit", _central(), {WEB: ["transport_ConnectionResetError", 503, 200]})
+    assert record["complete"] and record["tried_again"] == [f"transport_ConnectionResetError {WEB}", f"status_503 {WEB}"]
+    for name, url in (("pom", WEB), ("sidecar", WEB + ".sha1")):
+        record = _capture(tmp_path / name, _central(), {url: 404})
+        assert record["stopped"] is None and not record["complete"]
+        assert record["walks"]["com.example.fresh:ledger-service:1.0.0"]["frontier"]
+        assert (tmp_path / name / "corpus-index.json").exists()  # kept: without that starter the workspace needs no other collection
 
 
 def test_the_capture_refuses_other_projects_and_no_release(tmp_path: Path) -> None:
@@ -109,6 +137,9 @@ def test_the_capture_refuses_other_projects_and_no_release(tmp_path: Path) -> No
     other.write_bytes(POMS[0].read_bytes().replace(b"spring-boot-starter-parent", b"some-parent"))
     with pytest.raises(ev2.Refused, match="its parent is not Boot's"):
         fresh._workspaces([other])
+    other.write_bytes(POMS[1].read_bytes().replace(b"mapped-train", b"2025.1.5"))
+    with pytest.raises(ev2.Refused, match="mapped train"):
+        fresh._workspaces([POMS[0], other])
     with pytest.raises(ev2.Refused, match="no release"):
         fresh.capture(POMS, tmp_path / "kit", lambda *_a: probe.Reply(200, "", b""), "")
     assert not (tmp_path / "kit").exists()
@@ -119,7 +150,8 @@ def test_the_capture_refuses_other_projects_and_no_release(tmp_path: Path) -> No
 ROOT, DEP_A, DEP_B = (f"{BOOT}:{name}:1.0.0" for name in ("fixture-root", "dep-a", "dep-b"))
 GRAPH: dict[str, Any] = {
     "coordinates": [ROOT, DEP_A, DEP_B],
-    "edges": [[0, 1, "compile"], [0, 2, "compile"], [2, 1, "compile"]],
+    "edges": [[0, 1, "compile"], [0, 2, "runtime"], [2, 1, "compile"]],
+    "runtime_scope_on_compile_edges": [[2, 1]],
     "frontier": [],
 }
 
@@ -159,9 +191,9 @@ def _loaded(tmp: Path) -> ev2.Verified:
         "workspace": {"corpus_root": ROOT},
         "files": {"pom.xml": ev2.sha256(poms[ROOT])},
         "root": ROOT,
-        "nodes": [[DEP_A, "compile"], [DEP_B, "compile"]],
+        "nodes": [[DEP_A, "compile"], [DEP_B, "runtime"]],
         "edges": [[ROOT, DEP_A], [ROOT, DEP_B]],
-        "unprinted": [[DEP_B, DEP_A, "compile"]],
+        "unprinted": [[DEP_B, DEP_A, "runtime"]],
         "requested": [],
     }
     ask = {"paths.multiple_path_target": DEP_A}
@@ -222,9 +254,12 @@ def test_the_maven_run_and_the_pinned_bytes_decide_before_any_third_author(tmp_p
         assert _settle(monkeypatch, loaded, answer, answer)[1]["questions"]["graph"] == "dropped: note"
     wrong = {"graph": lost_edge, "path": lost_path}
     _none, report = _settle(monkeypatch, loaded, wrong, wrong)  # agreed on, and against the Maven run all the same
-    assert report["questions"]["graph"] == "dropped: coordinates, edges" and not report["whole"]
+    assert report["questions"]["graph"] == "dropped: coordinates, edges, runtime_scope_on_compile_edges" and not report["whole"]
     unsure = {**wrong, "path": {**lost_path, "coverage": "complete"}}
-    assert _settle(monkeypatch, loaded, unsure, wrong)[1]["questions"] == {"graph": "dropped: coordinates, edges", "path": "open: coverage"}
+    assert _settle(monkeypatch, loaded, unsure, wrong)[1]["questions"] == {
+        "graph": "dropped: coordinates, edges, runtime_scope_on_compile_edges",
+        "path": "open: coverage",
+    }
 
 
 def test_what_no_source_decides_is_one_closed_choice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,8 +275,8 @@ def test_what_no_source_decides_is_one_closed_choice(tmp_path: Path, monkeypatch
         assert _settle(monkeypatch, loaded, a, b, {"graph": {"coverage": ruling}})[1]["questions"]["graph"] == "dropped: coverage"
 
 
-def test_the_practice_answers_settle_whole_and_one_wrong_leaf_is_named(tmp_path: Path) -> None:
-    """The real scorer's reading, on three practice forms whose inputs are not needed to read them."""
+def test_the_scorers_own_reading_finds_no_fault_in_a_practice_answer_and_names_one_wrong_leaf(tmp_path: Path) -> None:
+    """On three practice forms whose inputs are not needed to read them."""
     forms = json.loads((FIXTURES / "pilot-forms.json").read_bytes())["forms"]
     kinds = {name: forms[name]["mirrors"] for name in ("impact-shed", "why", "starters")}
     for name, kind in kinds.items():

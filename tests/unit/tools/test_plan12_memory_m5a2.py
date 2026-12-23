@@ -22,6 +22,7 @@ from context_engine.dependency_evidence import SUPPORT_SCHEMA
 from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a2_qualify as qualify
+from tools.plan12_memory import m5a2_settle as settling
 from tools.plan12_memory import m5a_evaluate as ev1
 from tools.plan12_memory.m5a_codec import Rule
 
@@ -3496,8 +3497,11 @@ def _cp3(repo: Path, kit: Path, **timing: Any) -> dict[str, Any]:
         body = {"schema": qualify.RECEIPT_SCHEMA, "name": name, "candidate": "hex:" + "e" * 64, "release": "asked and given"}
         body |= {"verdict": "PASS", "evidence": [log]}
         if name == "timing":
-            body |= {"corpus_index_sha256": index, "root": ROOT, "nodes": 3, "frontier": [], "warm_seconds": 0.5, **timing}
-        path = f"reports/{name}.json"
+            run = {"schema": qualify.TIMING_SCHEMA, "candidate": "hex:" + "e" * 64, "corpus_index_sha256": index, "root": ROOT}
+            run |= {"warm_seconds": 0.5, "passed": True, **timing}
+            told = f"kit/logs/timing-{_hex(ev1.canonical(run))[4:20]}.json"
+            body |= {"evidence": [{"kit_path": told, **_write(kit.parent / told, ev1.canonical(run))}]}
+        path = f"reports/{name}-{_hex(ev1.canonical(body))[4:20]}.json"
         receipts[name] = {"path": path, **_write(repo / path, ev1.canonical(body))}
     key = _hex((kit.parent / "fresh" / "gold.json").read_bytes())
     return {
@@ -3531,9 +3535,11 @@ def test_the_key_opens_once_and_its_report_holds_verdicts_alone(tmp_path: Path, 
     assert DEP_A not in json.dumps(report) and report["gold_opened"] is True
     with pytest.raises(ev2.Refused, match="no second opening"):
         _qualify(repo, kit, _cp3(repo, kit), tmp_path / "another" / "two.json", monkeypatch)
+    second = json.loads((tmp_path / "another" / "two.json").read_bytes())
+    assert (second["gold_opened"], second["key"], second["questions"], second["passed"]) == (False, "not read", {}, False)
 
 
-@pytest.mark.parametrize("spoilt", ["wrong", "missing", "asked", "crash"])
+@pytest.mark.parametrize("spoilt", ["wrong", "missing", "asked", "crash", "refusal"])
 def test_what_goes_wrong_after_the_opening_is_a_result_and_the_key_stays_spent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spoilt: str
 ) -> None:
@@ -3546,12 +3552,12 @@ def test_what_goes_wrong_after_the_opening_is_a_result_and_the_key_stays_spent(
         answers["graph"]["inputs"] = {}
     _write(kit.parent / "fresh" / "gold.json", ev1.canonical({"schema": qualify.GOLD_SCHEMA, "answers": answers}))
     _pin(repo, kit, manifest, json.loads((repo / "fixtures" / "questions.json").read_bytes())["forms"])
-    if spoilt == "crash":
+    if spoilt in ("crash", "refusal"):
         real = ev2.evaluate_form
 
         def crash(loaded: Any, name: str, *more: Any) -> Any:
             if _spent(kit) and name == "graph":
-                raise KeyError("x:secret:1")
+                raise KeyError("x:secret:1") if spoilt == "crash" else ev2.Refused("x:secret:1")  # a refusal is a SystemExit
             return real(loaded, name, *more)
 
         monkeypatch.setattr(ev2, "evaluate_form", crash)
@@ -3561,8 +3567,29 @@ def test_what_goes_wrong_after_the_opening_is_a_result_and_the_key_stays_spent(
         assert report["questions"] == {} and report["key"].startswith("not the pinned record")
     else:
         assert report["questions"]["readers"]["status"] == "PASS"
-        assert report["questions"]["graph"]["status"] == ("ERROR" if spoilt == "crash" else "FAIL")
+        assert report["questions"]["graph"]["status"] == ("FAIL" if spoilt == "wrong" else "ERROR")
     assert _spent(kit)
+
+
+def test_a_run_that_is_cut_off_after_the_opening_leaves_what_it_scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, kit, _manifest, _answers = _held_out(tmp_path, monkeypatch)
+    blocked = _write(tmp_path / "file", b"") and tmp_path / "file" / "one.json"
+    with pytest.raises(OSError):  # a place that cannot take the report spends nothing
+        _qualify(repo, kit, _cp3(repo, kit), blocked, monkeypatch)
+    assert not _spent(kit)
+    real = ev2.evaluate_form
+
+    def stop(loaded: Any, name: str, *more: Any) -> Any:
+        if _spent(kit) and name == "readers":
+            raise KeyboardInterrupt
+        return real(loaded, name, *more)
+
+    monkeypatch.setattr(ev2, "evaluate_form", stop)
+    with pytest.raises(KeyboardInterrupt):
+        _qualify(repo, kit, _cp3(repo, kit), tmp_path / "one.json", monkeypatch)
+    report = json.loads((tmp_path / "one.json").read_bytes())
+    assert report["questions"] == {"graph": {"status": "PASS", "gates": [], "differs": []}} and _spent(kit)
+    assert (report["gold_opened"], report["passed"], report["verdict"].split(":")[0]) == (True, False, "INCOMPLETE")
 
 
 def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3591,12 +3618,19 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
         (receipt("gateway", name="redis"), "that run"),
         (receipt("pilot", evidence=[]), "no evidence"),
         (receipt("pilot", evidence=[gone]), "pilot's evidence"),
-        (receipt("timing", warm_seconds=5.1), "timing"),
-        (receipt("timing", warm_seconds=None), "timing"),
-        (receipt("timing", nodes=4), "timing"),
-        (receipt("timing", root=WS), "timing"),
-        (receipt("timing", frontier=["x"]), "timing"),
-        (receipt("timing", corpus_index_sha256="hex:" + "1" * 64), "timing"),
+        (receipt("timing", evidence=[good["native"]["plain"]]), "warm walk"),
+        *(
+            ({"receipts": _cp3(repo, kit, **run)["receipts"]}, "warm walk")
+            for run in (
+                {"warm_seconds": 5.1},
+                {"warm_seconds": None},
+                {"passed": False},
+                {"root": WS},
+                {"schema": "x"},
+                {"candidate": "hex:" + "1" * 64},
+                {"corpus_index_sha256": "hex:" + "1" * 64},
+            )
+        ),
     ]
     loaded = _load(repo, kit)
     qualify.check_opening(loaded, good)
@@ -3627,6 +3661,71 @@ def test_the_preflight_points_a_path_and_a_conflict_into_their_own_graph(tmp_pat
     report = qualify.preflight(dataclasses.replace(loaded, questions=questions))
     assert report["questions"] == {"c4": "PASS", "c6": "PASS"} and report["reached"]["6"] is True
     assert set(report["controls"].values()) == {"PASS"}
+
+
+def _reordered(answers: dict[str, Any], a: int, b: int) -> dict[str, Any]:
+    """The same graph, and the paths in it, by an author who lists two components the other way round."""
+    swap = {a: b, b: a}
+
+    def at(value: Any) -> Any:
+        return [at(one) for one in value] if isinstance(value, list) else swap.get(value, value) if type(value) is int else value
+
+    graph, paths = dict(answers["graph"]), dict(answers["path"]["paths"])
+    names = list(graph["coordinates"])
+    names[a], names[b] = names[b], names[a]
+    graph |= {"coordinates": names, "edges": sorted(at(graph["edges"]))}
+    graph |= {"runtime_scope_on_compile_edges": sorted(at(graph["runtime_scope_on_compile_edges"]))}
+    return {**answers, "graph": graph, "path": {**answers["path"], "paths": {key: at(value) for key, value in paths.items()}}}
+
+
+def test_two_authors_answers_settle_to_a_key_that_a_right_product_passes(tmp_path: Path) -> None:
+    """The scorer's own reading and the Maven run, nothing left out: a graph listed in another order is one graph to the scorer, but the
+    path question's indexes stand in the product's."""
+    loaded, _form8 = _native(tmp_path)
+    inputs = {"corpus_root": ROOT}
+    questions = {
+        "graph": {"mirrors": "4", "conventions_sha256": BOUND["4"], "inputs": inputs},
+        "path": {"mirrors": "5", "conventions_sha256": BOUND["5"], "inputs": {**inputs, "ask": {"paths.multiple_path_target": DEP_A}}},
+    }
+    loaded = dataclasses.replace(loaded, questions=questions)
+    full, states = qualify._records(loaded)
+    assert states == {"graph": "PASS", "path": "PASS"}  # the reference that the preflight puts in is the right one
+    right = {name: {key: value for key, value in form.items() if key not in qualify.QUESTION_KEYS} for name, form in full.items()}
+    other = _reordered(right, 1, 2)
+    assert settling._differs("4", right["graph"], other["graph"]) == set()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(qualify, "reached", lambda forms: {})
+        for a, b in ((right, right), (right, other), (other, right)):
+            key, report = settling.settle(loaded, a, b, {})
+            assert report["whole"] and key == right
+        _key, report = settling.settle(loaded, other, other, {})
+    assert not report["whole"] and report["questions"]["graph"].startswith("dropped: coordinates, edges")
+
+
+def test_a_conflicts_paths_stand_in_the_graph_beside_it(tmp_path: Path) -> None:
+    loaded, forms = _world6(tmp_path)
+    answers = {name: {k: v for k, v in forms[name].items() if k not in qualify.QUESTION_KEYS} for name in ("c4", "c6")}
+    loaded = dataclasses.replace(loaded, questions=forms)
+    pinned = settling._pinned(loaded)
+    assert settling.refuted(loaded, "c6", answers, pinned) == set()
+    # each wrong in one way: it ends elsewhere, does not start at the root, or takes a link that the graph has not
+    cases = (("managed", "representative_paths", ([[0, 2]], [[1]], [[0, 2, 1]])), ("unmanaged", "prefixes", ([[0, 1]], [[2]], [[0, 1, 2]])))
+    for half, field, paths in cases:
+        for wrong in (*paths, [[0, 99]], None):
+            one = {**answers["c6"], half: {**answers["c6"][half], field: wrong}}
+            assert settling.refuted(loaded, "c6", {**answers, "c6": one}, pinned) == {half}, (half, wrong)
+
+
+def test_the_words_that_a_kind_must_reach_are_read_as_the_scorer_reads_them() -> None:
+    forms = json.loads(Path("tests/fixtures/plan12_memory_m5a2/pilot-forms.json").read_bytes())["forms"]
+    before = qualify.reached(forms)
+    assert before["1"] and before["2"] and before["7"] and before["impact"] and before["grounding"]
+    said = json.loads(json.dumps(forms).replace('"no match"', '"no-match"').replace('"recommended"', '"Recommended"'))
+    assert qualify.reached(said) == before
+    known = {name: {**form, "inputs": {**form["inputs"], "unknown_starter": ""}} for name, form in forms.items()}
+    assert not qualify.reached(known)["2"]
+    unused = {name: {**form, "outcome": "no_use"} if form.get("outcome") == "uses" else form for name, form in forms.items()}
+    assert not qualify.reached(unused)["impact"]
 
 
 def test_only_a_recorded_product_fault_excuses_a_question_without_an_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

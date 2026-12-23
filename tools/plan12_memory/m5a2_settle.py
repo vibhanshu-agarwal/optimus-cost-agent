@@ -11,6 +11,7 @@ import json
 import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
@@ -22,6 +23,7 @@ from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, sha256, stric
 
 Answers = Mapping[str, Mapping[str, Any]]
 RULINGS: Final = frozenset({"A", "B", "neither", "unclear"})
+INDEXED: Final = frozenset({"coordinates", "edges", "runtime_scope_on_compile_edges"})  # a graph's list and the indexes into it
 _DIGEST: Final = re.compile(r"hex:[0-9a-f]{64}")
 _TIME: Final = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+Z")
 _IDENTITY: Final = re.compile(r"[A-Za-z][\w.-]*:([\w.-]+):(\d[\w.-]*)")
@@ -47,7 +49,8 @@ def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple
 
 def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set[str], str]) -> set[str]:
     """The fields of one answer that a source contradicts: a digest, a time or an identity that no pinned byte gives; a captured graph
-    that is not the Maven run's; and paths that are not all the paths of the graph beside them."""
+    that is not the Maven run's; one listed in another order than the rule's, which the scorer reads as the same graph but no index into
+    it; paths that are not all the paths of the graph beside them, and a conflict's that are none of its paths."""
     questions, digests, text = loaded.questions or {}, *pinned
     question, answer = questions[name], answers[name]
     out = set()
@@ -60,17 +63,23 @@ def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set
                 or (identity and not (identity[1] in text and identity[2] in text))
             ):
                 out.add(field)
+    if question["mirrors"] == "4":
+        names = answer.get("coordinates")
+        out |= set() if isinstance(names, list) and names[1:] == sorted(map(str, names[1:])) else INDEXED
     if question["mirrors"] == "4" and "corpus_root" in question["inputs"]:
         reports = [one for one in loaded.native.values() if one["workspace"] == question["inputs"]]
         try:
-            names = answer["coordinates"]
-            edges = [SimpleNamespace(source=names[a], target=names[b], scope=scope) for a, b, scope in answer["edges"]]
+            names, widened = answer["coordinates"], answer["runtime_scope_on_compile_edges"]
+            edges = [  # an answer gives the declared scope and lists the edges that a runtime path narrows; the run has the latter
+                SimpleNamespace(source=names[a], target=names[b], scope="runtime" if [a, b] in widened else scope)
+                for a, b, scope in answer["edges"]
+            ]
             same = bool(reports) and all(
                 ev2.native_agrees(one, ev2.native_inputs(one["files"]), SimpleNamespace(nodes=names, edges=edges)) for one in reports
             )
         except IndexError, KeyError, TypeError, ValueError:
             same = False
-        out |= set() if same else {"coordinates", "edges"}
+        out |= set() if same else INDEXED
     if question["mirrors"] == "5":
         graph = answers[str(qualify.graph_beside(questions, question))]
         try:
@@ -84,6 +93,17 @@ def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set
         except IndexError, KeyError, TypeError, ValueError:
             same = False
         out |= set() if same else {"paths"}
+    if question["mirrors"] == "6":
+        graph = answers[str(qualify.graph_beside(questions, question))]
+        for half, field in (("managed", "representative_paths"), ("unmanaged", "prefixes")):
+            try:
+                key, links = answer[half]["key"], {(a, b) for a, b, *_scope in graph["edges"]}
+                ends = {at for at, one in enumerate(graph["coordinates"]) if one.rsplit(":", 1)[0] == key}
+                ends = {a for a, b in links if b in ends} if field == "prefixes" else ends
+                same = all(one[0] == 0 and one[-1] in ends and set(pairwise(one)) <= links for one in answer[half][field])
+            except IndexError, KeyError, TypeError, ValueError:
+                same = False
+            out |= set() if same else {half}
     return out
 
 
