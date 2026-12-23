@@ -3021,6 +3021,19 @@ def test_an_upgrade_that_only_a_profile_would_show_gets_no_all_clear(tmp_path: P
             assert name == "plain" or (result.status == "partial" and "impact: no changed artifact" in result.rows[-1])
 
 
+def test_a_conflict_only_the_change_makes_is_a_limit_of_the_impact(tmp_path: Path) -> None:
+    models = {
+        "org.x:z:1": pom("org.x:z:1", deps=dep("org.x:lib:2")),
+        "org.x:y:1": pom("org.x:y:1"),
+        "org.x:y:2": pom("org.x:y:2", deps=dep("org.x:lib:3")),
+    }
+    files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.x:z:1") + dep("org.x:y:1"))}
+    for world_ in impact_world(extra=models):
+        result = _advice_on(world_.session(workspace(tmp_path, files)), "org.x:y:2")
+        assert "impact the candidate has 1 new conflict(s): what is below them is not compared" in result.frontier, result
+        assert not any("the current estimate has" in stop for stop in result.frontier)
+
+
 def _typed(gav: str, kind: str, classifier: str = "", exclusions: str = "", scope: str = "") -> str:
     extra = f"<type>{kind}</type>" + (f"<classifier>{classifier}</classifier>" if classifier else "")
     extra += f"<scope>{scope}</scope>" if scope else ""
