@@ -584,15 +584,13 @@ def _session(
     name: str,
     rows: Mapping[tuple[str, str, str], Mapping[str, Any]] | None = None,
     outage: str | None = None,
-    clock: int | None = None,
 ) -> Iterator[tuple[Any, dict[str, Any]]]:
     """The host's dependency service over `files` and `exchanges`. A request nothing answers makes the case unprojected
-    when the session closes: an unmatched fixture is never a product answer (design D5). `outage` is why it has no support rows,
-    `clock` the time it starts at, else the corpus's own."""
+    when the session closes: an unmatched fixture is never a product answer (design D5). `outage` is why it has no support rows."""
     transport = _counted(exchanges, name)
     # a release file captured later fills a gap and never moves the clock: every other reply would be stale by it
     times = [reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None]
-    start = clock or max((at for at in times if not _late(loaded, at)), default=max(times, default=None))
+    start = max((at for at in times if not _late(loaded, at)), default=max(times, default=None))
     record: dict[str, Any] = {
         "hits": transport.hits,
         "misses": transport.misses,
@@ -641,7 +639,7 @@ def mirror_session(
         environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS"] += ",pypi.org"
         environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "".join(f",pypi.{name}" for name in names)
     encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
-    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows, clock=clock) as (session, record):
+    with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows) as (session, record):
         record["synthetic_groups"] = groups
         yield session, record
 

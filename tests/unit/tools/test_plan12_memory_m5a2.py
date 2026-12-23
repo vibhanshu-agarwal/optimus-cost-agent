@@ -3043,6 +3043,9 @@ def test_a_mirrors_clock_is_its_own_replies(tmp_path: Path) -> None:
     from optimus_gateway.dependency_fixture import _epoch_ms
 
     loaded = _java_world(tmp_path)
+    [row] = loaded.index["exchanges"]
+    asked = {**row, "url": "https://start.spring.io/"}  # a captured reply every mirror is given
+    loaded = dataclasses.replace(loaded, index={**loaded.index, "exchanges": [row, asked]})
     form = _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"})
     before = ev2.project_form(loaded, form, {})
 
