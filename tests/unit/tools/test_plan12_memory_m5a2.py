@@ -3491,6 +3491,13 @@ def _spent(kit: Path) -> bool:
     return key.with_name(f"opened-{_hex(key.read_bytes()).removeprefix('hex:')}.json").exists()
 
 
+def _suite_run(kit: Path, output: str = "", coverage: Any = None) -> list[dict[str, str]]:
+    output = output or "FAILED tests/a.py::b[x y] - assert 1 - 2\n= 1 failed, 22 passed, 3 skipped in 9.1s =\n"
+    held = {"out": output.encode(), "cov": ev1.canonical(coverage or {"totals": {"covered_lines": 3}})}
+    paths = {name: f"kit/logs/{name}-{_hex(data)[4:20]}" for name, data in held.items()}
+    return [{"kit_path": paths[name], **_write(kit.parent / paths[name], data)} for name, data in held.items()]
+
+
 def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str, Any]:
     """``practice`` and ``timing``: what those two runs' own records say instead."""
     index = json.loads((repo / "fixtures" / "contract.json").read_bytes())["corpus_index_sha256"]
@@ -3505,7 +3512,7 @@ def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str
         body = {"schema": qualify.RECEIPT_SCHEMA, "name": name, "candidate": "hex:" + "e" * 64, "release": "asked and given"}
         body |= {"verdict": "PASS", "evidence": [log]}
         if name == "suite":  # it failed, and the receipt says how that was judged
-            body |= {"verdict": "FAIL", "disposition": "one known failure, #1", "evidence": [log, log]}
+            body |= {"verdict": "FAIL", "judged": {"tests/a.py::b[x y]": "the ceiling, #1"}, "evidence": _suite_run(kit)}
         if name in own:
             told = f"kit/logs/{name}-{_hex(ev1.canonical(own[name]))[4:20]}.json"
             body |= {"evidence": [{"kit_path": told, **_write(kit.parent / told, ev1.canonical(own[name]))}]}
@@ -3628,7 +3635,7 @@ def test_a_report_beside_the_key_or_a_candidate_that_moved_spends_nothing(tmp_pa
             (ev2, "_changed_files", lambda repository, *bound: " M x" if "tests" in str(bound) else ""),
         )
     ):
-        with monkeypatch.context() as patch, pytest.raises(ev2.Refused, match="changed while"):
+        with monkeypatch.context() as patch, pytest.raises(ev2.Refused, match="candidate"):
 
             def then(*args: Any, patch: Any = patch, module: Any = module, name: str = name, new: Any = new) -> Any:
                 report = real(*args)
@@ -3638,15 +3645,16 @@ def test_a_report_beside_the_key_or_a_candidate_that_moved_spends_nothing(tmp_pa
             patch.setattr(qualify, "preflight", then)
             _qualify(repo, kit, _cp3(repo, kit), tmp_path / f"{at}.json", monkeypatch)
     assert [file.name for file in beside.iterdir()] == ["gold.json"]
-    with monkeypatch.context() as patch, pytest.raises(ev2.Refused, match="the key: missing"):
+    for file, reason in ((kit.parent / _suite_run(kit)[1]["kit_path"], "suite's evidence"), (beside / "gold.json", "the key: missing")):
+        with monkeypatch.context() as patch, pytest.raises(ev2.Refused, match=reason):
 
-        def lose(*args: Any) -> Any:
-            report = real(*args)
-            (beside / "gold.json").rename(tmp_path / "gold.json")
-            return report
+            def lose(*args: Any, file: Path = file) -> Any:
+                report = real(*args)
+                file.rename(tmp_path / file.name)
+                return report
 
-        patch.setattr(qualify, "preflight", lose)
-        _qualify(repo, kit, _cp3(repo, kit), tmp_path / "lost.json", monkeypatch)
+            patch.setattr(qualify, "preflight", lose)
+            _qualify(repo, kit, _cp3(repo, kit), tmp_path / f"lost-{file.name}.json", monkeypatch)
     assert list(beside.iterdir()) == []
 
 
@@ -3671,9 +3679,23 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
         ({"native": {}}, "every receipt"),
         ({"native": {**good["native"], "plain": gone}}, "native run's plain"),
         (receipt("redis", verdict="FAIL", disposition="known"), "no released run"),
-        (receipt("suite", disposition=""), "no released run"),
         (receipt("suite", verdict="UNKNOWN"), "no released run"),
-        (receipt("suite", evidence=[good["native"]["plain"]]), "not all of it"),
+        *(
+            (receipt("suite", **told), "judged under an issue")
+            for told in (
+                {"evidence": [good["native"]["plain"]] * 2},
+                {"evidence": _suite_run(kit)[:1]},
+                {"evidence": _suite_run(kit)[::-1]},
+                {"evidence": _suite_run(kit, coverage={"totals": {}})},
+                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n= 2 failed, 22 passed in 9.1s =\n")},  # one is not named
+                {"evidence": _suite_run(kit, "FAILED tests/a.py::b[x y] - x\n")},  # cut off
+                {"evidence": _suite_run(kit, "= 22 passed in 9.1s =\n")},
+                {"verdict": "PASS"},
+                {"judged": None},
+                {"judged": {"tests/a.py::b[x y]": "pending review"}},
+                {"judged": {"tests/a.py::c": "#1"}},
+            )
+        ),
         (receipt("acpx", release=""), "no released run"),
         (receipt("native", candidate="hex:" + "1" * 64), "another candidate"),
         (receipt("gateway", name="redis"), "that run"),
@@ -3700,6 +3722,8 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
     ]
     loaded = _load(repo, kit)
     qualify.check_opening(loaded, good)
+    passed = receipt("suite", verdict="PASS", judged={}, evidence=_suite_run(kit, "= 22 passed in 9.1s =\n"))
+    qualify.check_opening(loaded, {**good, **passed})
     for change, reason in cases:
         with pytest.raises(ev2.Refused, match=reason):
             qualify.check_opening(loaded, {**good, **change})
@@ -3830,6 +3854,10 @@ def test_the_questions_are_the_roster_asked_in_full_and_hold_no_answer(tmp_path:
         ({"graph": {**graph, "coordinates": []}}, "graph: not a question alone"),
         ({"readers": {**readers, "inputs": unasked}}, "readers: does not say what to ask"),
         ({"graph": {**graph, "inputs": {**graph["inputs"], "ask": {}}}}, "graph: does not say what to ask"),
+        *(
+            ({"uv": _form("uv-inventory", inputs={"ask": {"module": ".", "target": {"groups": groups}}})}, "uv: a target that is not")
+            for groups in (["docs", "dev"], ["dev", "dev"])
+        ),
         ({"readers": {**readers, "inputs": {**readers["inputs"], "ask": {"x": 1}}}}, "readers: the question does not say"),
         ({"readers": {**readers, "inputs": {**readers["inputs"], "controls": ["gone"]}}}, "no pinned control gone"),
         ({"graph": {**graph, "inputs": {"corpus_root": "a:b:1"}}}, "no captured workspace"),

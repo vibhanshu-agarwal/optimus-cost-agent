@@ -40,15 +40,29 @@ def _pinned(loaded: ev2.Verified) -> tuple[set[str], str]:
     return {sha256(text) for text in texts}, rows + "\n" + b"\n".join(texts).decode("utf-8", "replace")
 
 
-def _cited(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[str, Any]) -> Iterator[tuple[str, Any, set[Any]]]:
+def _of(part: str, seen: Mapping[str, Any], request: Any, body: str) -> Iterator[tuple[Any, Any]]:
+    """What case 7 quotes of one reply, beside what that reply says there."""
+    parsed = json.loads(body)
+    if part == "batch":
+        asked = [f"{one['package']['name']}:{one['version']}" for one in request["queries"]]
+        yield seen[part]["empty_slot"], parsed["results"][asked.index(seen["empty_coordinate"])]
+    elif part == "empty_singleton":
+        yield seen[part]["body"], parsed
+    else:
+        yield seen["positive_ids_in_response_order"], [one["id"] for one in parsed["vulns"]]
+
+
+def _cited(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[str, Any]) -> Iterator[tuple[str, Any, set[Any] | list[Any]]]:
     """Each digest and time that an answer quotes for a named source: its field, what it says, and what that source gives."""
     kind, inputs = str(question["mirrors"]), question["inputs"]
     if kind not in ("1", "3", "6", "7"):
         return
     replies = [(row["url"], None, row.get("body_sha256"), row.get("started_utc")) for row in loaded.index["exchanges"]]
     root = {sha256(loaded.roots[inputs["corpus_root"]])} if inputs.get("corpus_root") in loaded.roots else set()
+    bodies = {}
     for control in (loaded.controls[name] for name in inputs.get("controls", [])):
         if control.get("kind") == "transport":
+            bodies |= {sha256(str(row.get("reply_body")).encode()): row.get("reply_body") for row in control["payload"]}
             replies += [
                 (row["url"], row["request"], sha256(str(row.get("reply_body")).encode()), row["observed_utc"]) for row in control["payload"]
             ]
@@ -95,6 +109,9 @@ def _cited(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[st
             found = [r for r in replies if r[0].endswith("/v1/query" if name else "/v1/querybatch") and (r[1] == ask or not name)]
             said = (seen[part]["response_sha256"], seen[part]["request_started_utc"])  # of one reply, not each of some reply
             yield "live_observations", said, {(digest, time) for _url, _request, digest, time in found}
+            for _url, request, digest, _time in found:
+                if digest == said[0]:  # what it quotes of that reply is there
+                    yield from (("live_observations", one, [its]) for one, its in _of(part, seen, request, bodies[digest]))
 
 
 def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple[int, ...] = (0,)) -> Iterator[list[int]]:

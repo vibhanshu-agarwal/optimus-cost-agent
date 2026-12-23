@@ -376,13 +376,14 @@ def test_a_digest_or_a_time_is_the_one_of_the_source_that_its_field_names(tmp_pa
     ]
     descriptor = POMS[1].read_text(encoding="utf-8")
 
-    def reply(at: str, request: Any, second: int) -> dict[str, Any]:
-        return {"url": at, "request": request, "reply_body": f"{at} {request}", "observed_utc": f"2026-12-11T10:00:0{second}.000000Z"}
+    def reply(at: str, request: Any, second: int, body: str = "") -> dict[str, Any]:
+        return {"url": at, "request": request, "reply_body": body or at, "observed_utc": f"2026-12-11T10:00:0{second}.000000Z"}
 
     ask = [{"package": {"ecosystem": "Maven", "name": f"x:{name}"}, "version": "1"} for name in "ab"]
     osv = "https://api.osv.dev/v1/query"
-    transport = [reply(url("x:a:1"), None, 1), reply(url("x:b:1"), None, 1), reply(osv + "batch", {"queries": ask}, 2)]
-    transport += [reply(osv, ask[0], 3), reply(osv, ask[1], 4)]
+    slots = '{"results": [{"vulns": [{"id": "B"}, {"id": "A"}]}, {"vulns": []}]}'
+    transport = [reply(url("x:a:1"), None, 1), reply(url("x:b:1"), None, 1), reply(osv + "batch", {"queries": ask}, 2, slots)]
+    transport += [reply(osv, ask[0], 3, '{"vulns": [{"id": "B"}, {"id": "A"}]}'), reply(osv, ask[1], 4, "{}")]
     told = [{"response_sha256": sha(row["reply_body"]), "request_started_utc": row["observed_utc"]} for row in transport]
     controls = {
         "replies": {"kind": "transport", "payload": transport},
@@ -422,9 +423,10 @@ def test_a_digest_or_a_time_is_the_one_of_the_source_that_its_field_names(tmp_pa
                 "live_observations": {
                     "positive_coordinate": "x:a:1",
                     "empty_coordinate": "x:b:1",
-                    "batch": told[2],
+                    "batch": {**told[2], "empty_slot": {"vulns": []}},
                     "positive_singleton": told[3],
-                    "empty_singleton": told[4],
+                    "positive_ids_in_response_order": ["B", "A"],
+                    "empty_singleton": {**told[4], "body": {}},
                 }
             },
         ),
@@ -448,11 +450,18 @@ def test_a_digest_or_a_time_is_the_one_of_the_source_that_its_field_names(tmp_pa
             assert path[0] in refuted, (kind, path)
         quotes += len(said)
     assert quotes == 12 + 2 + 3 + 6
-    more = reply(osv + "batch", {"queries": ask, "page": 2}, 5)  # a digest of one reply and the time of another are of none
-    paged = dataclasses.replace(loaded, controls={**controls, "replies": {"kind": "transport", "payload": [*transport, more]}})
     seen = answers["7"][1]["live_observations"]
+    for change in (  # an empty result as the other reply writes it, or ids in another order
+        {"batch": {**seen["batch"], "empty_slot": {}}},
+        {"empty_singleton": {**seen["empty_singleton"], "body": {"vulns": []}}},
+        {"positive_ids_in_response_order": ["A", "B"]},
+    ):
+        cited = settle._cited(loaded, {"mirrors": "7", "inputs": synthetic}, {"live_observations": {**seen, **change}})
+        assert [field for field, one, gives in cited if one not in gives] == ["live_observations"], change
+    more = reply(osv + "batch", {"queries": ask, "page": 2}, 5, "[]")  # a digest of one reply and the time of another are of none
+    paged = dataclasses.replace(loaded, controls={**controls, "replies": {"kind": "transport", "payload": [*transport, more]}})
     for second, right in ((told[2]["request_started_utc"], True), (more["observed_utc"], False)):
-        mixed = {"live_observations": {**seen, "batch": {**told[2], "request_started_utc": second}}}
+        mixed = {"live_observations": {**seen, "batch": {**seen["batch"], "request_started_utc": second}}}
         cited = settle._cited(paged, {"mirrors": "7", "inputs": synthetic}, mixed)
         assert all(one in gives for _field, one, gives in cited) is right
     two = [*rows, {**rows[0], "url": sources["config_starter"].replace("5.0.1", "5.0.2"), "body_sha256": sha("x")}]

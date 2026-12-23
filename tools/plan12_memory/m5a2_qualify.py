@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import traceback
 from collections import Counter
@@ -67,6 +68,10 @@ def check_questions(loaded: ev2.Verified) -> None:
             faults.append(f"{name}: {error}")
         if (str(form["mirrors"]) in ev2.ASKED) != ("ask" in form["inputs"]):
             faults.append(f"{name}: does not say what to ask")
+        target = (form["inputs"].get("ask") or {}).get("target")
+        lists = [one for one in target.values() if isinstance(one, list)] if isinstance(target, dict) else []
+        if any(one != sorted(set(one)) for one in lists):  # an answer lists them so, and is compared with these
+            faults.append(f"{name}: a target that is not in the rule's order")
         if str(form["mirrors"]) in ("5", "6") and graph_beside(questions, form) is None:
             faults.append(f"{name}: no question for the graph its answer points into")
         controls = form["inputs"].get("controls", [])
@@ -197,14 +202,30 @@ def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> list[b
         raise Refused(f"receipt {name} is no {RECEIPT_SCHEMA} of that run")
     if receipt.get("candidate") != digest:
         raise Refused(f"receipt {name} is of another candidate")
-    # the full suite's failure stays one: its receipt says how it was judged instead of claiming a pass
-    judged = name == "suite" and receipt.get("verdict") == "FAIL" and receipt.get("disposition")
-    if not (receipt.get("verdict") == "PASS" or judged) or not receipt.get("release"):
+    failed = name == "suite" and receipt.get("verdict") == "FAIL"  # one that stays a failure, if each part of it is judged
+    if not (receipt.get("verdict") == "PASS" or failed) or not receipt.get("release"):
         raise Refused(f"receipt {name} shows no released run that passed")
     evidence = receipt.get("evidence")
-    if not isinstance(evidence, list) or len(evidence) < (2 if name == "suite" else 1):  # the suite's output and its coverage
-        raise Refused(f"receipt {name} names no evidence, or not all of it")
-    return [_entry(loaded, one, f"receipt {name}'s evidence") for one in evidence]
+    if not isinstance(evidence, list) or not evidence:
+        raise Refused(f"receipt {name} names no evidence")
+    data = [_entry(loaded, one, f"receipt {name}'s evidence") for one in evidence]
+    if name == "suite":
+        _suite(data, failed, receipt.get("judged"))
+    return data
+
+
+def _suite(evidence: Sequence[bytes], failed: bool, judged: Any) -> None:
+    """The full suite's own output, then its coverage report as JSON: it ran, and the issue of each test that failed is named."""
+    try:
+        output, coverage = (data.decode("utf-8", "replace") for data in evidence)
+        said = re.findall(r"^=* ?(?:(\d+) failed, )?\d+ passed\b", output, re.M)
+        tests = set(re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", output, re.M))
+        whole = len(said) == 1 and int(said[0] or 0) == len(tests) and strict_json(coverage.encode())["totals"]["covered_lines"] > 0
+    except KeyError, TypeError, ValueError:
+        whole = False
+    issues = judged if isinstance(judged, dict) else {}
+    if not whole or failed is not bool(tests) or set(issues) != tests or not all(re.search(r"#\d+", str(one)) for one in issues.values()):
+        raise Refused("receipt suite is not of one whole run with its coverage, each failed test judged under an issue")
 
 
 def _own_record(evidence: Sequence[bytes], schema: str, digest: str, label: str) -> dict[str, Any]:
@@ -232,6 +253,8 @@ def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
     digest, gold = candidate(loaded.repository), loaded.manifest.get("gold", {}).get("sha256")
     if gold is None or cp3.get("candidate") != digest:
         raise Refused("cp3.json is of another candidate, or no key is pinned")
+    if changed := ev2._changed_files(loaded.repository, CANDIDATE):
+        raise Refused(f"the checkout is not its candidate: {changed}")
     custodian = cp3.get("custodian") or {}
     if (custodian.get("gold_sha256"), custodian.get("verdict")) != (gold, "valid"):
         raise Refused("the custodian has not found this key valid")
@@ -268,14 +291,13 @@ def _key_file(loaded: ev2.Verified) -> Path:
     return loaded.kit.parent / ev2._relative(loaded.manifest["gold"]["kit_path"])  # type: ignore[operator,no-any-return]
 
 
-def _open(loaded: ev2.Verified, approved: str) -> Any:
-    """Spend the key, then read what it says, if the code is still what the receipts are about and the key's own bytes are in hand.
+def _open(loaded: ev2.Verified, cp3: Any) -> Any:
+    """Spend the key, then read what it says, if every condition still holds after the preflight and the key's own bytes are in hand.
     The record stands beside the key, so every checkout and every output folder sees it."""
-    if candidate(loaded.repository) != approved or ev2._changed_files(loaded.repository, CANDIDATE):
-        raise Refused("the candidate changed while its preflight ran")
+    check_opening(loaded, cp3)
     pin, key = loaded.manifest["gold"], _key_file(loaded)
     data = _entry(loaded, pin, "the key")
-    record = {"gold_sha256": pin["sha256"], "manifest_sha256": loaded.manifest_sha256, "candidate": approved}
+    record = {"gold_sha256": pin["sha256"], "manifest_sha256": loaded.manifest_sha256, "candidate": cp3["candidate"]}
     try:
         with key.with_name(f"opened-{pin['sha256'].removeprefix('hex:')}.json").open("xb") as file:
             _lasting(file, canonical(record))
@@ -321,7 +343,7 @@ def qualify(loaded: ev2.Verified, cp3: Any, output: Path) -> dict[str, Any]:
 
         try:
             note(gold_sha256=report["gold_sha256"], candidate=report["candidate"], state="opening")
-            answers = _open(loaded, cp3["candidate"])
+            answers = _open(loaded, cp3)
             report |= {"gold_opened": True, "key": "read" if answers is not None else "not the pinned record of an answer to each question"}
             note(key=report["key"])
             forms = {name: {**questions[name], **answers[name]} for name in questions} if answers is not None else {}
