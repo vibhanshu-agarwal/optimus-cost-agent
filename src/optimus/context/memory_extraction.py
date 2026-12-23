@@ -1306,7 +1306,9 @@ def worktree_id(canonical_path: str) -> str:
     return "worktree:" + hashlib.sha256(f"optimus-memory-worktree-v1\0{canonical_path}".encode()).hexdigest()[:32]
 
 
-def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., Any] | None = None) -> Callable[..., MemoryExtractor | None]:
+def extractor_factory(
+    *, config_root: Any, settings: Any, post: Callable[..., Any] | None = None, strength_ranking: bool | None = None
+) -> Callable[..., MemoryExtractor | None]:
     """How a launch with an approved, ready memory store opens one extractor per session. A workspace that cannot be
     registered (an untrusted or unresolvable path) gets none: memory stays read-only there. `post` defaults to the launch's
     Gateway client; the Plan 12.11 qualification passes the Gateway's handler in process, so it runs this same factory."""
@@ -1323,11 +1325,13 @@ def extractor_factory(*, config_root: Any, settings: Any, post: Callable[..., An
 
     registry = ProjectRegistry(config_root)
     # Plan 12.16: the launch approved these store bytes; the Gateway's capability must still agree before any session ranks.
-    from optimus_security.memory_store_config import memory_store_root
-    from optimus_security.memory_store_config import read as read_store_config
+    if strength_ranking is None:
+        # Standalone qualification tools that call this factory still load their own store configuration.
+        from optimus_security.memory_store_config import memory_store_root
+        from optimus_security.memory_store_config import read as read_store_config
 
-    _literal, store_config, _refusal = read_store_config(memory_store_root(Path(config_root)))
-    strength_ranking = store_config is not None and store_config.strength_ranking_enabled
+        _literal, store_config, _refusal = read_store_config(memory_store_root(Path(config_root)))
+        strength_ranking = store_config is not None and store_config.strength_ranking_enabled
     # Ids derived from what was said are keyed with the host's own secret, which the store never holds: an id kept after a
     # purge cannot confirm a guess at the purged words.
     secret = hashlib.sha256(b"optimus-memory-candidate-v1\0" + settings.optimus_api_key.get_secret_value().encode("utf-8")).digest()

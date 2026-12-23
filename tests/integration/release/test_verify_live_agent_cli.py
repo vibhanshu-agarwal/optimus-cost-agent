@@ -9,6 +9,8 @@ from optimus.acp import operator_verify
 from optimus.acp.e2e_transcript import E2eAcpTranscriptWriter
 from optimus.acp.operator_verify import OperatorLiveSessionResult, main, tool_trajectory_from_transcript
 from optimus.acp.preflight import PreflightCheckResult
+from optimus.agent.state_store import AgentPlanRecord
+from optimus.runtime.modes import ExecutionMode
 
 
 def _patch_transcript_path(monkeypatch, tmp_path: Path) -> Path:
@@ -483,6 +485,9 @@ def test_run_operator_live_session_fails_an_end_turn_that_did_not_complete(tmp_p
     """#565: a failed stop also ends as end_turn, so the verifier must read the settled outcome before passing.
     In process only: the child, its session and the prompt turn are fakes, so no subprocess is started."""
 
+    plan_hash = "a" * 64
+    cost_usd = Decimal("0.02")
+
     class _FakeRedisStore:
         owned_runtime = object()
 
@@ -490,7 +495,22 @@ def test_run_operator_live_session_fails_an_end_turn_that_did_not_complete(tmp_p
             return None
 
         def latest_plan_for_run(self, *, run_id):
-            return None
+            assert passes and run_id == "run-1"
+            return AgentPlanRecord(
+                run_id="run-1",
+                task="irrelevant",
+                execution_mode=ExecutionMode.PLAN,
+                workspace_root=str(tmp_path),
+                plan_hash=plan_hash,
+                plan_text="Test plan",
+                gateway_request_id="request-1",
+                model="glm-5.2",
+                provider="synthetic",
+                cost_usd=cost_usd,
+                created_at_ms=1,
+                expires_at_ms=2,
+                cost_complete=True,
+            )
 
     class _FakeSession:
         def __init__(self, *, process, transcript):
@@ -529,7 +549,10 @@ def test_run_operator_live_session_fails_an_end_turn_that_did_not_complete(tmp_p
     result = operator_verify.run_operator_live_session(config, environ=env, transcript=E2eAcpTranscriptWriter())
 
     assert result.success is passes
-    if not passes:
+    if passes:
+        assert result.plan_hash == plan_hash
+        assert result.total_cost_usd == cost_usd
+    else:
         assert "outcome='failed'" in result.failure_message
         assert "WRITE_DIRECTIVE_NOT_EXECUTED" in result.failure_message
 

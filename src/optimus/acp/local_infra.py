@@ -13,7 +13,7 @@ import time
 import urllib.error
 from collections.abc import Callable, Mapping
 from contextvars import copy_context
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -692,8 +692,9 @@ class MemoryRedisStatus:
     """Where a dedicated Redis (the index's or the memory store's) stands. Anything but ready leaves the launch without that
     feature; nothing is refused."""
 
-    state: str  # "ready", "off", "unavailable" or "conflict"
+    state: str  # "ready", "off", "unavailable", "conflict" or "changed"
     detail: str = ""
+    config: _DedicatedRedisConfig | None = None  # present for a ready dedicated Redis
 
 
 def _memory_container_view(docker: str, name: str) -> dict[str, Any] | None:
@@ -798,32 +799,42 @@ def _memory_volume_conflict(docker: str, config: _DedicatedRedisConfig) -> str |
     return None if labels.get(_MEMORY_RESOURCE_LABEL) == config.resource else "its volume belongs to something else"
 
 
-def ensure_memory_redis(root: Path, *, start: bool = True, log: Callable[[str], None] = _noop_log) -> MemoryRedisStatus:
+def ensure_memory_redis(
+    root: Path, *, approved_literal: str | None = None, start: bool = True, log: Callable[[str], None] = _noop_log
+) -> MemoryRedisStatus:
     """Plan 12.10 (ADR-037): start or confirm the dedicated index Redis from the approved configuration. It needs no secret and no
     running Gateway, so any launch under the approval can ensure it, and concurrent launches agree on the one named resource.
     It refuses an unexpected container or listener and never touches either. `start=False` only checks."""
     try:
-        _literal, config, refusal = read_memory_index_config(root)
+        literal, config, refusal = read_memory_index_config(root)
     except MemoryIndexConfigError as exc:
-        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc})")
+        return MemoryRedisStatus("changed" if approved_literal is not None else "conflict", f"the configuration cannot be read ({exc})")
+    if approved_literal is not None and literal != approved_literal:
+        return MemoryRedisStatus("changed", "the configuration changed after approval")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
-    return _ensure_dedicated_redis(
+    status = _ensure_dedicated_redis(
         config, root / MEMORY_INDEX_ACL_NAME, _memory_server_args(config), "the context index", start=start, log=log
     )
+    return replace(status, config=config) if status.state == "ready" else status
 
 
-def ensure_memory_store_redis(root: Path, *, start: bool = True, log: Callable[[str], None] = _noop_log) -> MemoryRedisStatus:
+def ensure_memory_store_redis(
+    root: Path, *, approved_literal: str | None = None, start: bool = True, log: Callable[[str], None] = _noop_log
+) -> MemoryRedisStatus:
     """Plan 12.11 (ADR-042): the same for the memory store's own dedicated Redis, from its approved configuration."""
     try:
-        _literal, config, refusal = read_memory_store_config(root)
+        literal, config, refusal = read_memory_store_config(root)
     except MemoryStoreConfigError as exc:
-        return MemoryRedisStatus("conflict", f"the configuration cannot be read ({exc})")
+        return MemoryRedisStatus("changed" if approved_literal is not None else "conflict", f"the configuration cannot be read ({exc})")
+    if approved_literal is not None and literal != approved_literal:
+        return MemoryRedisStatus("changed", "the configuration changed after approval")
     if config is None:
         return MemoryRedisStatus("off" if refusal is None else "conflict", refusal or "")
-    return _ensure_dedicated_redis(
+    status = _ensure_dedicated_redis(
         config, root / MEMORY_STORE_ACL_NAME, _memory_store_server_args(config), "the memory store", start=start, log=log
     )
+    return replace(status, config=config) if status.state == "ready" else status
 
 
 def _ensure_dedicated_redis(
@@ -1085,6 +1096,7 @@ def ensure_local_gateway(
     #465 (ADR-036): a Gateway already listening is reused only after it proves ``expected_identity``; anything else raises
     `LocalInfrastructureError` with the reason, and the listener is left running. Returns None for a reused Gateway.
     The registered prompt check returns whether the turn is borrowing a freshly authenticated listener.
+    #726 (ADR-063): an ordinary startup whose child exits before readiness refuses if there is no compatible listener.
     """
     host, port = _gateway_destination(gateway_url)
     if not _is_loopback(host):
@@ -1252,10 +1264,19 @@ def ensure_local_gateway(
                 if _tcp_reachable(host, port):
                     confirm_listener()
                     register_check(confirm_listener)
-                elif usage_accounting and config_root is not None:
+                    return None
+                if usage_accounting and config_root is not None:
                     # The child reads the accounting file too, and exits when it is not the signed one: say so here (#726).
                     _launch_accounting(config_root, approved_accounting_config)
-                return None
+                if test_profile is not None:
+                    return None  # the profile's caller requires its own Gateway and reports that failure
+                raise LocalInfrastructureError(
+                    code="GATEWAY_CHILD_EXITED_EARLY",
+                    user_message=(
+                        "The local Gateway exited before it was ready. Check the workspace's .optimus/local-gateway.log "
+                        "for the startup error, correct it, and restart the agent."
+                    ),
+                )
             if _tcp_reachable(host, port):
                 confirm_listener()
 

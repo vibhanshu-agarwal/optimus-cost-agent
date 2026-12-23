@@ -265,3 +265,26 @@ def test_an_endpoint_that_cannot_take_the_reasoning_level_is_drift(tmp_path: Pat
     endpoints["us/beta"]["data"]["endpoints"][0]["supported_parameters"] = ["max_tokens", "reasoning"]
     codes = [(d.model_id, d.code) for d in compare(snapshot, catalog, endpoints)]
     assert codes == [("cn/alpha", "REASONING_UNSUPPORTED")]
+
+
+@pytest.mark.parametrize(
+    ("option", "contents", "code"),
+    [
+        ("--registry", None, "REGISTRY_READ_FAILED"),
+        ("--override", None, "OVERRIDE_READ_FAILED"),
+        ("--registry", b"policy_version: !!int private-registry-text", "YAML_REJECTED"),
+        ("--override", b"policy_version: !!int private-registry-text", "YAML_REJECTED"),
+    ],
+)
+def test_cli_refuses_missing_or_invalid_registries_without_disclosing_supplied_values(tmp_path, capsys, option, contents, code):
+    path = tmp_path / "private-registry.yaml"
+    if contents is not None:
+        path.write_bytes(contents)
+    elif option == "--registry":
+        with pytest.raises(FileNotFoundError):
+            load_registry(path)
+
+    assert main([option, str(path), "--catalog", str(tmp_path / "unused.json"), "--endpoints-dir", str(tmp_path)]) == 2
+
+    err = capsys.readouterr().err
+    assert code in err and "private-registry" not in err and "Traceback" not in err

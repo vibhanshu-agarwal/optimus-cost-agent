@@ -934,3 +934,33 @@ def test_a_client_defect_is_not_reported_as_a_missing_plan():
     client.hgetalls["agent:plan:run-1:hash-1"] = Broken(task="x")
     with pytest.raises(TypeError, match="client defect"):
         RedisAgentStateStore(client=client.checked).load_plan(run_id="run-1", plan_hash="hash-1")
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("problem", ["invalid-utf8", "missing-hash", "read-refused"])
+def test_a_malformed_latest_pointer_is_distinguished_from_no_pointer(asynchronous, problem):
+    import asyncio
+
+    from optimus.agent import state_store
+
+    fake = FakeAsyncRedis() if asynchronous else FakeRedis()
+    store = (
+        RedisAgentStateStore(async_store=_async_store(fake), submit=_checked_submit(lambda start: asyncio.run(start())))
+        if asynchronous
+        else RedisAgentStateStore(client=fake.checked)
+    )
+    assert store.latest_plan_for_run(run_id="run-1") is None
+
+    if problem == "read-refused":
+        fake.checked.hgetall.side_effect = redis.ResponseError("PRIVATE_POINTER_VALUE")
+    else:
+        fake.hgetalls["agent:plan:run-1:latest"] = (
+            {b"plan_hash": b"PRIVATE_POINTER_VALUE\xff"} if problem == "invalid-utf8" else {"unknown": "PRIVATE_POINTER_VALUE"}
+        )
+
+    with pytest.raises(ValueError, match="PLAN_POINTER_UNREADABLE") as refused:
+        store.latest_plan_for_run(run_id="run-1")
+
+    assert type(refused.value) is state_store.LatestPlanPointerUnreadable
+    assert "PRIVATE_POINTER_VALUE" not in str(refused.value)
+    assert refused.value.__cause__ is None and refused.value.__context__ is None

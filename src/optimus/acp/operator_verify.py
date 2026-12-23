@@ -44,7 +44,7 @@ from optimus.acp.subprocess_env import SubprocessEnvConfigurationError, build_ac
 from optimus.agent.defaults import AgentModelError, resolve_agent_model
 from optimus.agent.directives import AgentDirectiveParseError, parse_agent_plan
 from optimus.agent.prompts import AGENT_PLANNER_PROMPT_VERSION
-from optimus.agent.state_store import RedisAgentStateStore
+from optimus.agent.state_store import AgentPlanRecord, LatestPlanPointerUnreadable, RedisAgentStateStore
 from optimus.runtime import process_tree
 
 DEFAULT_VERIFY_TASK = (
@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None, *, repository_root: Path) -> int:
     transcript = E2eAcpTranscriptWriter()
     try:
         result = run_operator_live_session(config, environ=os.environ, transcript=transcript)
-    except (LiveSessionError, SubprocessEnvConfigurationError) as exc:
+    except (LatestPlanPointerUnreadable, LiveSessionError, SubprocessEnvConfigurationError) as exc:
         transcript.write(config.transcript_path)
         print(str(exc), file=sys.stderr)
         return 3
@@ -371,14 +371,12 @@ def run_operator_live_session(
             run_id = retry_run_id
 
         if config.plan_only:
-            loaded = redis_store.latest_plan_for_run(run_id=run_id)
-            cost = loaded.cost_usd if loaded is not None else Decimal("0")
-            plan_hash = _plan_hash_from_transcript(transcript) or (loaded.plan_hash if loaded else "")
+            loaded = _verified_latest_plan(redis_store, run_id, transcript)
             return OperatorLiveSessionResult(
                 success=True,
                 model=config.model,
-                plan_hash=plan_hash,
-                total_cost_usd=cost,
+                plan_hash=loaded.plan_hash,
+                total_cost_usd=loaded.cost_usd,
                 stop_reason="plan_only",
                 run_id=run_id,
             )
@@ -390,16 +388,14 @@ def run_operator_live_session(
         if not_completed:
             return _failure(not_completed)
 
-        loaded = redis_store.latest_plan_for_run(run_id=run_id)
-        cost = loaded.cost_usd if loaded is not None else Decimal("0")
-        plan_hash = _plan_hash_from_transcript(transcript) or (loaded.plan_hash if loaded else "")
+        loaded = _verified_latest_plan(redis_store, run_id, transcript)
         approval_id = _approval_id_from_transcript(transcript)
         return OperatorLiveSessionResult(
             success=True,
             model=config.model,
-            plan_hash=plan_hash,
+            plan_hash=loaded.plan_hash,
             approval_id=approval_id,
-            total_cost_usd=cost,
+            total_cost_usd=loaded.cost_usd,
             stop_reason=stop_reason,
             run_id=run_id,
         )
@@ -677,6 +673,17 @@ def _directive_parse_outcome(plan_text: str) -> str:
     except AgentDirectiveParseError:
         return "UNPARSEABLE_PLAN"
     return "PARSED"
+
+
+def _verified_latest_plan(store: RedisAgentStateStore, run_id: str, transcript: E2eAcpTranscriptWriter) -> AgentPlanRecord:
+    """A completed verification needs the same run's settled plan evidence."""
+    loaded = store.latest_plan_for_run(run_id=run_id)
+    if loaded is None:
+        raise LatestPlanPointerUnreadable("unresolved_plan")
+    observed_hash = _plan_hash_from_transcript(transcript)
+    if loaded.run_id != run_id or (observed_hash and loaded.plan_hash != observed_hash) or loaded.cost_usd <= 0:
+        raise LatestPlanPointerUnreadable("plan_evidence_mismatch")
+    return loaded
 
 
 def _plan_hash_from_transcript(transcript: E2eAcpTranscriptWriter) -> str:

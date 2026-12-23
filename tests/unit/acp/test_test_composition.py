@@ -22,6 +22,7 @@ import asyncio
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -512,3 +513,17 @@ def test_the_gateway_composes_the_named_profile_itself(monkeypatch: pytest.Monke
     assert run(None, "qualification") == 2 and configs == []  # a manifest naming no registry
     assert run("optimus-model-registry-v1:" + "d" * 64, "qualification") == 2 and configs == []  # another hash
     assert run(literal, None) == 2 and configs == []  # an unprofiled Gateway never enforces a profile's manifest
+
+
+def test_a_profile_launch_with_an_early_child_exit_preserves_the_own_gateway_requirement(launch, monkeypatch, tmp_path, capsys) -> None:
+    keyring, started = launch
+    authorize_workspace_for_test(env=_ENV, workspace_root=tmp_path, fake_keyring=keyring, test_profile="qualification")
+    monkeypatch.setattr(acp_main, "ensure_local_gateway", local_infra.ensure_local_gateway)
+    monkeypatch.setattr(local_infra, "_tcp_reachable", lambda *args: False)
+    monkeypatch.setattr(local_infra.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=42, returncode=2, poll=lambda: 2))
+
+    assert acp_main.main(["--workspace-root", str(tmp_path), "--plan12-test-profile", "qualification"]) == 2
+
+    assert started == [("redis",)]
+    err = capsys.readouterr().err
+    assert "TEST_PROFILE_GATEWAY_NOT_STARTED" in err and "GATEWAY_CHILD_EXITED_EARLY" not in err

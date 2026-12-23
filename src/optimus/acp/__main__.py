@@ -54,7 +54,7 @@ from optimus.acp.local_infra import (
     gateway_memory_store,
     record_gateway_refusal,
 )
-from optimus.acp.operator_paths import OperatorPathConfigurationError, resolve_authorized_operator_paths
+from optimus.acp.operator_paths import OperatorPathConfigurationError, resolve_authorized_operator_paths, resolve_workspace_root
 from optimus.acp.outbound_writer import DedicatedOutboundWriter
 from optimus.acp.preflight import PreflightFailure, run_preflight
 from optimus.acp.process_lifecycle import (
@@ -80,6 +80,7 @@ from optimus.acp.trusted_paths import (
 from optimus.agent.defaults import AgentModelError, auto_requested, resolve_agent_model
 from optimus.config.gateway import GATEWAY_IDENTITY_ENVIRON
 from optimus.context.dependency_client import launch_binding
+from optimus.context.shipped_policy import AttachmentLimitsError
 from optimus.gateway.client import DEFAULT_GATEWAY_TIMEOUT_SECONDS, validate_gateway_timeout_seconds
 from optimus.mcp.client_disposition import ClientMcpRuntime
 from optimus.mcp.client_supervisor import MCPSupervisorState
@@ -90,7 +91,9 @@ from optimus_model_policy.test_profiles import TEST_PROFILE_NAMES
 from optimus_security.accounting_config import SECURITY_LITERAL_NAME as ACCOUNTING_LITERAL_NAME
 from optimus_security.dependency_attestation import LaunchBinding
 from optimus_security.memory_index_config import SECURITY_LITERAL_NAME as MEMORY_INDEX_LITERAL_NAME
+from optimus_security.memory_index_config import MemoryIndexConfig
 from optimus_security.memory_store_config import SECURITY_LITERAL_NAME as MEMORY_STORE_LITERAL_NAME
+from optimus_security.memory_store_config import MemoryStoreConfig
 
 _OWNED_READER_TYPES = (StdioByteReader, StdioNdjsonLineReader)
 _FRAMED_WRITER_TYPE = StdioByteWriter
@@ -125,8 +128,8 @@ class _BuildServerKwargs(TypedDict):
     stage_c: NotRequired[StageCLaunch]
     auto_composition: NotRequired[AutoComposition]
     durable_capture: NotRequired[DurableCapture]
-    memory_index: NotRequired[tuple[Path, Path]]
-    memory_store: NotRequired[Path]
+    memory_index: NotRequired[tuple[Path, Path, MemoryIndexConfig]]
+    memory_store: NotRequired[tuple[Path, MemoryStoreConfig]]
     memory_notice: NotRequired[str]
     memory_store_notice: NotRequired[str]
     borrowed_gateway_check: NotRequired[Callable[[], bool]]
@@ -819,7 +822,11 @@ def main(argv: list[str] | None = None) -> int:
     # every helper it calls must read from snapshot.values / the resolved
     # candidate/authorized objects — never os.environ again.
     snapshot = LaunchEnvironmentSnapshot.capture(os.environ)
-    workspace_root = Path(args.workspace_root).resolve()
+    try:
+        workspace_root = resolve_workspace_root(Path(args.workspace_root))
+    except OperatorPathConfigurationError as exc:
+        print(f"optimus-agent: {exc.user_message}", file=sys.stderr)
+        return exc.exit_code
 
     if args.setup:
         # Storing a credential is not a launch: it touches no Redis/Gateway/
@@ -940,8 +947,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"optimus-agent: {exc.code}", file=sys.stderr)
         return 2
 
-    memory_index_ready: list[Path] = []
-    memory_store_ready: list[Path] = []
+    memory_index_ready: list[tuple[Path, Path, MemoryIndexConfig]] = []
+    memory_store_ready: list[tuple[Path, MemoryStoreConfig]] = []
     memory_notices: list[str] = []  # the panel's copy of why not: a person in the editor never sees this launch's log
     memory_store_notices: list[str] = []  # the same for the memory store
 
@@ -952,19 +959,22 @@ def main(argv: list[str] | None = None) -> int:
             _print_log(line)
             memory_notices.append(MEMORY_CHANGED_NOTICE)
 
-        memory_dir = gateway_memory_index(
-            candidate.operator_paths.config_root, candidate.security_literals.get(MEMORY_INDEX_LITERAL_NAME), log=not_approved
-        )[0]
+        approved_literal = candidate.security_literals.get(MEMORY_INDEX_LITERAL_NAME)
+        memory_dir, _ = gateway_memory_index(candidate.operator_paths.config_root, approved_literal, log=not_approved)
         if memory_dir is None:
             if not memory_notices:
                 memory_notices.append(MEMORY_SETUP_REQUIRED_NOTICE)
             return
-        status = ensure_memory_redis(memory_dir, start=start, log=_print_log)
+        status = ensure_memory_redis(memory_dir, approved_literal=approved_literal, start=start, log=_print_log)
+        if status.state == "changed":
+            not_approved(f"optimus-agent: the context index configuration cannot be used ({status.detail}).")
+            return
         if status.state != "ready":
             _print_log(f"optimus-agent: the context index is {status.state}: {status.detail}. This launch keeps today's context.")
             memory_notices.append(f"Context index: {status.state} ({status.detail}). This session uses today's context.")
             return
-        memory_index_ready.append(memory_dir)
+        assert isinstance(status.config, MemoryIndexConfig)
+        memory_index_ready.append((memory_dir, candidate.operator_paths.config_root, status.config))
 
     def _ensure_memory_store(*, start: bool) -> None:
         """Plan 12.11 (ADR-042): the approved memory store's own dedicated Redis. Anything short of ready says why and the
@@ -974,17 +984,20 @@ def main(argv: list[str] | None = None) -> int:
             _print_log(line)
             memory_store_notices.append(MEMORY_STORE_CHANGED_NOTICE)
 
-        store_dir = gateway_memory_store(
-            candidate.operator_paths.config_root, candidate.security_literals.get(MEMORY_STORE_LITERAL_NAME), log=not_approved
-        )[0]
+        approved_literal = candidate.security_literals.get(MEMORY_STORE_LITERAL_NAME)
+        store_dir, _ = gateway_memory_store(candidate.operator_paths.config_root, approved_literal, log=not_approved)
         if store_dir is None:
             return
-        status = ensure_memory_store_redis(store_dir, start=start, log=_print_log)
+        status = ensure_memory_store_redis(store_dir, approved_literal=approved_literal, start=start, log=_print_log)
+        if status.state == "changed":
+            not_approved(f"optimus-agent: the memory store configuration cannot be used ({status.detail}).")
+            return
         if status.state != "ready":
             _print_log(f"optimus-agent: the memory store is {status.state}: {status.detail}. This launch runs without memory.")
             memory_store_notices.append(f"Memory: {status.state} ({status.detail}). This session runs without memory.")
             return
-        memory_store_ready.append(store_dir)
+        assert isinstance(status.config, MemoryStoreConfig)
+        memory_store_ready.append((candidate.operator_paths.config_root, status.config))
 
     def _start_local_dependencies() -> str | None:
         """Start Redis (+ optional Phoenix) and return the OTLP endpoint. A refusal raises `LocalInfrastructureError`."""
@@ -1253,9 +1266,9 @@ def main(argv: list[str] | None = None) -> int:
                 if auto_composition is not None:
                     build_server_kwargs["auto_composition"] = auto_composition
                 if memory_store_ready:
-                    build_server_kwargs["memory_store"] = candidate.operator_paths.config_root
+                    build_server_kwargs["memory_store"] = memory_store_ready[-1]
                 if memory_index_ready:
-                    build_server_kwargs["memory_index"] = (memory_index_ready[-1], candidate.operator_paths.config_root)
+                    build_server_kwargs["memory_index"] = memory_index_ready[-1]
                 elif memory_notices:
                     build_server_kwargs["memory_notice"] = memory_notices[-1]
                 if memory_store_notices:
@@ -1316,6 +1329,12 @@ def main(argv: list[str] | None = None) -> int:
                     return code
             if getattr(exc, "_optimus_cleanup_only", False):
                 return 74
+            if not lifecycle.bound and isinstance(exc, (BindingError, RegistryError, AttachmentLimitsError)):
+                reason = str(exc) if isinstance(exc, AttachmentLimitsError) else f"MODEL_REGISTRY_INVALID: {refusal_text(exc)}"
+                _print_log(f"optimus-agent: {reason}")
+                if getattr(exc, "__notes__", ()):
+                    _print_log("optimus-agent: STARTUP_CLEANUP_FAILED: a startup resource also failed to close.")
+                return 2
             raise
 
 
