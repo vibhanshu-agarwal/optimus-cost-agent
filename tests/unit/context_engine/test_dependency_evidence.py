@@ -469,6 +469,8 @@ def test_only_the_baseline_of_an_advice_is_declared() -> None:
     assert good.bases == ("declared", *["published"] * (len(good.rows) - 1)) and any(row.startswith("declare: ") for row in good.rows)
     poor = facts_result("advice", replace(advice(), status="not_recommended", alternates=("2026.0",)))
     assert poor.rows[-1] == "official trains for Boot 4.1: 2026.0 [basis: published]"
+    bare = facts_result("advice", replace(advice(), facts=(("baseline", Fact("unknown", "no Boot")), ("java", Fact("supported", "x")))))
+    assert bare.rows[2:4] == ("baseline: unknown: no Boot [basis: declared]", "java: supported: x [basis: published]")
 
 
 def test_every_graph_row_carries_its_own_basis() -> None:

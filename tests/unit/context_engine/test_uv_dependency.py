@@ -346,9 +346,13 @@ def test_inventory_why_conflicts_and_diff_carry_their_basis() -> None:
     assert "dep urllib3==2.2.2 from pypi (transitive) [basis: lock]" in inventory.rows
     why = uv_why_result(projected, "URLLIB3")
     assert why.status == "ok" and "app 0.1.0 > requests 2.32.3 > urllib3 2.2.2 [basis: lock]" in why.rows
-    assert uv_why_result(projected, "absent").status == "partial"
+    absent = uv_why_result(projected, "absent")
+    assert absent.status == "partial" and absent.rows == (f"absent is not reached for {projected.target} [basis: lock]",)
     conflicts = uv_conflicts_result(projected)
-    assert conflicts.status == "partial" and any("resolver history unknown" in line for line in conflicts.rows)
+    assert (
+        conflicts.status == "partial"
+        and conflicts.rows[0] == "resolver history unknown: uv.lock records only the chosen versions [basis: lock]"
+    )
     assert "fork numpy: several versions in the lock for different targets [basis: lock]" in conflicts.rows
     changed = graph(WINDOWS_311)
     diff = uv_diff_result(projected, changed)
