@@ -420,8 +420,9 @@ Released = Callable[[str, str, str], bytes | None]
 
 
 class Copied(Protocol):
-    def __call__(self, path: str, below: str | None = None) -> bool:
-        """Whether the copy has what the workspace has at a path; with `below`, each file under it whose name ends so."""
+    def __call__(self, path: str, below: str | None = None, besides: tuple[str, ...] = ()) -> bool:
+        """Whether the copy has what the workspace has at a path; with `below`, each file under it whose name ends so and is not one of
+        `besides`."""
 
 
 def reject_outside(
@@ -469,6 +470,8 @@ def reject_outside(
                     raise ReportRefused("hidden_marker")
     if not compiles:
         return
+    # which Maven leaves out by itself, unless it is told not to
+    besides = () if any(_tag(element) == "addDefaultExcludes" for document in chain for element in document.iter()) else (".ds_store",)
     asked = [("source", "${project.build.sourceDirectory}", False), ("resource", "src/main/resources", False)]  # by default too
     for kind, text, several in (*asked, *(path for document in chain for path in _maven_paths(document, compiles=True))):
         if kind not in ("source", "resource", "filter", "configuration"):
@@ -477,7 +480,7 @@ def reject_outside(
             words = [word for word in re.split(r"[\s=,;:\"']+", one) if word.strip("\\/")] if several else [one]
             for path in {path for word in words for path in lies(word, {own})}:
                 there = kind in ("source", "resource") or copied(path)  # an empty folder is as good as none
-                if not there or not copied(path, "" if kind == "resource" else ".java"):
+                if not there or not copied(path, "" if kind == "resource" else ".java", besides):
                     raise ReportRefused("hidden_marker")
 
 

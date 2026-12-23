@@ -807,8 +807,7 @@ class NativeChecks:
             os.path.normcase(os.path.join(*(path.split("/")[:length] or ["."]))) for path in files for length in range(path.count("/") + 2)
         }
 
-        def copied(path: str, below: str | None = None) -> bool:
-            """No file that a system leaves in a folder counts for `below`."""
+        def copied(path: str, below: str | None = None, besides: tuple[str, ...] = ()) -> bool:
             path = os.path.normpath(path.lstrip("/\\"))
             if below is None:
                 return os.path.normcase(path) in there or not os.path.lexists(self._root / path)
@@ -821,7 +820,7 @@ class NativeChecks:
                 inner = os.path.relpath(folder, self._root)
                 if any(
                     name.lower().endswith(below)
-                    and name.lower() not in (".ds_store", "thumbs.db", "desktop.ini")
+                    and name.lower() not in besides
                     and os.path.normcase(os.path.normpath(os.path.join(inner, name))) not in there
                     for name in names
                 ):
@@ -845,12 +844,15 @@ class NativeChecks:
                     raise NativeUnavailable("hidden_input")
                 continue
             if kind == "repository":
-                if not copied(path) or not copied(path, ""):
+                if not copied(path) or not copied(path, "", (".ds_store", "thumbs.db", "desktop.ini")):
                     raise NativeUnavailable("hidden_marker")
                 continue
             for folder in (path or ".", _under(path or ".", "buildSrc")):
                 here = self._root / folder
-                scripts = [name for name in os.listdir(here) if _GRADLE_SCRIPT.search(name)] if here.is_dir() else []
+                try:
+                    scripts = [name for name in os.listdir(here) if _GRADLE_SCRIPT.search(name)] if here.is_dir() else []
+                except OSError:
+                    raise NativeUnavailable("unlistable") from None
                 if not all(copied(_under(folder, name)) for name in (*scripts, *_BUILD_INPUTS[GRADLE_RESOLUTION])):
                     raise NativeUnavailable("hidden_input")
         return named
@@ -1164,10 +1166,7 @@ class NativeChecks:
             result = self._result(recipe, finished, scratch, prepared.build_files)
             if recipe.name == GRADLE_RESOLUTION:
                 lines = _read_whole(scratch / "out" / "taken", MAX_REPORT_BYTES).splitlines()
-                try:
-                    taken = self._reject_left_out(map(json.loads, lines), prepared.files, in_time)
-                except OSError:
-                    raise NativeUnavailable("unlistable") from None
+                taken = self._reject_left_out(map(json.loads, lines), prepared.files, in_time)
             after = self._tool(recipe, invocation.root, prepared.build_files, None, check=unless_cancelled, trust_times=True)
             if after != prepared.tool:
                 raise NativeUnavailable("environment_changed")
@@ -1653,14 +1652,22 @@ def inside = { folders -> if (!folders.every { it.canonicalFile.toPath().startsW
 
 // the host has read every script for what it names; these catch what code put together, a project's place before it is evaluated
 def own = []
+def shares = []
+def allTaken = {
+    shares.each { takenFrom(it) }
+    gradle.rootProject.allprojects.each {
+        takenFrom(it.buildscript.repositories)
+        takenFrom(it.repositories)
+    }
+}
 gradle.settingsEvaluated { settings ->
     if (settings.hasProperty('includedBuilds')) inside(settings.includedBuilds*.rootDir)
     buildInputs(settings.pluginManagement.repositories)
     buildInputs(settings.buildscript.repositories)
     def shared = settings.hasProperty('dependencyResolutionManagement') ? settings.dependencyResolutionManagement : null
-    takenFrom(settings.pluginManagement.repositories)
-    takenFrom(settings.buildscript.repositories)
-    if (shared) takenFrom(shared.repositories)
+    shares.addAll([settings.pluginManagement.repositories, settings.buildscript.repositories])
+    if (shared) shares << shared.repositories
+    shares.each { takenFrom(it) }
     if (shared && (gradle.parent != null || shared.hasProperty('versionCatalogs') && shared.versionCatalogs.size() > 0)) {
         buildInputs(shared.repositories)
     }
@@ -1668,8 +1675,6 @@ gradle.settingsEvaluated { settings ->
 gradle.projectsEvaluated {
     gradle.rootProject.allprojects.each {
         buildInputs(it.buildscript.repositories)
-        takenFrom(it.buildscript.repositories)
-        takenFrom(it.repositories)
         if (gradle.parent != null) buildInputs(it.repositories)  // buildSrc, or an included build
     }
 }
@@ -1679,6 +1684,7 @@ gradle.projectsLoaded {
     inside(gradle.rootProject.allprojects.collectMany { [it.projectDir, it.buildFile] })
 }
 gradle.taskGraph.whenReady { graph ->
+    allTaken()
     inside(gradle.includedBuilds*.projectDir)
     if (gradle.parent == null) {
         def tasks = graph.allTasks
@@ -1699,6 +1705,7 @@ gradle.allprojects { project ->
                 def configuration = project.configurations.getByName(named)
                 def result = configuration.incoming.resolutionResult
                 def edges = result.allDependencies
+                allTaken()  // as they are by now: a build can add one at any time
                 def resolved = edges.findAll { it instanceof ResolvedDependencyResult }
                 output.text = JsonOutput.toJson([
                     root: label(result.root.id),
@@ -1779,10 +1786,10 @@ def check(name, locked, here, taken_for):
         return ("ambiguous" if found else "not_installed"), "", ""
     own = str(getattr(metadata.distribution(found[0]), "_path", ""))
     said = [os.path.join(own, name) for name in ("METADATA", "RECORD", "top_level.txt", "direct_url.json")]
-    # an older form, or a missing record, would have Python read other files, which were not looked at
+    # an older form, or a missing or empty file, would have Python read other files, which were not looked at
     if not own.endswith(".dist-info") or not all(map(within, [own, *said])) or not all(map(os.path.isfile, said[:2])):
         return "other_source", found[0], ""
-    if not os.path.getsize(said[1]):
+    if not all(map(os.path.getsize, said[:2])):
         return "other_source", found[0], ""
     version = metadata.version(found[0])
     if found[0] not in locked:

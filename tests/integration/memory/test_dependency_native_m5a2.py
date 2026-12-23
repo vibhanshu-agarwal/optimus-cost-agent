@@ -570,6 +570,25 @@ def test_an_ivy_repository_on_this_computer_is_not_followed(session: Session, iv
     assert result is not None and (result.state, result.reason) == (("unresolved", reason) if reason else ("resolved", ""))
 
 
+@pytest.mark.parametrize(
+    "when",
+    [
+        "gradle.projectsEvaluated {{ {0} }}",
+        "gradle.taskGraph.whenReady {{ {0} }}",
+        "configurations.runtimeClasspath.incoming.beforeResolve {{ {0} }}",
+    ],
+)
+@pytest.mark.parametrize(("place", "reason"), [("ivy", "local_ivy"), ("maven", "hidden_marker")])
+def test_a_repository_that_is_added_late_counts_too(session: Session, when: str, place: str, reason: str) -> None:
+    session.put("settings.gradle", "include 'app'\n")
+    late = when.format(f"project.repositories.{place} {{ url = project.rootProject.uri('vendor') }}")
+    session.put("app/build.gradle", GRADLE.format(SLF4J_GRADLE) + late + "\n")
+    session.put("vendor/a.pom", "")
+    session.put(".gitignore", "vendor/\n")
+    _, result = session.run(HOST_TASK)
+    assert result is not None and (result.state, result.reason) == ("unresolved", reason)
+
+
 def test_a_hidden_build_file_of_another_name_is_missed(session: Session) -> None:
     session.put("settings.gradle", "include 'app', 'lib'\nproject(':lib').buildFileName = 'module.groovy'\n")
     session.put("app/build.gradle", GRADLE.format(SLF4J_GRADLE))
@@ -688,7 +707,7 @@ def test_nothing_of_the_environment_runs_before_the_import(python_project: Sessi
     assert result is not None and (result.state, ran.exists()) == ("imported", False), summary
 
 
-@pytest.mark.parametrize("form", ["egg-info", "no record", "empty record"])
+@pytest.mark.parametrize("form", ["egg-info", "no record", "empty record", "empty metadata"])
 def test_a_package_whose_metadata_python_would_look_for_elsewhere_does_not_count(python_project: Session, form: str) -> None:
     info = python_project.site / "tiny_pkg-1.0.dist-info"  # type: ignore[attr-defined]
     if form == "egg-info":
@@ -696,6 +715,9 @@ def test_a_package_whose_metadata_python_would_look_for_elsewhere_does_not_count
         (info / "RECORD").unlink()
         (info / "installed-files.txt").write_text("../tiny_pkg/__init__.py\n")
         info.rename(info.with_name("tiny_pkg-1.0.egg-info"))
+    elif form == "empty metadata":
+        (info / "METADATA").replace(info / "PKG-INFO")
+        (info / "METADATA").touch()
     else:
         (info / "top_level.txt").write_text("tiny_pkg\n")
         (info / "RECORD").unlink()

@@ -827,6 +827,8 @@ def test_a_path_with_a_version_from_the_command_line_is_not_settled(fake: Fake, 
         ("", "src/test/java/A.java", True),
         ("", "src/main/resources/local.properties", False),
         ("", "src/main/resources/.DS_Store", True),
+        ("", "src/main/resources/desktop.ini", False),
+        (LIFECYCLE.format("resources", "<addDefaultExcludes>false</addDefaultExcludes>"), "src/main/resources/.DS_Store", False),
         ("<build><resources><resource><directory>res</directory></resource></resources></build>", "res/a.txt", False),
         ("<build><testResources><testResource><directory>res</directory></testResource></testResources></build>", "res/a.txt", True),
         (LIFECYCLE.format("resources", "<resources><resource><directory>res</directory></resource></resources>"), "res/a.txt", False),
@@ -869,6 +871,7 @@ def test_a_jdks_file_is_none_of_the_workspace(fake: Fake) -> None:
         ("repository", "vendor", "vendor/v/sdk/1/sdk-1.pom", "hidden_marker"),
         ("repository", "vendor", "other/sdk-1.pom", ""),
         ("repository", "vendor", "vendor/.DS_Store", ""),
+        ("repository", "vendor", "vendor/desktop.ini", ""),
         ("build file", "lib/module.groovy", "lib/module.groovy", "hidden_input"),
         ("build file", "lib/module.groovy", "lib/other.groovy", ""),
         ("project", "lib", "lib/build.gradle", "hidden_input"),
@@ -1947,6 +1950,22 @@ def test_a_kept_gradle_report_does_not_outlive_what_the_copy_would_lack(kept: Fa
     assert kept.checks.report(recipe, lambda: None) is not None
     kept.put(kept.root / path, "")
     assert (kept.checks.report(recipe, lambda: None) is not None) is path.startswith("other")
+
+
+def test_a_kept_gradle_report_is_not_used_when_a_folder_goes_while_it_is_looked_at(kept: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    (kept.root / "pom.xml").unlink()
+    kept.put(kept.root / "settings.gradle", "")
+    kept.put(kept.root / "build.gradle", "plugins { id 'java' }\n")
+    kept.report = GRAPH
+    recipe = kept.bound(GRADLE)
+    assert kept.run(recipe).state == "resolved"
+    assert kept.checks.report(recipe, lambda: None) is not None
+
+    def gone(_folder: object) -> list[str]:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(os, "listdir", gone)
+    assert kept.checks.report(recipe, lambda: None) is None
 
 
 def test_a_matching_maven_report_upgrades_what_it_says(rig: World, kept: Fake) -> None:
