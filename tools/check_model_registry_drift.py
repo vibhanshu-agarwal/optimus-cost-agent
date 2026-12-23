@@ -9,7 +9,7 @@ Usage:
     python tools/check_model_registry_drift.py --fetch --snapshot-dir DIR
     python tools/check_model_registry_drift.py --catalog FILE --endpoints-dir DIR
 
-Exit status: 0 no drift, 1 drift reported, 2 the catalog could not be read or the snapshot saved.
+Exit status: 0 no drift, 1 drift reported, 2 the registry or catalog could not be loaded or the snapshot saved.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from optimus_model_policy import RegistrySnapshot, load_registry
+from optimus_model_policy import RegistryError, RegistrySnapshot, load_registry
 
 CATALOG_URL = "https://openrouter.ai/api/v1/models"
 ENDPOINTS_URL = "https://openrouter.ai/api/v1/models/{model_id}/endpoints"
@@ -178,11 +178,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=30.0)
     args = parser.parse_args(argv)
 
-    if args.registry is None:
-        with resources.as_file(resources.files("optimus_model_policy").joinpath("defaults.yaml")) as packaged:
-            snapshot = load_registry(packaged, operator=args.override)
-    else:
-        snapshot = load_registry(args.registry, operator=args.override)
+    try:
+        if args.registry is None:
+            with resources.as_file(resources.files("optimus_model_policy").joinpath("defaults.yaml")) as packaged:
+                snapshot = load_registry(packaged, operator=args.override)
+        else:
+            snapshot = load_registry(args.registry, operator=args.override)
+    except RegistryError as exc:
+        print(f"model registry unavailable: {exc.code}", file=sys.stderr)
+        return 2
+    except OSError:
+        print("model registry unavailable: REGISTRY_READ_FAILED", file=sys.stderr)
+        return 2
 
     try:
         if args.fetch:

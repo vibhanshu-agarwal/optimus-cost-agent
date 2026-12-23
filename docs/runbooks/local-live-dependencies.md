@@ -169,7 +169,12 @@ Stop Terminal A with Ctrl-C only after Gateway / `acpx` / direct-client evidence
 | Gateway | local `optimus_gateway` child | n/a | `http://127.0.0.1:8765` (persistent via Terminal A; session-bound under strict check-config) |
 
 **Persistent `run-gateway` lifetime** keeps Gateway (and Phoenix when opted in) until Ctrl-C.
-**Session-bound agent auto-start** starts Redis (+ optional Phoenix) + Gateway for that process and cleans Gateway up on exit; it is not a substitute for Terminal A when live Gateway consumers need a long-lived peer.
+**Session-bound agent auto-start** starts Redis (+ optional Phoenix) + Gateway for that process and cleans Gateway up on exit. Use Terminal A when live Gateway consumers need a long-lived peer.
+
+If the agent reports `GATEWAY_CHILD_EXITED_EARLY`, open the workspace's `.optimus/local-gateway.log`, correct the startup error,
+and restart the agent. Prompts in the diagnostic panel explain the failure without running models or tools. A strict
+configuration check prints the reason and exits 2. If a shared listener disappears during an already running session,
+restore the compatible listener and send a new prompt. [ADR-063](../decisions/ADR-063-diagnostic-host-after-early-gateway-exit.md)
 
 ---
 

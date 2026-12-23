@@ -229,7 +229,7 @@ def start_accounting(
 
     writer = OutboxWriter(root / "outbox" / "gateway")
     configure(writer)
-    usage_price_snapshots.configure(writer, references=references)  # None: the packaged reference prices
+    usage_price_snapshots.configure(writer, references=references)  # standalone callers may omit the packaged snapshot
     usage_price_snapshots.record_references(usage_price_snapshots.configured_references())
     diagnostics = DiagnosticSegments(root / "gateway-diagnostics", report=log)  # nothing is created before the first line
     request_diagnostics.configure_copy(diagnostics)

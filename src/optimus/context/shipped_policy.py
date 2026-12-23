@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from context_engine import StrategyParameters, ViewLimits
+from context_engine.contracts import ContractError
 from context_engine.summary import PROMPT_VERSION, SUMMARY_FORMAT
 from optimus.context.context_budget import BudgetPolicy, plan_budget
 from optimus.context.maintenance import MaintenanceReceipt
@@ -35,6 +36,7 @@ __all__ = [
     "SUMMARY_OUTPUT_TOKENS",
     "TRANSIENT_MAX_BYTES",
     "AttachmentLimits",
+    "AttachmentLimitsError",
     "attachment_limits",
     "no_attachment_ledger",
 ]
@@ -51,6 +53,10 @@ MAX_MAINTENANCE_CALLS = 18
 MAX_REPACKS = 1
 HISTORY_ALLOWANCE_CAP_TOKENS = 131_072
 INITIAL_STRATEGY = "compaction"
+
+
+class AttachmentLimitsError(ValueError):
+    """The selected model's numbers cannot construct a context attachment."""
 
 
 @dataclass(frozen=True)
@@ -97,23 +103,26 @@ def attachment_limits(snapshot: RegistrySnapshot, model_id: str) -> AttachmentLi
         prompt_version=PROMPT_VERSION,
         format_version=SUMMARY_FORMAT,
     )
-    limits = ViewLimits(
-        history_input_tokens=min(HISTORY_ALLOWANCE_CAP_TOKENS, math.floor(usable * 0.8)),
-        source_max_bytes=SOURCE_MAX_BYTES,
-        transient_max_bytes=TRANSIENT_MAX_BYTES,
-        maintenance_input_tokens=MAINTENANCE_INPUT_TOKENS,
-        maintenance_output_tokens=summary_tokens,
-        summary_max_bytes=math.floor(summary_tokens / ratio),
-        estimate_history=estimate_history,
-        estimator_id=entry.route.estimator,
-    )
-    target = entry.context_budget.input_target_usd if entry.context_budget is not None else None
-    pack_budget = plan_budget(
-        usable,
-        input_target_usd=target,
-        input_usd_per_million=entry.prices.input_usd_per_million,
-        cache_write=entry.route.prompt_cache in {"top_level", "prefix"},
-    )
+    try:
+        limits = ViewLimits(
+            history_input_tokens=min(HISTORY_ALLOWANCE_CAP_TOKENS, math.floor(usable * 0.8)),
+            source_max_bytes=SOURCE_MAX_BYTES,
+            transient_max_bytes=TRANSIENT_MAX_BYTES,
+            maintenance_input_tokens=MAINTENANCE_INPUT_TOKENS,
+            maintenance_output_tokens=summary_tokens,
+            summary_max_bytes=math.floor(summary_tokens / ratio),
+            estimate_history=estimate_history,
+            estimator_id=entry.route.estimator,
+        )
+        target = entry.context_budget.input_target_usd if entry.context_budget is not None else None
+        pack_budget = plan_budget(
+            usable,
+            input_target_usd=target,
+            input_usd_per_million=entry.prices.input_usd_per_million,
+            cache_write=entry.route.prompt_cache in {"top_level", "prefix"},
+        )
+    except (ArithmeticError, ContractError) as exc:
+        raise AttachmentLimitsError("ATTACHMENT_LIMITS_INVALID: The selected model's context limits cannot be constructed.") from exc
     return AttachmentLimits(
         parameters=parameters, limits=limits, usable_input_tokens=usable, estimate_request=estimate_request, pack_budget=pack_budget
     )
