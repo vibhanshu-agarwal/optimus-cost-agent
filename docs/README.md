@@ -108,6 +108,7 @@ relevant records before proposing a change in their area.
 | [ADR-060: M5a not qualified; case 4 attributed to the gold's convention](decisions/ADR-060-m5a-not-qualified-case-4-attributed-to-gold-convention.md) | Records the qualification outcome, the Maven oracle and the one-bit check, and the delivery claim "not qualified; attribution: predominantly the evaluation method" (#836, #869; #871 open); content review complete (Fable 5.2, then Gemini Neon High standing in for Codex) |
 | [ADR-061: Memory M5a-2 scope and requalification](decisions/ADR-061-memory-m5a-2-scope-and-requalification.md) | Picks up M5a-2 as Plan 12.18 (#875) before M5b and folds in M5a's requalification (#869) and the M5a-1 follow-ups; closes ADR-056 open item 2; #870 settled as nearest-wins, with option C kept as #876 |
 | [ADR-062: A refused client MCP server definition may name its rule in the answer](decisions/ADR-062-client-mcp-definition-rule-id-in-the-answer.md) | Allows the fixed rule ID as `data.reason` when `session/new` refuses a definition with a typed `ClientMcpConfigError`, an answer ADR-057 kept without data (#881); the session export is owed |
+| [ADR-064: Expired dependency-audit exceptions give no credit](decisions/ADR-064-expired-dependency-audit-exceptions.md) | Defines UTC expiry and records the decision to continue the full audit with zero credit for stale records (#919) |
 | [ACP launch-audit append and recovery](decisions/2026-12-05-acp-launch-audit-recovery.md) | Records the operator’s choice for undoing a verified incomplete write and the offline procedure when a torn tail survives (#849) |
 | [Memory Store timed waits that expire before the request clock](decisions/2026-11-25-memory-store-timed-wait-classification.md) | Clarifies ADR-042 and records the operator's approved early `MEMORY_TIMEOUT` classification at five #614 boundaries |
 | [Ordering/lifecycle/signals and queue decision](decisions/2026-10-27-ordering-lifecycle-signals-queue-contract.md) | Exact operator authority, accepted proposals, alternatives and scoped ADR-027 supersession |
@@ -165,6 +166,7 @@ Live plans (each listed in the backlog's live plan registry):
 | [Local-hook UTF-8 repair](superpowers/plans/2026-09-06-local-hook-utf8-repair.md) | Pre-commit hook decoding fix |
 | [Evidence collector](superpowers/plans/evidence-handoff-evidence-collector-implementation.md) | Evidence-handoff collector |
 | [Plan 12.18: Memory M5a-2, Gradle and uv, project impact, grounding and requalification](superpowers/plans/2026-12-11-plan-12-18-memory-m5a-2-dependency-intelligence-implementation.md) | #875; Gradle and uv dependency answers, C1 project impact through a closed Maven Central JAR route, approved native checks, overwrite grounding (#258) and one fresh gold that requalifies all of M5a (#869); scheduled by ADR-053, scope by ADR-061 |
+| [Plan 12.20 v3: Expired advisory records](superpowers/plans/2026-12-23-plan-12-20-expired-advisory-records_v3.md) | Valid expired records receive zero audit credit. The verified audit still runs (#919) |
 
 ## Current designs
 
