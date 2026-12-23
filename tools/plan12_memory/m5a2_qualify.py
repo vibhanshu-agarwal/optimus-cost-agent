@@ -1,0 +1,290 @@
+"""The held-out questions of Plan 12.18 (Tasks 10 to 12): what they must be, the value-free preflight and the one opening.
+
+Nothing here reads the sealed answers except `qualify`, once, after its opening record stands beside the key. No record this module
+writes holds an answer: names of questions, fields and gates, and verdicts only.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Final
+
+from context_engine.maven_model import parse_coordinate
+from tools.plan12_memory import m5a2_evaluate as ev2
+from tools.plan12_memory import m5a_evaluate as m5a1
+from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, canonical, sha256, strict_json
+
+PREFLIGHT_SCHEMA: Final = "plan12-memory-m5a2.preflight.v1"
+GOLD_SCHEMA: Final = "plan12-memory-m5a2.gold.v1"
+CP3_SCHEMA: Final = "plan12-memory-m5a2.cp3.v1"
+RECEIPT_SCHEMA: Final = "plan12-memory-m5a2.receipt.v1"
+QUALIFICATION_SCHEMA: Final = "plan12-memory-m5a2.qualification.v1"
+CP3_PATH: Final = "reports/plan12-memory-m5a2/cp3.json"
+QUESTION_KEYS: Final = frozenset({"mirrors", "inputs", "conventions_sha256"})
+ROSTER: Final[Mapping[str, int]] = {**dict.fromkeys(ev2.PILOT_KINDS, 1), "2": 2, "4": 2, "impact": 2}
+CANDIDATE: Final = ("src", "tools/plan12_memory", "tests/fixtures/plan12_memory_m5a2", "uv.lock", "pyproject.toml")
+RECEIPTS: Final = ("acpx", "gateway", "native", "pilot", "redis", "timing")
+NATIVE_EVIDENCE: Final = ("plain", "repository", "settings", "tool", "verbose")  # what the offline Maven run ran with and printed
+RUNTIME_FLOOR: Final = 24
+WARM_SECONDS: Final = 5
+
+
+def candidate(repository: Path) -> str:
+    """One digest of every tracked byte a run executes or is pinned by. A record added elsewhere does not change it."""
+    command = ["git", "-C", str(repository), "ls-tree", "-r", "HEAD", "--", *CANDIDATE]
+    return sha256(subprocess.run(command, capture_output=True, check=True).stdout)
+
+
+def _graph_beside(questions: Mapping[str, Mapping[str, Any]], form: Mapping[str, Any]) -> str | None:
+    """The question for the graph that a path or conflict question's indexes stand in: the one on the same input."""
+    inputs = {key: value for key, value in form["inputs"].items() if key != "ask"}
+    return next((name for name, one in sorted(questions.items()) if one["mirrors"] == "4" and one["inputs"] == inputs), None)
+
+
+def check_questions(loaded: ev2.Verified) -> None:
+    """The questions' own rules, with no product call: the roster, no answer beside a question, each asked in full, every named
+    input pinned, the conventions they were written under, and no reply captured after the evaluation date that can change."""
+    questions = loaded.questions or {}
+    served = {row.get("url") for row in loaded.index["exchanges"]}
+    faults = []
+    if Counter(str(form.get("mirrors")) for form in questions.values()) != Counter(ROSTER):
+        faults.append("the kinds are not the roster's")
+    for name, form in sorted(questions.items()):
+        if set(form) != QUESTION_KEYS or not isinstance(form["inputs"], dict):
+            faults.append(f"{name}: not a question alone")
+            continue
+        try:
+            ev2.asked(form)
+        except Unprojected as error:
+            faults.append(f"{name}: {error}")
+        if (str(form["mirrors"]) in ev2.ASKED) != ("ask" in form["inputs"]):
+            faults.append(f"{name}: does not say what to ask")
+        if str(form["mirrors"]) in ("5", "6") and _graph_beside(questions, form) is None:
+            faults.append(f"{name}: no question for the graph its answer points into")
+        controls = form["inputs"].get("controls", [])
+        faults += [f"{name}: no pinned control {one}" for one in controls if one not in loaded.controls]
+        root = form["inputs"].get("corpus_root")
+        if root is not None and root not in loaded.roots and m5a1._pom_url(parse_coordinate(root)) not in served:
+            faults.append(f"{name}: no captured workspace {root}")
+        if ev2.form_binding(form, loaded.contract) != "PASS":
+            faults.append(f"{name}: written under other conventions")
+    if faults:
+        raise Refused("the questions: " + "; ".join(faults))
+    ev2.corpus_exchanges(loaded)
+
+
+def reached(forms: Mapping[str, Mapping[str, Any]]) -> dict[str, bool]:
+    """Whether each kind's records reach what its question is there for. The key's settling reads the same words from it."""
+    by: dict[str, list[Mapping[str, Any]]] = {kind: [f for f in forms.values() if f["mirrors"] == kind] for kind in ev2.PILOT_KINDS}
+
+    def some(kind: str, test: Any) -> bool:
+        return any(test(form) for form in by[kind])
+
+    def slots(form: Mapping[str, Any]) -> set[str]:
+        return set(form["live_observations"]["batch"]["slot_statuses"])
+
+    return {
+        "1": some("1", lambda f: f["recommendation"] == "recommended" and bool(f["config_starter"])),
+        "2": some("2", lambda f: f["inputs"].get("outage") is True) and some("2", lambda f: f["cloud_support"]["status"] == "stale"),
+        "3": some("3", lambda f: any(n["verdict"] == "deprecated" and n["replacement"] for n in f["release_notes"])),
+        "4": some("4", lambda f: f["runtime_dependency_count"] >= RUNTIME_FLOOR and not f["frontier"]),
+        "5": some("5", lambda f: bool(f["paths"]["direct"]) and bool(f["paths"]["multi_hop"])),
+        "6": some(
+            "6",
+            lambda f: (
+                len(f["unmanaged"]["versions"]) > 1
+                and f["unmanaged"]["key"] in {stop["key"] for stop in f["unmanaged"]["frontier"]}
+                and f["managed"]["conflict"] is False
+                and bool(f["managed"]["management_source"] and f["managed"]["representative_paths"])
+            ),
+        ),
+        "7": some("7", lambda f: {"matched", "no match"} < slots(f)),
+        "8": some("8", lambda f: f["actual_native_comparison"] == ev2.NATIVE_SUPPORTED),
+        "gradle-inventory": some("gradle-inventory", lambda f: bool(f["declarations"] and f["lock"] and f["unresolved"])),
+        "uv-inventory": some("uv-inventory", lambda f: bool(f["target"]["groups"] and f["target"]["extras"] and f["frontier"])),
+        "support": some("support", lambda f: f["unsupported_pairing"] != "none"),
+        "impact": some("impact", lambda f: bool(f["types"] and f["properties"]))
+        and some("impact", lambda f: f["outcome"] == "not_identified"),
+        "grounding": {"found", "unchecked", "other_version"} <= {one["state"] for f in by["grounding"] for one in f["imports"]},
+        "operations": some("operations", lambda f: bool(f["rows"])),
+    }
+
+
+def _records(loaded: ev2.Verified) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    """The product's answer to every question that it can be asked, and each question's state."""
+    questions = loaded.questions or {}
+    full: dict[str, dict[str, Any]] = {}
+    states = {}
+    for name, question in sorted(questions.items(), key=lambda item: (item[1]["mirrors"] != "4", item[0])):
+        given = dict(question)
+        if question["mirrors"] in ("5", "6"):
+            ref = {"coordinates_ref": f"cases.{_graph_beside(questions, question)}.coordinates"}
+            given |= ref if question["mirrors"] == "5" else {"managed": ref, "unmanaged": ref}
+        try:
+            full[name] = {**given, **ev2.project_form(loaded, given, {**questions, **full})}
+        except Unprojected as error:
+            states[name] = f"unprojected: {error}"
+    for name, form in full.items():
+        scored = ev2.evaluate_form(loaded, name, form, full)  # its own answer: a rule or a gate that it breaks by itself
+        states[name] = "PASS" if scored["status"] == "PASS" else f"FAIL: {', '.join(scored['gates'])}"
+    return full, states
+
+
+def preflight(loaded: ev2.Verified, product_faults: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Whether the key may be opened, from the open side alone and as often as wanted. ``product_faults`` names the issue of each
+    question that a product fault, already reproduced in public, keeps from an answer; it excuses that question and nothing else."""
+    check_questions(loaded)
+    excused = {name for name, issue in (product_faults or {}).items() if issue}
+    full, states = _records(loaded)
+    controls = ev2.regression_controls(loaded, full)
+    kinds = reached(full)
+    asked = {str(form["mirrors"]) for form in (loaded.questions or {}).values()}
+    asked -= {str(form["mirrors"]) for name, form in (loaded.questions or {}).items() if name in excused}
+    return {
+        "schema": PREFLIGHT_SCHEMA,
+        "manifest_sha256": loaded.manifest_sha256,
+        "candidate": candidate(loaded.repository),
+        "questions": states,
+        "product_faults": dict(product_faults or {}),
+        "reached": kinds,
+        "controls": controls,
+        "gold_opened": False,
+        "passed": all(state == "PASS" for name, state in states.items() if name not in excused)
+        and all(kinds[kind] for kind in asked)
+        and bool(controls)
+        and set(controls.values()) == {"PASS"},
+    }
+
+
+def _entry(loaded: ev2.Verified, entry: Any, label: str) -> bytes:
+    """The bytes of one repository or kit pin, checked."""
+    keys = set(entry) if isinstance(entry, dict) else set()
+    path = ev2._relative(entry.get("path", entry.get("kit_path"))) if keys in (ev2.REPO_ENTRY, ev2.KIT_ENTRY) else None
+    if path is None:
+        raise Refused(f"{label} is not a pin")
+    file = (loaded.repository if "path" in keys else loaded.kit.parent) / path
+    if not file.is_file() or sha256(file.read_bytes()) != entry["sha256"]:
+        raise Refused(f"{label}: missing or substituted")
+    return file.read_bytes()
+
+
+def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> dict[str, Any]:
+    """One receipt of a released run on this candidate that passed, with the evidence it names still as it was."""
+    receipt = strict_json(_entry(loaded, entry, f"receipt {name}"))
+    if not isinstance(receipt, dict) or receipt.get("schema") != RECEIPT_SCHEMA or receipt.get("name") != name:
+        raise Refused(f"receipt {name} is no {RECEIPT_SCHEMA} of that run")
+    if receipt.get("candidate") != digest:
+        raise Refused(f"receipt {name} is of another candidate")
+    if receipt.get("verdict") != "PASS" or not receipt.get("release"):
+        raise Refused(f"receipt {name} shows no released run that passed")
+    evidence = receipt.get("evidence")
+    if not isinstance(evidence, list) or not evidence:
+        raise Refused(f"receipt {name} names no evidence")
+    for one in evidence:
+        _entry(loaded, one, f"receipt {name}'s evidence")
+    return receipt
+
+
+def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
+    """Every condition that others than the preflight establish, read from their records and not from a claim."""
+    if not isinstance(cp3, dict) or cp3.get("schema") != CP3_SCHEMA:
+        raise Refused(f"{CP3_PATH} is not a {CP3_SCHEMA} record")
+    digest, gold = candidate(loaded.repository), loaded.manifest.get("gold", {}).get("sha256")
+    if gold is None or cp3.get("candidate") != digest:
+        raise Refused("cp3.json is of another candidate, or no key is pinned")
+    custodian = cp3.get("custodian") or {}
+    if (custodian.get("gold_sha256"), custodian.get("verdict")) != (gold, "valid"):
+        raise Refused("the custodian has not found this key valid")
+    approval = cp3.get("approval") or {}
+    if approval.get("gold_sha256") != gold or not approval.get("words"):
+        raise Refused("the operator has not approved this key")
+    _entry(loaded, loaded.manifest["gold"], "the key")  # its digest alone: a key that is not there is not spent
+    receipts, native = cp3.get("receipts") or {}, cp3.get("native") or {}
+    if set(receipts) != set(RECEIPTS) or set(native) != set(NATIVE_EVIDENCE):
+        raise Refused("cp3.json does not hold every receipt and the native run's evidence")
+    for name in NATIVE_EVIDENCE:
+        _entry(loaded, native[name], f"the native run's {name}")
+    read = {name: _receipt(loaded, name, receipts[name], digest) for name in RECEIPTS}
+    timing = read["timing"]
+    [graph] = [form for form in (loaded.questions or {}).values() if form["mirrors"] == "4" and "corpus_root" in form["inputs"]]
+    walked = ev2.project_form(loaded, graph, loaded.questions or {})
+    warm = timing.get("warm_seconds")
+    if (
+        timing.get("corpus_index_sha256") != loaded.contract["corpus_index_sha256"]
+        or timing.get("root") != graph["inputs"]["corpus_root"]
+        or timing.get("nodes") != len(walked["coordinates"])
+        or timing.get("frontier") != walked["frontier"]
+        or not isinstance(warm, int | float)
+        or not 0 < warm <= WARM_SECONDS
+    ):
+        raise Refused("the timing run is not a warm walk of this graph within its limit")
+
+
+def _open(loaded: ev2.Verified) -> Any:
+    """Spend the key, then read it. The record stands beside the key, so every checkout and every output folder sees it."""
+    pin = loaded.manifest["gold"]
+    key = loaded.kit.parent / ev2._relative(pin["kit_path"])  # type: ignore[operator]  # the manifest's shape was checked
+    record = {"gold_sha256": pin["sha256"], "manifest_sha256": loaded.manifest_sha256, "candidate": candidate(loaded.repository)}
+    try:
+        with key.with_name(f"opened-{pin['sha256'].removeprefix('hex:')}.json").open("xb") as file:
+            file.write(canonical(record))
+    except FileExistsError as error:
+        raise Refused("this key has been opened: there is no second opening") from error
+    try:
+        gold = strict_json(_entry(loaded, pin, "the key"))
+    except ValueError, Refused:
+        return None
+    answers = gold.get("answers") if isinstance(gold, dict) and gold.get("schema") == GOLD_SCHEMA else None
+    whole = isinstance(answers, dict) and set(answers) == set(loaded.questions or {})
+    return answers if whole and all(isinstance(one, dict) and not set(one) & QUESTION_KEYS for one in answers.values()) else None
+
+
+def qualify(loaded: ev2.Verified, cp3: Any) -> dict[str, Any]:
+    """The one opening. Everything that can refuse does so first; after it, whatever happens is a result."""
+    check_opening(loaded, cp3)
+    ready = preflight(loaded, cp3.get("product_faults"))
+    if not ready["passed"]:
+        raise Refused("the preflight does not pass: " + json.dumps({k: ready[k] for k in ("questions", "reached")}, sort_keys=True))
+    answers = _open(loaded)
+    questions = loaded.questions or {}
+    results: dict[str, dict[str, Any]] = {}
+    forms = {name: {**questions[name], **answers[name]} for name in questions} if answers is not None else {}
+    for name, form in sorted(forms.items()):
+        try:
+            scored = ev2.evaluate_form(loaded, name, form, forms)
+            results[name] = {key: scored[key] for key in ("status", "gates", "differs")}
+        except Unprojected:
+            results[name] = {"status": "FAIL", "gates": ["unprojected"], "differs": []}
+        except Exception as error:  # noqa: BLE001 - the key is spent: a crash is this question's result, by its type alone
+            results[name] = {"status": "ERROR", "gates": ["evaluator"], "differs": [], "error": type(error).__name__}
+    passed = bool(results) and all(result["status"] == "PASS" for result in results.values())
+    return {
+        "schema": QUALIFICATION_SCHEMA,
+        "manifest_sha256": loaded.manifest_sha256,
+        "gold_sha256": loaded.manifest["gold"]["sha256"],
+        "candidate": ready["candidate"],
+        "preflight": ready,
+        "gold_opened": True,
+        "key": "read" if answers is not None else "not the pinned record of an answer to each question",
+        "questions": results,
+        "verdict": "QUALIFIED" if passed else "NOT QUALIFIED until each failure is attributed",
+        "passed": passed,
+    }
+
+
+def read_cp3(repository: Path) -> Any:
+    """The checkpoint's record, as tracked."""
+    try:
+        data = ev2._head_blob(repository, CP3_PATH)
+    except subprocess.CalledProcessError as error:
+        raise Refused(f"no {CP3_PATH} is committed: nothing is opened") from error
+    if (repository / CP3_PATH).read_bytes() != data:
+        raise Refused(f"{CP3_PATH} is not the tracked bytes at HEAD")
+    return strict_json(data)
+
+
+__all__: Sequence[str] = ["candidate", "check_opening", "check_questions", "preflight", "qualify", "reached", "read_cp3"]

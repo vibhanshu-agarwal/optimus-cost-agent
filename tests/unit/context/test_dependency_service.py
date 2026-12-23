@@ -1509,7 +1509,7 @@ def test_uv_graph_answers_use_the_pypi_group_and_keep_resolver_history_unknown(o
     assert "target python 3.12.4 is within requires-python [basis: declared]" in compat.rows
     assert any("no support evidence" in line for line in compat.frontier)
     advice = session.advice(UV_LINUX, phase="explicit")
-    assert advice.status == "partial" and any("no recommendation" in row for row in advice.rows)
+    assert advice.status == "partial" and "no recommendation: Python support evidence is not available [basis: declared]" in advice.rows
     assert online.sent() == []
 
 

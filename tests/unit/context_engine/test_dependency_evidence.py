@@ -9,7 +9,7 @@ from importlib import resources
 
 import pytest
 
-from context_engine.dependency import ClosureResult, Conflict, Edge, FrontierStop
+from context_engine.dependency import ClosureResult, Conflict, Declaration, Edge, FrontierStop, Inventory
 from context_engine.dependency_evidence import (
     FALLBACK_LABEL,
     STATIC_LABEL,
@@ -28,6 +28,7 @@ from context_engine.dependency_evidence import (
     conflicts_result,
     diff_result,
     facts_result,
+    inventory_result,
     java_fact,
     java_release,
     load_support,
@@ -460,6 +461,43 @@ def test_diff_marks_changes_and_carries_both_frontiers() -> None:
         "added x:new:1 [basis: estimate]",
     )
     assert result.status == "partial" and result.frontier == ("candidate stop not_found: x:deep:1",)
+
+
+def test_only_the_baseline_of_an_advice_is_declared() -> None:
+    """The verdict, each fact, each declaration and the alternates rest on published evidence, row by row."""
+    good = facts_result("advice", advice())
+    assert good.bases == ("declared", *["published"] * (len(good.rows) - 1)) and any(row.startswith("declare: ") for row in good.rows)
+    poor = facts_result("advice", replace(advice(), status="not_recommended", alternates=("2026.0",)))
+    assert poor.rows[-1] == "official trains for Boot 4.1: 2026.0 [basis: published]"
+
+
+def test_every_graph_row_carries_its_own_basis() -> None:
+    """Codex's review of the sealed key's design: the evaluation scores the set of labels, so one row with another row's basis hides."""
+    plain = Declaration("x", "a", "jar", "", "compile", False, "1", "1", None, None)
+    inventory = Inventory(
+        c("x:app:1"), (c("x:parent:1"),), (c("x:bom:1"),), (plain, replace(plain, artifact="b", stop="missing")), 0, {}, ()
+    )
+    assert inventory_result(inventory, "").rows == (
+        "module .: x:app:1 [basis: declared]",
+        "parent x:parent:1 [basis: declared]",
+        "bom x:bom:1 [basis: declared]",
+        "dep x:a:1 [compile] declared [basis: estimate]",
+        "dep x:b [compile] unread (missing) [basis: declared]",
+    )
+    conflict = Conflict(("x", "lib"), ("1", "2"), (("x:app:1", "x:a:1", "x:lib:1"),))
+    assert why_result(closure(conflicts=(conflict,)), "x", "lib").rows[-2:] == (
+        "conflict path: x:app:1 > x:a:1 > x:lib:1 [basis: estimate]",
+        "x:lib is requested along more than one path [basis: estimate]",
+    )
+    head, path = "conflict x:lib: versions 1, 2", "  path x:app:1 > x:a:1 > x:lib:1 [basis: estimate]"
+    assert conflicts_result(closure(conflicts=(conflict,))).rows == (f"{head}; winner unknown (static) [basis: estimate]", path)
+    assert conflicts_result(closure(conflicts=(conflict,)), {("x", "lib"): "2"}).rows == (
+        f"{head} [basis: estimate]",
+        "  winner 2 [basis: native]",
+        path,
+    )
+    less = replace(closure(), nodes=closure().nodes[:3])
+    assert diff_result(closure(), less, "drop x:lib").rows[1:] == ("removed x:lib:2 [basis: estimate]",)
 
 
 def test_lookup_offers_stable_by_default_and_unknown_on_failure() -> None:

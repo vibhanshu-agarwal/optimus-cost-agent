@@ -42,6 +42,7 @@ CONTRACT_SCHEMA: Final = "plan12-memory-m5a2.case-contract.v1"
 REFUSAL_SCHEMA: Final = "plan12-memory-m5a2.refusal.v1"
 REHEARSAL_SCHEMA: Final = "plan12-memory-m5a2.rehearsal.v1"
 PILOT_SCHEMA: Final = "plan12-memory-m5a2.pilot-forms.v1"
+FORM_SCHEMAS: Final = {"pilot": PILOT_SCHEMA, "questions": "plan12-memory-m5a2.questions.v1"}
 NATIVE_SCHEMA: Final = "plan12-memory-m5a2.native-report.v1"
 INDEX_SCHEMA: Final = "plan12-memory-m5a.corpus-index.v1"  # the corpus index format, not a pin: the fresh corpus reuses it
 ADVICE_ASKS: Final = (
@@ -55,7 +56,7 @@ CODEC_PATH: Final = "tools/plan12_memory/m5a2_codec.py"
 
 # Closed key sets (Fable finding 7): anything else refuses, at every level the loader reads.
 MANIFEST_REQUIRED: Final = frozenset({"schema", "codec", "contract", "corpus_index", "frontier_witness", "support", "controls"})
-MANIFEST_OPTIONAL: Final = frozenset({"pilot", "gold", "native_reports"})
+MANIFEST_OPTIONAL: Final = frozenset({"pilot", "gold", "native_reports", "questions"})
 CONTRACT_REQUIRED: Final = frozenset(
     {"schema", "corpus_index_sha256", "operation_table", "conventions", "evaluation_date_utc", "cutoff_utc"}
 )
@@ -70,9 +71,6 @@ HISTORICAL_DIGESTS: Final = frozenset({M5A1_RESEALED_GOLD, *m5a1.RETIRED_GOLD})
 HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m5a1.GOLD_KIT_PATH, *HISTORICAL_DIGESTS})
 
 CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8", "gradle-inventory", "uv-inventory")
-PENDING_SLICES: Final = (
-    "Task 10: the corpus projections of the sealed cases, and M5a-1's predicates and timing gate on their questions (Fable, round 176, H3)",
-)
 PILOT_KINDS: Final = (  # each needs a passing form
     *(*CASES, "support", "impact", "grounding", "operations"),
 )
@@ -119,6 +117,7 @@ class Verified:
     roots: Mapping[str, bytes] = field(default_factory=dict)  # workspace root name -> descriptor bytes, by the index's digest
     native: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # the independent native runs by name
     pilot: Mapping[str, Mapping[str, Any]] | None = None  # the independent author's forms by name, when the manifest pins them
+    questions: Mapping[str, Mapping[str, Any]] | None = None  # the held-out questions by name, never an answer
 
 
 def _head_blob(repository: Path, path: str) -> bytes:
@@ -202,7 +201,7 @@ def _manifest_shape(manifest: Any) -> None:
     if not MANIFEST_REQUIRED <= keys <= MANIFEST_REQUIRED | MANIFEST_OPTIONAL:
         raise Refused(f"manifest keys {sorted(keys)} are not the closed set")
     _no_history(manifest, "the manifest")
-    for name in ("contract", "corpus_index", "frontier_witness", "support", "pilot"):
+    for name in ("contract", "corpus_index", "frontier_witness", "support", "pilot", "questions"):
         if name in manifest and (set(manifest[name]) != REPO_ENTRY or _relative(manifest[name]["path"]) is None):
             raise Refused(f"manifest {name} is not a repository pin {sorted(REPO_ENTRY)}")
     for name in ("controls", "native_reports"):
@@ -365,6 +364,15 @@ def _refuse(custody: Mapping[str, str], manifest_sha256: str | None, output: Pat
     raise Refused("custody: " + json.dumps(failing, sort_keys=True))
 
 
+def _forms(name: str, record: Any) -> Mapping[str, Mapping[str, Any]]:
+    """The practice forms or the held-out questions of one pinned file, by name."""
+    forms = record.get("forms") if isinstance(record, dict) and set(record) == {"schema", "forms"} else None
+    if not isinstance(forms, dict) or record["schema"] != FORM_SCHEMAS[name] or not all(isinstance(form, dict) for form in forms.values()):
+        raise Refused(f"the {name} forms are not a {FORM_SCHEMAS[name]} record of forms by name")
+    _no_history(record, f"the {name} forms")
+    return forms
+
+
 def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, *, output: Path | None = None) -> Verified:
     rel = _relative(manifest_path.as_posix())
     if rel is None or rel.parent != MANIFEST_HOME or rel.suffix != ".json":
@@ -386,10 +394,10 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
     custody: dict[str, str] = {}
     pinned = {
         name: _read(repository / manifest[name]["path"], manifest[name]["sha256"], name, custody)
-        for name in ("contract", "corpus_index", "frontier_witness", "support", "pilot")
+        for name in ("contract", "corpus_index", "frontier_witness", "support", "pilot", "questions")
         if name in manifest
     }
-    pilot = _json(pinned.get("pilot"), "pilot", custody)
+    named = {name: _json(pinned.get(name), name, custody) for name in FORM_SCHEMAS if name in manifest}
     contract = _json(pinned["contract"], "contract", custody)
     index = _json(pinned["corpus_index"], "corpus_index", custody)
     witness = _json(pinned["frontier_witness"], "frontier_witness", custody)
@@ -423,12 +431,7 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
     _contract_shape(contract, manifest)
     for name, report in native.items():
         _native_shape(name, report)
-    if pilot is not None:
-        forms = pilot.get("forms") if isinstance(pilot, dict) and set(pilot) == {"schema", "forms"} else None
-        if not isinstance(forms, dict) or pilot["schema"] != PILOT_SCHEMA or not all(isinstance(form, dict) for form in forms.values()):
-            raise Refused(f"the pilot forms are not a {PILOT_SCHEMA} record of forms by name")
-        _no_history(pilot, "the pilot forms")
-        pilot = forms
+    forms = {name: _forms(name, record) for name, record in named.items()}
     assert pinned["support"] is not None and index is not None and witness is not None  # every custody result passed
     return Verified(
         repository,
@@ -445,7 +448,7 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
         custody,
         roots,
         native,
-        pilot,
+        **forms,
     )
 
 
@@ -1079,17 +1082,18 @@ def _native_recipe() -> Any:
     return Recipe(MAVEN_TREE, (("module", "."),))
 
 
-def native_word(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]) -> str:
-    """`supported` when the sibling graph forms ask about captured workspaces, each has an independent run, and every run agrees. A
-    synthetic mirror supports nothing here: no repository serves its artifacts."""
+def native_word(loaded: Verified, forms: Mapping[str, Mapping[str, Any]], named: str | None = None) -> str:
+    """`supported` when the sibling graph forms ask about captured workspaces, each has an independent run, and every run agrees: only
+    the ``named`` one, if the question names it. A synthetic mirror supports nothing here: no repository serves its artifacts."""
     import tempfile
 
     from optimus.context.dependency_native import NativeChecks
 
     asked = {_corpus_root(form) for form in forms.values() if form.get("mirrors") in ("4", "5")} - {None}
-    ran = {_corpus_root({"inputs": report["workspace"]}) for report in loaded.native.values()}
+    reports = {name: report for name, report in loaded.native.items() if named in (None, name)}
+    ran = {_corpus_root({"inputs": report["workspace"]}) for report in reports.values()}
     agreed = bool(asked) and asked <= ran
-    for _name, report in sorted(loaded.native.items()):
+    for _name, report in sorted(reports.items()):
         with _graph_session(loaded, {"inputs": report["workspace"]}) as (session, record):
             closure = session.estimate(phase="explicit").closure
         with tempfile.TemporaryDirectory() as folder:  # the product's own reading of the workspace it just answered about
@@ -1350,9 +1354,8 @@ def _graph_session(loaded: Verified, form: Mapping[str, Any]) -> Any:
     return corpus_session(loaded, root)
 
 
-def _advised(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, Any, dict[str, Any]]:
-    """The host's advice on a corpus workspace with the form's one support control in place of the pinned rows, or with none when
-    the form asks about an outage: the typed advice, its rendered result, the estimate and the session's record."""
+def _advice_inputs(loaded: Verified, form: Mapping[str, Any]) -> tuple[Verified, str, tuple[str, ...], str | None]:
+    """A support form's world, with its one support control in place of the pinned rows; its root, starters and outage."""
     from context_engine.dependency_evidence import EvidenceInvalid, load_support
 
     root, inputs = _corpus_root(form), form["inputs"]
@@ -1375,7 +1378,12 @@ def _advised(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, Any, 
     starters = tuple(inputs.get("starters") or ())
     if inputs.get("unknown_starter"):
         starters += (inputs["unknown_starter"],)
-    world = dataclasses.replace(loaded, support=rows)
+    return dataclasses.replace(loaded, support=rows), root, starters, outage
+
+
+def _advised(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, Any, dict[str, Any]]:
+    """The host's advice on a corpus workspace: the typed advice, its rendered result, the estimate and the session's record."""
+    world, root, starters, outage = _advice_inputs(loaded, form)
     with corpus_session(world, root, outage=outage) as (session, record), m5a1.recorded_advice() as made, _recorded_map() as mapped:
         result = session.advice(phase="explicit", starters=starters)
         estimate = session.estimate(phase="explicit")
@@ -1726,9 +1734,57 @@ def _note_claims(result: Any) -> dict[str, Any]:
     return {"release_notes": claims, "coverage": m5a1.codec.word("coverage", "complete" if result.notes_complete else "incomplete")}
 
 
+# what the product is asked where the rule's record names it too: where it stands in a form, by kind
+ASKED: Final[Mapping[str, tuple[str, ...]]] = {
+    "5": ("paths.multiple_path_target",),
+    "6": ("managed.key", "unmanaged.key"),
+    "7": tuple(f"live_observations.{n}" for n in ("positive_coordinate", "empty_coordinate", "off_list_reference_example_host")),
+    "8": ("inputs.native",),
+    "gradle-inventory": ("module",),
+    "uv-inventory": ("module", "target"),
+}
+
+
+def asked(form: Mapping[str, Any]) -> dict[str, Any]:
+    """The form with its question's own words in place of the answer's, so that no answer says what the product is asked. Case 5's
+    target is a coordinate there, not its place in a list. A practice form without `ask` is asked in its answer's words."""
+    inputs = dict(form["inputs"])
+    ask = inputs.pop("ask", None)
+    out = {**form, "inputs": inputs}
+    if ask is None:
+        return out
+    if not isinstance(ask, dict) or set(ask) != set(ASKED.get(str(form.get("mirrors")), ())):
+        raise Unprojected("the question does not say what to ask, or says more")
+    for path, value in ask.items():
+        first, _, rest = path.partition(".")
+        held = out.get(first)
+        out[first] = {**(held if isinstance(held, dict) else {}), rest: value} if rest else value
+    return out
+
+
+_WHY_PATH: Final = re.compile(r"(direct|\d+ hops): (\S+) > (.+) \[basis: estimate\]")
+
+
+def _printed_paths(rows: Iterable[str], edges: Iterable[Any], coordinates: Sequence[str]) -> list[list[int]]:
+    """The paths `/why` prints, as places in the list; one whose count, components or scopes are not the graph's is no path."""
+    known = {(str(edge.source), str(edge.target), edge.scope) for edge in edges}
+    out = []
+    for row in rows:
+        match = _WHY_PATH.fullmatch(row)
+        if match is None:
+            continue
+        hops = [hop.removesuffix("]").partition(" [") for hop in match[3].split(" > ")]
+        chain = [match[2], *(name for name, _, _scope in hops)]
+        steps = {(a, b, scope) for (a, b), (_name, _, scope) in zip(itertools.pairwise(chain), hops, strict=True)}
+        count = "direct" if len(hops) == 1 else f"{len(hops)} hops"
+        out.append([coordinates.index(name) for name in chain] if steps <= known and match[1] == count else [])
+    return sorted(out)
+
+
 def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """The product's record for one mirror form over the successor session: M5a-1's pure projections, the successor's notes and
     labels. `forms` are the sibling forms a coordinate reference may name."""
+    form = asked(form)
     kind = str(form.get("mirrors"))
     if kind in codec2.HELD:
         raise Unprojected(f"case {kind} is held: {codec2.HELD[kind]}")
@@ -1758,7 +1814,7 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
     if kind == "8":
         observed, rows, root = _observe8(loaded, form)
         mode = loaded.contract.get("cases", {}).get("8", {}).get("mode")
-        return case8_record(observed, rows, mode, root, native_word(loaded, forms))
+        return case8_record(observed, rows, mode, root, native_word(loaded, forms, form["inputs"].get("native")))
     with _graph_session(loaded, form) as (session, _record):
         estimate = session.estimate(phase="explicit")
         if kind == "4":
@@ -1766,9 +1822,11 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
         else:
             raw_paths = form.get("paths")
             paths: Mapping[str, Any] = raw_paths if isinstance(raw_paths, dict) else {}
-            ref = m5a1._COORDINATES_REF.fullmatch(str(form.get("coordinates_ref")))
-            listed = forms.get(ref.group(1), {}).get("coordinates") if ref else form.get("coordinates")
-            [target] = m5a1.decode_indices([paths.get("multiple_path_target")], listed if isinstance(listed, list) else [])
+            target = paths.get("multiple_path_target")
+            if not isinstance(target, str):
+                ref = m5a1._COORDINATES_REF.fullmatch(str(form.get("coordinates_ref")))
+                listed = forms.get(ref.group(1), {}).get("coordinates") if ref else form.get("coordinates")
+                [target] = m5a1.decode_indices([target], listed if isinstance(listed, list) else [])
             group, artifact = str(target).split(":")[:2]
             result = session.why(group, artifact, phase="explicit")
     replay = _filtered(m5a1.replay_estimate(estimate))
@@ -1776,15 +1834,140 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
         record = m5a1.project_case4(replay, "mechanism" if _corpus_root(form) is None else "live")
     else:
         refs = {name: f["coordinates"] for name, f in forms.items() if isinstance(f.get("coordinates"), list)}
+        coordinates = m5a1.project_case4(replay, "mechanism")["coordinates"]
+        if isinstance(paths.get("multiple_path_target"), str):
+            if target not in coordinates:
+                raise Unprojected(f"the estimate has no such component: {target}")
+            form = {**form, "paths": {**paths, "multiple_path_target": coordinates.index(target)}}
         record = m5a1.project_case5(replay, form, coordinates_of=refs, sharing=None)
+        record["paths"]["all_for_target"] = _printed_paths(result.rows, replay.result.edges, coordinates)
     return {**successor_notes(record, estimate.closure.notes, str(estimate.root)), "labels": row_labels(result.rows)}
+
+
+# --- the coordinate gate (Plan 12.17 v2, Evaluation): what each surface names, against the captured bytes ----------------------
+
+SURFACES: Final = ("typed", "model", "deps")
+_RELEASE_POM: Final = re.compile(r"https://repo1\.maven\.org/maven2/(.+)/([^/]+)/([^/]+)/\2-\3\.pom")
+_CENTRAL_PAGE: Final = re.compile(r"https://central\.sonatype\.com/artifact/([^/\s]+)/([^/\s)]+)(?:/([^/\s)]+))?")
+_XML_KEY: Final = re.compile(r"<groupId>([^<]+)</groupId>\s*<artifactId>([^<]+)</artifactId>(?:\s*<version>([^<]+)</version>)?")
+_NO_NAME: Final = re.compile(r"https?://\S+|\d{4}-\d\d-\d\d(?:T[\d:.]+Z?)?")
+_NAME: Final = re.compile(  # a note puts its kind before the coordinate and may put a profile after it; no part is ever cut short
+    r"(?<![\w.:-])(?:(?:"
+    + "|".join(codec2.NOTE_KINDS)
+    + r"):)?([A-Za-z]\w*+(?:[.-]+\w+)*+):([A-Za-z]\w*+(?:[.-]+\w+)*+)(?::(\w++(?:[.+-]+\w+)*+)(?::\S+)?)?"
+)
+_VERSION: Final = re.compile(r"(?<![\w.-])\d+(?:\.\d+)+(?:[.-]\w+)*")
+
+
+def _texts(value: Any) -> Iterator[str]:
+    """Every string a typed value holds; a coordinate in one piece."""
+    from context_engine.maven_model import Coordinate
+
+    if isinstance(value, str | Coordinate):
+        yield str(value)
+    elif dataclasses.is_dataclass(value):
+        yield from _texts([getattr(value, one.name) for one in dataclasses.fields(value)])
+    elif isinstance(value, Mapping):
+        yield from _texts([*value, *value.values()])
+    elif isinstance(value, list | tuple | set | frozenset):
+        for one in value:
+            yield from _texts(one)
+
+
+def _asserted(value: Any) -> tuple[set[str], set[str]]:
+    """The coordinates, with a version or without, and the other versions and trains that a surface names."""
+    names: set[str] = set()
+
+    def take(match: re.Match[str]) -> str:
+        names.add(":".join(part for part in match.groups() if part))
+        return " "
+
+    versions: set[str] = set()
+    for text in _texts(value):
+        for pattern in (_XML_KEY, _CENTRAL_PAGE):
+            text = pattern.sub(take, text)
+        versions.update(_VERSION.findall(_NAME.sub(take, _NO_NAME.sub(" ", text))))
+    return names, versions
+
+
+def _sources(loaded: Verified, root: str) -> tuple[set[str], set[str]]:
+    """The coordinates and versions that the captured bytes give: each release POM served and what it names, the workspace's own
+    descriptor, Initializr's replies and the support rows."""
+    names, versions = {root, root.rpartition(":")[0]}, {root.rpartition(":")[2]}
+    texts = [loaded.support, loaded.roots.get(root, b"")]
+    for row in loaded.index["exchanges"]:
+        if row.get("status") != 200 or not row.get("body_path"):
+            continue
+        body = loaded.bodies[row["body_sha256"]]
+        if match := _RELEASE_POM.fullmatch(row["url"]):
+            group, artifact, version = match[1].replace("/", "."), match[2], match[3]
+            names |= {f"{group}:{artifact}", f"{group}:{artifact}:{version}"}
+            versions.add(version)
+            names |= {f"{g}:{a}" for g, a, _version in _XML_KEY.findall(body.decode("utf-8", "replace"))}
+        elif row["url"].startswith("https://start.spring.io/"):
+            texts.append(body)
+    for text in texts:
+        versions.update(_VERSION.findall(text.decode("utf-8", "replace")))
+    return names, versions | {".".join(version.split(".")[:2]) for version in versions}  # a release's generation or train
+
+
+def unsourced(loaded: Verified, root: str, surfaces: Mapping[str, Any]) -> dict[str, list[str]]:
+    """What each surface names that no captured byte gives, by surface; empty when there is nothing."""
+    names, versions = _sources(loaded, root)
+    out = {}
+    for surface, value in surfaces.items():
+        said, numbered = _asserted(value)
+        if faults := sorted((said - names) | (numbered - versions)):
+            out[surface] = faults
+    return out
+
+
+def advice_surfaces(loaded: Verified, form: Mapping[str, Any]) -> tuple[Verified, str, dict[str, Any]]:
+    """One advice and its module's inventory where they are said: the typed results, a turn's text for the model, `/deps`."""
+    from types import SimpleNamespace
+
+    from optimus.context import deps_command
+    from optimus.context.dependency_turn import DependencyTurn
+
+    world, root, starters, outage = _advice_inputs(loaded, form)
+    asks = ("advice", "inventory")
+    with corpus_session(world, root, outage=outage) as (session, _record), m5a1.recorded_advice() as made:
+        typed = (session.advice(phase="explicit", starters=starters), session.inventory(phase="explicit"), tuple(made))
+        turn = DependencyTurn(start=lambda _stop: session, policy_digest="")
+        model = [turn.run(ask) for ask in asks]
+        service = SimpleNamespace(clock=lambda: 0.0, start=lambda **_more: session)
+        commands = [deps_command.parse(f"/deps {ask}", attachments=False) for ask in asks]
+        deps = [deps_command.DepsRun(service, session_id="", mode=None, command=command).execute() for command in commands]  # type: ignore[arg-type]
+    if any(block is None for _text, block in model) or not all(text.startswith("deps.") for text in deps):
+        raise Unprojected("a surface gave no answer")
+    return world, root, {"typed": typed, "model": [text for text, _block in model], "deps": deps}
+
+
+def _invented(surfaces: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each surface with one name that no source gives, in the place of the advised one: an artifact, a version, a train."""
+    advice = surfaces["typed"][-1][0]
+    if advice.candidate is None:
+        return
+    group, artifact, version = str(advice.candidate).split(":")
+    train = ".".join(version.split(".")[:2])
+    for what, old, new in (
+        ("artifact", f"{group}:{artifact}:{version}", f"{group}:{artifact}-absent:{version}"),
+        ("version", f"{group}:{artifact}:{version}", f"{group}:{artifact}:{version}99"),
+        ("train", f"Spring Cloud {train} ", "Spring Cloud 2099.9 "),
+    ):
+        for surface in SURFACES:
+            said = [text.replace(old, new) for text in _texts(surfaces[surface])]
+            yield f"absent-{what}-{surface}", {surface: said}
 
 
 def evaluate_form(loaded: Verified, name: str, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """One author form: bound to the contract's conventions (else refused, holding sealing), projected, scored."""
     bind_forms({name: form}, loaded.contract, loaded.manifest_sha256, None)
     kind = str(form.get("mirrors"))
-    return score(kind, form, project_form(loaded, form, forms), codec2.SHAPES[kind], mirror_cell(kind))
+    scored = score(kind, form, project_form(loaded, form, forms), codec2.SHAPES[kind], mirror_cell(kind))
+    if kind in ("1", "2") and (faults := unsourced(*advice_surfaces(loaded, form))):
+        scored = {**scored, "status": "FAIL", "gates": sorted({*scored["gates"], "coordinates"}), "unsourced": faults}
+    return scored
 
 
 def _note_mutations(base: Mapping[str, Any], root: str) -> list[tuple[str, dict[str, Any], str]]:
@@ -2093,10 +2276,11 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
         compared = field is None or field in scored.get("differs", ())
         out[label] = "PASS" if scored["status"] == "FAIL" and tripped & gates and compared else f"FAIL: tripped {sorted(tripped)}"
 
-    for name, form in sorted(forms.items()):
-        kind = str(form.get("mirrors"))
+    for name, answer in sorted(forms.items()):
+        kind = str(answer.get("mirrors"))
         if kind not in MIRROR_OPERATIONS:
             continue
+        form = asked(answer)
         product = project_form(loaded, form, forms)
         base = {**form, **product}
         fixed: Any = functools.partial(dict, product)
@@ -2132,6 +2316,11 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
                 judge(f"{name}:{label}", {gate}, kind, wrong, fixed, field=re.split("[.-]", label)[0])
             for label, produce, gate in _other_questions(loaded, form, product):
                 judge(f"{name}:{label}", {gate}, kind, base, produce)
+            if kind == "1":
+                world, root, surfaces = advice_surfaces(loaded, form)
+                for label, tampered in _invented(surfaces):
+                    found = unsourced(world, root, tampered)
+                    out[f"{name}:{label}"] = "PASS" if set(found) == set(tampered) else "FAIL: tripped []"
             if kind == "operations":  # wrong on both sides at once
                 wrong = {"rows": sorted([*product["rows"], ["uv", "why", "answer", "native"]])}
                 judge(f"{name}:shared-native-claim", {"labels"}, kind, {**form, **wrong}, functools.partial(dict, wrong))
@@ -2269,18 +2458,21 @@ def pilot(loaded: Verified, output: Path | None) -> dict[str, Any]:
 
 
 def rehearsal(loaded: Verified, output: Path | None = None) -> dict[str, Any]:
-    """Custody and, once its forms are pinned, the pilot. Every case stays unscored until the slices that score it land, so the
-    rehearsal fails."""
-    cases = {case: f"HELD: {codec2.HELD[case]}" if case in codec2.HELD else f"UNRUN: {PENDING_SLICES[0]}" for case in CASES}
+    """Custody, the practice forms if they are pinned, and the held-out questions' value-free preflight if those are."""
+    from tools.plan12_memory import m5a2_qualify
+
+    parts = {
+        "pilot": pilot(loaded, output) if loaded.pilot is not None else None,
+        "preflight": m5a2_qualify.preflight(loaded) if loaded.questions is not None else None,
+    }
+    ran = [part for part in parts.values() if part is not None]
     return {
         "schema": REHEARSAL_SCHEMA,
         "manifest_sha256": loaded.manifest_sha256,
         "custody": dict(sorted(loaded.custody.items())),
-        "cases": cases,
-        "pilot": pilot(loaded, output) if loaded.pilot is not None else None,
-        "pending_slices": list(PENDING_SLICES),
+        **parts,
         "gold_opened": False,
-        "passed": False,
+        "passed": bool(ran) and all(part["passed"] for part in ran),
     }
 
 
@@ -2295,11 +2487,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.output.exists():
         raise Refused(f"{args.output} exists: every run writes a fresh record")
     if args.phase == "qualification":
-        if PENDING_SLICES:
-            raise Refused(f"nothing is opened while work is owed: {'; '.join(PENDING_SLICES)}")
-        raise Refused("the qualification phase lands in CP3 with cp3.json (Plan 12.18 Task 11); nothing is opened here")
-    loaded = load(args.manifest, args.contract, args.kit, Path.cwd(), output=args.output)
-    report = rehearsal(loaded, args.output)
+        from tools.plan12_memory import m5a2_qualify
+
+        cp3 = m5a2_qualify.read_cp3(Path.cwd())
+        report = m5a2_qualify.qualify(load(args.manifest, args.contract, args.kit, Path.cwd()), cp3)
+    else:
+        report = rehearsal(load(args.manifest, args.contract, args.kit, Path.cwd(), output=args.output), args.output)
     write_canonical(args.output, report)
     return 0 if report["passed"] else 1
 
