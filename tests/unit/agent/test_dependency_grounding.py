@@ -319,6 +319,7 @@ def test_an_import_is_grounded_by_a_declaration_its_source_set_sees(
         ("import org.x.lib.Both;", True),
         ("import static org.x.lib.Both.gone;", False),  # a JAR's facts hold top-level types only
         ("import org.x.lib.Both.Gone;", False),
+        ("import static org.x.lib.Both;", False),  # no Java: it names no member
     ],
 )
 def test_only_a_type_is_ever_grounded(java: tuple[World, Path], line: str, found: bool) -> None:
