@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from optimus.acp import __main__ as acp_main
-from optimus.acp import local_infra, trusted_paths
+from optimus.acp import local_infra
 from optimus.acp.gateway_refusal import GatewayRefusalServer
 from optimus_model_policy.binding import APPROVAL_LITERAL_NAME, trusted_approval_literal
 from optimus_security import accounting_config
@@ -21,6 +21,10 @@ from tests.unit.acp.conftest import authorize_workspace_for_test
 from tests.unit.acp.test_config_reader_refusals import ACCOUNTING, INDEX, REFERENCES, STORE, _assert_names_only, _fail_reads_of, _write
 from tests.unit.acp.test_gateway_attach_wiring import _ENV, launch  # noqa: F401 - fixture
 from tests.unit.acp.test_operator_registry_override import _run_gateway
+
+# These tests also write to the default roots when explicitly run in passive mode.
+pytestmark = pytest.mark.usefixtures("isolated_posix_operator_home")
+
 
 Change = Callable[[pytest.MonkeyPatch, Path], object]
 
@@ -34,11 +38,9 @@ _CODES = {"unreadable": "ACCOUNTING_CONFIG_UNREADABLE"}  # every other change: A
 
 
 @pytest.fixture(autouse=True)
-def _own_posix_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The suite gives each test its own operator folders on Windows only; these tests write there, so never the real home."""
-    home = SimpleNamespace(home_dir=tmp_path.parent / f"{tmp_path.name}-home")
-    monkeypatch.setattr(trusted_paths, "_real_posix_home", lambda: home)
-    monkeypatch.delenv("OPTIMUS_CONFIG_ROOT", raising=False)  # the launch reads the process environment; the approval does not
+def _ignore_inherited_config_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The launch reads the process environment; the approval does not.
+    monkeypatch.delenv("OPTIMUS_CONFIG_ROOT", raising=False)
 
 
 def _config_root(workspace: Path) -> Path:

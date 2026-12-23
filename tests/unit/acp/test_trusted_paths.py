@@ -414,34 +414,34 @@ class TestWindowsAdapterBoundary:
         assert roots.approval_runtime_root == folders.local_appdata / "optimus-cost-agent"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only: real authenticated home adapter")
 class TestRealPosixAdapter:
     """Smoke test the real POSIX home adapter on actual POSIX."""
 
-    @pytest.mark.skipif(
-        __import__("sys").platform == "win32",
-        reason="POSIX-only: real pwd.getpwuid",
-    )
+    @pytest.fixture
+    def _default_trusted_root_isolation(self) -> None:
+        """Use real authenticated-home resolution for these read-only probes."""
+
     def test_real_posix_home_resolves(self) -> None:
         """On a real POSIX box, pwd.getpwuid resolution must work."""
+        import pwd
+
         from optimus.acp.trusted_paths import _real_posix_home
 
         home = _real_posix_home()
-        assert home.home_dir is not None, "pwd.getpwuid failed to resolve home"
-        assert home.home_dir.is_absolute()
+        expected_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        assert expected_home.is_absolute()
+        assert home.home_dir == expected_home
 
-    @pytest.mark.skipif(
-        __import__("sys").platform == "win32",
-        reason="POSIX-only: real end-to-end root resolution",
-    )
     def test_real_posix_trusted_roots_end_to_end(self) -> None:
         """Real root resolution produces valid paths on POSIX."""
-        import sys
+        import pwd
 
+        expected_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
         roots = resolve_trusted_operator_roots(platform_name=sys.platform)
         assert roots.default_config_root.is_absolute()
-        assert roots.approval_runtime_root.is_absolute()
-        assert "optimus-cost-agent" in str(roots.default_config_root)
-        assert "optimus-cost-agent" in str(roots.approval_runtime_root)
+        assert roots.default_config_root == expected_home / ".config" / "optimus-cost-agent"
+        assert roots.approval_runtime_root == expected_home / ".local" / "state" / "optimus-cost-agent"
 
 
 # --- Plan 11.15 Task 1: tri-state Git probe ---

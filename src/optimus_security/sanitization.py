@@ -20,7 +20,7 @@ import re
 import sys
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -469,14 +469,8 @@ def _sanitize_text(
     return result
 
 
-def _mask_emails(text: str) -> str | None:
-    """``_EMAIL_RE.sub(_REDACTED, text)`` in linear time, or None when nothing matches.
-
-    A match's local part is the run of local-part characters before its "@" (the class has no "@"), taken from the
-    run's first word boundary, and the rest of the match does not depend on where in the run it starts. So each "@"
-    needs one anchored match from that boundary, and no other start in the run can match.
-    """
-    pieces: list[str] = []
+def _email_matches(text: str) -> Iterator[re.Match[str]]:
+    """Yield the email rule's non-overlapping matches in linear time."""
     pos = 0
     for run in _EMAIL_LOCAL_RUN_RE.finditer(text):
         start, at = max(run.start(), pos), run.end()
@@ -486,8 +480,19 @@ def _mask_emails(text: str) -> str | None:
         if boundary is None or boundary.start() >= at:
             continue
         match = _EMAIL_RE.match(text, boundary.start())
-        if match is None:
-            continue
+        if match is not None:
+            yield match
+            pos = match.end()
+
+
+def _mask_emails(text: str) -> str | None:
+    """``_EMAIL_RE.sub(_REDACTED, text)`` in linear time, or None when nothing matches.
+
+    The local-part run before each at-sign is searched only from its first word boundary.
+    """
+    pieces: list[str] = []
+    pos = 0
+    for match in _email_matches(text):
         pieces += (text[pos : match.start()], _REDACTED)
         pos = match.end()
     if not pieces:

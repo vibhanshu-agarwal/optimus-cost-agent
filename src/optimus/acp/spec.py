@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import collections
 import concurrent.futures
 import contextlib
@@ -23,6 +24,7 @@ from context_engine import SummaryCheckpoint
 from optimus.acp import memory_commands, memory_notices
 from optimus.acp.admission import AdmissionClass
 from optimus.acp.conversation import (
+    CONVERSATION_MAX_BYTES,
     AttachedConversationState,
     ConversationDisposition,
     ConversationOutcome,
@@ -154,6 +156,7 @@ from optimus.agent.planning_loop import (
     PlanningEscalationCallback,
     PlanningProgressEvent,
 )
+from optimus.agent.workspace_context import _spellings, _stands_alone, _unspellable, literal_search_skipped
 from optimus.context import context_why, deps_command, memory_serving
 from optimus.context.adapter import ApprovalFact, approval_fact_from_permission
 from optimus.context.assembly import AttachedTurn, ContextAttachment, records_selection_text
@@ -2223,6 +2226,45 @@ class AcpDuplexAdapter:
                 if cancel is not None and (unwinding is handled_by_caller or isinstance(unwinding, Exception)):
                     raise cancel
 
+    def _masked_workspace_reference(self, text: str, root: Path, cancelled: Callable[[], bool]) -> bool:
+        # Only email masking triggers this exceptional inventory walk. It reads the same admitted
+        # names and uses the same literal matching bound as workspace selection; no file is read.
+        from optimus_security.sanitization import _email_matches
+
+        matches = tuple(_email_matches(text))
+        if not matches:
+            return False
+        starts = [match.start() for match in matches]
+        try:
+            admitted, _ = FilePolicy(root).names()
+            listed = []
+            for name in admitted:
+                if cancelled():
+                    return False
+                if "@" not in name or name.rsplit("/", 1)[-1] not in text:
+                    continue
+                listed.append(name)
+        except OSError:
+            _LOG.warning("masked workspace reference inventory unavailable (OSError)")
+            return True  # the inventory could not be obtained
+        if literal_search_skipped(listed):
+            return True  # too many matching candidates to check safely within #701's bound
+        # Find the first whole #701 spelling intersecting an email-rule match. Unlike collecting
+        # and sorting all literal hits, this stops immediately and stays linear in occurrences.
+        for spelling in _spellings(_unspellable(listed)):
+            if cancelled():
+                return False
+            at = text.find(spelling)
+            while at >= 0:
+                if cancelled():
+                    return False
+                end = at + len(spelling)
+                index = bisect.bisect_left(starts, end) - 1
+                if index >= 0 and matches[index].end() > at and _stands_alone(text, at, end):
+                    return True
+                at = text.find(spelling, at + 1)
+        return False
+
     @observe_operation
     async def _handle_session_prompt(
         self,
@@ -2252,13 +2294,31 @@ class AcpDuplexAdapter:
         # would have landed had it come just after (Codex round 116).
         known = self._session_for_request(session_id)
         names: frozenset[str] = frozenset()
+        masked_reference = False
         heard = asyncio.Event()
         if known is not None:
             finder = ConversationSanitizer(self._sanitizer_inputs, workspace=Path(known.cwd))
             waiting = self._finding_names.setdefault(session_id, set())
             waiting.add(heard)
             try:
-                names = await asyncio.to_thread(finder.workspace_names, _text_from_content_blocks(prompt))
+                text = _text_from_content_blocks(prompt)
+
+                def workspace_names() -> tuple[frozenset[str], bool]:
+                    found = finder.workspace_names(text)
+                    limit = (
+                        known.conversation.source_max_bytes
+                        if known.conversation is not None
+                        else self._context_attachment.source_max_bytes
+                        if self._context_attachment is not None
+                        else CONVERSATION_MAX_BYTES
+                    )
+                    # Admission cannot accept a rendered prompt larger than its source limit.
+                    # Check its sanitized bytes, since masking may substantially shrink raw input.
+                    if len(text) > limit and len(finder.sanitize(text, entropy_exempt=found).encode("utf-8")) > limit:
+                        return found, False
+                    return found, self._masked_workspace_reference(text, Path(known.cwd), heard.is_set)
+
+                names, masked_reference = await asyncio.to_thread(workspace_names)
             finally:
                 waiting.discard(heard)
                 if not waiting and self._finding_names.get(session_id) is waiting:
@@ -2326,12 +2386,12 @@ class AcpDuplexAdapter:
             session.conversation = conversation
 
         admission = conversation.prepare_admission(task, entropy_exempt=names)
-        if not admission.admitted:
+        if not admission.admitted or (masked_reference and not cancelled):
             return await self._refuse_prompt(
                 request_id=request.get("id"),
                 session_id=session_id,
                 conversation=conversation,
-                reason=admission.refuse_reason or "refused",
+                reason=(admission.refuse_reason or "refused") if not admission.admitted else "masked_workspace_reference",
                 ownership_slot=ownership_slot,
             )
 
@@ -3052,6 +3112,8 @@ class AcpDuplexAdapter:
             if full and self._storage_labelled
             else CAPACITY_REFUSAL_TEXT
             if full
+            else "A workspace reference may be masked like an email address, or the workspace could not be checked. Check the workspace and retry."
+            if reason == "masked_workspace_reference"
             else "Conversation delivery is indeterminate; this prompt was refused."
             if reason == "delivery_indeterminate"
             else "This prompt was refused."
@@ -3067,7 +3129,9 @@ class AcpDuplexAdapter:
         # thread" (sandbox Zed live check, 2026-09-29). The conversation disposition, not the stop
         # reason, records that capacity refused it.
         return self._non_turn(
-            success_response(request_id=request_id, result={"stopReason": "end_turn" if full else "refusal"}),
+            success_response(
+                request_id=request_id, result={"stopReason": "end_turn" if full or reason == "masked_workspace_reference" else "refusal"}
+            ),
             ownership_slot,
         )
 

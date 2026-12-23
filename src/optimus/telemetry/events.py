@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from optimus.telemetry.redaction import redact_for_telemetry
 from optimus.telemetry.serialization import json_safe
+from optimus_security.failure_facts import bounded, bounded_failure
 
 TELEMETRY_EVENT_SCHEMA_VERSION = "1.0"
 
@@ -607,6 +608,8 @@ class TelemetryEvent(BaseModel):
         mutation_count: int,
         stop_reason: str | None,
         edit_failure_code: str | None = None,
+        plan_store_operation: str | None = None,
+        plan_store_error_type: str | None = None,
         matched_skills: tuple[str, ...] = (),
         execution_mode: str = "AGENT",
         generation_scope: str = "FILE_MUTATION",
@@ -614,6 +617,7 @@ class TelemetryEvent(BaseModel):
         user_approval_id: str = "unauthorized_direct_run",
         assumption_count: int = 0,
     ) -> TelemetryEvent:
+        failure = bounded_failure({"class": plan_store_error_type}) if plan_store_error_type is not None else None
         return cls(
             kind=TelemetryEventKind.AGENT_RUN,
             run_id=run_id,
@@ -629,6 +633,8 @@ class TelemetryEvent(BaseModel):
                 "mutation_count": mutation_count,
                 "stop_reason": stop_reason,
                 "edit_failure_code": edit_failure_code,
+                "plan_store_operation": bounded(plan_store_operation, frozenset({"load", "decode", "save"})),
+                "plan_store_error_type": failure["class"] if failure is not None else None,
                 "matched_skills": matched_skills,
                 "execution_mode": execution_mode,
                 "generation_scope": generation_scope,

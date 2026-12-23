@@ -64,6 +64,8 @@ from optimus.agent.state_store import (
     AgentPlanRecord,
     AgentStateStore,
     InMemoryAgentStateStore,
+    PlanRecordUnreadable,
+    store_error_class,
 )
 from optimus.agent.tools import AgentToolbox, GuardDenied, format_test_command
 from optimus.agent.workspace_context import (
@@ -1109,6 +1111,7 @@ class AgentRunner:
             if request.execution_mode is ExecutionMode.AGENT and bound and receipt is None:
                 # CP2 (Fable 3): the plan was made on dependency evidence it cannot show, so it is not offered for approval
                 return self._dependency_evidence_result(request, "dependency.receipt_missing", total_cost_usd=total_cost_usd)
+            persist = None
             if request.execution_mode is ExecutionMode.AGENT:
                 from optimus.acp.lifecycle import DirectiveKind
 
@@ -1148,7 +1151,7 @@ class AgentRunner:
                             persist.outcome.value,
                         )
                 else:
-                    self._state_store.persist_plan(record)
+                    persist = self._state_store.persist_plan(record)
             self._transition(context, AgentState.AWAITING_APPROVAL)
             return self._build_result(
                 request=request,
@@ -1163,6 +1166,8 @@ class AgentRunner:
                 candidate_plan_text=candidate_plan_text,
             ).model_copy(
                 update={
+                    "plan_store_operation": "save" if persist and persist.error_type else None,
+                    "plan_store_error_type": persist.error_type if persist else None,
                     "context_digest": final_digest,
                     "record_version": DEPENDENCY_RECEIPT_RECORD_VERSION,
                     "dependency_receipt_id": receipt_id,
@@ -1489,6 +1494,10 @@ class AgentRunner:
     ) -> AgentRunResult:
         try:
             record = self._state_store.load_plan(run_id=request.run_id, plan_hash=request.approval.plan_hash or "")
+        except PlanRecordUnreadable as exc:
+            return self._missing_plan_result(request).model_copy(
+                update={"plan_store_operation": "decode", "plan_store_error_type": exc.error_type}
+            )
         except KeyError:
             return self._missing_plan_result(request)
         except (ConnectionError, TimeoutError, RedisError, RedisLoopOwnerClosed, CancelledError) as exc:
@@ -1513,6 +1522,11 @@ class AgentRunner:
                 tool_calls=(),
                 total_cost_usd=Decimal("0"),
                 stop_reason=PLAN_STORE_UNAVAILABLE,
+            ).model_copy(
+                update={
+                    "plan_store_operation": "load",
+                    "plan_store_error_type": store_error_class(exc),
+                }
             )
 
         if not _record_matches_request(record, request):
@@ -1842,6 +1856,8 @@ class AgentRunner:
                 mutation_count=result.mutation_count,
                 stop_reason=result.stop_reason,
                 edit_failure_code=result.edit_failure_code,
+                plan_store_operation=result.plan_store_operation,
+                plan_store_error_type=result.plan_store_error_type,
                 matched_skills=matched_skills,
                 execution_mode=request.execution_mode.value,
                 user_approval_id=request.approval.approval_id or "unauthorized_direct_run",

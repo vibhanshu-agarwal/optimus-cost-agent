@@ -1,14 +1,14 @@
-"""Child census hook: which Python children of an ordinary pytest run ask for the real known folders?
+"""Child census hook: which Python children of an ordinary pytest run ask for the real operator roots?
 
-Test support only, and inert unless a census asks for it: it does nothing without
-`OPTIMUS_TEST_CHILD_CENSUS_DIR`. A census run puts this folder on PYTHONPATH for one ordinary
-pytest invocation; nothing is installed in the environment and no launcher is changed.
+A census run sets `PYTEST_OPTIMUS_CHILD_CENSUS_DIR` and puts this folder on PYTHONPATH for one
+ordinary pytest invocation. The legacy `OPTIMUS_TEST_CHILD_CENSUS_DIR` also arms the hook, but its
+name enters product launch environment validation. The hook is inert without a directory.
 
 In each Python child that inherits that environment it records a start line carrying the child's
 own process identity (PID and creation time) and its parent's identity, arms the same refusal as
-`tests.support.child_tripwire` on the product's real Windows known-folder adapter, and records an
-end line. A child that asks for the real folders is refused and recorded; the real folders are
-never resolved. In every hooked process it also records each `subprocess.Popen`: the test frame it
+`tests.support.child_tripwire` on the product's real Windows known-folder adapter and the real
+POSIX home adapter, and records an end line. A child that asks for a real adapter is refused and
+recorded before the real folders can be resolved. The hook also records each `subprocess.Popen`: the test frame it
 came from, whether the child's environment still carries this hook, and, once the child exists,
 the child's identity read from the launch handle. A site is therefore attributed only to its own
 launches, and each launch only by the child it started. Where the MAIN-5 guard is active the hook
@@ -18,7 +18,8 @@ stands aside. A failure here never changes the observed process.
 import os
 import sys
 
-_directory = os.environ.get("OPTIMUS_TEST_CHILD_CENSUS_DIR")
+_DIRECTORY_VARIABLES = ("PYTEST_OPTIMUS_CHILD_CENSUS_DIR", "OPTIMUS_TEST_CHILD_CENSUS_DIR")
+_directory = next((os.environ[name] for name in _DIRECTORY_VARIABLES if os.environ.get(name)), None)
 _TARGET = "optimus.acp.trusted_paths"
 REFUSAL = "TEST_CHILD_CENSUS_REAL_ADAPTER"
 
@@ -158,9 +159,9 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
                 pid, younger = above, created
             return chain
 
-        def _refuse():
+        def _refuse(adapter):
             _calls[0] += 1
-            _note("real_adapter_call", count=_calls[0])
+            _note("real_adapter_call", count=_calls[0], adapter=adapter)
             raise RuntimeError(REFUSAL)
 
         class _Finder:
@@ -180,12 +181,12 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
 
                 def exec_module(module):
                     execute(module)
-                    # A pytest session installs its own guard on this adapter (its conftest imports the
-                    # guard module first); leave that one alone. Any other process is armed, whether
-                    # or not it happens to import pytest.
+                    # Leave pytest's own context and fixtures in charge when its conftest has
+                    # imported the guard. Merely importing pytest is not enough to opt out.
                     armed = "tools.testing.run_context_guard" not in sys.modules
                     if armed:
-                        module._real_windows_known_folders = _refuse
+                        module._real_windows_known_folders = functools.partial(_refuse, "windows_known_folders")
+                        module._real_posix_home = functools.partial(_refuse, "posix_home")
                     _note("trusted_paths_imported", armed=armed)
 
                 spec.loader.exec_module = exec_module
@@ -220,7 +221,7 @@ if _directory and not getattr(sys, "_main5_guard_activated", False):
                     site_file=file,
                     site_function=function,
                     site_line=line,
-                    hook_env=bool(effective.get("OPTIMUS_TEST_CHILD_CENSUS_DIR"))
+                    hook_env=any(effective.get(name) for name in _DIRECTORY_VARIABLES)
                     and "child_census" in str(effective.get("PYTHONPATH", "")),
                     program=os.path.basename(str(program))[:80],
                     launching_test=os.environ.get("PYTEST_CURRENT_TEST", "")[:300],

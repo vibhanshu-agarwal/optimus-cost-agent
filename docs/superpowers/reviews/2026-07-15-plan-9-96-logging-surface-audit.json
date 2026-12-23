@@ -8513,6 +8513,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.acp.spec:AcpDuplexAdapter._masked_workspace_reference:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "The inventory failure emits fixed text and the fixed OSError classification only; it never includes a path, exception text, prompt or file name. The test injects a private path and checks the captured log.",
+      "sanitizer": "fixed text and fixed error classification only",
+      "test_node": "tests/unit/acp/test_workspace_name_punctuation.py::test_inventory_error_stops_masked_candidate_without_echo",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.acp.spec:AcpDuplexAdapter._handle_session_prompt:logger_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection: an exception that escapes a client-MCP renewal before an accepted cancel logs one fixed template with an allowlisted setup code or the exception's class name, never its text, a server name, a record or a credential. The test node proves the class name. In the same file, test_a_refused_renewal_names_the_cause_and_the_next_step proves the named causes, and test_a_rejected_renewal_answers_as_before and test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_refusal prove that a rejection and a cancel log nothing here.",
