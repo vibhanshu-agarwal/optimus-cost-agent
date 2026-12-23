@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -84,6 +85,15 @@ def test_advice_cites_the_starters_own_note_and_proves_the_replacement_separatel
     assert (note, "2027-01-15T08:00:00.000Z", False, False) in cited
     assert (note.replace("starter-web/", "starter-webmvc/"), "", True, False) in cited
     assert result.bases[result.rows.index(CONFIRMED)] == "published"
+
+
+@pytest.mark.parametrize(("known", "status"), [(True, "ok"), (False, "partial")])
+def test_whole_advice_with_an_unknown_note_is_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known: bool, status: str) -> None:
+    whole = dependency_service.facts_result
+    monkeypatch.setattr(dependency_service, "facts_result", lambda *args: replace(whole(*args), status="ok"))
+    with _online(*(_real() if known else ()), absent=None if known else WEB) as used:
+        result = _advice(used, tmp_path)
+    assert (": unknown: " in _notes(result)[0], result.status) == (not known, status)
 
 
 def test_a_gradle_build_reads_the_same_note(tmp_path: Path) -> None:
@@ -415,7 +425,6 @@ def test_a_note_without_proof_is_unknown_and_echoes_nothing_it_said(
         result = _advice(used, tmp_path)
     (row,) = _notes(result)
     assert row.startswith(ROW + "unknown: ") and reason in row and row.endswith(" [basis: published]")
-    assert result.status == "partial"  # what was asked is not all known
     text = render(result, 8192)
     assert "IGNORE" not in text and "ignore.." not in text and "not deprecated" not in text
     assert "deprecated in favor of spring-boot-starter" not in "".join(_notes(result))

@@ -452,7 +452,7 @@ def test_a_file_that_appears_as_maven_starts_brings_nothing(
     )
     session.put("pom.xml", POM.format(name="app", more="", dependencies=dependency("p1218.fixture", "lib", "1")))
     _, after = session.run("maven-tree module=.")
-    assert after is not None and after.reason == "outside_maven"
+    assert after is not None and after.reason == "repository_pom"
     assert b'"lib"' in ran[0] and (b'"preview"' in ran[0]) is not held
 
 
