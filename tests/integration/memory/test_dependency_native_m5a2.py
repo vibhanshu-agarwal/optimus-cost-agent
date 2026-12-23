@@ -554,6 +554,32 @@ def test_gradle_does_not_answer_for_a_workspace_the_copy_lacks_a_part_of(session
     assert result is not None and (result.state, result.reason) == (("unresolved", reason) if reason else ("resolved", ""))
 
 
+@pytest.mark.parametrize(
+    ("ivy", "reason"),
+    [
+        ("ivyPattern 'vendor/[module].xml'; artifactPattern 'vendor/[module].jar'", "local_ivy"),
+        ("url = uri('vendor')", "local_ivy"),
+        ("url = uri('https://repo.example/ivy'); artifactPattern \"$rootDir/vendor/[module].jar\"", "local_ivy"),
+        ("url = uri('https://repo.example/ivy'); content { includeGroup 'none' }", ""),
+    ],
+)
+def test_an_ivy_repository_on_this_computer_is_not_followed(session: Session, ivy: str, reason: str) -> None:
+    session.put("settings.gradle", "include 'app'\n")
+    session.put("app/build.gradle", GRADLE.format(SLF4J_GRADLE) + f"repositories {{ ivy {{ {ivy} }} }}\n")
+    _, result = session.run(HOST_TASK)
+    assert result is not None and (result.state, result.reason) == (("unresolved", reason) if reason else ("resolved", ""))
+
+
+def test_a_hidden_build_file_of_another_name_is_missed(session: Session) -> None:
+    session.put("settings.gradle", "include 'app', 'lib'\nproject(':lib').buildFileName = 'module.groovy'\n")
+    session.put("app/build.gradle", GRADLE.format(SLF4J_GRADLE))
+    session.put("lib/readme", "")
+    session.put("lib/module.groovy", "")
+    session.put(".gitignore", "lib/module.groovy\n")
+    _, result = session.run(HOST_TASK)
+    assert result is not None and (result.state, result.reason) == ("unresolved", "hidden_input")
+
+
 def test_a_build_inside_the_workspace_may_be_included(session: Session) -> None:
     session.put("settings.gradle", "includeBuild 'logic'\nrootProject.name = 'top'\ninclude 'app'\n")
     session.put("logic/settings.gradle", "")
@@ -660,6 +686,25 @@ def test_nothing_of_the_environment_runs_before_the_import(python_project: Sessi
     python_project.put("uv.lock", _lock("1.0"))
     summary, result = python_project.run("uv-import module=. import=tiny_more")
     assert result is not None and (result.state, ran.exists()) == ("imported", False), summary
+
+
+@pytest.mark.parametrize("form", ["egg-info", "no record", "empty record"])
+def test_a_package_whose_metadata_python_would_look_for_elsewhere_does_not_count(python_project: Session, form: str) -> None:
+    info = python_project.site / "tiny_pkg-1.0.dist-info"  # type: ignore[attr-defined]
+    if form == "egg-info":
+        (info / "METADATA").rename(info / "PKG-INFO")
+        (info / "RECORD").unlink()
+        (info / "installed-files.txt").write_text("../tiny_pkg/__init__.py\n")
+        info.rename(info.with_name("tiny_pkg-1.0.egg-info"))
+    else:
+        (info / "top_level.txt").write_text("tiny_pkg\n")
+        (info / "RECORD").unlink()
+        (info / "SOURCES.txt").write_text("tiny_pkg/__init__.py\n")
+        if form == "empty record":
+            (info / "RECORD").touch()
+    python_project.put("uv.lock", _lock("1.0"))
+    _, result = python_project.run("uv-import module=. import=tiny_pkg")
+    assert result is not None and (result.state, result.reason) == ("unresolved", "other_source")
 
 
 @pytest.mark.parametrize("which", ["package", "module", "part", "every package", "metadata"])

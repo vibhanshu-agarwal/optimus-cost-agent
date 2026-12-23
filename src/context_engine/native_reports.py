@@ -398,6 +398,12 @@ _DEFAULTS: Final = {
     "maven.multiModuleProjectDirectory": _ROOT,
     "*": _NO_PLACE,  # in a delimiter of the resources plugin
 }
+# what a lifecycle plugin's setting of this name says is written, not read
+_KINDS: Final = {
+    "outputDirectory": "output",
+    "generatedSourcesDirectory": "output",
+    "generatedTestSourcesDirectory": "output",
+}
 _MAX_SPELLINGS: Final = 1_000
 _MAX_PARENTS: Final = 32
 _NO_PATH: Final = re.compile(r"(?:java|os|maven)\.(?:specification\.)?(?:version|name|arch)")
@@ -430,15 +436,16 @@ def reject_outside(
     """Refuses a module of which Maven itself would read or write a path outside the workspace copy: a system dependency, the file that
     switches a profile on, and for `compile` the folders of the build. Its parents count, from its own folder, and so do the properties
     of `settings`. What another plugin does with its settings is the project's own build code. Refuses too when `copied` says that the
-    copy lacks what is there: for a profile or a system dependency, and for `compile` its sources and what the compiler is told of."""
+    copy lacks what is there: for a profile or a system dependency, and for `compile` its sources, its resources and what the compiler is told of."""
     named = _with_parents(pom, files.get(pom), files, released)
     chain = [document for _, document in named]
     values = _values([*chain, *map(_xml, settings)])
-    values["java.home"] = {_ROOT, *values.get("java.home", ())}  # looked at in full for the approval
+    # looked at in full for the approval, so it may be read, but nothing may be written there
+    reads = {**values, "java.home": {_ROOT, *values.get("java.home", ())}}
     depth = pom.count("/")
     for document in chain:
-        for _, text, several in _maven_paths(document, compiles=compiles):
-            for one in _spelled(text, values):
+        for kind, text, several in _maven_paths(document, compiles=compiles):
+            for one in _spelled(text, reads if kind in ("systemPath", "exists", "missing", "filter") else values):
                 # an argument can hold a path, or several; one that starts with a drive leads there
                 parts = [word for word in re.split(r"[\s=,;:\"']+", one) if word.strip("\\/")] if several else [one]
                 if (several and re.search(r"(?:^|[\s=,;:\"'])[A-Za-z]:", one)) or any(_leaves(part, depth) for part in parts):
@@ -462,20 +469,16 @@ def reject_outside(
                     raise ReportRefused("hidden_marker")
     if not compiles:
         return
-    made = {path for one in _spelled("${project.build.directory}", values) for path in lies(one, {own})}
-    asked = {path for one in _spelled("${project.build.sourceDirectory}", values) for path in lies(one, {own})}  # by default too
-    for tag, text, several in (path for document in chain for path in _maven_paths(document, compiles=True)):
-        if tag not in ("filter", "configuration"):
+    asked = [("source", "${project.build.sourceDirectory}", False), ("resource", "src/main/resources", False)]  # by default too
+    for kind, text, several in (*asked, *(path for document in chain for path in _maven_paths(document, compiles=True))):
+        if kind not in ("source", "resource", "filter", "configuration"):
             continue
         for one in _spelled(text, values):
             words = [word for word in re.split(r"[\s=,;:\"']+", one) if word.strip("\\/")] if several else [one]
-            paths = {path for word in words for path in lies(word, {own})}
-            paths = {path for path in paths if not any(f"{path}/".startswith(f"{folder}/") for folder in made)}  # the build makes them
-            if not all(map(copied, paths)):
-                raise ReportRefused("hidden_marker")
-            asked |= paths
-    if not all(copied(path, ".java") for path in asked):
-        raise ReportRefused("hidden_marker")
+            for path in {path for word in words for path in lies(word, {own})}:
+                there = kind in ("source", "resource") or copied(path)  # an empty folder is as good as none
+                if not there or not copied(path, "" if kind == "resource" else ".java"):
+                    raise ReportRefused("hidden_marker")
 
 
 def pom_note(data: bytes) -> tuple[str, bool, bool]:
@@ -688,11 +691,11 @@ def _maven_paths(document: Any, *, compiles: bool) -> Iterator[tuple[str, str, b
                 or (tag == "filter" and holder == "filters")
             )
         ):
-            yield tag, (element.text or "").strip(), False
+            yield holder if holder in ("resource", "testResource") and tag == "directory" else tag, (element.text or "").strip(), False
         elif compiles and tag == "plugin" and any(_tag(i) == "artifactId" and (i.text or "").strip() in _LIFECYCLE for i in element):
             for item in element.iter():
                 if _tag(item) == "configuration":
-                    yield from (("configuration", value.text or "", True) for value in item.iter())
+                    yield from ((_KINDS.get(_tag(value), "configuration"), value.text or "", True) for value in item.iter())
 
 
 def _spelled(text: str, values: Mapping[str, set[str]]) -> Iterator[str]:

@@ -413,6 +413,9 @@ SOURCES = "<build><sourceDirectory>{}</sourceDirectory></build>"
         (ON_A_FILE.format("${user.home}/.company"), False, False),
         (ON_A_FILE.format("${java.home}/lib/x"), True, True),
         (ON_A_FILE.format("${java.home}/../x"), False, False),
+        ("<build><outputDirectory>${java.home}/local</outputDirectory></build>", True, False),
+        ("<build><filters><filter>${java.home}/lib/x</filter></filters></build>", True, True),
+        (LIFECYCLE.format("resources", "<outputDirectory>${java.home}/local</outputDirectory>"), True, False),
         (ON_A_FILE.format("src/main/kotlin"), True, True),
         (SOURCES.format("../shared/src"), True, False),
         (SOURCES.format("lib/../src"), True, True),
@@ -822,7 +825,13 @@ def test_a_path_with_a_version_from_the_command_line_is_not_settled(fake: Fake, 
         ("", "src/main/java/.DS_Store", True),
         (SOURCES.format("empty"), "empty/", True),
         ("", "src/test/java/A.java", True),
-        ("", "src/main/resources/local.properties", True),
+        ("", "src/main/resources/local.properties", False),
+        ("", "src/main/resources/.DS_Store", True),
+        ("<build><resources><resource><directory>res</directory></resource></resources></build>", "res/a.txt", False),
+        ("<build><testResources><testResource><directory>res</directory></testResource></testResources></build>", "res/a.txt", True),
+        (LIFECYCLE.format("resources", "<resources><resource><directory>res</directory></resource></resources>"), "res/a.txt", False),
+        ("<build><filters><filter>target/own.properties</filter></filters></build>", "target/own.properties", False),
+        (LIFECYCLE.format("compiler", "<arg>-processorpath</arg><arg>target/p.jar</arg>"), "target/p.jar", False),
         ("", "target/generated-sources/A.java", True),
         ("<build><filters><filter>own.properties</filter></filters></build>", "own.properties", False),
         (LIFECYCLE.format("compiler", "<arg>-processorpath</arg><arg>lib/p.jar</arg>"), "lib/p.jar", False),
@@ -859,6 +868,9 @@ def test_a_jdks_file_is_none_of_the_workspace(fake: Fake) -> None:
     [
         ("repository", "vendor", "vendor/v/sdk/1/sdk-1.pom", "hidden_marker"),
         ("repository", "vendor", "other/sdk-1.pom", ""),
+        ("repository", "vendor", "vendor/.DS_Store", ""),
+        ("build file", "lib/module.groovy", "lib/module.groovy", "hidden_input"),
+        ("build file", "lib/module.groovy", "lib/other.groovy", ""),
         ("project", "lib", "lib/build.gradle", "hidden_input"),
         ("project", "lib", "lib/own.gradle.kts", "hidden_input"),
         ("project", "lib", "lib/gradle.properties", "hidden_input"),
@@ -875,6 +887,21 @@ def test_what_took_part_in_a_gradle_build_must_be_in_the_copy(fake: Fake, kind: 
     fake.taken = [(kind, path)]
     result = fake.run(fake.bound(GRADLE))
     assert (result.state, result.reason) == (("unresolved", reason) if reason else ("resolved", ""))
+
+
+def test_the_look_at_what_took_part_ends_in_time_and_with_a_link_back_up(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.report, fake.taken = GRAPH, [("repository", "vendor")] * 3
+    fake.put(fake.root / "vendor/a/x.pom", "")
+    walked, walk = list[object](), os.walk
+    monkeypatch.setattr(os, "walk", lambda top, **more: walked.append(top) or walk(top, **more))
+    if sys.platform != "win32":
+        (fake.root / "vendor/a/up").symlink_to(fake.root / "vendor")
+    recipe = fake.bound(GRADLE)
+    assert fake.run(recipe).state == "resolved"
+    assert walked.count(fake.root / "vendor") == 1
+    now = time.monotonic()
+    fake.during = lambda: monkeypatch.setattr("time.monotonic", lambda: now + 120)
+    assert fake.run(recipe, deadline=now + 60).reason == "late"
 
 
 @pytest.mark.parametrize("name", ["maven.repo.local", "java.io.tmpdir", "user.dir", "user.home", "java.home"])
@@ -1602,7 +1629,7 @@ def test_a_substitution_names_what_was_asked_for(fake: Fake) -> None:
     assert gradle_conflicts([report]).rows == (row,)
 
 
-@pytest.mark.parametrize("reason", ["outside_build", "other_tasks"])
+@pytest.mark.parametrize("reason", ["outside_build", "other_tasks", "local_ivy"])
 def test_what_the_hosts_gradle_script_stopped_is_named(fake: Fake, reason: str) -> None:
     fake.exit = 1
     fake.during = lambda: Path(fake.runs[-1][0].scratch, "out", reason).write_text("")
@@ -1905,6 +1932,21 @@ def answers(rig: World, fake: Fake, root: Path | None = None) -> DependencySessi
     session = service(rig, root, native=checks).start(session_id="s", mode=ExecutionMode.AGENT)
     assert isinstance(session, DependencySession)
     return session
+
+
+@pytest.mark.parametrize("path", ["lib/build.gradle", "vendor/a.pom", "other/build.gradle"])
+def test_a_kept_gradle_report_does_not_outlive_what_the_copy_would_lack(kept: Fake, path: str) -> None:
+    (kept.root / "pom.xml").unlink()
+    kept.put(kept.root / "settings.gradle", "include 'lib'\n")
+    kept.put(kept.root / "build.gradle", "plugins { id 'java' }\n")
+    kept.put(kept.root / ".gitignore", "lib/build.gradle\nvendor/\nother/\n")
+    kept.put(kept.root / "lib/readme", "")
+    kept.report, kept.taken = GRAPH, [("project", ""), ("project", "lib"), ("repository", "vendor")]
+    recipe = kept.bound(GRADLE)
+    assert kept.run(recipe).state == "resolved"
+    assert kept.checks.report(recipe, lambda: None) is not None
+    kept.put(kept.root / path, "")
+    assert (kept.checks.report(recipe, lambda: None) is not None) is path.startswith("other")
 
 
 def test_a_matching_maven_report_upgrades_what_it_says(rig: World, kept: Fake) -> None:

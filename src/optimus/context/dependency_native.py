@@ -156,6 +156,8 @@ REASONS: Final = {
     "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
     "hidden_marker": "the project uses a file that an ignore rule or the file policy keeps out of the copy",
     "outside_maven": "the Maven build, or your Maven settings, use a file or folder outside the workspace, or one they do not name plainly",
+    "local_ivy": "the Gradle build takes modules from an Ivy repository on this computer, which this check does not follow",
+    "late": "there was no time left to check what the answer rests on",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
     "parent_unread": "a POM the project names is hidden, above the workspace, or not named pom.xml",
@@ -224,7 +226,7 @@ class Prepared:
     @property
     def binding(self) -> str:
         """What a kept report rests on."""
-        return _sha(f"plan12-native/v1\0{self.inputs}\0{self.environment}".encode())
+        return _sha(f"plan12-native/v2\0{self.inputs}\0{self.environment}".encode())
 
     @property
     def approval(self) -> str:
@@ -301,12 +303,12 @@ class NativeChecks:
         target = "\0".join((os.path.normcase(self._root), *replace(recipe, binding=None).command))
         return f"{_KEY}{_sha(target.encode())}"
 
-    def _publish(self, prepared: Prepared, graph: NativeGraph) -> bool:
+    def _publish(self, prepared: Prepared, graph: NativeGraph, taken: list[tuple[str, str]]) -> bool:
         """One value in one write, so a reader finds a whole report or none. The last look at a cancellation comes before it: a report of
         an approved check that is cancelled while it is written may still be kept, and is as good as any other."""
         assert self._store is not None
         observed = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        body = json.dumps({"binding": prepared.binding, "graph": graph.as_json(), "observed_utc": observed}, sort_keys=True)
+        body = json.dumps({"binding": prepared.binding, "graph": graph.as_json(), "observed_utc": observed, "taken": taken}, sort_keys=True)
         recipe = prepared.recipe
         try:
             self._store.write(self._key(recipe), f"{_sha(body.encode())}:{body}")
@@ -361,6 +363,7 @@ class NativeChecks:
             now = self.current(recipe, check)
             if kept["binding"] != now.binding or self._made_here(now, graph, check):
                 return None
+            self._reject_left_out(kept.get("taken"), now.files, check)  # what the copy would lack is not in the binding
         except NativeUnavailable:  # what it rested on is no longer there, so it is not this module's report now
             return None
         chosen = dict(recipe.selectors).get("configuration", "")
@@ -543,7 +546,7 @@ class NativeChecks:
         recipe: Recipe,
         root: str,
         kept: Mapping[str, bytes],
-        files: Mapping[str, str],
+        files: Mapping[str, str] | None,
         *,
         check: Callable[[], None],
         trust_times: bool,
@@ -601,7 +604,8 @@ class NativeChecks:
                     raise NativeUnavailable("outside_maven")
             except OSError, ReportRefused:
                 raise NativeUnavailable("local_repository") from None
-            name, reads, copied = "Maven", self._shown(repository), self._copied(files, check)
+            name, reads = "Maven", self._shown(repository)
+            copied = self._copied(files, check) if files is not None else lambda *_: True  # looked at before the run
             digests = {"tool": tree(home), "jdk": tree(jdk), "places": _places(repository)}
             digests["elsewhere"] = self._elsewhere(repository, jdk.resolve(), home.resolve(), check, trust_times=trust_times)
             if recipe.name == COMPILE:
@@ -804,14 +808,21 @@ class NativeChecks:
         }
 
         def copied(path: str, below: str | None = None) -> bool:
+            """No file that a system leaves in a folder counts for `below`."""
             path = os.path.normpath(path.lstrip("/\\"))
             if below is None:
                 return os.path.normcase(path) in there or not os.path.lexists(self._root / path)
-            for folder, _, names in os.walk(self._root / path, followlinks=True):
+            for folder, folders, names in os.walk(self._root / path, followlinks=True):
                 check()
+                real = os.path.realpath(folder)
+                if f"{os.path.realpath(os.path.dirname(folder))}{os.sep}".startswith(f"{real}{os.sep}"):  # a link back up
+                    folders.clear()
+                    continue
                 inner = os.path.relpath(folder, self._root)
                 if any(
-                    name.lower().endswith(below) and os.path.normcase(os.path.normpath(os.path.join(inner, name))) not in there
+                    name.lower().endswith(below)
+                    and name.lower() not in (".ds_store", "thumbs.db", "desktop.ini")
+                    and os.path.normcase(os.path.normpath(os.path.join(inner, name))) not in there
                     for name in names
                 ):
                     return False
@@ -819,24 +830,30 @@ class NativeChecks:
 
         return copied
 
-    def _reject_left_out(self, taken: bytes, files: Mapping[str, str], check: Callable[[], None]) -> None:
-        """Refuses what Gradle answered when a project that took part has a build file, or a repository a file, that the copy lacks."""
+    def _reject_left_out(self, taken: Any, files: Mapping[str, str], check: Callable[[], None]) -> list[tuple[str, str]]:
+        """Refuses what Gradle answered when a project that took part has a build file, or a repository a file, that the copy lacks.
+        Returns each of them once."""
         copied = self._copied(files, check)
         try:
-            named = [(kind, path or ".") for kind, path in map(json.loads, taken.decode().splitlines())]
+            named = sorted({(str(kind), str(path)) for kind, path in taken})
         except ValueError, TypeError:
             raise NativeUnavailable("malformed") from None
         for kind, path in named:
             check()
+            if kind == "build file":
+                if not copied(path):
+                    raise NativeUnavailable("hidden_input")
+                continue
             if kind == "repository":
                 if not copied(path) or not copied(path, ""):
                     raise NativeUnavailable("hidden_marker")
                 continue
-            for folder in (path, _under(path, "buildSrc")):
+            for folder in (path or ".", _under(path or ".", "buildSrc")):
                 here = self._root / folder
                 scripts = [name for name in os.listdir(here) if _GRADLE_SCRIPT.search(name)] if here.is_dir() else []
                 if not all(copied(_under(folder, name)) for name in (*scripts, *_BUILD_INPUTS[GRADLE_RESOLUTION])):
                     raise NativeUnavailable("hidden_input")
+        return named
 
     def _outside_parents(
         self,
@@ -1137,9 +1154,21 @@ class NativeChecks:
             if cancelled():
                 raise CommandStopped("cancelled", "cancelled")
 
+        def in_time() -> None:
+            unless_cancelled()
+            if time.monotonic() >= deadline:
+                raise NativeUnavailable("late")
+
+        taken: list[tuple[str, str]] = []
         try:
-            result = self._result(recipe, finished, scratch, prepared, unless_cancelled)
-            after = self._tool(recipe, invocation.root, prepared.build_files, prepared.files, check=unless_cancelled, trust_times=True)
+            result = self._result(recipe, finished, scratch, prepared.build_files)
+            if recipe.name == GRADLE_RESOLUTION:
+                lines = _read_whole(scratch / "out" / "taken", MAX_REPORT_BYTES).splitlines()
+                try:
+                    taken = self._reject_left_out(map(json.loads, lines), prepared.files, in_time)
+                except OSError:
+                    raise NativeUnavailable("unlistable") from None
+            after = self._tool(recipe, invocation.root, prepared.build_files, None, check=unless_cancelled, trust_times=True)
             if after != prepared.tool:
                 raise NativeUnavailable("environment_changed")
         except (NativeUnavailable, ReportRefused) as refused:
@@ -1161,16 +1190,14 @@ class NativeChecks:
                 made_here, why = True, "there was no time left to check what it rests on"
             if made_here:
                 return replace(result, note=f"{result.note}; not kept for later answers: {why}")
-            if not self._publish(prepared, result.graph):
+            if not self._publish(prepared, result.graph, taken):
                 return replace(result, note=f"{result.note}; the report may not have been kept for later answers")
         return result
 
-    def _result(
-        self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, prepared: Prepared, check: Callable[[], None]
-    ) -> NativeResult:
+    def _result(self, recipe: Recipe, finished: subprocess.CompletedProcess[str], scratch: Path, kept: Mapping[str, bytes]) -> NativeResult:
         report = scratch / "out" / "report.json"
         if finished.returncode != 0:
-            for reason in ("changing_build", "outside_build", "other_tasks"):  # the host's own init script stopped the build
+            for reason in ("changing_build", "outside_build", "other_tasks", "local_ivy"):  # the host's own init script stopped the build
                 if recipe.name == GRADLE_RESOLUTION and (scratch / "out" / reason).exists():
                     raise NativeUnavailable(reason)
             raise NativeUnavailable("unresolved")
@@ -1180,13 +1207,12 @@ class NativeChecks:
         if recipe.name == UV_IMPORT:
             return _import_result(data)
         if recipe.name == MAVEN_TREE:
-            judge = self._maven_risk(recipe, prepared.build_files)
+            judge = self._maven_risk(recipe, kept)
             log = _read_whole(scratch / "out" / "log", MAX_OUTPUT_FILE_BYTES).decode("utf-8", "replace")
             check_maven_log(log, realm=frozenset(_pins()), output=report.as_posix())
             graph = maven_graph(data)
             judge(graph)
         else:
-            self._reject_left_out(_read_whole(scratch / "out" / "taken", MAX_REPORT_BYTES), prepared.files, check)
             graph = gradle_graph(data)
         return NativeResult("resolved", note=f": {len(graph.nodes) - 1} selected components", graph=graph)
 
@@ -1569,6 +1595,7 @@ import org.gradle.api.artifacts.ResolvableDependencies
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentSelector
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.repositories.IvyArtifactRepository
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 
 def wanted = new File(System.getProperty('optimus.module')).canonicalFile
@@ -1611,6 +1638,12 @@ def taken = { kind, folders ->
     }
 }
 def takenFrom = { repositories ->
+    // an Ivy repository's patterns can each lead to a folder of their own
+    repositories.findAll { it instanceof IvyArtifactRepository }.each {
+        if (!it.respondsTo('additionalIvyPatterns')) refuse('local_ivy')
+        def places = [it.url] + it.additionalIvyPatterns() + it.additionalArtifactPatterns()
+        if (!places.every { place -> place == null || place.toString() ==~ /(?i)https?:.*/ }) refuse('local_ivy')
+    }
     taken('repository', repositories.collectMany {
         def urls = [it.hasProperty('url') ? it.url : null] + (it.hasProperty('artifactUrls') ? it.artifactUrls : [])
         urls.findAll { url -> url?.scheme == 'file' }.collect { url -> new File(url) } + (it.hasProperty('dirs') ? it.dirs : [])
@@ -1642,6 +1675,7 @@ gradle.projectsEvaluated {
 }
 gradle.projectsLoaded {
     taken('project', gradle.rootProject.allprojects*.projectDir)
+    taken('build file', gradle.rootProject.allprojects*.buildFile)
     inside(gradle.rootProject.allprojects.collectMany { [it.projectDir, it.buildFile] })
 }
 gradle.taskGraph.whenReady { graph ->
@@ -1744,8 +1778,12 @@ def check(name, locked, here, taken_for):
     if len(found) != 1:
         return ("ambiguous" if found else "not_installed"), "", ""
     own = str(getattr(metadata.distribution(found[0]), "_path", ""))
-    if not own or not all(within(os.path.join(own, name)) for name in ("", "METADATA", "RECORD", "top_level.txt", "direct_url.json")):
-        return "other_source", found[0], ""  # what it says of itself is written elsewhere
+    said = [os.path.join(own, name) for name in ("METADATA", "RECORD", "top_level.txt", "direct_url.json")]
+    # an older form, or a missing record, would have Python read other files, which were not looked at
+    if not own.endswith(".dist-info") or not all(map(within, [own, *said])) or not all(map(os.path.isfile, said[:2])):
+        return "other_source", found[0], ""
+    if not os.path.getsize(said[1]):
+        return "other_source", found[0], ""
     version = metadata.version(found[0])
     if found[0] not in locked:
         return "not_locked", found[0], version
