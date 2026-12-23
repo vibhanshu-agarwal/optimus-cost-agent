@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
@@ -1027,7 +1027,8 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
     manifest, the same nodes, the same edges each with the scope of its path, printed or not, and each node's scope the one the product
     gives it. A printed edge has its node's scope unless `unprinted` states what it has instead, or `requested` where the trees leave it open:
-    a report silent on one of those, or unable to prove it, agrees with nothing. The tree's test and provided part is outside
+    a report silent on one of those, or unable to prove it, agrees with nothing, and neither does one that needs what a component asks for when
+    Maven prints that component wider than its own kept path: no tree shows that path's scope. The tree's test and provided part is outside
     the graph (`omissions`), but not a component Maven keeps below it because that is nearer: it widens that one to its runtime path's scope."""
     from optimus.context.dependency_native import input_manifest
 
@@ -1046,6 +1047,7 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         return nodes.get(target) if wanted is None else "runtime" if "runtime" in (wanted, nodes.get(source)) else wanted
 
     product = {(str(edge.source), str(edge.target), edge.scope) for edge in closure.edges}
+    kept = {target: scope(source, target) for source, target in edges - stated}
     scopes: dict[str, str] = {}
     for edge in closure.edges:  # Maven's choice: a direct declaration's scope, else the widest one that reaches the node
         target = str(edge.target)
@@ -1059,8 +1061,9 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
         and {root, *nodes} == {str(node) for node in closure.nodes}
         and len(asked) == len(report["requested"])
         and set(asked) == _open_edges(root, nodes, edges, report)
+        and set(asked.values()) <= {"compile", "runtime"}
+        and all(kept.get(source) == nodes.get(source) for source, _target in asked)
         and product == unprinted | {(source, target, scope(source, target)) for source, target in edges - stated}
-        and set(nodes) == {target for _source, target in edges | stated}
         and nodes == scopes
     )
 
@@ -1369,14 +1372,41 @@ def _advised(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, Any, 
     if inputs.get("unknown_starter"):
         starters += (inputs["unknown_starter"],)
     world = dataclasses.replace(loaded, support=rows)
-    with corpus_session(world, root, outage=outage) as (session, record), m5a1.recorded_advice() as made:
+    with corpus_session(world, root, outage=outage) as (session, record), m5a1.recorded_advice() as made, _recorded_map() as mapped:
         result = session.advice(phase="explicit", starters=starters)
         estimate = session.estimate(phase="explicit")
     if result.status == "failed" or len(made) != 1:
         raise Unprojected("the advice path built no single advice")
     if basis_faults(split_bases(row_labels(result.rows))[1], mirror_cell("1")):
         raise Unprojected("a row outside the advice's bases")
-    return made[0], result, estimate, record
+    return made[0], result, estimate, {**record, "mapped": mapped}
+
+
+@contextlib.contextmanager
+def _recorded_map() -> Iterator[dict[str, tuple[str, str, str | None]]]:
+    """The starters of the Initializr reply the advice took: it reads none that is stale, refused or unreadable."""
+    from unittest import mock
+
+    from context_engine import dependency_evidence as evidence
+
+    taken: dict[str, tuple[str, str, str | None]] = {}
+    real = evidence.parse_boot_dependencies
+
+    def record(body: bytes, boot: str) -> Any:
+        found = real(body, boot)
+        taken.update(found.starters)
+        return found
+
+    with mock.patch.object(evidence, "parse_boot_dependencies", record):
+        yield taken
+
+
+def _declared(text: str) -> list[tuple[list[str], tuple[str | None, str | None]]]:
+    """Every dependency of one rendered declaration: its elements' names, and its group and artifact."""
+    import xml.etree.ElementTree as ET  # noqa: S405 (the product's own rendering, never a reply body)
+
+    found = ET.fromstring(text).iter("dependency")
+    return [([child.tag for child in one], (one.findtext("groupId"), one.findtext("artifactId"))) for one in found]
 
 
 def _classified(advice: Any, result: Any) -> dict[str, Any]:
@@ -1397,13 +1427,13 @@ def _observe2(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(unknown, str) or not unknown:
         raise Unprojected("a case 2 form without an unknown starter")
     advice, result, estimate, record = _advised(loaded, form)
-    mapped = _mapped_starters(loaded, record, advice.baseline.boot)
+    mapped = record["mapped"]
     if unknown in mapped:
         raise Unprojected("Initializr maps the unknown starter")
     known = {mapped[name][:2] for name in form["inputs"].get("starters") or () if name in mapped}
     if advice.candidate is not None:
         known.add(advice.candidate.key)
-    declared = {(xml.get("groupId"), xml.get("artifactId")) for xml in map(m5a1._dependency_xml, advice.declarations)}
+    declared = {key for text in advice.declarations for _elements, key in _declared(text)}
     stopped = estimate.closure.frontier or result.frontier
     observed = {
         **_classified(advice, result),
@@ -1411,18 +1441,6 @@ def _observe2(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
         "coverage": m5a1.codec.word("coverage", "incomplete" if stopped else "complete"),
     }
     return successor_notes(observed, _estimate_notes(estimate), str(estimate.root))
-
-
-def _mapped_starters(loaded: Verified, record: Mapping[str, Any], boot: str) -> Mapping[str, tuple[str, str, str | None]]:
-    """The starters in the Initializr reply the session read for ``boot``; none in a reply the product cannot read either."""
-    from context_engine.dependency_evidence import EvidenceInvalid, parse_boot_dependencies
-
-    url = f"https://start.spring.io/dependencies?bootVersion={boot}"
-    reply = next((corpus_exchanges(loaded)[key] for key in record["matched"] if key[1] == url), None)
-    try:
-        return {} if reply is None else parse_boot_dependencies(reply.body, boot).starters
-    except EvidenceInvalid:
-        return {}
 
 
 def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
@@ -1446,8 +1464,8 @@ def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
     )
     world: Any = dataclasses.replace(loaded, contract=contract)
     record = m5a1.project_case1(world, advice, result, kept, seen["matched"], root)
-    bom, starter = (set(m5a1._dependency_xml(text)) for text in advice.declarations)
-    if bom != set(record["managed_syntax"]["cloud_bom_declaration"]) or starter != {"groupId", "artifactId"}:
+    elements = [sorted(names) for text in advice.declarations for names, _key in _declared(text)]
+    if elements != [sorted(record["managed_syntax"]["cloud_bom_declaration"]), ["artifactId", "groupId"]]:
         raise Unprojected("a declaration with other elements than the rule's: a managed starter has no version")
     record = {key: value for key, value in record.items() if key not in ("current_support", "derivation")}
     facts = dict(advice.facts)
@@ -1518,7 +1536,8 @@ def impact_record(result: Any, made: Sequence[tuple[Sequence[Any], Any]], target
     if result.status == "failed" or not rows or not rows[0].startswith("impact of: "):
         raise Unprojected("the advice shows no impact of the change")
     key, _, version = target.rpartition(":")
-    if re.search(rf"\s{re.escape(key)}(?::| at ){re.escape(version)}(?:\s.*)? \[basis: declared\]$", rows[0]) is None:
+    change = rf"(?:(?:parent|import|declare) {re.escape(target)}|manage {re.escape(key)} at {re.escape(version)})"
+    if re.fullmatch(rf"impact of: {change} .*\[basis: declared\]", rows[0]) is None:
         raise Unprojected("the advice shows the impact of another change")
     complete = not any(line.startswith("impact ") for line in result.frontier)
     record: dict[str, Any] = {name: [] for name in ("changed", "types", "properties", "tests", "modules")}
@@ -1562,8 +1581,10 @@ class _NoIndex:
         return {}
 
 
-def _observe_grounding(loaded: Verified, form: Mapping[str, Any]) -> Any:
-    """The host's own check of a plan awaiting approval, after an advice that read both versions' JARs."""
+def _observe_grounding(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, frozenset[str]]:
+    """The host's own check of a plan awaiting approval, after an advice that read both versions' JARs, and what the file the plan
+    writes imports that it did not before: a wildcard's package too, as no rule gives it an entry and one it gets is a fault."""
+    from context_engine.dependency_impact import read_java
     from optimus.context.memory_session import MemorySession
     from optimus.context.project_registry import ProjectRegistration
 
@@ -1587,19 +1608,21 @@ def _observe_grounding(loaded: Verified, form: Mapping[str, Any]) -> Any:
         )
         turn = memory.turn()
         turn.dependencies = session  # what the host's own `DependencyTurn` hands the question to
-        return turn.ground(form["inputs"]["plan"], plan=True)
+        change = turn._planned_change(form["inputs"]["plan"])
+        if change is None or change.after is None:
+            raise Unprojected("the plan adds no import the check reads")
+        before, after = (read_java(change.path, "", text or "") for text in (change.before, change.after))
+        if after.unread:
+            raise Unprojected("the plan writes an import that cannot be read")
+        added = frozenset(name for name, _wildcard in after.imports) - {name for name, _wildcard in before.imports}
+        return turn.ground(form["inputs"]["plan"], plan=True), added
 
 
 _ELSEWHERE: Final = re.compile(r"(?P<key>\S+:\S+) \S+, the estimated version, does not have it; (?P<versions>\S+(?:, \S+)*) does")
 
 
-def grounding_record(report: Any, plan: str) -> dict[str, Any]:
+def grounding_record(report: Any, imported: Set[str]) -> dict[str, Any]:
     """What the check says of each import the plan adds. Files and backticked names it also resolved are no imports."""
-    imports = re.findall(r"^\s*import\s+(?:static\s+)?([\w$.]+?)(?:\.\*)?\s*;[^\S\n]*$", plan, re.M)
-    written = plan[plan.find("\nWRITE ") :]
-    if len(imports) != len(re.findall(r"\bimport\b", written)):  # one the product reads and this does not would go unscored
-        raise Unprojected("the plan writes an import in another form")
-    imported = set(imports)  # a wildcard's package too: no rule gives it an entry, so one it gets is a fault
     found = [{"name": name, "state": "found", "versions": []} for name in report.resolved if name in imported]
     found += [{"name": name, "state": "unchecked", "versions": []} for name in report.unchecked]
     for name, where in report.other_version.items():
@@ -1641,24 +1664,27 @@ _NOTE_ROW: Final = re.compile(
 )
 
 
-_STARTER_POM: Final = re.compile(r"/org/springframework/boot/spring-boot-starter[^/]*/.+\.pom$")
-
-
 def _observe3(loaded: Verified, form: Mapping[str, Any]) -> Any:
     """The advice over the form's controls or its corpus workspace; its silence counts only when it looked for notes."""
+    from context_engine.maven_model import Coordinate
+
     if _corpus_root(form) is None:
         opened = mirror_session(loaded, m5a1.mirror_controls(form), shared=frozenset({BOOT_GROUP}))
     else:
         opened = _graph_session(loaded, form)
     with opened as (session, record):
         result = session.advice(phase="explicit")
-    if _corpus_root(form) is not None:  # the product dates a POM when it reads it, the rule when it was observed
-        replies = corpus_exchanges(loaded)
-        read = {key for key in record["matched"] if _STARTER_POM.search(key[1])}
-        if old := sorted(key[1] for key in read if record["clock"] - replies[key].observed_ms >= 86_400_000):
-            raise Unprojected(f"a starter's POM was captured a day before the evaluation's clock: {old[0]}")
     if result.status == "failed" or result.notes_complete is None:
         raise Unprojected("the advice failed or chose no module: its silence is no claim")
+    if _corpus_root(form) is not None:  # the product dates a POM when it reads it, the rule when it was observed
+        replies = corpus_exchanges(loaded)
+        read = {key[1]: replies[key].observed_ms for key in record["matched"]}
+        for claim in _note_claims(result)["release_notes"]:
+            if (
+                claim["verdict"] == "deprecated"
+                and record["clock"] - read[m5a1._pom_url(Coordinate(*claim["starter"].split(":")))] >= 86_400_000
+            ):
+                raise Unprojected(f"the POM behind a note was captured a day before the evaluation's clock: {claim['starter']}")
     return result
 
 
@@ -1708,7 +1734,7 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
     if kind == "impact":
         return impact_record(*_observe_impact(loaded, form), form["inputs"]["target"])
     if kind == "grounding":
-        return grounding_record(_observe_grounding(loaded, form), form["inputs"]["plan"])
+        return grounding_record(*_observe_grounding(loaded, form))
     if kind == "6":
         return _project6(_observe6(loaded, form), form, forms)
     if kind == "7":
