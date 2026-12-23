@@ -3308,5 +3308,6 @@ def test_a_captured_note_a_day_older_than_the_clock_is_not_scored(tmp_path: Path
         == [(WEB, "deprecated")]
     )
     assert claims("silent", "", WEB) == []
+    assert claims("itself", "(deprecated in favor of spring-boot-starter-web)", WEB) == [(WEB, "unknown")]  # an old POM's verdict anyway
     with pytest.raises(ev2.Unprojected, match="a day before"):
         claims("old", NOTE, WEB)
