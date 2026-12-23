@@ -3006,6 +3006,21 @@ def test_what_the_estimate_itself_could_not_follow_is_a_limit_of_the_impact(with
     assert "impact the current estimate has 1 stop(s) and 0 conflict(s): what is below them is not compared" in result.frontier
 
 
+def test_an_upgrade_that_only_a_profile_would_show_gets_no_all_clear(tmp_path: Path) -> None:
+    """Codex's CP2 review, major 2: the walk leaves a profile's dependencies out on both sides, so both estimates agreed."""
+    models = {f"org.x:bom:{v}": pom(f"org.x:bom:{v}", packaging="pom", managed=dep(f"org.x:lib:{v}")) for v in ("2", "3")}
+    managed = dep("org.x:bom:2").replace("</dependency>", "<type>pom</type><scope>import</scope></dependency>")
+    app = pom("com.acme:app:1", managed=managed)
+    deploy = f"<profiles><profile><id>deploy</id><dependencies>{dep('org.x:lib')}</dependencies></profile></profiles></project>"
+    for name, data in (("plain", app), ("profile", app.replace(b"</project>", deploy.encode()))):
+        for world_ in impact_world(extra=models):
+            result = _advice_on(world_.session(workspace(tmp_path / name, {"pom.xml": data})), "org.x:bom:3")
+            clear = "impact: this change alters no artifact of the runtime path [basis: estimate]"
+            assert (clear in result.rows) is (name == "plain"), result
+            assert any("the estimates leave out" in stop for stop in result.frontier) is (name == "profile"), result
+            assert name == "plain" or (result.status == "partial" and "impact: no changed artifact" in result.rows[-1])
+
+
 def _typed(gav: str, kind: str, classifier: str = "", exclusions: str = "", scope: str = "") -> str:
     extra = f"<type>{kind}</type>" + (f"<classifier>{classifier}</classifier>" if classifier else "")
     extra += f"<scope>{scope}</scope>" if scope else ""

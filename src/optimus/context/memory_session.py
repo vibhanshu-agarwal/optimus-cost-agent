@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import secrets
 import tempfile
@@ -143,6 +144,14 @@ class GroundingReport:
             said = "; ".join(f"{name} ({where})" for name, where in self.other_version.items())
             parts.append(f"not in the dependency version this module uses, and other artifacts were not checked: {said}")
         return "; ".join(parts) or None
+
+
+def _source_root(path: str, package: str) -> str | None:
+    """The folder a Java file's package starts in, or None when the file is not where its package says."""
+    folder, inside = posixpath.dirname(path), package.replace(".", "/")
+    if not inside or folder == inside:
+        return "" if folder == inside else folder
+    return folder.removesuffix(f"/{inside}") if folder.endswith(f"/{inside}") else None
 
 
 def _bound_write_header(base: str) -> re.Pattern[str]:
@@ -1216,25 +1225,33 @@ class MemoryTurn:
         return report
 
     def _imports(self, change: _PlannedChange, listed: Sequence[str], resolved: dict[str, None]) -> tuple[tuple[str, ...], dict[str, str]]:
-        """The imports a plan adds that nothing read decides, and those only another version of a dependency has. A type the workspace has
-        a file for, or the selected version's JAR holds, is added to ``resolved``."""
+        """The imports a plan adds that nothing read decides, and those only another version of a dependency has. One that a workspace
+        file declares, or the selected version's JAR holds, is added to ``resolved``. A file with the right name proves nothing by itself."""
         if not change.imports:
             return (), {}
-        folders: dict[str, set[str]] = {}
-        for path in listed:
-            folder, _, leaf = f"/{path}".rpartition("/")
-            if leaf.endswith(".java"):
-                folders.setdefault(leaf.removesuffix(".java"), set()).add(folder)
+        text = change.after or ""
+        own = _source_root(change.path, read_java(change.path, "", text).package)
+        # a module's tests see its main sources, never the other way round; what another module's sources show it is not known here
+        roots = {own, own.removesuffix("src/test/java") + "src/main/java"} if own is not None and own.endswith("src/test/java") else {own}
+        known = set(listed)
 
-        def in_workspace(name: str) -> bool:
+        def files(name: str) -> dict[str, tuple[str, str]]:
+            """Each listed file of ``roots`` that could declare ``name``, with the package and the declaration to find in it."""
             parts = name.split(".")
-            return any(
-                folder.endswith("/" + "/".join(parts[:end])) for end in range(1, len(parts)) for folder in folders.get(parts[end], ())
-            )
+            places = ((root, end) for root in roots if root is not None for end in range(1, len(parts)))
+            named = {posixpath.join(root, *parts[:end], f"{parts[end]}.java"): end for root, end in places}
+            return {path: (".".join(parts[:end]), ".".join(parts[end:])) for path, end in named.items() if path in known}
 
-        names = [name for name in change.imports if not in_workspace(name)]
+        def declares(path: str, package: str, symbol: str) -> bool:
+            data = text.encode() if path == change.path else self._read(path)
+            if data is None or read_java(path, "", data.decode("utf-8", "replace")).package != package:
+                return False
+            return any(record.symbol == symbol for record in parse_file(path, data).records)
+
+        found = {name for name in change.imports if any(declares(path, *wanted) for path, wanted in files(name).items())}
+        names = [name for name in change.imports if name not in found]
         here, elsewhere = (set(), {}) if self.dependencies is None else self.dependencies.api_versions(change.path, names)
-        resolved.update(dict.fromkeys(name for name in change.imports if name not in names or name in here))
+        resolved.update(dict.fromkeys(name for name in change.imports if name in found or name in here))
         return tuple(name for name in names if name not in here and name not in elsewhere), elsewhere
 
     def _generation_is_the_disk(self, current: Mapping[str, Any]) -> bool:

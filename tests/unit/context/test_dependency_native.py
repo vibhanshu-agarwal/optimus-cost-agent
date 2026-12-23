@@ -1521,16 +1521,24 @@ def test_looking_through_the_caches_ends_in_time(fake: Fake, monkeypatch: pytest
     assert refused(fake, line) == "bind_late"
 
 
-def test_the_copies_of_checks_that_ended_with_their_process_are_removed(fake: Fake, tmp_path: Path) -> None:
-    old, new, others = (tmp_path / "scratch" / name for name in ("optimus-native-old", "optimus-native-new", "company"))
-    for folder in (old, new, others):
-        fake.put(folder / "work/A.java", "")
-    fake.put(tmp_path / "mine/kept", "")
-    _folder_link(old / "link", tmp_path / "mine")
-    for folder in (old, others):
-        os.utime(folder, (time.time() - 90_000,) * 2)
+def test_a_check_removes_its_own_copy_and_nothing_else(fake: Fake, tmp_path: Path) -> None:
+    """Codex's CP2 review, blocker 1: a folder with such a name may be a person's, or a check's that still runs."""
+    old = tmp_path / "scratch/optimus-native-old"
+    fake.put(old / "notes.txt", "")
+    os.utime(old, (time.time() - 90_000,) * 2)
     fake.run(fake.bound(MAVEN))
-    assert (old.exists(), new.exists(), others.exists(), (tmp_path / "mine/kept").exists()) == (False, True, True, True)
+    assert [path.name for path in old.parent.iterdir()] == [old.name] and (old / "notes.txt").exists()
+
+
+@pytest.mark.parametrize("line", [MAVEN, GRADLE])
+@pytest.mark.parametrize("what", ["java", "entry"])
+def test_a_tool_outside_the_workspace_that_links_into_it_is_not_installed(fake: Fake, line: str, what: str) -> None:
+    """Codex's CP2 review, minor 7."""
+    tool = fake.checks.current(cast(Any, parse_recipe(("recipe", *line.split())))).tool
+    folder = Path(tool.program if what == "java" else tool.entry).parent
+    folder.rename(fake.root / "planted")
+    _folder_link(folder, fake.root / "planted")
+    assert refused(fake, line) == ("no_jdk" if what == "java" else {MAVEN: "no_maven", GRADLE: "no_gradle"}[line])
 
 
 @pytest.mark.parametrize("line", [MAVEN, GRADLE, "uv-import module=. import=x"])

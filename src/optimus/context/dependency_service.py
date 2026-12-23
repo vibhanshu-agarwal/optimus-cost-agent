@@ -1375,6 +1375,11 @@ class DependencySession:
         stops, conflicts = len(estimate.closure.frontier), len(estimate.closure.conflicts)
         if stops or conflicts:
             limits.append(f"the current estimate has {stops} stop(s) and {conflicts} conflict(s): what is below them is not compared")
+        # what the static walk leaves out on either side, a profile's own dependencies say, may be what the change alters
+        if left_out := sorted({*estimate.closure.notes, *after.notes}):
+            limits.append(f"the estimates leave out {len(left_out)} thing(s) a real build may use, such as {left_out[0]}")
+        if fresh := [found for found in after.conflicts if found not in estimate.closure.conflicts]:
+            limits.append(f"the candidate has {len(fresh)} new conflict(s): what is below them is not compared")
         # a stop the candidate adds, wherever it sits, may hide what is below it: an artifact missing there is not known to be removed
         known = set(estimate.closure.frontier)
         added = dict.fromkeys(f"candidate stop {stop.reason}: {stop.subject}" for stop in after.frontier if stop not in known)

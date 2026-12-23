@@ -92,8 +92,6 @@ _MAX_VERSION_FILES: Final = 1_000  # of one version in the local repository
 _SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
 _CLEANUP_SECONDS: Final = 5.0
 _BIND_SECONDS: Final = 120.0  # the run looks through everything again, in its own time
-_PREFIX: Final = "optimus-native-"
-_STALE_SECONDS: Final = 24 * 60 * 60
 _KEY: Final = "odeps:v1:native:"
 _UTC: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
@@ -649,9 +647,9 @@ class NativeChecks:
             repository=repository.as_posix() if repository else "",
         )
 
-    def _installed(self, place: Path) -> bool:
-        """Not a file of the workspace, which is nobody's installed tool."""
-        return not any(one.is_relative_to(self._root) for one in (Path(os.path.abspath(place)), place.resolve()))
+    def _installed(self, *places: Path) -> bool:
+        """None is a file of the workspace, which is nobody's installed tool; a link outside it may lead into it."""
+        return not any(one.is_relative_to(self._root) for place in places for one in (Path(os.path.abspath(place)), place.resolve()))
 
     def _which(self, name: str) -> str | None:
         """As `shutil.which`, which on Windows looks into this process's own folder first, often the workspace."""
@@ -667,11 +665,11 @@ class NativeChecks:
         if not candidates and (found := self._which("java")):
             candidates = [Path(found).resolve().parent.parent]
         for home in candidates:
-            release = home / "release"
-            if (home / "bin" / name).is_file() and release.is_file() and self._installed(home):
+            java, release = home / "bin" / name, home / "release"
+            if java.is_file() and release.is_file() and self._installed(home, java, release):
                 version = re.search(r'^JAVA_VERSION="([^"]+)"', _text(release), re.M)
                 if version and _VERSION.fullmatch(version.group(1)):
-                    return home / "bin" / name, home, version.group(1)
+                    return java, home, version.group(1)
         raise NativeUnavailable("no_jdk")
 
     def _maven(self) -> tuple[Path, str, Path]:
@@ -680,8 +678,10 @@ class NativeChecks:
             home = Path(found).resolve().parent.parent
             boot, core = sorted((home / "boot").glob("plexus-classworlds-*.jar")), sorted((home / "lib").glob("maven-core-*.jar"))
             version = core[0].stem.removeprefix("maven-core-") if len(core) == 1 else ""
+            conf = home / "bin" / "m2.conf"
             # Maven 4 reads settings and extension files this check does not bind
-            if len(boot) == 1 and version.startswith("3.") and _VERSION.fullmatch(version) and (home / "bin" / "m2.conf").is_file():
+            known = len(boot) == 1 and version.startswith("3.") and _VERSION.fullmatch(version) and conf.is_file()
+            if known and self._installed(home, boot[0], core[0], conf):
                 return home, version, boot[0]
         raise NativeUnavailable("no_maven")
 
@@ -709,7 +709,7 @@ class NativeChecks:
             ):
                 jars = sorted((home / "lib").glob(pattern))
                 version = jars[0].stem.removeprefix(prefix) if len(jars) == 1 else ""
-                if _VERSION.fullmatch(version) and wanted in (None, version) and self._installed(home):
+                if _VERSION.fullmatch(version) and wanted in (None, version) and self._installed(home, jars[0]):
                     return home, version, jars[0]
         raise NativeUnavailable("no_gradle")
 
@@ -1121,9 +1121,8 @@ class NativeChecks:
 
         if recipe.binding is None:
             raise CommandStopped("not_started", "it was not bound to what it runs on; plan again")
-        _sweep()
         try:
-            scratch = Path(tempfile.mkdtemp(prefix=_PREFIX)).resolve()
+            scratch = Path(tempfile.mkdtemp(prefix="optimus-native-")).resolve()
         except OSError as error:
             raise CommandStopped("not_started", REASONS["copy_failed"]) from error
         left = ""
@@ -1616,15 +1615,6 @@ def _remove(scratch: Path) -> bool:
             )
             return False
         time.sleep(0.2)
-
-
-def _sweep() -> None:
-    """Removes the copies of checks that ended with their process: a closed IDE, say. None that runs is this old."""
-    with suppress(OSError):
-        for folder in Path(tempfile.gettempdir()).glob(f"{_PREFIX}*"):
-            facts = folder.lstat()
-            if stat.S_ISDIR(facts.st_mode) and time.time() - facts.st_mtime > _STALE_SECONDS:
-                shutil.rmtree(reachable_path(folder, room=0), ignore_errors=True)
 
 
 _HOST_FILES: Final = {

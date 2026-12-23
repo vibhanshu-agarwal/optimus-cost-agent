@@ -241,7 +241,7 @@ def java(tmp_path: Path) -> Iterator[tuple[World, Path]]:
     for path, data in {
         "pom.xml": APP,
         JAVA: BEFORE.encode(),
-        "src/main/java/com/acme/Near.java": b"package com.acme;\nclass Near {}\n",
+        "src/main/java/com/acme/Near.java": b"package com.acme;\nclass Near { static void x() {} }\n",
     }.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_bytes(data)
@@ -276,6 +276,40 @@ def test_an_api_only_the_other_version_has_is_flagged_and_blocks_nothing(java: t
     assert sha(b"org.x.lib.New") in kept and "org.x" not in kept and "Uses" not in kept and "acme" not in kept
     assert planned.turn.manifest["grounding"]["before_sha256"] == sha(BEFORE.encode())
     assert len(java[0].sent()) == sent and planned.record() == stored  # nothing was looked up, and the plan is as it was
+
+
+MAIN, TESTS = "src/main/java", "src/test/java"
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "name", "found"),
+    [
+        (f"{MAIN}/com/acme/b/T.java", "package com.acme.b;\nclass T { interface In {} }\n", "com.acme.b.T", True),
+        (f"{MAIN}/com/acme/b/T.java", "package com.acme.b;\nclass T { interface In {} }\n", "com.acme.b.T.In", True),
+        (f"{MAIN}/com/acme/b/T.java", "package com.acme.b;\nclass T { interface In {} }\n", "com.acme.b.T.Gone", False),
+        (f"{MAIN}/com/acme/b/T.java", "package com.acme.old;\nclass T {}\n", "com.acme.b.T", False),  # moved, its package not renamed
+        (f"{MAIN}/com/acme/b/T.java", "package com.acme.b;\nclass Renamed {}\n", "com.acme.b.T", False),
+        (f"{MAIN}/com/acme/b/T.java", "package com.acme.b;\n// class T {}\n", "com.acme.b.T", False),
+        (f"{TESTS}/com/acme/b/T.java", "package com.acme.b;\nclass T {}\n", "com.acme.b.T", False),  # main code sees no test
+        (f"web/{MAIN}/com/acme/b/T.java", "package com.acme.b;\nclass T {}\n", "com.acme.b.T", False),  # nor what another module has
+    ],
+)
+def test_an_import_is_grounded_by_a_declaration_its_source_set_sees(
+    java: tuple[World, Path], path: str, text: str, name: str, found: bool
+) -> None:
+    """Codex's CP2 review, major 3: a file with the right name was enough."""
+    (java[1] / path).parent.mkdir(parents=True, exist_ok=True)
+    (java[1] / path).write_text(text, encoding="utf-8")
+    report = _planned(java, _java_plan(f"import {name};")).turn.ground(_java_plan(f"import {name};"), plan=True)
+    assert (name in report.resolved, report.unchecked) == (found, () if found else (name,))
+
+
+def test_a_test_sees_its_modules_main_sources(java: tuple[World, Path]) -> None:
+    planned = _planned(java, _java_plan("import org.y.Unknown;"))
+    plan = f"WRITE {TESTS}/com/other/UsesTest.java base_sha256=absent\npackage com.other;\nimport com.acme.Near;\nclass UsesTest {{}}\n"
+    assert "com.acme.Near" in planned.turn.ground(plan, plan=True).resolved
+    elsewhere = plan.replace("package com.other", "package com.wrong")  # the file is not where its package says: nothing is known of it
+    assert planned.turn.ground(elsewhere, plan=True).unchecked == ("com.acme.Near",)
 
 
 def test_without_the_selected_versions_jar_an_import_is_not_decided(java: tuple[World, Path]) -> None:

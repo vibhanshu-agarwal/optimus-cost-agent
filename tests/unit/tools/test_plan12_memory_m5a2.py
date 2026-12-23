@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -99,6 +100,7 @@ def _head(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev2, "_head_blob", lambda repository, path: (repository / path).read_bytes())
     monkeypatch.setattr(ev2, "_codec_blob", lambda repository: "c" * 40)
     monkeypatch.setattr(ev2, "_changed_files", lambda repository: "")
+    monkeypatch.setattr(ev2, "_foreign_code", lambda repository: "")
 
 
 def _load(repo: Path, kit: Path, output: Path | None = None) -> ev2.Verified:
@@ -266,6 +268,20 @@ def test_the_cli_refuses_to_qualify_and_reports_unscored_cases(tmp_path: Path, m
 
 _REAL_HEAD_BLOB = ev2._head_blob
 _REAL_CHANGED_FILES = ev2._changed_files
+_REAL_FOREIGN_CODE = ev2._foreign_code
+
+
+def test_code_of_another_checkout_is_never_scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex's CP2 review, major 4: a clean checkout says nothing of what an environment made for another one imports."""
+    here = Path(ev2.__file__).parents[2]
+    assert _REAL_FOREIGN_CODE(here) == ""
+    repo, kit, _ = _world(tmp_path)
+    _write(repo / "src/context_engine/__init__.py", b"")
+    monkeypatch.setattr(ev2, "_foreign_code", _REAL_FOREIGN_CODE)
+    with pytest.raises(ev2.Refused, match="another checkout's: .*context_engine"):
+        _load(repo, kit)
+    monkeypatch.setitem(sys.modules, "optimus.context.dependency_service", SimpleNamespace(__file__=str(repo / "src/x.py")))
+    assert _REAL_FOREIGN_CODE(here) == "optimus.context.dependency_service"
 
 
 def test_code_that_differs_from_head_is_never_scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -577,6 +593,7 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     added |= {f"1:$.{name}" for name in ("java_compatibility", "boot_support", "cloud_support", "publication", "recommendation")}
     added |= {f"{case}:$.labels[]" for case in ("4", "5", "6", "7", "8")}  # slice 4: the operation's row bases
     added |= {f"3:$.release_notes[].{leaf}" for leaf in ("starter", "verdict", "replacement", "note_sha256", "basis")}  # Task 8
+    added.add("3:$.coverage")
     new = set(codec2.RULES) - set(codec1.RULES)
     assert {k for k in new if "-inventory:" not in k and not k.startswith("support:")} == added  # slice 4b's two cases are new
     support = {
@@ -1466,11 +1483,61 @@ def test_a_row_the_renderer_drops_or_a_note_it_adds_is_unprojected(tmp_path: Pat
         noted = ("unsupported_source git: gear==1.0; never looked up publicly",)
         ev2.uv_record(estimate, dataclasses.replace(inventory, frontier=noted))
     observed = ev2._observe_gradle(loaded, {"module": ".", "inputs": {"controls": ["gradle"]}})
-    short = dataclasses.replace(observed[1], rows=observed[1].rows[1:3])
-    with pytest.raises(ev2.Unprojected, match="rendered rows"):
-        ev2.gradle_record(observed[0], short, observed[2])
     with pytest.raises(ev2.Unprojected, match="native-report"):
-        ev2.gradle_record(observed[0], observed[1], {**observed[2], "why": observed[1]})
+        ev2.gradle_record(observed[0], {**observed[1], "why": observed[0]})
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "field"),
+    [
+        ("org.acme:cog:2.0 in", "org.acme:cog:2.1 in", "declarations"),
+        ("cog:2.0 in implementation at", "cog:2.0 in api at", "declarations"),
+        ("cog:2.0 in implementation at", "cog:2.0 in custom at", ""),  # a name without its `(scope unknown)`
+        ("build.gradle:9", "build.gradle:10", "declarations"),
+        ("declared platform", "declared enforced platform", "declarations"),
+        (" via libs.gear", "", "declarations"),
+        ("core (no version)", "core", "declarations"),
+        ("lock org.acme:core:1.4", "lock org.acme:core:1.5", "lock"),
+        ("in runtimeClasspath [", "in compileClasspath [", "lock"),
+        ("empty in annotationProcessor", "empty in runtimeClasspath", "lock_empty"),
+        ("module . [", "module web [", "module"),
+        ("lock org.acme", "locked org.acme", ""),
+        ("graph unknown", "graph", ""),
+    ],
+)
+def test_a_gradle_row_that_shows_something_else_is_scored_as_shown(tmp_path: Path, old: str, new: str, field: str) -> None:
+    """Codex's CP2 review, major 6: the scan and the lock were scored, and the rows were only counted."""
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    inventory, graph = ev2._observe_gradle(loaded, {"module": ".", "inputs": {"controls": ["gradle"]}})
+    shown = dataclasses.replace(inventory, rows=tuple(row.replace(old, new) for row in inventory.rows))
+    assert shown != inventory
+    if not field:
+        with pytest.raises(ev2.Unprojected, match="Gradle"):
+            ev2.gradle_record(shown, graph)
+        return
+    right, wrong = ev2.gradle_record(inventory, graph), ev2.gradle_record(shown, graph)
+    differs = [name for name in right if right[name] != wrong[name]]
+    assert differs == ([] if old.startswith("core (no") else [field])
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "field"),
+    [
+        ("python 3.12.4", "python 3.13.0", "target"),
+        ("on linux", "on win32", "target"),
+        ("extra fast", "extra slow", "target"),
+    ],
+)
+def test_a_uv_heading_that_shows_something_else_is_scored_as_shown(tmp_path: Path, old: str, new: str, field: str) -> None:
+    loaded = _kit_world(tmp_path, gradle=GRADLE_KIT, uv=UV_KIT)
+    estimate, inventory = ev2._observe_uv(loaded, {"module": ".", "target": LINUX, "inputs": {"controls": ["uv"]}})
+    shown = dataclasses.replace(inventory, rows=(inventory.rows[0].replace(old, new), *inventory.rows[1:]))
+    assert shown != inventory, inventory.rows[0]
+    assert ev2.uv_record(estimate, inventory)[field] != ev2.uv_record(estimate, shown)[field]
+    renamed = inventory.rows[0].replace("app==0.1.0", "app==0.2.0")
+    for rows in (inventory.rows[1:], (renamed, *inventory.rows[1:])):
+        with pytest.raises(ev2.Unprojected, match="no one row"):
+            ev2.uv_record(estimate, dataclasses.replace(inventory, rows=rows))
 
 
 def test_every_inventory_control_fails_its_own_gate_and_an_indifferent_kit_is_reported(tmp_path: Path) -> None:
@@ -2362,7 +2429,7 @@ def _note_world(tmp: Path, *, captured: str = f"{BOOT}:spring-boot:4.1.3", **con
 def _note_form(controls: dict[str, dict[str, Any]]) -> dict[str, Any]:
     [body] = [row["reply_body"] for row in controls["models"]["payload"] if row["url"] == _url(WEB)]
     claim = {"starter": WEB, "verdict": "deprecated", "replacement": MVC, "note_sha256": _hex(body.encode()), "basis": "published"}
-    return {**FORM, "mirrors": "3", "release_notes": [claim]}
+    return {**FORM, "mirrors": "3", "release_notes": [claim], "coverage": "complete"}
 
 
 def test_case_3_is_scored_and_owes_its_public_form() -> None:
@@ -2381,7 +2448,7 @@ def test_case_3_is_scored_and_owes_its_public_form() -> None:
 def test_case_3_projects_the_products_note_rows_and_scores_them(tmp_path: Path) -> None:
     loaded = _note_world(tmp_path)
     form = _note_form(_note_controls())
-    assert ev2.project_form(loaded, form, {}) == {"release_notes": form["release_notes"]}
+    assert ev2.project_form(loaded, form, {}) == {"release_notes": form["release_notes"], "coverage": "complete"}
     assert ev2.evaluate_form(loaded, "c3", form, {})["status"] == "PASS"
     wrong = {**form, "release_notes": [{**form["release_notes"][0], "replacement": f"{BOOT}:spring-boot-starter-other:4.0.0"}]}
     assert ev2.evaluate_form(loaded, "c3", wrong, {})["gates"] == ["release_note"]
@@ -2390,7 +2457,36 @@ def test_case_3_projects_the_products_note_rows_and_scores_them(tmp_path: Path) 
 def test_case_3_reads_a_note_it_cannot_prove_as_unknown(tmp_path: Path) -> None:
     loaded = _note_world(tmp_path, web_note="(deprecated in favor of spring-boot-starter-web)")
     record = ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
-    assert record == {"release_notes": [{"starter": WEB, "verdict": "unknown", "replacement": "", "note_sha256": "", "basis": "published"}]}
+    claim = {"starter": WEB, "verdict": "unknown", "replacement": "", "note_sha256": "", "basis": "published"}
+    assert record == {"release_notes": [claim], "coverage": "complete"}  # it was read, and that is what it says
+
+
+def test_case_3_never_scores_a_starter_nobody_read_as_silence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex's CP2 review, major 5: an unread starter, a silent POM and an answer without room all gave the same empty list."""
+    from optimus.context.dependency_service import DependencySession
+
+    form = {**FORM, "mirrors": "3", "release_notes": []}
+    silent = ev2.project_form(_note_world(tmp_path / "silent", web_note=""), form, {})
+    assert silent == {"release_notes": [], "coverage": "complete"}
+    controls = _note_controls()
+    files = controls["reader"]["payload"]["files"]
+    files["pom.xml"] = files["pom.xml"].replace(
+        "<artifactId>spring-boot-starter-web</artifactId>", "<artifactId>spring-boot-starter-web</artifactId><version>${nowhere}</version>"
+    )
+    repo, kit, _ = _world(tmp_path / "unread", rows=_served(f"{BOOT}:spring-boot:4.1.3"), control_files=controls)
+    unread = ev2.project_form(_load(repo, kit), form, {})
+    assert unread == {"release_notes": [], "coverage": "incomplete"}
+    assert ev2.score("3", {**form, **silent}, unread, codec2.SHAPES["3"], ev2.mirror_cell("3"))["gates"] == ["completeness"]
+
+    loaded, real = _note_world(tmp_path / "full", web_note=""), DependencySession.advice
+
+    def full(self: Any, *args: Any, **more: Any) -> Any:
+        result = real(self, *args, **more)
+        return dataclasses.replace(result, rows=(*result.rows, "y" * 7000))
+
+    monkeypatch.setattr(DependencySession, "advice", full)
+    with pytest.raises(ev2.Unprojected, match="no room"):
+        ev2.project_form(loaded, form, {})
 
 
 def test_case_3_refuses_another_basis_even_when_both_sides_agree(tmp_path: Path) -> None:
@@ -2425,6 +2521,7 @@ def test_case_3_regression_controls_each_fail_the_scorer(tmp_path: Path) -> None
             "replacement-missing",
             "note-withdrawn",
             "displayed-name-changed",
+            "coverage-flipped",
         )
     }
     assert set(controls.values()) == {"PASS"}, controls

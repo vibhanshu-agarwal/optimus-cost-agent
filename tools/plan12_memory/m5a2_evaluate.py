@@ -17,6 +17,7 @@ import copy
 import dataclasses
 import functools
 import hashlib
+import importlib.util
 import itertools
 import json
 import re
@@ -72,6 +73,7 @@ PILOT_OWED: Final = (  # Fable's pilot review, finding 3: no public form rehears
     "Task 10: a public form for case 2's notes and coverage",
     "Task 10: public forms for impact and grounding, and the operation table's `estimate` cell for Maven advice, which an impact that"
     " finds no change carries",
+    "Task 10: in those forms, an upgrade that shows only in a profile, and an import whose file declares something else or is a test's",
 )
 NATIVE_KEYS: Final = {  # one independent native run, projected by whoever ran it
     "schema": str,
@@ -125,6 +127,21 @@ def _changed_files(repository: Path) -> str:
     bound = ("src", "tools/plan12_memory", "uv.lock", "pyproject.toml")
     command = ["git", "-C", str(repository), "status", "--porcelain", "--untracked-files=all", "--", *bound]
     return " ".join(subprocess.run(command, capture_output=True, text=True, check=True).stdout.split())
+
+
+def _foreign_code(repository: Path) -> str:
+    """The project's packages and loaded modules that this interpreter takes from anywhere but `repository`: an environment made
+    for another checkout runs that one's code, whatever Git says of this one."""
+    source = repository.resolve() / "src"
+    packages = {init.parent.name for init in source.glob("*/__init__.py")}
+    found = {name: getattr(importlib.util.find_spec(name), "origin", None) for name in packages}
+    found |= {
+        name: getattr(module, "__file__", None)
+        for name, module in list(sys.modules.items())
+        if name.split(".")[0] in packages or name.startswith("tools.plan12_memory")
+    }
+    own = (source, source.parent / "tools")  # not all of `repository`: it may hold another checkout
+    return " ".join(sorted(name for name, file in found.items() if not file or not any(map(Path(file).resolve().is_relative_to, own))))
 
 
 def _codec_blob(repository: Path) -> str:
@@ -390,6 +407,8 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
             native[name] = parsed
     changed = _changed_files(repository)
     custody["code"] = f"not HEAD's: {changed}" if changed else "PASS"
+    foreign = _foreign_code(repository)
+    custody["interpreter"] = f"runs another checkout's: {foreign}" if foreign else "PASS"
     custody["codec"] = "PASS" if f"git:{_codec_blob(repository)}" == manifest["codec"] else "substituted"
     bodies = _bodies(index, kit, custody)
     roots = _roots(index, bodies, kit, custody)
@@ -1072,8 +1091,8 @@ def _by_source(source: str) -> tuple[str, int]:
     return path, int(line)
 
 
-def _observe_gradle(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, dict[str, Any]]:
-    """One Gradle module's estimate, its inventory, and what the three graph operations answer."""
+def _observe_gradle(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """One Gradle module's inventory, and what the three graph operations answer."""
     selector = f"gradle:{form.get('module')}"
     with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
         estimate = session.estimate(selector, phase="explicit")
@@ -1085,17 +1104,30 @@ def _observe_gradle(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any
             "conflicts": session.conflicts(selector, phase="explicit"),
             "diff": session.diff(*name, "1", selector, phase="explicit"),
         }
-        return estimate, session.inventory(selector, phase="explicit"), graph
+        return session.inventory(selector, phase="explicit"), graph
 
 
-def gradle_record(estimate: Any, inventory: Any, graph: Mapping[str, Any]) -> dict[str, Any]:
-    """The typed scan and lock, each held to the number of rows that render it, and the rendered frontier (finding 4)."""
-    from context_engine.gradle_dependency import NATIVE_REQUIRED
+_GRADLE_MODULE: Final = re.compile(r"module (?P<module>.+) \[basis: declared\]")
+_GRADLE_DECLARED: Final = re.compile(
+    r"declared (?P<kind>module|platform|enforced platform|constraint) (?P<coordinate>\S+:\S+?)(?: \(no version\))? in"
+    r" (?P<configuration>\S+)(?P<unknown> \(scope unknown\))? at (?P<source>.+?:\d+)(?: via (?P<via>\S+))? \[basis: declared\]"
+)
+_GRADLE_EMPTY: Final = re.compile(r"lock empty in (?P<configurations>.+) \[basis: lock\]")
+_GRADLE_LOCKED: Final = re.compile(r"lock (?P<coordinate>\S+:\S+:\S+) in (?P<configurations>.+) \[basis: lock\]")
+_GRADLE_GRAPH: Final = re.compile(r"graph unknown: .+ \[basis: native-only\]")
 
-    entries = () if estimate.lock is None else estimate.lock.entries
-    rendered = [sum(bool(re.match(prefix, row)) for row in inventory.rows) for prefix in ("declared ", "lock (?!empty in )")]
-    if rendered != [len(estimate.scan.declarations), len(entries)]:
-        raise Unprojected("the rendered rows are not the module's declarations and lock entries")
+
+def gradle_record(inventory: Any, graph: Mapping[str, Any]) -> dict[str, Any]:
+    """What the rendered rows and frontier say, each row in its own form: what a person is not shown is never scored."""
+    from context_engine.gradle_dependency import KNOWN_CONFIGURATIONS, NATIVE_REQUIRED
+
+    kinds = (_GRADLE_MODULE, _GRADLE_DECLARED, _GRADLE_EMPTY, _GRADLE_LOCKED, _GRADLE_GRAPH)
+    read = [(kind, found) for row in inventory.rows for kind in kinds if (found := kind.fullmatch(row)) is not None]
+    rows = {kind: [found for one, found in read if one is kind] for kind in kinds}
+    if len(read) != len(inventory.rows) or len(rows[_GRADLE_MODULE]) != 1 or len(rows[_GRADLE_EMPTY]) > 1 or not rows[_GRADLE_GRAPH]:
+        raise Unprojected("a Gradle inventory row outside its form")
+    if any(bool(row["unknown"]) is (row["configuration"] in KNOWN_CONFIGURATIONS) for row in rows[_GRADLE_DECLARED]):
+        raise Unprojected("a Gradle row's word on its scope is not its configuration's")
     stops = [_UNRESOLVED.fullmatch(stop) for stop in inventory.frontier]
     if any(stop is None or stop.group(1) not in codec2.GRADLE_CLASSES for stop in stops):
         raise Unprojected("a Gradle stop with no class: an unusable catalog or lock file, or an unmapped code")
@@ -1103,28 +1135,29 @@ def gradle_record(estimate: Any, inventory: Any, graph: Mapping[str, Any]) -> di
         raise Unprojected("a Gradle graph operation answered something other than the native-report refusal")
     declarations = [
         {
-            "configuration": d.configuration,
-            "coordinate": ":".join(part for part in (d.group, d.artifact, d.version) if part is not None),
-            "kind": d.kind,
-            "source": d.source,
-            "via": d.via or "",
+            "configuration": row["configuration"],
+            "coordinate": row["coordinate"],
+            "kind": row["kind"].replace(" ", "_"),
+            "source": row["source"],
+            "via": row["via"] or "",
         }
-        for d in estimate.scan.declarations
+        for row in rows[_GRADLE_DECLARED]
     ]
     unresolved = {(stop.group(2), codec2.GRADLE_CLASSES[stop.group(1)]) for stop in stops if stop is not None}
-    lock = [{"coordinate": f"{e.group}:{e.artifact}:{e.version}", "configurations": sorted(e.configurations)} for e in entries]
+    lock = [{"coordinate": row["coordinate"], "configurations": sorted(row["configurations"].split(", "))} for row in rows[_GRADLE_LOCKED]]
     return {
-        "module": estimate.module or ".",
+        "module": rows[_GRADLE_MODULE][0]["module"],
         "declarations": sorted(declarations, key=lambda d: (*_by_source(d["source"]), d["coordinate"], d["configuration"])),
         "unresolved": [{"source": s, "class": c} for s, c in sorted(unresolved, key=lambda u: (*_by_source(u[0]), u[1]))],
         "lock": sorted(lock, key=lambda e: str(e["coordinate"])),
-        "lock_empty": [] if estimate.lock is None else sorted(estimate.lock.empty),
+        "lock_empty": sorted(name for row in rows[_GRADLE_EMPTY] for name in row["configurations"].split(", ")),
         "graph": dict.fromkeys(graph, "unknown"),
         "coverage": m5a1.codec.word("coverage", "complete" if inventory.status == "ok" else "incomplete"),
         "labels": row_labels(inventory.rows),
     }
 
 
+_UV_PROJECT: Final = re.compile(r"project (\S+==\S+|\S+ \(dynamic\)) for python (\S+) on (\S+)(?: with (.+))? \[basis: lock\]")
 _DEP: Final = re.compile(r"dep (\S+==\S+|\S+ \(dynamic\)) from (\S+) \((direct|transitive)\) \[basis: lock\]")
 _UV_STOP: Final = re.compile(r"(\w+): (\S+) > ([^\s:]+)(?:: .*| when .*)?")
 _UV_STALE: Final = re.compile(r"lock stale: (\w+); .*")
@@ -1147,10 +1180,13 @@ def _observe_uv(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any]:
 
 
 def uv_record(estimate: Any, inventory: Any) -> dict[str, Any]:
-    """Packages, sources and reach from the rendered rows, held to the graph's nodes; edges from the graph, which nothing
-    renders; the rendered frontier (finding 4)."""
+    """The project, its target and selection, the packages, sources and reach from the rendered rows, the packages held to the graph's
+    nodes; the module, the machine and the edges from the estimate, which nothing renders; the rendered frontier (finding 4)."""
     graph = estimate.graph
-    root = graph.root.label
+    headings = [found for row in inventory.rows if (found := _UV_PROJECT.fullmatch(row)) is not None]
+    if len(headings) != 1 or headings[0].group(1) != graph.root.label:  # the edges start at the graph's
+        raise Unprojected("no one row names the uv project and its target")
+    root, python, platform, selection = headings[0].groups()
     rows = [_DEP.fullmatch(row) for row in inventory.rows if row.startswith("dep ")]
     deps = {row.group(1): (row.group(2), row.group(3)) for row in rows if row is not None}
     if len(deps) != len(rows) or sorted(deps) != sorted(node.label for node in graph.nodes) or root in deps:
@@ -1170,12 +1206,12 @@ def uv_record(estimate: Any, inventory: Any) -> dict[str, Any]:
     if noted != {label for label, (source, _reach) in deps.items() if source in ("git", "url", "path")}:
         raise Unprojected("the unsupported-source notes are not the packages from such sources")
     target = estimate.target or {}
-    selected = [part.partition(" ") for part in graph.selection.split(", ") if part]
+    selected = [part.partition(" ") for part in (selection or "").split(", ") if part]
     return {
         "module": estimate.module or ".",
         "target": {
-            "python": target.get("python_full_version"),
-            "platform": target.get("sys_platform"),
+            "python": python,
+            "platform": platform,
             "machine": target.get("platform_machine"),
             "extras": sorted({name for kind, _, name in selected if kind == "extra"}),
             "groups": sorted({name for kind, _, name in selected if kind == "group"}),
@@ -1241,8 +1277,8 @@ _NOTE_ROW: Final = re.compile(
 )
 
 
-def _note_rows(loaded: Verified, form: Mapping[str, Any]) -> list[str]:
-    """The advice's `release note` rows, over the form's controls or its corpus workspace."""
+def _observe3(loaded: Verified, form: Mapping[str, Any]) -> Any:
+    """The advice over the form's controls or its corpus workspace."""
     if _corpus_root(form) is None:
         opened = mirror_session(loaded, m5a1.mirror_controls(form), shared=frozenset({BOOT_GROUP}))
     else:
@@ -1251,11 +1287,19 @@ def _note_rows(loaded: Verified, form: Mapping[str, Any]) -> list[str]:
         result = session.advice(phase="explicit")
     if result.status == "failed":
         raise Unprojected("the advice failed: its silence is no claim")
-    return [row for row in result.rows if row.startswith("release note: ")]
+    return result
 
 
-def _note_claims(rows: Sequence[str]) -> dict[str, Any]:
-    claims = []
+def _note_claims(result: Any) -> dict[str, Any]:
+    from context_engine.dependency_evidence import fits
+    from optimus.context.dependency_service import RESULT_MAX_BYTES
+
+    claims: list[dict[str, Any]] = []
+    rows = [row for row in result.rows if row.startswith("release note: ")]
+    unread = [stop for stop in result.frontier if stop.startswith("release notes: ")]
+    # an answer too full to say what it left out only calls itself partial, or nothing at all
+    if not rows and not unread and not fits(dataclasses.replace(result, frontier=(*result.frontier, "x" * 1024)), RESULT_MAX_BYTES):
+        raise Unprojected("the answer has no room to say whether it left a release note out")
     for row in rows:
         match = _NOTE_ROW.fullmatch(row)
         if match is None:
@@ -1272,7 +1316,7 @@ def _note_claims(rows: Sequence[str]) -> dict[str, Any]:
                 "basis": basis,
             }
         )
-    return {"release_notes": claims}
+    return {"release_notes": claims, "coverage": m5a1.codec.word("coverage", "incomplete" if unread else "complete")}
 
 
 def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
@@ -1284,7 +1328,7 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
     if kind not in MIRROR_OPERATIONS:
         raise Unprojected(f"no mirror projection for case {kind}")
     if kind == "3":
-        return _note_claims(_note_rows(loaded, form))
+        return _note_claims(_observe3(loaded, form))
     if kind == "gradle-inventory":
         return gradle_record(*_observe_gradle(loaded, form))
     if kind == "uv-inventory":
@@ -1432,7 +1476,9 @@ def _note_claim_rejections(base: Mapping[str, Any]) -> list[_Run]:
         ("basis-changed", {"basis": "declared"}),
     )
     out = [(name, _with(base, "release_notes", _changed_entry(lambda c: True, **change)), "release_note") for name, change in changes]
-    return [*out, ("claim-dropped", _with(base, "release_notes", lambda c: c[1:]), "release_note")]
+    out.append(("claim-dropped", _with(base, "release_notes", lambda c: c[1:]), "release_note"))
+    other = m5a1.codec.word("coverage", "incomplete" if base["coverage"] == m5a1.codec.word("coverage", "complete") else "complete")
+    return [*out, ("coverage-flipped", {**base, "coverage": other}, "completeness")]
 
 
 def _note_replays(loaded: Verified, form: Mapping[str, Any], base: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
@@ -1467,7 +1513,9 @@ def _note_replays(loaded: Verified, form: Mapping[str, Any], base: Mapping[str, 
 
     def renamed() -> dict[str, Any]:
         shown = str(claim["replacement"]).split(":")[1]
-        return _note_claims([row.replace(f"in favor of {shown} ", "in favor of incorrect-starter ") for row in _note_rows(loaded, form)])
+        result = _observe3(loaded, form)
+        rows = tuple(row.replace(f"in favor of {shown} ", "in favor of incorrect-starter ") for row in result.rows)
+        return _note_claims(dataclasses.replace(result, rows=rows))
 
     return [
         ("displayed-name-changed", renamed, "unprojected"),
