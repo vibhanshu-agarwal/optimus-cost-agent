@@ -85,7 +85,7 @@ ISSUE = re.compile(r"#[0-9]+")
 DIR = "<dir>"
 ANSWER = "answer"
 EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace", "no_trace")
-TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture"})
+TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture", "setup_refusal"})
 MAX_TIMEOUT_MS = 5_400_000  # 90 minutes: A2's real wait past a 3,590-second run deadline, with margin
 CONTROL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
@@ -132,6 +132,17 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
     """Everything that makes a scenario file unreadable or self-contradictory; empty when it is sound."""
     if not isinstance(scenario, dict) or set(scenario) - TOP_KEYS or scenario.get("name") != name:
         return ["the file must be an object with name (equal to the file name), about, stub, steps and optional needs, timeoutMs, fixture"]
+    if "setup_refusal" in scenario:
+        if (
+            set(scenario) != {"name", "about", "stub", "steps", "setup_refusal"}
+            or scenario["setup_refusal"] != "lock_contention"
+            or not isinstance(scenario.get("about"), str)
+            or not scenario["about"]
+            or scenario["stub"] != {"unused": {"chat": [{"content": "unused"}]}}
+            or scenario["steps"] != []
+        ):
+            return ["setup_refusal requires lock_contention, the unused stub and no steps"]
+        return []
     needs = scenario.get("needs", [])
     if "needs" in scenario and not (
         isinstance(needs, list)

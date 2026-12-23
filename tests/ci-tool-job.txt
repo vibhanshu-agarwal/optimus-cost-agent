@@ -17,6 +17,7 @@ tests/unit/tools/plan1126_runtime_audit/test_shared_primitives.py
 tests/unit/tools/plan1126_runtime_audit/test_shutdown_diagnostics.py
 tests/unit/tools/plan1126_runtime_audit/test_source.py
 tests/unit/tools/test_acp_memory_slot.py
+tests/unit/tools/test_acp_refusal.py
 tests/unit/tools/test_acp_scenario_files.py
 tests/unit/tools/test_acp_suite_slot.py
 tests/unit/tools/test_check_dependency_audit.py

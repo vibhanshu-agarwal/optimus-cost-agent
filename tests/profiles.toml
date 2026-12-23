@@ -5,6 +5,11 @@ schema = "test-profiles-v1"
 
 [[rules]]
 tier = "proc"
+paths = ["tests/unit/tools/test_acp_refusal.py"]
+why = "Two bounded child processes exercise temporary file locks; run outside core-parallel."
+
+[[rules]]
+tier = "proc"
 paths = ["tests/unit/tools/test_check_ruff_format.py"]
 why = "Owns Git fixtures, the locked Ruff process and installed pre-commit hook children; run outside core-parallel."
 

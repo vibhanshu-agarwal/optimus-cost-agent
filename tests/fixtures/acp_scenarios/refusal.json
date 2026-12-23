@@ -1,0 +1,7 @@
+{
+  "name": "refusal",
+  "about": "Typed MCP setup refusal under a bounded approval-lock contention.",
+  "stub": {"unused": {"chat": [{"content": "unused"}]}},
+  "steps": [],
+  "setup_refusal": "lock_contention"
+}

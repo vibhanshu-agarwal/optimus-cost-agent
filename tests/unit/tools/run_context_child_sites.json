@@ -1221,6 +1221,24 @@
    "keyring": {
     "verdict": "fail_backend_in_child_env"
    }
+  },
+  "tests/unit/tools/test_acp_refusal.py::test_lock_helper_releases_on_stdin_close#1": {
+   "mechanism": "python:script_file",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "The isolated helper imports only stdlib and optimus_file_lock, takes its lock path from tmp_path, and cannot open the host approvals store.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
+  "tests/unit/tools/test_acp_refusal.py::test_lock_helper_deadline_releases_without_parent_cooperation#1": {
+   "mechanism": "python:script_file",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "The isolated helper imports only stdlib and optimus_file_lock, takes its lock path from tmp_path, and cannot open the host approvals store.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
   }
  },
  "keyring_verdicts": {
