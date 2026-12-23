@@ -527,7 +527,7 @@ _CASE3: Final = _rules(
         "the digest the row cites",
         "hex:<sha256> of the starter's POM bytes; empty when unknown",
     ),
-    ("release_notes[].basis", "scored", "release_note", "the row's basis label", "`release-note`"),
+    ("release_notes[].basis", "scored", "release_note", "the row's basis label", "`published`"),
 )
 
 _REQUEST_ROOT: Final = "6:$.unmanaged.request_basis.root"

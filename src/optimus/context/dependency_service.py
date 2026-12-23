@@ -1261,7 +1261,7 @@ class DependencySession:
             room = [f"release notes: {left} of {len(notes)} left out: the answer has no room for them"] if left else []
             return replace(
                 out,
-                status="partial" if out.status == "ok" and (limits or room) else out.status,
+                status="partial" if out.status == "ok" and (limits or room or any(note.unknown for note in kept)) else out.status,
                 rows=(*out.rows, *(note.row for note in kept)),
                 citations=merged_citations((*out.citations, *(source for note in kept for source in note.citations))),
                 frontier=(*out.frontier, *limits, *room),
@@ -1387,7 +1387,7 @@ class DependencySession:
         changed = self._changed(estimate.closure, after, bool(added))
         if not changed:
             said = "no changed artifact was identified" if limits else "this change alters no artifact of the runtime path"
-            return replace(empty, rows=(*rows, based(f"impact: {said}", "published")))
+            return replace(empty, rows=(*rows, based(f"impact: {said}", "estimate")))  # two estimates were compared
         assert estimate.selection.module is not None
         folder = posixpath.dirname(estimate.selection.module.path)
         project = self._project_uses(folder, phase, limits)
@@ -1592,7 +1592,7 @@ class DependencySession:
         if not self.run.archive_admissible(fields):
             return "no verified public release"
         if self.run.clock() >= stop_at:
-            return "out of time"
+            return "out of time; ask again to compare more"  # the Gateway keeps what it has read
         try:
             reply = self.run.call(MAVEN_ROUTE, "archive", fields, phase=phase, ready=lambda: self._check_names(phase), until=stop_at)
         except DependencyStop as stop:

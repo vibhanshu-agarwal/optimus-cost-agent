@@ -554,6 +554,21 @@ def test_gradle_does_not_answer_for_a_workspace_the_copy_lacks_a_part_of(session
     assert result is not None and (result.state, result.reason) == (("unresolved", reason) if reason else ("resolved", ""))
 
 
+def test_a_hidden_file_of_an_included_builds_repository_is_missed(session: Session) -> None:
+    """Fable's CP2 review, part A: the included build only gives its name to a module, so none of its tasks is ever asked for."""
+    session.put("settings.gradle", "includeBuild 'logic'\ninclude 'app'\n")
+    session.put("logic/settings.gradle", "rootProject.name = 'logic'\n")
+    session.put(
+        "logic/build.gradle", "plugins { id 'java-library' }\ngroup = 'org.example'\nrepositories { maven { url = uri('repo') } }\n"
+    )
+    session.put("logic/repo/readme", "")
+    session.put("logic/repo/hidden/a-1.pom", "")
+    session.put("app/build.gradle", GRADLE.format("implementation 'org.example:logic:1'"))
+    session.put(".gitignore", "logic/repo/hidden/\n")
+    _, result = session.run(HOST_TASK)
+    assert result is not None and (result.state, result.reason) == ("unresolved", "hidden_marker")
+
+
 @pytest.mark.parametrize(
     ("ivy", "reason"),
     [

@@ -378,7 +378,7 @@ CHILD = "<parent><groupId>org.y</groupId><artifactId>top</artifactId><version>1<
         ({"w/sub/pom.xml": COMPILER}, ""),  # no module of this build
         ({"w/pom.xml": CHILD}, ""),  # its parent is not here; Maven says so
         ({"w/pom.xml": CHILD, "home/.m2/repository/org/y/top/1/top-1.pom": COMPILER}, "other_jdk"),
-        ({"w/pom.xml": CHILD, "home/.m2/repository/org/y/top/1/top-1.pom": "<"}, "pom_unread"),
+        ({"w/pom.xml": CHILD, "home/.m2/repository/org/y/top/1/top-1.pom": "<"}, "repository_pom"),
         ({"w/pom.xml": CHILD.replace(">1<", ">../1<")}, "pom_unread"),
         ({"w/pom.xml": CHILD.replace("<relativePath/>", "<relativePath>parent-pom.xml</relativePath>")}, "pom_unread"),
         ({"w/pom.xml": CHILD.replace("<relativePath/>", ""), "pom.xml": ""}, "parent_unread"),  # above the workspace
@@ -524,7 +524,7 @@ def test_a_file_that_the_pom_of_a_dependency_looks_for_must_be_absent(
     pom.write_bytes(POM.replace("</project>", f"{more}</project>").encode(encoding))
     assert len({plain, without, fake.bound(line).binding}) == 3
     fake.put(tmp_path / marker, "")
-    assert refused(fake, line) == "outside_maven"
+    assert refused(fake, line) == "repository_pom"
 
 
 @pytest.mark.parametrize(
@@ -553,7 +553,7 @@ def test_a_file_that_cannot_change_a_dependency_does_not_refuse(fake: Fake, tmp_
 def test_a_dependency_that_does_not_say_plainly_where_it_looks_refuses(fake: Fake, tmp_path: Path, path: str) -> None:
     more = ON_A_FILE.format(path).replace("</activation>", f"</activation>{BROUGHT}")
     fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
 
 
 def test_the_run_goes_on_as_if_the_file_were_absent_whatever_appears(fake: Fake, tmp_path: Path) -> None:
@@ -591,7 +591,7 @@ def test_a_parents_path_that_only_a_childs_property_leads_out_refuses(fake: Fake
     assert fake.bound(MAVEN).binding
     child = CHILD + "<properties><where>/opt</where></properties>"
     fake.put(repository / "lib/1/lib-1.pom", POM.replace("</project>", f"{child}</project>"))
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
 
 
 def test_an_old_pom_with_a_name_of_html_is_read_as_maven_reads_it(fake: Fake, tmp_path: Path) -> None:
@@ -599,7 +599,7 @@ def test_an_old_pom_with_a_name_of_html_is_read_as_maven_reads_it(fake: Fake, tm
     fake.put(tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom", POM.replace("</project>", f"{more}</project>"))
     assert fake.bound(MAVEN).binding
     fake.put(fake.home / "\u00f8.jar", "")
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
 
 
 @pytest.mark.parametrize("path", ["{}", "<![CDATA[{}]]>"])
@@ -615,7 +615,7 @@ def test_a_childs_property_counts_however_its_parent_is_written(fake: Fake, tmp_
     assert fake.bound(MAVEN).binding
     child = CHILD.replace("<artifactId>top<", "<artifactId>mid<") + "<properties><where>/opt</where></properties>"
     fake.put(repository / "lib/1/lib-1.pom", POM.replace("</project>", f"{child}</project>"))
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
 
 
 def test_a_name_of_html_in_plain_text_is_itself() -> None:
@@ -666,7 +666,7 @@ def test_a_link_to_the_jdk_from_elsewhere_is_not_the_jdk(fake: Fake, tmp_path: P
     fake.run(fake.bound(MAVEN))
     assert seen and named not in seen[0]
     fake.put(jdk / "bin/none.jar", "")
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
 
 
 def test_the_poms_of_a_run_are_bounded(fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -706,9 +706,9 @@ def test_a_folder_that_appears_in_the_jdk_switches_nothing(fake: Fake, tmp_path:
 @pytest.mark.parametrize(
     ("data", "reason"),
     [
-        (ON_A_FILE.format("/opt/x").encode("cp037"), "pom_unread"),  # Maven reads it
-        ("<projec\u0167>".encode("utf-16"), "pom_unread"),
-        (b"<project><parent>", "pom_unread"),
+        (ON_A_FILE.format("/opt/x").encode("cp037"), "repository_pom"),  # Maven reads it
+        ("<projec\u0167>".encode("utf-16"), "repository_pom"),
+        (b"<project><parent>", "repository_pom"),
         (b"<html><p>The page is missing<br></html>", ""),
         (b"", ""),
     ],
@@ -726,12 +726,12 @@ def test_a_pom_that_only_maven_can_read_refuses(fake: Fake, tmp_path: Path, data
 def test_a_pom_with_very_many_paths_or_parents_refuses(fake: Fake, tmp_path: Path) -> None:
     repository = tmp_path / "home/.m2/repository/org/y"
     fake.put(repository / "lib/1/lib-1.pom", POM.replace("</project>", SDK.format("/opt/x") * 1_001 + "</project>"))
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
     fake.put(repository / "lib/1/lib-1.pom", POM.replace("</project>", f"{SDK.format('/opt/x')}{CHILD}</project>"))
     for place in range(1, 40):
         above = CHILD.replace("<version>1<", f"<version>{place + 1}<")
         fake.put(repository / f"top/{place}/top-{place}.pom", POM.replace("</project>", f"{above}</project>"))
-    assert refused(fake, MAVEN) == "pom_unread"
+    assert refused(fake, MAVEN) == "repository_pom"
     fake.put(repository / "lib/1/lib-1.pom", POM)
     assert fake.bound(MAVEN).binding
     fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{CHILD}</project>"))
@@ -912,7 +912,7 @@ def test_a_property_with_a_name_of_the_hosts_settles_nothing(fake: Fake, tmp_pat
     more = SDK.format(f"${{{name}}}/com/x.jar") + f"<properties><{name}>/opt/unused</{name}></properties>"
     pom = tmp_path / "home/.m2/repository/org/y/lib/1/lib-1.pom"
     fake.put(pom, POM.replace("</project>", f"{more}</project>"))
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
     fake.put(pom, POM)
     fake.put(fake.root / "pom.xml", POM.replace("</project>", f"{more.replace('/opt/unused', 'lib')}</project>"))
     assert refused(fake, MAVEN) == "outside_maven"
@@ -964,7 +964,7 @@ def test_a_jdk_in_the_persons_home_is_not_in_the_runs(fake: Fake, tmp_path: Path
     fake.put(pom, POM.replace("</project>", f"{SDK.format(f'{jdk.as_posix()}/./release')}</project>"))
     assert fake.bound(MAVEN).binding
     fake.put(pom, POM.replace("</project>", f"{SDK.format(f'{by}/.jdks/21/release')}</project>"))
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
 
 
 def _jdk(fake: Fake) -> Path:
@@ -988,7 +988,7 @@ def test_a_linked_folder_of_the_repository_is_looked_at_as_it_is_copied(fake: Fa
     fake.run(fake.bound(MAVEN))
     assert seen and "/opt/x" not in seen[0]
     fake.put(tmp_path / "shared/lib/1/lib-1.pom", POM.replace("</project>", f"{more.replace('/opt/x', '${user.name}/x')}</project>"))
-    assert refused(fake, MAVEN) == "outside_maven"
+    assert refused(fake, MAVEN) == "repository_pom"
 
 
 def test_maven_runs_with_an_empty_home(fake: Fake) -> None:
@@ -1476,23 +1476,103 @@ def test_a_deadline_that_passes_as_the_tool_ends_does_not_say_nothing_ran(fake: 
     assert fake.run(recipe, deadline=now + 60).state == "resolved"
 
 
-def test_a_copy_that_cannot_be_removed_is_said(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    def held(_path: object) -> None:
-        raise PermissionError(13, "held")
+def test_a_copy_that_cannot_be_removed_is_said(fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def held(path: Any, *args: Any, **more: Any) -> None:
+        if os.fspath(path).endswith("held"):
+            raise PermissionError(13, "held")
+        unlink(path, *args, **more)
 
-    recipe = fake.bound(MAVEN)
-    monkeypatch.setattr("shutil.rmtree", held)
+    recipe, unlink = fake.bound(MAVEN), os.unlink
+    fake.during = lambda: fake.put(Path(fake.runs[-1][0].scratch, "out/held"), "")
+    monkeypatch.setattr(os, "unlink", held)
     monkeypatch.setattr(dependency_native, "_CLEANUP_SECONDS", 0)
     left = "; its copy of the workspace could not be removed from the temporary folder: optimus-native-"
     with pytest.raises(CommandStopped) as stopped:  # what it found is said, and what it left is an effect
         fake.run(recipe)
     assert str(stopped.value).startswith(f"resolved: 1 selected components{left}")
     assert (stopped.value.outcome, _failure_terminal(stopped.value)) == ("files_left", "failed_effect_unknown")
+    scratch = Path(fake.runs[-1][0].scratch)
+    assert (scratch / "out/held").exists() and not (scratch / "work").exists()  # the rest of it goes
     fake.exit = 1
     with pytest.raises(CommandStopped, match="could not be removed"):
         fake.run(recipe)
+    stop: list[bool] = []
+    keep, fake.during = fake.during, lambda: (keep(), stop.append(True))
     with pytest.raises(CommandStopped, match="could not be removed"):
-        fake.run(recipe, cancelled=lambda: True)
+        fake.run(recipe, cancelled=lambda: bool(stop))
+
+
+def test_the_card_says_what_a_check_can_do(fake: Fake) -> None:
+    """Fable's CP2 review, part A, minor 5."""
+    said = {}
+    for line in (MAVEN, BUILD, GRADLE):
+        recipe = parse_recipe(("recipe", *line.split()))
+        assert recipe is not None
+        said[line] = fake.checks.bind(recipe)[1]
+    assert all("Your environment variables are not passed to it" in card and "through copies and links" in card for card in said.values())
+    assert [("can read and write files outside the copy" in said[line]) for line in (MAVEN, BUILD, GRADLE)] == [False, True, True]
+    assert ".gradle and " in said[GRADLE].replace("\\", "/") and ".m2/repository through" in said[GRADLE].replace("\\", "/")
+
+
+@pytest.mark.parametrize("line", [MAVEN, GRADLE])
+def test_looking_through_the_caches_ends_in_time(fake: Fake, monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    """Fable's CP2 review, part A, major 3: the plan waits for it, and a person's repository has no limit."""
+    monkeypatch.setattr(dependency_native, "_BIND_SECONDS", 0)
+    assert refused(fake, line) == "bind_late"
+
+
+def test_the_copies_of_checks_that_ended_with_their_process_are_removed(fake: Fake, tmp_path: Path) -> None:
+    old, new, others = (tmp_path / "scratch" / name for name in ("optimus-native-old", "optimus-native-new", "company"))
+    for folder in (old, new, others):
+        fake.put(folder / "work/A.java", "")
+    fake.put(tmp_path / "mine/kept", "")
+    _folder_link(old / "link", tmp_path / "mine")
+    for folder in (old, others):
+        os.utime(folder, (time.time() - 90_000,) * 2)
+    fake.run(fake.bound(MAVEN))
+    assert (old.exists(), new.exists(), others.exists(), (tmp_path / "mine/kept").exists()) == (False, True, True, True)
+
+
+@pytest.mark.parametrize("line", [MAVEN, GRADLE, "uv-import module=. import=x"])
+def test_no_tool_is_taken_from_the_workspace(fake: Fake, monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    """Fable's CP2 review, part A, major 2: Windows looks into the process's own folder first, and an IDE starts it in the workspace."""
+    end = {"win32": ".cmd"}.get(sys.platform, "")
+    for name in ("mvn", "gradle", "uv", "java"):
+        for folder in ("", "tools/bin/"):
+            fake.put(fake.root / f"{folder}{name}{end}", "x")
+            (fake.root / f"{folder}{name}{end}").chmod(0o755)
+    for path in ("bin/java", "bin/java.exe", "release"):
+        fake.put(fake.root / "tools" / path, 'JAVA_VERSION="21"\n')
+    fake.put(fake.root / "tools/lib/gradle-gradle-cli-main-9.4.1.jar", "")
+    for path in ("pyproject.toml", "uv.lock"):
+        fake.put(fake.root / path, "")
+    monkeypatch.chdir(fake.root)
+    own = {"PATH": os.pathsep.join(["", ".", "tools/bin", str(fake.root / "tools/bin")])}
+    fake.checks = NativeChecks(workspace_root=fake.root, environ={**fake.environ, **own, "GRADLE_HOME": str(fake.root / "tools")})
+    assert refused(fake, line) == {MAVEN: "no_maven", GRADLE: "no_gradle"}.get(line, "no_uv")
+    if line == MAVEN:
+        fake.checks = NativeChecks(workspace_root=fake.root, environ={**fake.environ, "JAVA_HOME": str(fake.root / "tools")})
+        assert refused(fake, line) == "no_jdk"
+        behind_it = {**fake.environ, "PATH": f"{own['PATH']}{os.pathsep}{fake.environ['PATH']}"}
+        fake.checks = NativeChecks(workspace_root=fake.root, environ=behind_it)
+        assert fake.bound(line).binding  # the installed one, further on
+
+
+def test_the_documentation_of_a_gradle_distribution_is_not_compared(fake: Fake) -> None:
+    """Fable's CP2 review, part A, minor 8: an `-all` distribution has more files than the limit."""
+    before = fake.bound(GRADLE).binding
+    fake.put(fake.tools / "gradle/docs/a.html", "x")
+    fake.put(fake.tools / "gradle/src/core/A.java", "x")
+    assert fake.bound(GRADLE).binding == before
+    fake.put(fake.tools / "gradle/lib/docs/a.jar", "x")
+    assert fake.bound(GRADLE).binding != before
+
+
+def test_another_maven_3_is_named_when_it_loads_the_plugin_differently(fake: Fake) -> None:
+    fake.log = f"[DEBUG] Populating class realm plugin>{TREE_PLUGIN}\n[DEBUG]   Included: org.other:lib:jar:1\n"
+    assert fake.run(fake.bound(MAVEN)).reason == "plugin_changed"
+    (fake.tools / "mvn/lib/maven-core-3.9.6.jar").rename(fake.tools / "mvn/lib/maven-core-3.9.9.jar")
+    assert fake.run(fake.bound(MAVEN)).reason == "maven_version"
 
 
 def test_settings_that_change_while_it_runs_leave_no_result(fake: Fake) -> None:
@@ -1849,7 +1929,7 @@ def test_a_copy_left_behind_is_an_effect(fake: Fake, monkeypatch: pytest.MonkeyP
     recipe = fake.bound(MAVEN)
     fake.put(fake.root / "late.txt", "x")
     if held:
-        monkeypatch.setattr("shutil.rmtree", lambda _path: (_ for _ in ()).throw(PermissionError(13, "held")))
+        monkeypatch.setattr("shutil.rmtree", lambda _path, onexc: onexc(None, _path, PermissionError(13, "held")))
         monkeypatch.setattr(dependency_native, "_CLEANUP_SECONDS", 0)
     with pytest.raises(CommandStopped) as stopped:
         fake.run(recipe)

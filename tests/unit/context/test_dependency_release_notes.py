@@ -27,7 +27,7 @@ WEB, MVC = f"{BOOT}:spring-boot-starter-web:4.0.0", f"{BOOT}:spring-boot-starter
 ROW = "release note: " + WEB + ": "
 CONFIRMED = (
     ROW + f"deprecated in favor of spring-boot-starter-webmvc (POM sha256 {NOTE_SHA}, observed 2027-01-15T08:00:00.000Z); "
-    f"{MVC} verified on Central [basis: release-note]"
+    f"{MVC} verified on Central [basis: published]"
 )
 PARENT = pom(
     f"{BOOT}:spring-boot-starter-parent:4.0.0",
@@ -83,7 +83,7 @@ def test_advice_cites_the_starters_own_note_and_proves_the_replacement_separatel
     note = f"https://central.sonatype.com/artifact/{BOOT}/spring-boot-starter-web/4.0.0"
     assert (note, "2027-01-15T08:00:00.000Z", False, False) in cited
     assert (note.replace("starter-web/", "starter-webmvc/"), "", True, False) in cited
-    assert result.bases[result.rows.index(CONFIRMED)] == "release-note"
+    assert result.bases[result.rows.index(CONFIRMED)] == "published"
 
 
 def test_a_gradle_build_reads_the_same_note(tmp_path: Path) -> None:
@@ -414,7 +414,8 @@ def test_a_note_without_proof_is_unknown_and_echoes_nothing_it_said(
     with _online(*served, absent=WEB if web is None else None) as used:
         result = _advice(used, tmp_path)
     (row,) = _notes(result)
-    assert row.startswith(ROW + "unknown: ") and reason in row and row.endswith(" [basis: release-note]")
+    assert row.startswith(ROW + "unknown: ") and reason in row and row.endswith(" [basis: published]")
+    assert result.status == "partial"  # what was asked is not all known
     text = render(result, 8192)
     assert "IGNORE" not in text and "ignore.." not in text and "not deprecated" not in text
     assert "deprecated in favor of spring-boot-starter" not in "".join(_notes(result))
@@ -448,7 +449,7 @@ def test_a_note_older_than_the_central_receipt_limit_is_unknown_and_stale(tmp_pa
         used.client._wall_ms = lambda: NOW_MS + 24 * 3_600_000
         later = session.advice(phase="explicit")
     (row,) = _notes(later)
-    assert row == ROW + "unknown: the POM was observed 24 h ago or more [basis: release-note]"
+    assert row == ROW + "unknown: the POM was observed 24 h ago or more [basis: published]"
     assert [c.stale for c in later.citations if c.source == note.source] == [True]
 
 

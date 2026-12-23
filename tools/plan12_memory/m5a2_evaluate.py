@@ -63,12 +63,15 @@ CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8", "gradle-inventory", "uv-
 PENDING_SLICES: Final = (
     "Task 10: the corpus projections, and the operation-table cells no form scores yet: uv why, conflicts and diff; Gradle and uv"
     " advisories, compatibility, advice and lookup",
+    "Task 10: the project impact of an upgrade (Task 5) and the imports an answer grounds (Task 6): no form scores either",
 )
 PILOT_KINDS: Final = ("4", "5", "6", "7", "gradle-inventory", "uv-inventory", "support")  # each needs a passing form
 PILOT_OWED: Final = (  # Fable's pilot review, finding 3: no public form rehearses these, and sealing needs one
     "Task 10: a public form for case 1",
     "Task 10: a public form for case 3",
     "Task 10: a public form for case 2's notes and coverage",
+    "Task 10: public forms for impact and grounding, and the operation table's `estimate` cell for Maven advice, which an impact that"
+    " finds no change carries",
 )
 NATIVE_KEYS: Final = {  # one independent native run, projected by whoever ran it
     "schema": str,
@@ -115,6 +118,13 @@ class Verified:
 def _head_blob(repository: Path, path: str) -> bytes:
     """The bytes HEAD tracks at `path` (raises when HEAD has none)."""
     return subprocess.run(["git", "-C", str(repository), "cat-file", "blob", f"HEAD:{path}"], capture_output=True, check=True).stdout
+
+
+def _changed_files(repository: Path) -> str:
+    """What differs from HEAD of all that a run executes or is pinned by: the pins name HEAD's bytes, and Python runs the files'."""
+    bound = ("src", "tools/plan12_memory", "uv.lock", "pyproject.toml")
+    command = ["git", "-C", str(repository), "status", "--porcelain", "--untracked-files=all", "--", *bound]
+    return " ".join(subprocess.run(command, capture_output=True, text=True, check=True).stdout.split())
 
 
 def _codec_blob(repository: Path) -> str:
@@ -181,8 +191,8 @@ def _manifest_shape(manifest: Any) -> None:
     if "gold" in manifest:
         gold = manifest["gold"]
         path = _relative(gold.get("kit_path")) if isinstance(gold, dict) else None
-        if set(gold) != KIT_ENTRY or path is None or path.parts[0] in ("reseal", "seal") or str(path) == m5a1.GOLD_KIT_PATH:
-            raise Refused("manifest gold must be a fresh kit-relative pin outside reseal/ and seal/")
+        if set(gold) != KIT_ENTRY or path is None or {"reseal", "seal", "sealed"} & {*path.parts} or str(path) == m5a1.GOLD_KIT_PATH:
+            raise Refused("manifest gold must be a fresh kit-relative pin outside reseal/, seal/ and sealed/")
 
 
 def _contract_shape(contract: Any, manifest: Mapping[str, Any]) -> None:
@@ -378,6 +388,8 @@ def load(manifest_path: Path, contract_path: Path, kit: Path, repository: Path, 
             control_bytes[name], controls[name] = data, parsed
         else:
             native[name] = parsed
+    changed = _changed_files(repository)
+    custody["code"] = f"not HEAD's: {changed}" if changed else "PASS"
     custody["codec"] = "PASS" if f"git:{_codec_blob(repository)}" == manifest["codec"] else "substituted"
     bodies = _bodies(index, kit, custody)
     roots = _roots(index, bodies, kit, custody)
@@ -805,6 +817,8 @@ def conventions(case_id: str, record: Mapping[str, Any]) -> list[tuple[str, str]
     gate = record.get("full_case_gate")
     if case_id == "1" and isinstance(gate, str) and codec2.code_for("case_gate", gate) != codec2.case1_gate(record):
         out.append(("support", "$.full_case_gate disagrees with the record's own fields"))
+    if case_id == "3" and any(claim.get("basis") != "published" for claim in record.get("release_notes", ())):
+        out.append(("labels", "$.release_notes has a basis other than published"))  # a plain field: `split_bases` never sees it
     if case_id in ("gradle-inventory", "uv-inventory"):  # slice 4b (finding 3): a wrong claim both sides share still fails
         raw = record.get("coverage")
         complete = isinstance(raw, str) and codec2.code_for("coverage", raw) == "complete"
@@ -874,7 +888,8 @@ def mirror_cell(case: str) -> Sequence[Sequence[str]]:
 
 def row_labels(rows: Iterable[str]) -> list[str]:
     """The distinct answer kinds and bases of an operation's rendered rows; a row with no basis label is `unlabelled`, whose
-    basis no cell admits (finding 2: the operation-table gate needs the rows' own bases, which the closures do not carry)."""
+    basis no cell admits (finding 2: the operation-table gate needs the rows' own bases, which the closures do not carry). A set: one
+    row's wrong label is not seen when another row carries the same one rightly."""
     out = set()
     for row in rows:
         match = _ROW_BASIS.search(row)
@@ -1234,6 +1249,8 @@ def _note_rows(loaded: Verified, form: Mapping[str, Any]) -> list[str]:
         opened = _graph_session(loaded, form)
     with opened as (session, _record):
         result = session.advice(phase="explicit")
+    if result.status == "failed":
+        raise Unprojected("the advice failed: its silence is no claim")
     return [row for row in result.rows if row.startswith("release note: ")]
 
 
@@ -1412,7 +1429,7 @@ def _note_claim_rejections(base: Mapping[str, Any]) -> list[_Run]:
         ("verdict-flipped", {"verdict": "unknown" if first.get("verdict") == "deprecated" else "deprecated"}),
         ("replacement-changed", {"replacement": f"{first.get('replacement', '')}.x"}),
         ("note-digest-changed", {"note_sha256": "hex:" + "0" * 64}),
-        ("basis-called-published", {"basis": "published"}),
+        ("basis-changed", {"basis": "declared"}),
     )
     out = [(name, _with(base, "release_notes", _changed_entry(lambda c: True, **change)), "release_note") for name, change in changes]
     return [*out, ("claim-dropped", _with(base, "release_notes", lambda c: c[1:]), "release_note")]
@@ -1742,6 +1759,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.output.exists():
         raise Refused(f"{args.output} exists: every run writes a fresh record")
     if args.phase == "qualification":
+        if owed := (*PENDING_SLICES, *PILOT_OWED):
+            raise Refused(f"nothing is opened while work is owed: {'; '.join(owed)}")
         raise Refused("the qualification phase lands in CP3 with cp3.json (Plan 12.18 Task 11); nothing is opened here")
     loaded = load(args.manifest, args.contract, args.kit, Path.cwd(), output=args.output)
     report = rehearsal(loaded, args.output)

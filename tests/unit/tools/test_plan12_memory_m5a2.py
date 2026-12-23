@@ -98,6 +98,7 @@ def _head(monkeypatch: pytest.MonkeyPatch) -> None:
     """HEAD holds the manifest as written and the codec the manifest pins, unless a test says otherwise."""
     monkeypatch.setattr(ev2, "_head_blob", lambda repository, path: (repository / path).read_bytes())
     monkeypatch.setattr(ev2, "_codec_blob", lambda repository: "c" * 40)
+    monkeypatch.setattr(ev2, "_changed_files", lambda repository: "")
 
 
 def _load(repo: Path, kit: Path, output: Path | None = None) -> ev2.Verified:
@@ -216,7 +217,16 @@ def test_a_contract_pinning_another_corpus_index_refuses(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize(
-    "kit_path", ["reseal/other/gold.json", "seal/gold.json", "../elsewhere/gold.json", "/abs/gold.json", "a\\gold.json"]
+    "kit_path",
+    [
+        "reseal/other/gold.json",
+        "seal/gold.json",
+        "kit/reseal/gold.json",
+        "kit/sealed/gold.json",
+        "../elsewhere/gold.json",
+        "/abs/gold.json",
+        "a\\gold.json",
+    ],
 )
 def test_a_gold_pin_outside_the_fresh_kit_refuses_even_when_the_digests_pair(tmp_path: Path, kit_path: str) -> None:
     """The contract pairs the manifest's gold digest, so only the path can refuse (Fable finding 7)."""
@@ -241,8 +251,11 @@ def test_the_cli_refuses_to_qualify_and_reports_unscored_cases(tmp_path: Path, m
     repo, kit, _ = _world(tmp_path)
     monkeypatch.chdir(repo)
     args = ["--manifest", MANIFEST, "--contract", "fixtures/contract.json", "--kit", str(kit)]
-    with pytest.raises(ev2.Refused, match="CP3"):
-        ev2.main([*args, "--phase", "qualification", "--output", str(tmp_path / "q.json")])
+    for done, reason in (((), "impact and grounding"), (("PILOT_OWED",), "Task 6"), (("PILOT_OWED", "PENDING_SLICES"), "CP3")):
+        with monkeypatch.context() as patched, pytest.raises(ev2.Refused, match=reason):  # never while anything is owed
+            for name in done:
+                patched.setattr(ev2, name, ())
+            ev2.main([*args, "--phase", "qualification", "--output", str(tmp_path / "q.json")])
     assert ev2.main([*args, "--phase", "rehearsal", "--output", str(tmp_path / "r.json")]) == 1  # slices still to come
     report = json.loads((tmp_path / "r.json").read_bytes())
     assert report["gold_opened"] is False and report["cases"]["3"] == f"UNRUN: {ev2.PENDING_SLICES[0]}"
@@ -252,6 +265,34 @@ def test_the_cli_refuses_to_qualify_and_reports_unscored_cases(tmp_path: Path, m
 
 
 _REAL_HEAD_BLOB = ev2._head_blob
+_REAL_CHANGED_FILES = ev2._changed_files
+
+
+def test_code_that_differs_from_head_is_never_scored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable's CP2 review, part B, major 4: the pins name HEAD's bytes, and Python runs the files'."""
+    import subprocess
+
+    def git(*words: str) -> None:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath="]
+        subprocess.run(["git", *identity, *words], cwd=repo, check=True, capture_output=True, timeout=60)
+
+    repo, kit, _ = _world(tmp_path)
+    codec = repo / ev2.CODEC_PATH
+    _write(codec, b"A = 1\n")
+    _write(repo / "src/x.py", b"")
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "x")
+    monkeypatch.setattr(ev2, "_changed_files", _REAL_CHANGED_FILES)
+    assert _load(repo, kit).custody["code"] == "PASS"
+    _write(repo / "notes.txt", b"")  # nothing runs it
+    assert _load(repo, kit).custody["code"] == "PASS"
+    for path in (codec, repo / "src/new.py"):
+        _write(path, b"A = 2\n")
+        with pytest.raises(ev2.Refused, match="code"):
+            _load(repo, kit)
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
 
 
 def test_the_real_anchor_reads_the_head_blob_not_the_working_file() -> None:
@@ -781,10 +822,11 @@ RENDERERS = {
     ("src/optimus/context/dependency_service.py", "<module>"): [("advisories", "gradle")],  # NATIVE_ONLY_GRAPH
     ("src/optimus/context/dependency_service.py", "_impact"): [("advice", "maven")],  # Plan 12.18 Task 5: Maven only
     ("src/context_engine/dependency_impact.py", "impact_rows"): [("advice", "maven")],
+    ("src/optimus/context/dependency_release_notes.py", "_note"): [("advice", "maven"), ("advice", "gradle")],
 }
-# Task 8: the release-note rows carry their own basis, outside the frozen table: case 3's `basis` leaf is its one carrier
-# (no cell is judged for it), so the table and the pinned forms bound to it stay as they were.
-CASE_BASES = {("src/optimus/context/dependency_release_notes.py", "_note"): "release-note"}
+# Impact that finds no change rests on two estimates (Fable's CP2 review, part B, major 2). The table has no cell for that basis yet,
+# and adding one unbinds the author's forms: Task 10's round adds it, as PILOT_OWED says.
+OWED_CELLS = {("_impact", "estimate")}
 # advisories_result takes its basis from the caller: Maven's estimate (its default) or a lock (Gradle, uv)
 ADVISORY_BASES = {"maven": "estimate", "gradle": "lock", "uv": "lock"}
 
@@ -820,16 +862,19 @@ def test_every_basis_a_product_renderer_emits_lies_in_its_frozen_cell() -> None:
         assert bases, (path, name)
         for operation, ecosystem in cells:
             cell = {tuple(pair) for pair in codec2.OPERATION_TABLE[operation][ecosystem]}
-            for basis in bases - {"native"}:  # no cell has it: only a matching native report upgrades one, and an evaluation keeps none
+            owed = {basis for renderer, basis in OWED_CELLS if renderer == name}
+            assert not owed & {basis for basis, _kind in cell} and owed <= bases
+            for basis in (
+                bases - owed - {"native"}
+            ):  # no cell has it: only a matching native report upgrades one, and an evaluation keeps none
                 assert (basis, "unknown") in cell, (name, operation, ecosystem, basis)
     for ecosystem, basis in ADVISORY_BASES.items():
         assert (basis, "answer") in {tuple(p) for p in codec2.OPERATION_TABLE["advisories"][ecosystem]}
-    for (path, name), basis in CASE_BASES.items():
-        assert _emitted(path, name) == {basis} and basis not in codec2.BASES
-        assert codec2.RULES["3:$.release_notes[].basis"].encoding == f"`{basis}`"
+    assert codec2.RULES["3:$.release_notes[].basis"].encoding == "`published`"
+    assert "`estimate` cell for Maven advice" in " ".join(ev2.PILOT_OWED)
     # every renderer that emits a basis is mapped: a new one fails here until it has a cell
-    mapped = {name for _path, name in (*RENDERERS, *CASE_BASES)}
-    for path in {path for path, _name in (*RENDERERS, *CASE_BASES)}:
+    mapped = {name for _path, name in RENDERERS}
+    for path in {path for path, _name in RENDERERS}:
         tree = ast.parse(Path(path).read_text(encoding="utf-8"))
         for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name not in ("based", "advisories_result")):
             assert fn.name in mapped or not _emitted(path, fn.name), (path, fn.name)
@@ -2316,7 +2361,7 @@ def _note_world(tmp: Path, *, captured: str = f"{BOOT}:spring-boot:4.1.3", **con
 
 def _note_form(controls: dict[str, dict[str, Any]]) -> dict[str, Any]:
     [body] = [row["reply_body"] for row in controls["models"]["payload"] if row["url"] == _url(WEB)]
-    claim = {"starter": WEB, "verdict": "deprecated", "replacement": MVC, "note_sha256": _hex(body.encode()), "basis": "release-note"}
+    claim = {"starter": WEB, "verdict": "deprecated", "replacement": MVC, "note_sha256": _hex(body.encode()), "basis": "published"}
     return {**FORM, "mirrors": "3", "release_notes": [claim]}
 
 
@@ -2345,9 +2390,25 @@ def test_case_3_projects_the_products_note_rows_and_scores_them(tmp_path: Path) 
 def test_case_3_reads_a_note_it_cannot_prove_as_unknown(tmp_path: Path) -> None:
     loaded = _note_world(tmp_path, web_note="(deprecated in favor of spring-boot-starter-web)")
     record = ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
-    assert record == {
-        "release_notes": [{"starter": WEB, "verdict": "unknown", "replacement": "", "note_sha256": "", "basis": "release-note"}]
-    }
+    assert record == {"release_notes": [{"starter": WEB, "verdict": "unknown", "replacement": "", "note_sha256": "", "basis": "published"}]}
+
+
+def test_case_3_refuses_another_basis_even_when_both_sides_agree(tmp_path: Path) -> None:
+    form = _note_form(_note_controls())
+    assert ev2.conventions("3", form) == []
+    form["release_notes"][0]["basis"] = "declared"
+    assert [gate for gate, _fault in ev2.conventions("3", form)] == ["labels"]
+
+
+def test_case_3_never_takes_a_failed_advice_for_silence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from context_engine.dependency_evidence import OperationResult
+
+    loaded = _note_world(tmp_path)
+    monkeypatch.setattr(
+        "optimus.context.dependency_service.DependencySession.advice", lambda *_a, **_k: OperationResult("advice", "failed")
+    )
+    with pytest.raises(ev2.Unprojected, match="failed"):
+        ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
 
 
 def test_case_3_regression_controls_each_fail_the_scorer(tmp_path: Path) -> None:
@@ -2360,7 +2421,7 @@ def test_case_3_regression_controls_each_fail_the_scorer(tmp_path: Path) -> None
             "replacement-changed",
             "note-digest-changed",
             "claim-dropped",
-            "basis-called-published",
+            "basis-changed",
             "replacement-missing",
             "note-withdrawn",
             "displayed-name-changed",

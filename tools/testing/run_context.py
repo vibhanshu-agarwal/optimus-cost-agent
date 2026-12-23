@@ -66,7 +66,8 @@ _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 
 # Frozen ceilings on one run's streams. A stream that reaches its ceiling stops and the record says so.
-MAX_STREAM_RECORDS = {"nodes": 40_000, "phases": 60_000, "samples": 5_000}
+# Phases are three for each node (setup, call, teardown), so the phase stream never stops before the node stream.
+MAX_STREAM_RECORDS = {"nodes": 40_000, "phases": 3 * 40_000, "samples": 5_000}
 # Entries whose append failed for a reason outside the entry itself wait here for the next append.
 MAX_PENDING_ENTRIES = 2_000
 

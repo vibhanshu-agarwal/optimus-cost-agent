@@ -48,6 +48,10 @@ class Note:
     citations: tuple[Citation, ...] = ()
     models: tuple[tuple[str, str], ...] = ()  # each POM read for it, and its sha256
 
+    @property
+    def unknown(self) -> bool:
+        return ": unknown: " in self.row
+
 
 # coordinates -> each one's verified POM, or the stable reason it was not read
 Reader = Callable[[list[Coordinate]], Mapping[Coordinate, NoteRead | str]]
@@ -131,4 +135,4 @@ def _stale(note: NoteRead, now_ms: int) -> bool:
 
 
 def _note(identity: Coordinate, said: str, source: Citation | None = None, models: tuple[tuple[str, str], ...] = ()) -> Note:
-    return Note(based(f"release note: {identity}: {said}", "release-note"), () if source is None else (source,), models)
+    return Note(based(f"release note: {identity}: {said}", "published"), () if source is None else (source,), models)

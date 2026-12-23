@@ -72,6 +72,7 @@ from optimus.runtime.process_tree import MAX_OUTPUT_FILE_BYTES, CommandStopped
 
 _log = logging.getLogger(__name__)
 
+REVIEWED_MAVEN: Final = "3.9.6"
 MAX_FILES: Final = 20_000
 MAX_BYTES: Final = 256 * 1024 * 1024
 _MAX_OUTSIDE: Final = 64 * 1024 * 1024  # one file read whole from outside the workspace
@@ -90,6 +91,9 @@ _CHANGING: Final = re.compile(rb"\b(?:is|set)?[cC]hanging\b")  # a Gradle rule c
 _MAX_VERSION_FILES: Final = 1_000  # of one version in the local repository
 _SCRATCH: Final = "{scratch}"  # stands for the run's folder in what the binding covers
 _CLEANUP_SECONDS: Final = 5.0
+_BIND_SECONDS: Final = 120.0  # the run looks through everything again, in its own time
+_PREFIX: Final = "optimus-native-"
+_STALE_SECONDS: Final = 24 * 60 * 60
 _KEY: Final = "odeps:v1:native:"
 _UTC: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
@@ -98,6 +102,7 @@ _EMPTY: Final = {"settings.xml": b"<settings/>", "toolchains.xml": b"<toolchains
 _GRADLES_MAVEN: Final = "Maven settings.xml"  # looked at for Gradle, which is told where the repository lies instead
 _GRADLE_BUILD: Final = ("build.gradle", "build.gradle.kts")
 _GRADLE_ROOT: Final = ("settings.gradle", "settings.gradle.kts")
+_GRADLE_READING: Final = ("docs", "samples", "src")  # for people: an `-all` distribution has them, and no build loads them
 # Files that decide a build and that an ignore rule or the file policy could hide from the copy: the run would then not be this build.
 _BUILD_INPUTS: Final = {
     MAVEN_TREE: ("pom.xml", ".mvn/maven.config", ".mvn/jvm.config", ".mvn/extensions.xml"),
@@ -141,7 +146,7 @@ REASONS: Final = {
     "maven_above": "Maven would take a .mvn folder from above the workspace",
     "other_jdk": "the project, or your Maven settings, can choose another compiler or JDK to compile with",
     "local_repository": "your Maven settings, or a gradle.properties, name a local repository this recipe cannot read",
-    "gradle_jdk": "the Gradle build names its own JDK",
+    "gradle_jdk": "the Gradle build, or your own gradle.properties, names a JDK",
     "no_jdk": "no JDK was found; set JAVA_HOME to one",
     "no_settings": "the Gradle build has no settings file; Gradle would look for one above the workspace",
     "no_maven": "no Maven 3 was found on PATH",
@@ -150,13 +155,16 @@ REASONS: Final = {
     "no_environment": "the project has no .venv, or the Python it was made from is gone",
     "system_packages": "the project's .venv takes packages from the Python it was made from, or does not say that it takes none",
     "tool_unreadable": "an installed tool could not be read in full",
-    "plugin_missing": "the reviewed Maven dependency plugin is not in the local repository",
+    "plugin_missing": f"the reviewed Maven dependency plugin is not in the local repository; `mvn {TREE_PLUGIN}:tree`, run once online, fetches it",
     "plugin_changed": "the project changes what the Maven dependency plugin loads",
+    "maven_version": f"only Maven {REVIEWED_MAVEN} was reviewed, and this one loads the dependency plugin in another way",
     "changing_build": "a plugin or version catalog of the Gradle build comes from a folder that was not looked at",
     "outside_build": "the Gradle build, or a Gradle script of your own, takes in a file or folder outside the workspace, or one it does not name plainly",
     "hidden_marker": "the project uses a file that an ignore rule or the file policy keeps out of the copy",
     "outside_maven": "the Maven build, or your Maven settings, use a file or folder outside the workspace, or one they do not name plainly",
+    "repository_pom": "a POM in Maven's local repository, perhaps another project's, names a file outside the workspace, or cannot be read",
     "local_ivy": "the Gradle build takes modules from an Ivy repository on this computer, which this check does not follow",
+    "bind_late": "looking through the tool and its caches took too long",
     "late": "there was no time left to check what the answer rests on",
     "other_tasks": "the Gradle build adds tasks of its own to this check",
     "filtered": "the project's own plugin settings filter the report",
@@ -284,7 +292,14 @@ class NativeChecks:
         self, recipe: Recipe, *, planned: Mapping[str, bytes] | None = None, check: Callable[[], None] = lambda: None
     ) -> tuple[str, str]:
         """The binding and the line of facts for the plan. `planned` is what the same plan's WRITE or EDIT will leave, by path."""
-        prepared = self._with_caches(self._prepare(replace(recipe, binding=None), planned=planned or {}, check=check), check)
+        until = time.monotonic() + _BIND_SECONDS
+
+        def in_time() -> None:
+            check()
+            if time.monotonic() >= until:
+                raise NativeUnavailable("bind_late")
+
+        prepared = self._with_caches(self._prepare(replace(recipe, binding=None), planned=planned or {}, check=in_time), in_time)
         return prepared.approval, prepared.facts
 
     def current(self, recipe: Recipe, check: Callable[[], None] = lambda: None) -> Prepared:
@@ -551,8 +566,8 @@ class NativeChecks:
         check: Callable[[], None],
         trust_times: bool,
     ) -> _Tool:
-        def tree(folder: Path) -> str:
-            return self._tree_digest(folder, check=check, trust_times=trust_times)
+        def tree(folder: Path, without: tuple[str, ...] = ()) -> str:
+            return self._tree_digest(folder, check=check, trust_times=trust_times, without=without)
 
         if recipe.name == UV_IMPORT:
             return self._uv(root, trust_times=trust_times)
@@ -589,8 +604,8 @@ class NativeChecks:
                 places = _places(repository, user)
             except NativeUnavailable:  # a build that uses Maven Central alone never looks there; no report is kept
                 repository, places = None, _places(user)
-            name, reads = "Gradle", self._shown(user)
-            digests = {"tool": tree(home), "jdk": tree(jdk), "places": places}
+            name, reads = "Gradle", " and ".join(map(self._shown, filter(None, (user, repository))))
+            digests = {"tool": tree(home, _GRADLE_READING), "jdk": tree(jdk), "places": places}
         else:
             home, version, entry = self._maven()
             self._check_mvn_folder(root, kept)
@@ -634,21 +649,33 @@ class NativeChecks:
             repository=repository.as_posix() if repository else "",
         )
 
+    def _installed(self, place: Path) -> bool:
+        """Not a file of the workspace, which is nobody's installed tool."""
+        return not any(one.is_relative_to(self._root) for one in (Path(os.path.abspath(place)), place.resolve()))
+
+    def _which(self, name: str) -> str | None:
+        """As `shutil.which`, which on Windows looks into this process's own folder first, often the workspace."""
+        for folder in self._environ.get("PATH", "").split(os.pathsep):
+            found = shutil.which(os.path.join(folder, name)) if os.path.isabs(folder) else None
+            if found and self._installed(Path(found)):
+                return found
+        return None
+
     def _jdk(self) -> tuple[Path, Path, str]:
         name = "java.exe" if sys.platform == "win32" else "java"
         candidates = [Path(self._environ["JAVA_HOME"]).resolve()] if self._environ.get("JAVA_HOME") else []  # a link can be led elsewhere
-        if not candidates and (found := shutil.which("java", path=self._environ.get("PATH", ""))):
+        if not candidates and (found := self._which("java")):
             candidates = [Path(found).resolve().parent.parent]
         for home in candidates:
             release = home / "release"
-            if (home / "bin" / name).is_file() and release.is_file():
+            if (home / "bin" / name).is_file() and release.is_file() and self._installed(home):
                 version = re.search(r'^JAVA_VERSION="([^"]+)"', _text(release), re.M)
                 if version and _VERSION.fullmatch(version.group(1)):
                     return home / "bin" / name, home, version.group(1)
         raise NativeUnavailable("no_jdk")
 
     def _maven(self) -> tuple[Path, str, Path]:
-        found = shutil.which("mvn", path=self._environ.get("PATH", ""))
+        found = self._which("mvn")
         if found:
             home = Path(found).resolve().parent.parent
             boot, core = sorted((home / "boot").glob("plexus-classworlds-*.jar")), sorted((home / "lib").glob("maven-core-*.jar"))
@@ -673,7 +700,7 @@ class NativeChecks:
                 )
         if self._environ.get("GRADLE_HOME"):
             candidates.append(Path(self._environ["GRADLE_HOME"]))
-        if found := shutil.which("gradle", path=self._environ.get("PATH", "")):
+        if found := self._which("gradle"):
             candidates.append(Path(found).resolve().parent.parent)
         for home in candidates:
             for pattern, prefix in (
@@ -682,7 +709,7 @@ class NativeChecks:
             ):
                 jars = sorted((home / "lib").glob(pattern))
                 version = jars[0].stem.removeprefix(prefix) if len(jars) == 1 else ""
-                if _VERSION.fullmatch(version) and wanted in (None, version):
+                if _VERSION.fullmatch(version) and wanted in (None, version) and self._installed(home):
                     return home, version, jars[0]
         raise NativeUnavailable("no_gradle")
 
@@ -691,7 +718,7 @@ class NativeChecks:
         return Path(named) if named else self._home / ".gradle"
 
     def _uv(self, root: str, *, trust_times: bool) -> _Tool:
-        found = shutil.which("uv", path=self._environ.get("PATH", ""))
+        found = self._which("uv")
         if not found:
             raise NativeUnavailable("no_uv")
         venv = self._root / root / ".venv"
@@ -903,7 +930,7 @@ class NativeChecks:
                 found |= paths_elsewhere(_contents(Path(file), MAX_POM_BYTES), _released(repository, check), known, bound)
         absent = [_full(path) for path in sorted(found)]
         if any(map(os.path.lexists, absent)):
-            raise NativeUnavailable("outside_maven")
+            raise NativeUnavailable("repository_pom")
         return _canonical(absent)
 
     def _keep_absent(self, tool: _Tool, scratch: Path, check: Callable[[], None]) -> None:
@@ -1030,7 +1057,7 @@ class NativeChecks:
         self._seen[str(file)] = (facts.st_size, facts.st_mtime_ns, digest)
         return digest
 
-    def _tree_digest(self, folder: Path, *, check: Callable[[], None], trust_times: bool) -> str:
+    def _tree_digest(self, folder: Path, *, check: Callable[[], None], trust_times: bool, without: tuple[str, ...] = ()) -> str:
         def refuse(_error: OSError) -> None:
             raise NativeUnavailable("tool_unreadable")
 
@@ -1038,7 +1065,7 @@ class NativeChecks:
         whole = hashlib.sha256()
         for parent, folders, names in os.walk(folder, onerror=refuse, followlinks=True):
             check()
-            folders.sort()
+            folders[:] = sorted(name for name in folders if parent != str(folder) or name not in without)
             files.extend(Path(parent, name) for name in names)
             if len(files) > MAX_FILES:
                 raise NativeUnavailable("tool_unreadable")
@@ -1094,8 +1121,9 @@ class NativeChecks:
 
         if recipe.binding is None:
             raise CommandStopped("not_started", "it was not bound to what it runs on; plan again")
+        _sweep()
         try:
-            scratch = Path(tempfile.mkdtemp(prefix="optimus-native-")).resolve()
+            scratch = Path(tempfile.mkdtemp(prefix=_PREFIX)).resolve()
         except OSError as error:
             raise CommandStopped("not_started", REASONS["copy_failed"]) from error
         left = ""
@@ -1171,7 +1199,8 @@ class NativeChecks:
             if after != prepared.tool:
                 raise NativeUnavailable("environment_changed")
         except (NativeUnavailable, ReportRefused) as refused:
-            return NativeResult("unresolved", refused.reason)
+            other = refused.reason == "plugin_changed" and prepared.tool.version != REVIEWED_MAVEN
+            return NativeResult("unresolved", "maven_version" if other else refused.reason)
 
         def still() -> None:  # its result stands by now; only keeping it can still be given up
             unless_cancelled()
@@ -1344,8 +1373,8 @@ def _listing(
 def _poms_read() -> Iterator[None]:
     try:
         yield
-    except ReportRefused as refused:
-        raise NativeUnavailable(refused.reason) from None
+    except ReportRefused:
+        raise NativeUnavailable("repository_pom") from None
     except OSError:
         raise NativeUnavailable("tool_unreadable") from None
 
@@ -1509,20 +1538,20 @@ def _pins() -> dict[str, str]:
 
 
 def _facts(recipe: Recipe, tool: _Tool, count: int) -> str:
-    parts = [f"{tool.name}, {NATIVE_LABEL}"]
+    parts = [f"{tool.name}, {NATIVE_LABEL}", "Your environment variables are not passed to it"]
     if recipe.name == UV_IMPORT:
         parts.append("It imports the installed package, which runs that package's own code")
         return ". ".join(parts) + "."
     parts.append(f"It runs on a copy of {count:,} workspace files, without those your ignore rules or the file policy hide")
     if recipe.name in (GRADLE_RESOLUTION, COMPILE):
-        parts.append("It runs this project's own build code and plugins, which can read files outside the copy")
+        parts.append("It runs this project's own build code and plugins, which can read and write files outside the copy")
     else:
         parts.append("It loads any build extension this project declares")
     if used := [name for name, digest in tool.settings.items() if digest != "absent" and "/" not in name]:
         parts.append(f"It uses your own {', '.join(used)}")
     if scripts := sum("/" in name for name in tool.settings):
         parts.append(f"It runs your own {scripts} script{'s' if scripts > 1 else ''} in init.d")
-    parts.append(f"It uses a copy of the caches in {tool.reads}, and takes the released artifacts there as unchanged")
+    parts.append(f"It uses the caches in {tool.reads} through copies and links, and takes the released artifacts there as unchanged")
     return ". ".join(parts) + "."
 
 
@@ -1570,19 +1599,32 @@ def _import_result(data: bytes) -> NativeResult:
 def _remove(scratch: Path) -> bool:
     """The copy holds the person's source: it goes in every case, and one that would not go is logged and said."""
     until = time.monotonic() + _CLEANUP_SECONDS
+    errors: list[BaseException] = []
     while True:
-        try:
-            shutil.rmtree(reachable_path(scratch, room=0))  # what lies deep in it may be past the length limit
+        errors.clear()
+        # what lies deep in it may be past the length limit; one file that will not go keeps none of the others
+        shutil.rmtree(reachable_path(scratch, room=0), onexc=lambda _call, _path, error: errors.append(error))
+        kept = next((error for error in errors if not isinstance(error, FileNotFoundError)), None)
+        if kept is None:
             return True
-        except FileNotFoundError:
-            return True
-        except OSError as error:  # a file still open for a moment after its process ended
-            if time.monotonic() >= until:
-                _log.warning(
-                    "a native check's copy could not be removed: %s errno=%s folder=%s", type(error).__name__, error.errno, scratch.name
-                )
-                return False
-            time.sleep(0.2)
+        if time.monotonic() >= until:  # a file can still be open for a moment after its process ended
+            _log.warning(
+                "a native check's copy could not be removed: %s errno=%s folder=%s",
+                type(kept).__name__,
+                getattr(kept, "errno", None),
+                scratch.name,
+            )
+            return False
+        time.sleep(0.2)
+
+
+def _sweep() -> None:
+    """Removes the copies of checks that ended with their process: a closed IDE, say. None that runs is this old."""
+    with suppress(OSError):
+        for folder in Path(tempfile.gettempdir()).glob(f"{_PREFIX}*"):
+            facts = folder.lstat()
+            if stat.S_ISDIR(facts.st_mode) and time.time() - facts.st_mtime > _STALE_SECONDS:
+                shutil.rmtree(reachable_path(folder, room=0), ignore_errors=True)
 
 
 _HOST_FILES: Final = {
@@ -1676,6 +1718,8 @@ gradle.projectsEvaluated {
     gradle.rootProject.allprojects.each {
         buildInputs(it.buildscript.repositories)
         if (gradle.parent != null) buildInputs(it.repositories)  // buildSrc, or an included build
+        takenFrom(it.buildscript.repositories)  // now too: an included build may never have a task graph
+        takenFrom(it.repositories)
     }
 }
 gradle.projectsLoaded {

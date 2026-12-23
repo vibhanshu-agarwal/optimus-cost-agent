@@ -331,7 +331,8 @@ def test_a_test_that_patches_the_global_clock_cannot_move_the_session_s_sampling
 
 
 def test_a_stream_stops_at_its_ceiling_and_says_so(tmp_path: Path) -> None:
-    assert run_context.MAX_STREAM_RECORDS == {"nodes": 40_000, "phases": 60_000, "samples": 5_000}
+    assert run_context.MAX_STREAM_RECORDS == {"nodes": 40_000, "phases": 120_000, "samples": 5_000}
+    assert run_context.MAX_STREAM_RECORDS["phases"] == 3 * run_context.MAX_STREAM_RECORDS["nodes"]
     assert run_context_records.MAX_STREAM_BYTES == 32 * 1024 * 1024 and run_context_records.MAX_RUN_FOLDERS == 2000
     scratch = _scratch_context(tmp_path)
     scratch.ceilings = {"nodes": 2, "phases": 2, "samples": 2}

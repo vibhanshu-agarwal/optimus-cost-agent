@@ -2953,7 +2953,7 @@ def test_the_reads_stop_at_their_file_limit_and_at_their_time_and_say_so(
     monkeypatch.setattr(dependency_service, "IMPACT_SECONDS", 0.0)
     late = with_jars.session(root)
     sent = sum(call.endswith(".jar") for call in with_jars.sent())
-    assert any("org.x:lib (out of time)" in line for line in _advice_on(late, "org.x:lib:3").frontier)
+    assert any("org.x:lib (out of time; ask again to compare more)" in line for line in _advice_on(late, "org.x:lib:3").frontier)
     assert sum(call.endswith(".jar") for call in with_jars.sent()) == sent
 
 
@@ -3002,7 +3002,7 @@ def test_what_the_estimate_itself_could_not_follow_is_a_limit_of_the_impact(with
     """Major 1: `alters no artifact` was said over a graph with a stop, with no word of it."""
     files = {**PROJECT, "pom.xml": pom("com.acme:app:1", deps=dep("org.hidden:h:1"))}
     result = _advice_on(with_jars.session(workspace(tmp_path, files)), "org.x:lib:3")
-    assert result.rows[-1].startswith("impact: no changed artifact was identified")
+    assert result.rows[-1] == "impact: no changed artifact was identified [basis: estimate]"
     assert "impact the current estimate has 1 stop(s) and 0 conflict(s): what is below them is not compared" in result.frontier
 
 

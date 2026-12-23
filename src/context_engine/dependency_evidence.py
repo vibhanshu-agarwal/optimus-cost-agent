@@ -639,7 +639,7 @@ class AdvisoryCoverage:
 # --- operation results and rendering ----------------------------------------------------------------------------------
 
 
-Basis = Literal["declared", "estimate", "lock", "published", "native", "native-only", "release-note"]
+Basis = Literal["declared", "estimate", "lock", "published", "native", "native-only"]
 _BASIS = re.compile(r" \[basis: (" + "|".join(get_args(Basis)) + r")\]\Z")
 
 

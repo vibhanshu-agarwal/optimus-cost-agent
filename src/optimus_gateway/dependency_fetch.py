@@ -292,7 +292,7 @@ def fetch(
     """At most three attempts, each reserved at the socket-start seam and given the destination's attempt time inside ``deadline``.
 
     ``reserve`` raises to deny (cancelled, past a deadline, over the send cap, state unavailable); that propagates and is
-    never retried. A transient stop, a 429 or a 5xx is retried while attempts and time remain; the last one is returned
+    never retried. A transient stop (but a JAR's own time limit), a 429 or a 5xx is retried while attempts and time remain; the last one is returned
     (a status) or raised (a stop). Any other status is returned for the caller to interpret."""
     last: FetchStop | Reply | None = None
     for _ in range(MAX_ATTEMPTS):
@@ -303,8 +303,8 @@ def fetch(
         try:
             reply = transport.exchange(destination, deadline=attempt_deadline)
         except FetchStop as stop:
-            if not stop.transient:
-                raise
+            if not stop.transient or stop.reason == "deadline" and destination.limit == MAX_ARCHIVE_BYTES:
+                raise  # a JAR this link could not carry in its time would start again from its first byte
             last = stop
             continue
         if reply.status == 429 or reply.status >= 500:
