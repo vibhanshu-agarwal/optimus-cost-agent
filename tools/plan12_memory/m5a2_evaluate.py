@@ -1026,6 +1026,13 @@ def _open_edges(root: str, nodes: Mapping[str, str], edges: Iterable[tuple[str, 
     return {(s, t) for s, t in edges if s != root and (s, t) not in stated and nodes.get(t) == "compile" and t in wide}
 
 
+def native_inputs(files: Mapping[str, str]) -> str:
+    """The product's digest of the files a native run had."""
+    from optimus.context.dependency_native import input_manifest
+
+    return input_manifest(_native_recipe(), files)
+
+
 def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     """One independent native run against the product's estimate of the same workspace (the codec's `edge_identity`): the same input
     manifest, the same nodes, the same edges each with the scope of its path, printed or not, and each node's scope the one the product
@@ -1034,8 +1041,6 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     printed wider than its own path, kept or, below the test part, any that may be it: no tree shows what that path gives those others.
     The tree's test and provided part is outside the graph (`omissions`), but not a component Maven keeps below it because that is
     nearer: it widens that one to its runtime path's scope."""
-    from optimus.context.dependency_native import input_manifest
-
     root = report["root"]
     listed = {node: scope for node, scope in report["nodes"]}
     nodes = {node: scope for node, scope in listed.items() if scope not in ("test", "provided")}
@@ -1063,7 +1068,7 @@ def native_agrees(report: Mapping[str, Any], inputs: str, closure: Any) -> bool:
     for edge in closure.edges:
         scopes.setdefault(str(edge.target), edge.scope)
     return (
-        inputs == input_manifest(_native_recipe(), report["files"])
+        inputs == native_inputs(report["files"])
         and len(listed) == len(report["nodes"])
         and {root, *nodes} == {str(node) for node in closure.nodes}
         and len(asked) == len(report["requested"])

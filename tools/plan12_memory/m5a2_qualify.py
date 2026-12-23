@@ -39,7 +39,7 @@ def candidate(repository: Path) -> str:
     return sha256(subprocess.run(command, capture_output=True, check=True).stdout)
 
 
-def _graph_beside(questions: Mapping[str, Mapping[str, Any]], form: Mapping[str, Any]) -> str | None:
+def graph_beside(questions: Mapping[str, Mapping[str, Any]], form: Mapping[str, Any]) -> str | None:
     """The question for the graph that a path or conflict question's indexes stand in: the one on the same input."""
     inputs = {key: value for key, value in form["inputs"].items() if key != "ask"}
     return next((name for name, one in sorted(questions.items()) if one["mirrors"] == "4" and one["inputs"] == inputs), None)
@@ -63,7 +63,7 @@ def check_questions(loaded: ev2.Verified) -> None:
             faults.append(f"{name}: {error}")
         if (str(form["mirrors"]) in ev2.ASKED) != ("ask" in form["inputs"]):
             faults.append(f"{name}: does not say what to ask")
-        if str(form["mirrors"]) in ("5", "6") and _graph_beside(questions, form) is None:
+        if str(form["mirrors"]) in ("5", "6") and graph_beside(questions, form) is None:
             faults.append(f"{name}: no question for the graph its answer points into")
         controls = form["inputs"].get("controls", [])
         faults += [f"{name}: no pinned control {one}" for one in controls if one not in loaded.controls]
@@ -122,7 +122,7 @@ def _records(loaded: ev2.Verified) -> tuple[dict[str, dict[str, Any]], dict[str,
     for name, question in sorted(questions.items(), key=lambda item: (item[1]["mirrors"] != "4", item[0])):
         given = dict(question)
         if question["mirrors"] in ("5", "6"):
-            ref = {"coordinates_ref": f"cases.{_graph_beside(questions, question)}.coordinates"}
+            ref = {"coordinates_ref": f"cases.{graph_beside(questions, question)}.coordinates"}
             given |= ref if question["mirrors"] == "5" else {"managed": ref, "unmanaged": ref}
         try:
             full[name] = {**given, **ev2.project_form(loaded, given, {**questions, **full})}
@@ -189,6 +189,12 @@ def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> dict[s
     return receipt
 
 
+def graph_question(loaded: ev2.Verified) -> Mapping[str, Any]:
+    """The one graph question on a captured workspace: what the native run and the timing are about."""
+    [graph] = [form for form in (loaded.questions or {}).values() if form["mirrors"] == "4" and "corpus_root" in form["inputs"]]
+    return graph
+
+
 def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
     """Every condition that others than the preflight establish, read from their records and not from a claim."""
     if not isinstance(cp3, dict) or cp3.get("schema") != CP3_SCHEMA:
@@ -210,7 +216,7 @@ def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
         _entry(loaded, native[name], f"the native run's {name}")
     read = {name: _receipt(loaded, name, receipts[name], digest) for name in RECEIPTS}
     timing = read["timing"]
-    [graph] = [form for form in (loaded.questions or {}).values() if form["mirrors"] == "4" and "corpus_root" in form["inputs"]]
+    graph = graph_question(loaded)
     walked = ev2.project_form(loaded, graph, loaded.questions or {})
     warm = timing.get("warm_seconds")
     if (

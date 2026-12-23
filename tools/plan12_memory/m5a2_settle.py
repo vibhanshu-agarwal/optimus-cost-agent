@@ -1,0 +1,213 @@
+"""Settle the held-out key of Plan 12.18 (Task 10) from two independent authors' answers, showing no answer.
+
+What the pinned bytes or the independent Maven run decide is decided by them, also where both authors agree. What is left goes to a
+third author as one closed choice per field. Printed are the names of questions and fields, digests and verdicts, never a value.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Final
+
+from tools.plan12_memory import m5a2_codec as codec2
+from tools.plan12_memory import m5a2_evaluate as ev2
+from tools.plan12_memory import m5a2_qualify as qualify
+from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, sha256, strict_json, write_canonical
+
+Answers = Mapping[str, Mapping[str, Any]]
+RULINGS: Final = frozenset({"A", "B", "neither", "unclear"})
+_DIGEST: Final = re.compile(r"hex:[0-9a-f]{64}")
+_TIME: Final = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+Z")
+_IDENTITY: Final = re.compile(r"[A-Za-z][\w.-]*:([\w.-]+):(\d[\w.-]*)")
+
+
+def _pinned(loaded: ev2.Verified) -> tuple[set[str], str]:
+    """The digests of everything an answer can quote, and all of its text."""
+    texts = [*loaded.bodies.values(), *loaded.roots.values(), *loaded.control_bytes.values()]
+    for control in loaded.controls.values():  # a control's own replies and files, as the product would read them
+        texts += [text.encode("utf-8") for text in ev2._strings(control)]
+    rows = " ".join(str(row.get("started_utc")) for row in loaded.index["exchanges"])
+    return {sha256(text) for text in texts}, rows + "\n" + b"\n".join(texts).decode("utf-8", "replace")
+
+
+def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple[int, ...] = (0,)) -> Iterator[list[int]]:
+    for source, following, *_scope in edges:
+        if source == here and following not in walked:
+            if following == target:
+                yield [*walked, following]
+            else:
+                yield from _paths(edges, following, target, (*walked, following))
+
+
+def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set[str], str]) -> set[str]:
+    """The fields of one answer that a source contradicts: a digest, a time or an identity that no pinned byte gives; a captured graph
+    that is not the Maven run's; and paths that are not all the paths of the graph beside them."""
+    questions, digests, text = loaded.questions or {}, *pinned
+    question, answer = questions[name], answers[name]
+    out = set()
+    for field, value in answer.items():
+        for said in ev2._strings(value):
+            identity = _IDENTITY.fullmatch(said)
+            if (
+                (_DIGEST.fullmatch(said) and said not in digests)
+                or (_TIME.fullmatch(said) and said not in text)
+                or (identity and not (identity[1] in text and identity[2] in text))
+            ):
+                out.add(field)
+    if question["mirrors"] == "4" and "corpus_root" in question["inputs"]:
+        reports = [one for one in loaded.native.values() if one["workspace"] == question["inputs"]]
+        try:
+            names = answer["coordinates"]
+            edges = [SimpleNamespace(source=names[a], target=names[b], scope=scope) for a, b, scope in answer["edges"]]
+            same = bool(reports) and all(
+                ev2.native_agrees(one, ev2.native_inputs(one["files"]), SimpleNamespace(nodes=names, edges=edges)) for one in reports
+            )
+        except IndexError, KeyError, TypeError, ValueError:
+            same = False
+        out |= set() if same else {"coordinates", "edges"}
+    if question["mirrors"] == "5":
+        graph = answers[str(qualify.graph_beside(questions, question))]
+        try:
+            target = min(
+                at
+                for at, one in enumerate(graph["coordinates"])
+                if one.rsplit(":", 1)[0] == question["inputs"]["ask"]["paths.multiple_path_target"].rsplit(":", 1)[0]
+            )
+            every = sorted(_paths(graph["edges"], 0, target))
+            same = (answer["paths"]["multiple_path_target"], answer["paths"]["all_for_target"]) == (target, every)
+        except IndexError, KeyError, TypeError, ValueError:
+            same = False
+        out |= set() if same else {"paths"}
+    return out
+
+
+def _differs(kind: str, one: Mapping[str, Any], other: Mapping[str, Any]) -> set[str]:
+    """The top-level fields on which two answers differ, in the scorer's own reading of each, labels included."""
+    (left, left_bases), (right, right_bases) = ev2.split_bases(one), ev2.split_bases(other)
+    fields = set(ev2.score_record(kind, left, right, codec2.SHAPES[kind], codec2.RULES)["differs"])
+    for where in left_bases.keys() | right_bases.keys():
+        if left_bases.get(where, ("",))[0] != right_bases.get(where, ("",))[0]:
+            fields.add(re.split(r"[.\[]", where)[1])
+    return fields
+
+
+def faults(kind: str, answer: Mapping[str, Any]) -> list[str]:
+    """The gates that an answer breaks by itself: its shape, its labels, the conventions it was written under."""
+    try:
+        return list(ev2.score(kind, answer, answer, codec2.SHAPES[kind], ev2.mirror_cell(kind))["gates"])
+    except (Unprojected, KeyError, TypeError, ValueError, AttributeError) as error:
+        return [f"unreadable: {type(error).__name__}"]
+
+
+def settle(loaded: ev2.Verified, a: Answers, b: Answers, rulings: Mapping[str, Mapping[str, str]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The settled answers with what is still open, and the report. A question that no source and no ruling settles is dropped."""
+    questions, pinned = loaded.questions or {}, _pinned(loaded)
+    states: dict[str, Any] = {}
+    settled: dict[str, dict[str, Any]] = {}
+    choices: dict[str, Any] = {}
+    readable = {
+        name
+        for name in questions
+        if not any(fault.startswith("unreadable") for one in (a, b) for fault in faults(str(questions[name]["mirrors"]), one[name]))
+    }
+    for name, question in sorted(questions.items(), key=lambda item: (item[1]["mirrors"] != "4", item[0])):
+        if name not in readable:
+            states[name] = "dropped: an answer that cannot be read"
+            continue
+        one, other = a[name], b[name]
+        wrong_one, wrong_other = (refuted(loaded, name, {**each, **settled}, pinned) for each in (a, b))  # a path stands in the key's graph
+        differs = _differs(str(question["mirrors"]), one, other)
+        record, lost, left = dict(one), sorted(wrong_one & wrong_other), {}
+        for field in sorted((differs | wrong_one | wrong_other) - set(lost)):
+            ruling = "B" if field in wrong_one else "A" if field in wrong_other else rulings.get(name, {}).get(field)
+            if ruling is None:
+                left[field] = {"A": one.get(field), "B": other.get(field)}
+            elif ruling not in ("A", "B"):
+                lost.append(field)
+            elif ruling == "B":
+                record.pop(field, None)
+                record |= {field: other[field]} if field in other else {}
+        if lost:
+            states[name] = f"dropped: {', '.join(lost)}"
+        elif left:
+            choices[name] = {"mirrors": question["mirrors"], "inputs": question["inputs"], "fields": left}
+            states[name] = f"open: {', '.join(left)}"
+        else:
+            settled[name] = record
+            states[name] = "settled" if differs else "same"
+    if set(settled) == set(questions):  # a record mixed from two answers has to stand as a whole
+        for name, question in questions.items():
+            broken = sorted({*faults(str(question["mirrors"]), settled[name]), *refuted(loaded, name, settled, pinned)})
+            if broken:
+                states[name] = f"dropped: {', '.join(broken)}"
+    whole = all(state in ("same", "settled") for state in states.values())
+    forms = {name: {**questions[name], **settled[name]} for name in questions} if whole else {}
+    report = {
+        "questions": states,
+        "whole": whole,
+        "reached": qualify.reached(forms) if whole else None,
+        "always_empty": _always_empty(forms),
+    }
+    return (settled if whole else choices), report
+
+
+def _lists(value: Mapping[str, Any], where: str) -> Iterator[tuple[str, bool]]:
+    for key, child in value.items():
+        if isinstance(child, dict):
+            yield from _lists(child, f"{where}.{key}")
+        elif isinstance(child, list):
+            yield f"{where}.{key}", bool(child)
+
+
+def _always_empty(forms: Answers) -> list[str]:
+    """The lists that no answer of a kind fills: what the key cannot show."""
+    found = [one for form in forms.values() for one in _lists(form, str(form["mirrors"]))]
+    return sorted({where for where, _filled in found} - {where for where, filled in found if filled})
+
+
+def read_answers(path: Path, questions: Mapping[str, Any]) -> Answers:
+    """One author's record: an answer to every question, with no part of a question in it."""
+    try:
+        answers = strict_json(path.read_bytes())
+    except ValueError as error:
+        raise Refused(f"{path.name} is not strict JSON") from error
+    if not isinstance(answers, dict) or set(answers) != set(questions):
+        raise Refused(f"{path.name} does not answer exactly the questions")
+    if bad := sorted(name for name, one in answers.items() if not isinstance(one, dict) or set(one) & qualify.QUESTION_KEYS):
+        raise Refused(f"{path.name}: not an answer alone: {bad}")
+    return answers
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="m5a2_settle", description=__doc__.splitlines()[0] if __doc__ else None)
+    for name in ("manifest", "contract", "kit", "a", "b"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--rulings", type=Path, help="the third author's {question: {field: A | B | neither | unclear}}")
+    parser.add_argument("--choices", type=Path, required=True, help="where the open fields go, for the third author alone")
+    parser.add_argument("--key", type=Path, required=True, help="where the settled key goes, once it is whole")
+    args = parser.parse_args(argv)
+    if args.choices.exists() or args.key.exists():
+        raise Refused("every run writes fresh files")
+    loaded = ev2.load(args.manifest, args.contract, args.kit, Path.cwd())
+    qualify.check_questions(loaded)
+    questions = loaded.questions or {}
+    rulings = strict_json(args.rulings.read_bytes()) if args.rulings else {}
+    if not all(isinstance(one, dict) and set(one.values()) <= RULINGS for one in rulings.values()):
+        raise Refused("the rulings are not one closed choice for each field")
+    result, report = settle(loaded, read_answers(args.a, questions), read_answers(args.b, questions), rulings)
+    if report["whole"]:
+        report["gold_sha256"] = sha256(write_canonical(args.key, {"schema": qualify.GOLD_SCHEMA, "answers": result}))
+    else:
+        write_canonical(args.choices, result)
+    print(json.dumps(report, indent=1, sort_keys=True))
+    return 0 if report["whole"] and all(report["reached"].values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -5857,6 +5857,38 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a2_fresh:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the counts, stops and verdict of a capture of public metadata or of a timing run; no body is printed.",
+      "sanitizer": "counts, public coordinates and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_the_capture_asks_for_each_file_once_and_its_index_loads",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_fresh:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the counts, stops and verdict of a capture of public metadata or of a timing run; no body is printed.",
+      "sanitizer": "counts, public coordinates and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_the_capture_asks_for_each_file_once_and_its_index_loads",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_settle:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the names of questions and fields, a digest and verdicts while the held-out key is settled; no answer's value is in the report.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_what_no_source_decides_is_one_closed_choice",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_settle:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the names of questions and fields, a digest and verdicts while the held-out key is settled; no answer's value is in the report.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_what_no_source_decides_is_one_closed_choice",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m5a2_qualify:_open:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: the opening record of the sealed answers holds three SHA-256 digests (key, manifest, candidate) and is created once, before the key is read; no answer or question text enters it.",
