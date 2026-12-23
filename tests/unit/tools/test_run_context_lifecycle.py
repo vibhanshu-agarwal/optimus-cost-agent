@@ -331,7 +331,7 @@ def test_a_test_that_patches_the_global_clock_cannot_move_the_session_s_sampling
 
 
 def test_a_stream_stops_at_its_ceiling_and_says_so(tmp_path: Path) -> None:
-    assert run_context.MAX_STREAM_RECORDS == {"nodes": 40_000, "phases": 60_000, "samples": 5_000}
+    assert run_context.MAX_STREAM_RECORDS == {"nodes": 40_000, "phases": 120_000, "samples": 5_000}
     assert run_context_records.MAX_STREAM_BYTES == 32 * 1024 * 1024 and run_context_records.MAX_RUN_FOLDERS == 2000
     scratch = _scratch_context(tmp_path)
     scratch.ceilings = {"nodes": 2, "phases": 2, "samples": 2}
@@ -349,6 +349,22 @@ def test_a_stream_stops_at_its_ceiling_and_says_so(tmp_path: Path) -> None:
             max_bytes=size + 10,
         )
     assert (tmp_path / "phases.jsonl").stat().st_size == size
+
+
+def test_phase_ceiling_accepts_last_record_and_truncates_first_excess(tmp_path: Path) -> None:
+    scratch = _scratch_context(tmp_path)
+    scratch.counts["phases"] = 119_999
+    run_context.record_phase(scratch, _report(when="teardown"))
+    assert scratch.counts["phases"] == 120_000
+    assert run_context.completeness(scratch) == "COMPLETE"
+    path = tmp_path / "phases.jsonl"
+    entries, refused, status = run_context_records.read_entries(path, "phases")
+    assert len(entries) == 1 and refused == 0 and status == "ok"
+    size = path.stat().st_size
+    run_context.record_phase(scratch, _report(when="setup"))
+    assert scratch.counts["phases"] == 120_000
+    assert run_context.completeness(scratch) == "TRUNCATED"
+    assert path.stat().st_size == size
 
 
 def test_an_append_that_fails_outside_the_entry_is_deferred_and_written_later(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
