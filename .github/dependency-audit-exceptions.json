@@ -1,1 +1,13 @@
-{"exceptions": []}
+{
+  "exceptions": [
+    {
+      "package": "pillow",
+      "version": "13.0.0",
+      "advisory": "CVE-2026-137940",
+      "rationale": "Static review found no reachable ImageMath divide or modulo use. Pillow 13.0.0 remains vulnerable; revoke this exception early if new exposure is identified, and remove it when a fixed version is pinned.",
+      "owner": "vibhanshu-agarwal",
+      "approval": "https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/910",
+      "expires": "2027-01-15"
+    }
+  ]
+}
