@@ -3837,6 +3837,32 @@ def test_two_authors_answers_settle_to_a_key_that_a_right_product_passes(tmp_pat
     assert not report["whole"] and report["questions"]["graph"].startswith("dropped: coordinates, edges")
 
 
+def test_no_author_writes_whether_the_native_run_agrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The authors do not see the run: the settling fills the word in, and only beside a graph that the asked run bears out."""
+    loaded, form8 = _native(tmp_path)
+    report = next(iter(loaded.native))
+    inputs = {**form8["inputs"], "ask": {"inputs.native": report}}
+    questions = {
+        "graph": {"mirrors": "4", "conventions_sha256": BOUND["4"], "inputs": {"corpus_root": ROOT}},
+        "native": {"mirrors": "8", "conventions_sha256": BOUND["8"], "inputs": inputs},
+    }
+    loaded = dataclasses.replace(loaded, questions=questions)
+    full, _states = qualify._records(loaded)
+    right = {name: {key: value for key, value in form.items() if key not in qualify.QUESTION_KEYS} for name, form in full.items()}
+    assert right["native"].pop("actual_native_comparison") == ev2.NATIVE_SUPPORTED
+    monkeypatch.setattr(qualify, "reached", lambda forms: {})
+    said = {**right, "native": {**right["native"], "actual_native_comparison": "not supported"}}
+    for a, b in ((right, right), (right, said), (said, said)):
+        key, settled = settling.settle(loaded, a, b, {})
+        assert settled["whole"] and key["native"] == {**right["native"], "actual_native_comparison": ev2.NATIVE_SUPPORTED}
+    short = {**right, "graph": {**right["graph"], "edges": right["graph"]["edges"][1:]}}
+    dropped = "dropped: actual_native_comparison"
+    assert settling.settle(loaded, short, short, {})[1]["questions"]["native"] == dropped
+    other = {**questions["native"], "inputs": {**inputs, "ask": {"inputs.native": "another"}}}
+    for change in ({"questions": {**questions, "native": other}}, {"native": {}}):
+        assert settling.settle(dataclasses.replace(loaded, **change), right, right, {})[1]["questions"]["native"] == dropped
+
+
 def test_a_conflicts_paths_stand_in_the_graph_beside_it(tmp_path: Path) -> None:
     loaded, forms = _world6(tmp_path)
     answers = {name: {k: v for k, v in forms[name].items() if k not in qualify.QUESTION_KEYS} for name in ("c4", "c6")}

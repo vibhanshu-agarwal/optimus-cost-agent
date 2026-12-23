@@ -1,7 +1,8 @@
 """Settle the held-out key of Plan 12.18 (Task 10) from two independent authors' answers, showing no answer.
 
 What the pinned bytes or the independent Maven run decide is decided by them, also where both authors agree. What is left goes to a
-third author as one closed choice per field. Printed are the names of questions and fields, digests and verdicts, never a value.
+third author as one closed choice per field. Whether the run agrees is filled in here, never by an author. Printed are the names of
+questions and fields, digests and verdicts, never a value.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from tools.plan12_memory.m5a_evaluate import CENTRAL, Refused, Unprojected, _pom
 Answers = Mapping[str, Mapping[str, Any]]
 RULINGS: Final = frozenset({"A", "B", "neither", "unclear"})
 INDEXED: Final = frozenset({"coordinates", "edges", "runtime_scope_on_compile_edges"})  # a graph's list and the indexes into it
+COMPARISON: Final = "actual_native_comparison"  # no author sees the Maven run, so none answers this
 _DIGEST: Final = re.compile(r"hex:[0-9a-f]{64}")
 _TIME: Final = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+Z")
 _IDENTITY: Final = re.compile(r"[A-Za-z][\w.-]*:([\w.-]+):(\d[\w.-]*)")
@@ -123,6 +125,21 @@ def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple
                 yield from _paths(edges, following, target, (*walked, following))
 
 
+def _ran(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[str, Any]) -> bool:
+    """Whether an independent run was made on a captured graph question's workspace and every one bears its answer out."""
+    reports = [one for one in loaded.native.values() if one["workspace"] == question["inputs"]]
+    try:
+        names, widened = answer["coordinates"], answer["runtime_scope_on_compile_edges"]
+        edges = [  # an answer gives the declared scope and lists the edges that a runtime path narrows; the run has the latter
+            SimpleNamespace(source=names[a], target=names[b], scope="runtime" if [a, b] in widened else scope)
+            for a, b, scope in answer["edges"]
+        ]
+        graph = SimpleNamespace(nodes=names, edges=edges)
+        return bool(reports) and all(ev2.native_agrees(one, ev2.native_inputs(one["files"]), graph) for one in reports)
+    except IndexError, KeyError, TypeError, ValueError:
+        return False
+
+
 def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set[str], str]) -> set[str]:
     """The fields of one answer that a source contradicts:
     a digest, a time or an identity that no pinned byte gives, or a digest or a time of another source than the one the field names;
@@ -159,19 +176,13 @@ def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set
         names = answer.get("coordinates")
         out |= set() if isinstance(names, list) and names[1:] == sorted(map(str, names[1:])) else INDEXED
     if question["mirrors"] == "4" and "corpus_root" in question["inputs"]:
-        reports = [one for one in loaded.native.values() if one["workspace"] == question["inputs"]]
-        try:
-            names, widened = answer["coordinates"], answer["runtime_scope_on_compile_edges"]
-            edges = [  # an answer gives the declared scope and lists the edges that a runtime path narrows; the run has the latter
-                SimpleNamespace(source=names[a], target=names[b], scope="runtime" if [a, b] in widened else scope)
-                for a, b, scope in answer["edges"]
-            ]
-            same = bool(reports) and all(
-                ev2.native_agrees(one, ev2.native_inputs(one["files"]), SimpleNamespace(nodes=names, edges=edges)) for one in reports
-            )
-        except IndexError, KeyError, TypeError, ValueError:
-            same = False
-        out |= set() if same else INDEXED
+        out |= set() if _ran(loaded, question, answer) else INDEXED
+    if question["mirrors"] == "8":  # the word that `settle` fills in stands beside graphs that the asked run bears out, or not at all
+        graphs = {one: each for one, each in questions.items() if each["mirrors"] == "4" and "corpus_root" in each["inputs"]}
+        run = loaded.native.get(question["inputs"]["ask"]["inputs.native"], {})
+        same = run.get("workspace") in [each["inputs"] for each in graphs.values()]
+        if not (same and all(_ran(loaded, each, answers[one]) for one, each in graphs.items())):
+            out.add(COMPARISON)
     if question["mirrors"] == "5":
         graph = answers[str(qualify.graph_beside(questions, question))]
         try:
@@ -221,6 +232,10 @@ def faults(kind: str, answer: Mapping[str, Any]) -> list[str]:
 def settle(loaded: ev2.Verified, a: Answers, b: Answers, rulings: Mapping[str, Mapping[str, str]]) -> tuple[dict[str, Any], dict[str, Any]]:
     """The settled answers with what is still open, and the report. A question that no source and no ruling settles is dropped."""
     questions, pinned = loaded.questions or {}, _pinned(loaded)
+    a, b = (
+        {name: {**one, **({COMPARISON: ev2.NATIVE_SUPPORTED} if questions[name]["mirrors"] == "8" else {})} for name, one in each.items()}
+        for each in (a, b)
+    )
     states: dict[str, Any] = {}
     settled: dict[str, dict[str, Any]] = {}
     choices: dict[str, Any] = {}
