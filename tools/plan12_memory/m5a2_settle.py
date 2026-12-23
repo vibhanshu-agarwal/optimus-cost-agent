@@ -16,10 +16,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
 
+from context_engine.dependency_evidence import MAX_PATHS
+from context_engine.maven_model import parse_coordinate, project_pom
 from tools.plan12_memory import m5a2_codec as codec2
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a2_qualify as qualify
-from tools.plan12_memory.m5a_evaluate import Refused, Unprojected, sha256, strict_json, write_canonical
+from tools.plan12_memory.m5a_evaluate import CENTRAL, Refused, Unprojected, _pom_url, sha256, strict_json, write_canonical
 
 Answers = Mapping[str, Mapping[str, Any]]
 RULINGS: Final = frozenset({"A", "B", "neither", "unclear"})
@@ -38,6 +40,61 @@ def _pinned(loaded: ev2.Verified) -> tuple[set[str], str]:
     return {sha256(text) for text in texts}, rows + "\n" + b"\n".join(texts).decode("utf-8", "replace")
 
 
+def _cited(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[str, Any]) -> Iterator[tuple[str, Any, set[Any]]]:
+    """Each digest and time that an answer quotes for a named source: its field, what it says, and what that source gives."""
+    kind, inputs = str(question["mirrors"]), question["inputs"]
+    if kind not in ("1", "3", "6", "7"):
+        return
+    replies = [(row["url"], None, row.get("body_sha256"), row.get("started_utc")) for row in loaded.index["exchanges"]]
+    root = {sha256(loaded.roots[inputs["corpus_root"]])} if inputs.get("corpus_root") in loaded.roots else set()
+    for control in (loaded.controls[name] for name in inputs.get("controls", [])):
+        if control.get("kind") == "transport":
+            replies += [
+                (row["url"], row["request"], sha256(str(row.get("reply_body")).encode()), row["observed_utc"]) for row in control["payload"]
+            ]
+        elif control.get("kind") == "reader" and "pom.xml" in control["payload"]["files"]:
+            root = {sha256(control["payload"]["files"]["pom.xml"].encode())}
+
+    def at(start: str, end: str = "") -> set[Any]:
+        return {digest for url, _request, digest, _time in replies if url.startswith(start) and url.endswith(end)}
+
+    def pom(identity: str) -> str:
+        return _pom_url(parse_coordinate(identity))
+
+    if kind == "1":
+        parent = project_pom(loaded.roots[inputs["corpus_root"]]).parent
+        group, artifact = answer["config_starter"].split(":")
+        page = "https://start.spring.io/"
+        sources = {
+            "boot_parent": pom(f"{parent.group}:{parent.artifact}:{parent.version}") if parent else "",
+            "cloud_bom": pom(answer["cloud_bom"]),
+            "config_bom": pom(answer["config_bom"]),
+            "config_starter": f"{CENTRAL}{group.replace('.', '/')}/{artifact}/",  # its version stands in the BOM alone
+        }
+        wanted = {name: at(start, ".pom") for name, start in sources.items()}
+        wanted |= {f"{name}_sidecar": at(start, ".pom.sha1") for name, start in sources.items()}
+        wanted |= {
+            "cloud_descriptor": root,
+            "cloud_train_metadata": at(pom(answer["cloud_bom"]).rsplit("/", 2)[0] + "/maven-metadata.xml"),
+            "initializr_capabilities": at(page, page),
+            "initializr_dependencies": at(f"{page}dependencies?bootVersion=", f"={answer['boot']}"),
+        }
+        yield from (("evidence_sha256", said, wanted[name]) for name, said in answer["evidence_sha256"].items())
+    elif kind == "3":
+        yield from (("release_notes", n["note_sha256"], at(pom(n["starter"]), ".pom")) for n in answer["release_notes"] if n["note_sha256"])
+    elif kind == "6":
+        for name, said in answer["unmanaged"]["request_basis"].items():
+            yield "unmanaged", said, root if name == "root" else at(pom(name), ".pom")
+    elif kind == "7":
+        seen = answer["live_observations"]
+        for part, name in (("batch", None), ("positive_singleton", "positive_coordinate"), ("empty_singleton", "empty_coordinate")):
+            package, version = seen[name].rsplit(":", 1) if name else ("", "")
+            ask = {"package": {"ecosystem": "Maven", "name": package}, "version": version}
+            found = [r for r in replies if r[0].endswith("/v1/query" if name else "/v1/querybatch") and (r[1] == ask or not name)]
+            yield "live_observations", seen[part]["response_sha256"], {digest for _url, _request, digest, _time in found}
+            yield "live_observations", seen[part]["request_started_utc"], {time for *_reply, time in found}
+
+
 def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple[int, ...] = (0,)) -> Iterator[list[int]]:
     for source, following, *_scope in edges:
         if source == here and following not in walked:
@@ -48,9 +105,13 @@ def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple
 
 
 def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set[str], str]) -> set[str]:
-    """The fields of one answer that a source contradicts: a digest, a time or an identity that no pinned byte gives; a captured graph
-    that is not the Maven run's; one listed in another order than the rule's, which the scorer reads as the same graph but no index into
-    it; paths that are not all the paths of the graph beside them, and a conflict's that are none of its paths."""
+    """The fields of one answer that a source contradicts:
+    a digest, a time or an identity that no pinned byte gives, or a digest or a time of another source than the one the field names;
+    a reference to another graph than the one beside it;
+    a captured graph that is not the Maven run's, or one listed in another order than the rule's: the scorer reads it as the same graph,
+    but every index into it is wrong;
+    paths that are not all the paths of the graph beside them, or more than the product prints, and a conflict's that are none of them.
+    """
     questions, digests, text = loaded.questions or {}, *pinned
     question, answer = questions[name], answers[name]
     out = set()
@@ -63,6 +124,15 @@ def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set
                 or (identity and not (identity[1] in text and identity[2] in text))
             ):
                 out.add(field)
+    try:
+        out |= {field for field, said, gives in _cited(loaded, question, answer) if said not in gives}
+    except KeyError, TypeError, ValueError, AttributeError:
+        out |= {"evidence_sha256", "release_notes", "unmanaged", "live_observations"} & set(answer)
+    beside = f"cases.{qualify.graph_beside(questions, question)}.coordinates"
+    if question["mirrors"] == "5" and answer.get("coordinates_ref") != beside:
+        out.add("coordinates_ref")
+    if question["mirrors"] == "6":
+        out |= {half for half in ("managed", "unmanaged") if (answer.get(half) or {}).get("coordinates_ref") != beside}
     if question["mirrors"] == "4":
         names = answer.get("coordinates")
         out |= set() if isinstance(names, list) and names[1:] == sorted(map(str, names[1:])) else INDEXED
@@ -90,6 +160,7 @@ def refuted(loaded: ev2.Verified, name: str, answers: Answers, pinned: tuple[set
             )
             every = sorted(_paths(graph["edges"], 0, target))
             same = (answer["paths"]["multiple_path_target"], answer["paths"]["all_for_target"]) == (target, every)
+            same = same and len(every) <= MAX_PATHS
         except IndexError, KeyError, TypeError, ValueError:
             same = False
         out |= set() if same else {"paths"}

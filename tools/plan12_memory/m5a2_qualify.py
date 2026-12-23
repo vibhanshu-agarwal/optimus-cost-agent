@@ -7,11 +7,13 @@ writes holds an answer: names of questions, fields and gates, and verdicts only.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import traceback
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import IO, Any, Final
 
 from context_engine.maven_model import parse_coordinate
 from tools.plan12_memory import m5a2_codec as codec2
@@ -28,8 +30,8 @@ QUALIFICATION_SCHEMA: Final = "plan12-memory-m5a2.qualification.v1"
 CP3_PATH: Final = "reports/plan12-memory-m5a2/cp3.json"
 QUESTION_KEYS: Final = frozenset({"mirrors", "inputs", "conventions_sha256"})
 ROSTER: Final[Mapping[str, int]] = {**dict.fromkeys(ev2.PILOT_KINDS, 1), "2": 2, "4": 2, "impact": 2}
-CANDIDATE: Final = ("src", "tools/plan12_memory", "tests/fixtures/plan12_memory_m5a2", "uv.lock", "pyproject.toml")
-RECEIPTS: Final = ("acpx", "gateway", "native", "pilot", "redis", "timing")
+CANDIDATE: Final = ("src", "tools", "tests", "uv.lock", "pyproject.toml")  # the plan's set and what the runs before the opening execute
+RECEIPTS: Final = ("acpx", "gateway", "native", "pilot", "redis", "reviews", "timing")
 NATIVE_EVIDENCE: Final = ("plain", "repository", "settings", "tool", "verbose")  # what the offline Maven run ran with and printed
 RUNTIME_FLOOR: Final = 24
 WARM_SECONDS: Final = 5
@@ -123,6 +125,12 @@ def reached(forms: Mapping[str, Mapping[str, Any]]) -> dict[str, bool]:
     }
 
 
+def _where(error: BaseException) -> str:
+    """An error by its type and the line that raised it: its own words can hold a value of an answer."""
+    frame = traceback.extract_tb(error.__traceback__)[-1]
+    return f"{type(error).__name__} at {Path(frame.filename).name}:{frame.lineno}"
+
+
 def _records(loaded: ev2.Verified) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     """The product's answer to every question that it can be asked, and each question's state."""
     questions = loaded.questions or {}
@@ -136,7 +144,7 @@ def _records(loaded: ev2.Verified) -> tuple[dict[str, dict[str, Any]], dict[str,
         try:
             full[name] = {**given, **ev2.project_form(loaded, given, {**questions, **full})}
         except Unprojected as error:
-            states[name] = f"unprojected: {error}"
+            states[name] = f"unprojected: {_where(error)}"
     for name, form in full.items():
         scored = ev2.evaluate_form(loaded, name, form, full)  # its own answer: a rule or a gate that it breaks by itself
         states[name] = "PASS" if scored["status"] == "PASS" else f"FAIL: {', '.join(scored['gates'])}"
@@ -176,13 +184,14 @@ def _entry(loaded: ev2.Verified, entry: Any, label: str) -> bytes:
     if path is None:
         raise Refused(f"{label} is not a pin")
     file = (loaded.repository if "path" in keys else loaded.kit.parent) / path
-    if not file.is_file() or sha256(file.read_bytes()) != entry["sha256"]:
+    data = file.read_bytes() if file.is_file() else None
+    if data is None or sha256(data) != entry["sha256"]:
         raise Refused(f"{label}: missing or substituted")
-    return file.read_bytes()
+    return data
 
 
-def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> dict[str, Any]:
-    """One receipt of a released run on this candidate that passed, with the evidence it names still as it was."""
+def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> list[bytes]:
+    """The evidence, still as it was, of one receipt of a released run on this candidate that passed."""
     receipt = strict_json(_entry(loaded, entry, f"receipt {name}"))
     if not isinstance(receipt, dict) or receipt.get("schema") != RECEIPT_SCHEMA or receipt.get("name") != name:
         raise Refused(f"receipt {name} is no {RECEIPT_SCHEMA} of that run")
@@ -193,9 +202,19 @@ def _receipt(loaded: ev2.Verified, name: str, entry: Any, digest: str) -> dict[s
     evidence = receipt.get("evidence")
     if not isinstance(evidence, list) or not evidence:
         raise Refused(f"receipt {name} names no evidence")
-    for one in evidence:
-        _entry(loaded, one, f"receipt {name}'s evidence")
-    return receipt
+    return [_entry(loaded, one, f"receipt {name}'s evidence") for one in evidence]
+
+
+def _own_record(evidence: Sequence[bytes], schema: str, digest: str, label: str) -> dict[str, Any]:
+    """The one record that a run wrote itself, of this candidate and passed: what it says, not what a receipt says about it."""
+    try:
+        [data] = evidence
+        record = strict_json(data)
+        if (record["schema"], record["candidate"], record["passed"]) == (schema, digest, True):
+            return dict(record)
+    except KeyError, TypeError, ValueError:
+        pass
+    raise Refused(f"the {label} run's own record does not show that it passed on this candidate")
 
 
 def graph_question(loaded: ev2.Verified) -> Mapping[str, Any]:
@@ -224,37 +243,44 @@ def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
     for name in NATIVE_EVIDENCE:
         _entry(loaded, native[name], f"the native run's {name}")
     read = {name: _receipt(loaded, name, receipts[name], digest) for name in RECEIPTS}
-    [evidence, *more] = read["timing"]["evidence"]
-    try:  # the numbers of the run, not of who tells about it
-        timing = strict_json(_entry(loaded, evidence, "the timing run's record"))
-    except ValueError:
-        timing = None
-    warm = timing.get("warm_seconds") if isinstance(timing, dict) and not more else None
+    if not (_own_record(read["pilot"], ev2.REHEARSAL_SCHEMA, digest, "practice").get("pilot") or {}).get("passed"):
+        raise Refused("the practice run's own record holds no practice set")
+    timing = _own_record(read["timing"], TIMING_SCHEMA, digest, "timing")
+    warm = timing.get("warm_seconds")
     if (
         not isinstance(warm, int | float)
-        or timing.get("schema") != TIMING_SCHEMA
-        or timing.get("candidate") != digest
         or timing.get("corpus_index_sha256") != loaded.contract["corpus_index_sha256"]
         or timing.get("root") != graph_question(loaded)["inputs"]["corpus_root"]
-        or timing.get("passed") is not True
         or not 0 < warm <= WARM_SECONDS
     ):
         raise Refused("the timing run is not a warm walk of this graph within its limit")
 
 
-def _open(loaded: ev2.Verified) -> Any:
-    """Spend the key, then read it. The record stands beside the key, so every checkout and every output folder sees it."""
-    pin = loaded.manifest["gold"]
-    key = loaded.kit.parent / ev2._relative(pin["kit_path"])  # type: ignore[operator]  # the manifest's shape was checked
-    record = {"gold_sha256": pin["sha256"], "manifest_sha256": loaded.manifest_sha256, "candidate": candidate(loaded.repository)}
+def _lasting(file: IO[bytes], data: bytes) -> None:
+    file.write(data)
+    file.flush()
+    os.fsync(file.fileno())
+
+
+def _key_file(loaded: ev2.Verified) -> Path:
+    return loaded.kit.parent / ev2._relative(loaded.manifest["gold"]["kit_path"])  # type: ignore[operator,no-any-return]
+
+
+def _open(loaded: ev2.Verified, approved: str) -> Any:
+    """Spend the key, then read it, if the code is still what the receipts are about. The record stands beside the key, so every
+    checkout and every output folder sees it."""
+    if candidate(loaded.repository) != approved or ev2._changed_files(loaded.repository):
+        raise Refused("the candidate changed while its preflight ran")
+    pin, key = loaded.manifest["gold"], _key_file(loaded)
+    record = {"gold_sha256": pin["sha256"], "manifest_sha256": loaded.manifest_sha256, "candidate": approved}
     try:
         with key.with_name(f"opened-{pin['sha256'].removeprefix('hex:')}.json").open("xb") as file:
-            file.write(canonical(record))
+            _lasting(file, canonical(record))
     except FileExistsError as error:
         raise Refused("this key has been opened: there is no second opening") from error
     try:
         gold = strict_json(_entry(loaded, pin, "the key"))
-    except ValueError, Refused:
+    except ValueError, OSError, Refused:
         return None
     answers = gold.get("answers") if isinstance(gold, dict) and gold.get("schema") == GOLD_SCHEMA else None
     whole = isinstance(answers, dict) and set(answers) == set(loaded.questions or {})
@@ -263,8 +289,10 @@ def _open(loaded: ev2.Verified) -> Any:
 
 def qualify(loaded: ev2.Verified, cp3: Any, output: Path) -> dict[str, Any]:
     """The one opening. Everything that can refuse does so first, a place for the report included; after it, whatever happens is a
-    result, and each one is in ``output`` before the next question is scored."""
+    result. Each one is a line in the journal beside ``output`` before the next question is scored, and no line is written twice."""
     check_opening(loaded, cp3)
+    if output.resolve().parent == _key_file(loaded).resolve().parent:
+        raise Refused("the report does not go beside the key: its name could stand for the opening record")
     ready = preflight(loaded, cp3.get("product_faults"))
     if not ready["passed"]:
         raise Refused("the preflight does not pass: " + json.dumps({k: ready[k] for k in ("questions", "reached")}, sort_keys=True))
@@ -274,7 +302,7 @@ def qualify(loaded: ev2.Verified, cp3: Any, output: Path) -> dict[str, Any]:
         "schema": QUALIFICATION_SCHEMA,
         "manifest_sha256": loaded.manifest_sha256,
         "gold_sha256": loaded.manifest["gold"]["sha256"],
-        "candidate": ready["candidate"],
+        "candidate": cp3["candidate"],
         "preflight": ready,
         "gold_opened": False,
         "key": "not read",
@@ -283,30 +311,31 @@ def qualify(loaded: ev2.Verified, cp3: Any, output: Path) -> dict[str, Any]:
         "passed": False,
     }
     output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("xb") as file:
+    with output.open("xb") as file, output.with_name(output.name + "l").open("xb") as journal:
 
-        def keep(**now: Any) -> None:
-            report.update(now)
-            file.seek(0)
-            file.write(canonical(report))
-            file.truncate()
-            file.flush()
+        def note(**now: Any) -> None:
+            _lasting(journal, json.dumps(now, sort_keys=True).encode() + b"\n")
 
-        keep()
-        answers = _open(loaded)
-        keep(gold_opened=True, key="read" if answers is not None else "not the pinned record of an answer to each question")
-        forms = {name: {**questions[name], **answers[name]} for name in questions} if answers is not None else {}
-        for name, form in sorted(forms.items()):
-            try:
-                scored = ev2.evaluate_form(loaded, name, form, forms)
-                results[name] = {key: scored[key] for key in ("status", "gates", "differs")}
-            except Unprojected:
-                results[name] = {"status": "FAIL", "gates": ["unprojected"], "differs": []}
-            except (Exception, SystemExit) as error:  # noqa: BLE001 - the key is spent: a crash or a refusal is this question's result
-                results[name] = {"status": "ERROR", "gates": ["evaluator"], "differs": [], "error": type(error).__name__}
-            keep()
-        passed = bool(results) and all(result["status"] == "PASS" for result in results.values())
-        keep(passed=passed, verdict="QUALIFIED" if passed else "NOT QUALIFIED until each failure is attributed")
+        try:
+            note(gold_sha256=report["gold_sha256"], candidate=report["candidate"], state="opening")
+            answers = _open(loaded, cp3["candidate"])
+            report |= {"gold_opened": True, "key": "read" if answers is not None else "not the pinned record of an answer to each question"}
+            note(key=report["key"])
+            forms = {name: {**questions[name], **answers[name]} for name in questions} if answers is not None else {}
+            for name, form in sorted(forms.items()):
+                try:
+                    scored = ev2.evaluate_form(loaded, name, form, forms)
+                    results[name] = {key: scored[key] for key in ("status", "gates", "differs")}
+                except Unprojected as error:
+                    results[name] = {"status": "FAIL", "gates": ["unprojected"], "differs": [], "error": _where(error)}
+                except (Exception, SystemExit) as error:  # noqa: BLE001 - the key is spent: a crash or a refusal is this question's result
+                    results[name] = {"status": "ERROR", "gates": ["evaluator"], "differs": [], "error": _where(error)}
+                note(question=name, **results[name])
+            passed = bool(results) and all(result["status"] == "PASS" for result in results.values())
+            report |= {"passed": passed, "verdict": "QUALIFIED" if passed else "NOT QUALIFIED until each failure is attributed"}
+            note(verdict=report["verdict"])
+        finally:
+            _lasting(file, canonical(report))
     return report
 
 

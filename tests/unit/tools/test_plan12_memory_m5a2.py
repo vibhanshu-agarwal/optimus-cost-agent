@@ -104,6 +104,7 @@ def _head(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev2, "_codec_blob", lambda repository: "c" * 40)
     monkeypatch.setattr(ev2, "_changed_files", lambda repository: "")
     monkeypatch.setattr(ev2, "_foreign_code", lambda repository: "")
+    monkeypatch.setattr(qualify, "candidate", lambda repository: "hex:" + "e" * 64)
 
 
 def _load(repo: Path, kit: Path, output: Path | None = None) -> ev2.Verified:
@@ -3462,7 +3463,6 @@ def _held_out(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, d
     """Two questions of the roster on case 8's world, their key, and a checkpoint record under which it may be opened."""
     monkeypatch.setattr(qualify, "ROSTER", {"4": 1, "8": 1})
     monkeypatch.setattr(qualify, "RUNTIME_FLOOR", 2)
-    monkeypatch.setattr(qualify, "candidate", lambda repository: "hex:" + "e" * 64)
     loaded, native = _native(tmp)
     repo, kit, manifest = loaded.repository, loaded.kit, dict(loaded.manifest)
     questions = {
@@ -3489,18 +3489,22 @@ def _spent(kit: Path) -> bool:
     return key.with_name(f"opened-{_hex(key.read_bytes()).removeprefix('hex:')}.json").exists()
 
 
-def _cp3(repo: Path, kit: Path, **timing: Any) -> dict[str, Any]:
+def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str, Any]:
+    """``practice`` and ``timing``: what those two runs' own records say instead."""
     index = json.loads((repo / "fixtures" / "contract.json").read_bytes())["corpus_index_sha256"]
     log = {"kit_path": "kit/logs/run.log", **_write(kit / "logs" / "run.log", b"a log")}
+    ran = {"candidate": "hex:" + "e" * 64, "passed": True}
+    own = {
+        "pilot": {"schema": ev2.REHEARSAL_SCHEMA, **ran, "pilot": {"passed": True}, **(practice or {})},
+        "timing": {"schema": qualify.TIMING_SCHEMA, **ran, "corpus_index_sha256": index, "root": ROOT, "warm_seconds": 0.5, **timing},
+    }
     receipts = {}
     for name in qualify.RECEIPTS:
         body = {"schema": qualify.RECEIPT_SCHEMA, "name": name, "candidate": "hex:" + "e" * 64, "release": "asked and given"}
         body |= {"verdict": "PASS", "evidence": [log]}
-        if name == "timing":
-            run = {"schema": qualify.TIMING_SCHEMA, "candidate": "hex:" + "e" * 64, "corpus_index_sha256": index, "root": ROOT}
-            run |= {"warm_seconds": 0.5, "passed": True, **timing}
-            told = f"kit/logs/timing-{_hex(ev1.canonical(run))[4:20]}.json"
-            body |= {"evidence": [{"kit_path": told, **_write(kit.parent / told, ev1.canonical(run))}]}
+        if name in own:
+            told = f"kit/logs/{name}-{_hex(ev1.canonical(own[name]))[4:20]}.json"
+            body |= {"evidence": [{"kit_path": told, **_write(kit.parent / told, ev1.canonical(own[name]))}]}
         path = f"reports/{name}-{_hex(ev1.canonical(body))[4:20]}.json"
         receipts[name] = {"path": path, **_write(repo / path, ev1.canonical(body))}
     key = _hex((kit.parent / "fresh" / "gold.json").read_bytes())
@@ -3535,6 +3539,8 @@ def test_the_key_opens_once_and_its_report_holds_verdicts_alone(tmp_path: Path, 
     assert DEP_A not in json.dumps(report) and report["gold_opened"] is True
     with pytest.raises(ev2.Refused, match="no second opening"):
         _qualify(repo, kit, _cp3(repo, kit), tmp_path / "another" / "two.json", monkeypatch)
+    lines = [json.loads(line) for line in (tmp_path / "one.jsonl").read_text().splitlines()]
+    assert [line.get("question") for line in lines] == [None, None, "graph", "readers", None] and lines[-1] == {"verdict": "QUALIFIED"}
     second = json.loads((tmp_path / "another" / "two.json").read_bytes())
     assert (second["gold_opened"], second["key"], second["questions"], second["passed"]) == (False, "not read", {}, False)
 
@@ -3562,12 +3568,13 @@ def test_what_goes_wrong_after_the_opening_is_a_result_and_the_key_stays_spent(
 
         monkeypatch.setattr(ev2, "evaluate_form", crash)
     report = _qualify(repo, kit, _cp3(repo, kit), tmp_path / "one.json", monkeypatch)
-    assert report["passed"] is False and "secret" not in json.dumps(report)
+    assert report["passed"] is False and "secret" not in json.dumps(report) + (tmp_path / "one.jsonl").read_text()
     if spoilt in ("missing", "asked"):
         assert report["questions"] == {} and report["key"].startswith("not the pinned record")
     else:
         assert report["questions"]["readers"]["status"] == "PASS"
         assert report["questions"]["graph"]["status"] == ("FAIL" if spoilt == "wrong" else "ERROR")
+        assert spoilt == "wrong" or " at test_plan12_memory_m5a2.py:" in report["questions"]["graph"]["error"]
     assert _spent(kit)
 
 
@@ -3590,6 +3597,40 @@ def test_a_run_that_is_cut_off_after_the_opening_leaves_what_it_scored(tmp_path:
     report = json.loads((tmp_path / "one.json").read_bytes())
     assert report["questions"] == {"graph": {"status": "PASS", "gates": [], "differs": []}} and _spent(kit)
     assert (report["gold_opened"], report["passed"], report["verdict"].split(":")[0]) == (True, False, "INCOMPLETE")
+    lines = [json.loads(line) for line in (tmp_path / "one.jsonl").read_text().splitlines()]
+    assert lines[2:] == [{"question": "graph", "status": "PASS", "gates": [], "differs": []}]  # there before the next was scored
+
+
+def test_the_candidate_covers_what_the_runs_before_the_opening_execute() -> None:
+    def bound(path: str) -> bool:
+        return any(Path(path).is_relative_to(part) for part in qualify.CANDIDATE)
+
+    run = ("tests/integration/memory/test_dependency_cache_m5a.py", "tests/e2e/acp/test_acpx_runtime_scenarios.py", "tests/conftest.py")
+    assert all(map(bound, (*run, "src/optimus", "tools/plan12_memory/m5a2_evaluate.py", "uv.lock", "pyproject.toml")))
+    assert all(Path(path).exists() for path in run) and not bound(qualify.CP3_PATH)  # the record of them stands beside it
+
+
+def test_a_report_beside_the_key_or_a_candidate_that_moved_spends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, kit, _manifest, _answers = _held_out(tmp_path, monkeypatch)
+    beside = kit.parent / "fresh"
+    key = _hex((beside / "gold.json").read_bytes()).removeprefix("hex:")
+    for output in (beside / f"opened-{key}.json", beside / ".." / "fresh" / "one.json"):
+        with pytest.raises(ev2.Refused, match="beside the key"):
+            _qualify(repo, kit, _cp3(repo, kit), output, monkeypatch)
+    real = qualify.preflight
+    for at, (module, name, new) in enumerate(
+        ((qualify, "candidate", lambda repository: "hex:" + "1" * 64), (ev2, "_changed_files", lambda repository: " M x"))
+    ):
+        with monkeypatch.context() as patch, pytest.raises(ev2.Refused, match="changed while"):
+
+            def then(*args: Any, patch: Any = patch, module: Any = module, name: str = name, new: Any = new) -> Any:
+                report = real(*args)
+                patch.setattr(module, name, new)  # while the preflight runs, after the receipts were read
+                return report
+
+            patch.setattr(qualify, "preflight", then)
+            _qualify(repo, kit, _cp3(repo, kit), tmp_path / f"{at}.json", monkeypatch)
+    assert [file.name for file in beside.iterdir()] == ["gold.json"]
 
 
 def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3618,18 +3659,23 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
         (receipt("gateway", name="redis"), "that run"),
         (receipt("pilot", evidence=[]), "no evidence"),
         (receipt("pilot", evidence=[gone]), "pilot's evidence"),
-        (receipt("timing", evidence=[good["native"]["plain"]]), "warm walk"),
+        ({"receipts": {k: v for k, v in good["receipts"].items() if k != "reviews"}}, "every receipt"),
+        *(
+            (receipt(name, evidence=[good["native"]["plain"]]), f"{run} run's own")
+            for name, run in (("timing", "timing"), ("pilot", "practice"))
+        ),
         *(
             ({"receipts": _cp3(repo, kit, **run)["receipts"]}, "warm walk")
-            for run in (
-                {"warm_seconds": 5.1},
-                {"warm_seconds": None},
-                {"passed": False},
-                {"root": WS},
-                {"schema": "x"},
-                {"candidate": "hex:" + "1" * 64},
-                {"corpus_index_sha256": "hex:" + "1" * 64},
-            )
+            for run in ({"warm_seconds": 5.1}, {"warm_seconds": None}, {"root": WS}, {"corpus_index_sha256": "hex:" + "1" * 64})
+        ),
+        *(
+            ({"receipts": _cp3(repo, kit, **told)["receipts"]}, "own record does not show")
+            for wrong in ({"passed": False}, {"schema": "x"}, {"candidate": "hex:" + "1" * 64})
+            for told in (wrong, {"practice": wrong})
+        ),
+        *(
+            ({"receipts": _cp3(repo, kit, practice={"pilot": one})["receipts"]}, "holds no practice set")
+            for one in (None, {"passed": False})
         ),
     ]
     loaded = _load(repo, kit)
@@ -3653,7 +3699,6 @@ def test_the_preflight_points_a_path_and_a_conflict_into_their_own_graph(tmp_pat
     """Rehearsed on the practice kit: a value-free answer needs the reference that only an author would write."""
     monkeypatch.setattr(qualify, "ROSTER", {"4": 1, "6": 1})
     monkeypatch.setattr(qualify, "RUNTIME_FLOOR", 1)
-    monkeypatch.setattr(qualify, "candidate", lambda repository: "x")
     loaded, forms = _world6(tmp_path)
     ask = {f"{half}.key": forms["c6"][half]["key"] for half in ("managed", "unmanaged")}
     questions = {name: {key: forms[name][key] for key in qualify.QUESTION_KEYS} for name in ("c4", "c6")}
@@ -3691,6 +3736,9 @@ def test_two_authors_answers_settle_to_a_key_that_a_right_product_passes(tmp_pat
     full, states = qualify._records(loaded)
     assert states == {"graph": "PASS", "path": "PASS"}  # the reference that the preflight puts in is the right one
     right = {name: {key: value for key, value in form.items() if key not in qualify.QUESTION_KEYS} for name, form in full.items()}
+    with pytest.MonkeyPatch.context() as patch:  # a right answer that the product does not print whole is no question
+        patch.setattr(settling, "MAX_PATHS", len(right["path"]["paths"]["all_for_target"]) - 1)
+        assert settling.settle(loaded, right, right, {})[1]["questions"] == {"graph": "same", "path": "dropped: paths"}
     other = _reordered(right, 1, 2)
     assert settling._differs("4", right["graph"], other["graph"]) == set()
     with pytest.MonkeyPatch.context() as patch:
@@ -3714,6 +3762,8 @@ def test_a_conflicts_paths_stand_in_the_graph_beside_it(tmp_path: Path) -> None:
         for wrong in (*paths, [[0, 99]], None):
             one = {**answers["c6"], half: {**answers["c6"][half], field: wrong}}
             assert settling.refuted(loaded, "c6", {**answers, "c6": one}, pinned) == {half}, (half, wrong)
+        one = {**answers["c6"], half: {**answers["c6"][half], "coordinates_ref": "cases.other.coordinates"}}
+        assert settling.refuted(loaded, "c6", {**answers, "c6": one}, pinned) == {half}
 
 
 def test_the_words_that_a_kind_must_reach_are_read_as_the_scorer_reads_them() -> None:
@@ -3734,12 +3784,16 @@ def test_only_a_recorded_product_fault_excuses_a_question_without_an_answer(tmp_
 
     def project(world: Any, form: Any, forms: Any) -> Any:
         if form["mirrors"] == "8":
-            raise ev2.Unprojected("no answer")
+            raise ev2.Unprojected("x:secret:1")  # its words can hold a value: a report has the line alone
         return real(world, form, forms)
 
+    line = project.__code__.co_firstlineno + 2
     monkeypatch.setattr(ev2, "project_form", project)
     report = qualify.preflight(loaded)
-    assert report["passed"] is False and report["questions"] == {"graph": "PASS", "readers": "unprojected: no answer"}
+    assert report["passed"] is False and report["questions"] == {
+        "graph": "PASS",
+        "readers": f"unprojected: Unprojected at {Path(__file__).name}:{line}",
+    }
     assert qualify.preflight(loaded, {"readers": ""})["passed"] is False
     assert qualify.preflight(loaded, {"readers": "#1"})["passed"] is True
 

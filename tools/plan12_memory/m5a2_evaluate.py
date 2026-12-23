@@ -2497,7 +2497,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         cp3 = m5a2_qualify.read_cp3(Path.cwd())
         report = m5a2_qualify.qualify(load(args.manifest, args.contract, args.kit, Path.cwd()), cp3, args.output)
     else:
+        from tools.plan12_memory import m5a2_qualify
+
         report = rehearsal(load(args.manifest, args.contract, args.kit, Path.cwd(), output=args.output), args.output)
+        report["candidate"] = m5a2_qualify.candidate(Path.cwd())
         write_canonical(args.output, report)
     return 0 if report["passed"] else 1
 

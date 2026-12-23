@@ -21,6 +21,8 @@ FIXTURES = Path("tests/fixtures/plan12_memory_m5a2")
 POMS = [FIXTURES / "fresh-graph-pom.xml", FIXTURES / "fresh-cloud-pom.xml"]
 BOOT, CLOUD = "org.springframework.boot", "org.springframework.cloud"
 STARTERS = ("web", "validation", "actuator", "data-redis")
+PAGE, MAPPING = "https://start.spring.io/", "https://start.spring.io/dependencies?bootVersion=4.0.11"
+LISTING = f"{probe.CENTRAL}/org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml"
 
 
 def _central(managed: str = "") -> dict[str, bytes]:
@@ -46,14 +48,19 @@ def _central(managed: str = "") -> dict[str, bytes]:
     served = dict(
         [
             pom(f"{BOOT}:spring-boot-starter-parent:4.0.11", manage(*starters) + managed, "pom"),
-            *map(pom, [*starters, config, f"{BOOT}:spring-boot-starter-webmvc:4.0.11"]),
+            pom(starters[0], "<description>Web (deprecated in favor of spring-boot-starter-webmvc)</description>"),
+            *map(pom, [*starters[1:], config, f"{BOOT}:spring-boot-starter-webmvc:4.0.11"]),
             pom(f"{CLOUD}:spring-cloud-dependencies:2025.1.6", manage(config), "pom"),
         ]
     )
     served |= {url + ".sha1": hashlib.sha1(body, usedforsecurity=False).hexdigest().encode() for url, body in served.items()}
-    served["https://start.spring.io/"] = b"{}"
-    served["https://start.spring.io/dependencies?bootVersion=4.0.11"] = b'{"boms": {"spring-cloud": {"version": "2025.1.6"}}}'
-    served[f"{probe.CENTRAL}/org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml"] = b"<metadata/>"
+    served[PAGE] = b'{"bootVersion": {"values": [{"id": "4.0.11"}]}}'
+    train = {"groupId": CLOUD, "artifactId": "spring-cloud-dependencies", "version": "2025.1.6"}
+    served[MAPPING] = json.dumps({"bootVersion": "4.0.11", "dependencies": {}, "boms": {"spring-cloud": train}}).encode()
+    served[LISTING] = (
+        f"<metadata><groupId>{CLOUD}</groupId><artifactId>spring-cloud-dependencies</artifactId>"
+        "<versioning><versions><version>2025.1.6</version></versions></versioning></metadata>"
+    ).encode()
     return served
 
 
@@ -98,35 +105,74 @@ def test_the_capture_asks_for_each_file_once_and_its_index_loads(tmp_path: Path)
 
 
 WEB = f"{probe.CENTRAL}/org/springframework/boot/spring-boot-starter-web/4.0.11/spring-boot-starter-web-4.0.11.pom"
+MVC = WEB.replace("starter-web", "starter-webmvc")
+LEDGER = "com.example.fresh:ledger-service:1.0.0"
+
+
+def _index(kit: Path) -> dict[str, Any]:
+    return {row["url"]: row["status"] for row in json.loads((kit / "corpus-index.json").read_bytes())["exchanges"]}
 
 
 @pytest.mark.parametrize(
-    ("url", "status", "sends"),
+    ("url", "answer", "reason"),
     [
-        ("https://start.spring.io/", 429, 1),
-        (WEB, 429, None),
-        (WEB, 503, None),
-        (WEB, "transport_TimeoutError", None),
-        (WEB, "deadline", None),
+        (PAGE, 429, "status_429"),
+        (PAGE, b"{}", "initializr_capabilities"),
+        (MAPPING, b'{"bootVersion": "4.0.11", "dependencies": {}}', "spring-cloud"),
+        (MAPPING, b'{"bootVersion": "4.0.10", "dependencies": {}}', "initializr_dependencies"),
+        (LISTING, b"<metadata/>", "publication_identity"),
+        (LISTING, _central()[LISTING].replace(b"2025.1.6", b"2025.1.5"), "does not list"),
     ],
 )
-def test_a_refused_request_ends_the_capture_with_a_record_and_no_index(tmp_path: Path, url: str, status: Any, sends: int | None) -> None:
-    record = _capture(tmp_path / "kit", _central(), {url: status})
-    assert str(status) in record["stopped"] and record["exchanges"][-1]["url"] == url and not record["complete"]
-    assert sends in (None, record["sends"])
-    assert len(record["tried_again"]) == (2 if status in (503, "transport_TimeoutError") else 0)
-    assert json.loads((tmp_path / "kit" / fresh.CAPTURED / "capture.json").read_bytes()) == record
+def test_a_page_that_an_advice_could_not_use_ends_the_capture_before_any_crawl(tmp_path: Path, url: str, answer: Any, reason: str) -> None:
+    served = _central() | ({url: answer} if isinstance(answer, bytes) else {})
+    record = _capture(tmp_path / "kit", served, {url: answer} if isinstance(answer, int) else None)
+    assert reason in record["stopped"] and record["sends"] <= 3 and record["exchanges"][-1]["url"] == url and not record["complete"]
     assert not (tmp_path / "kit" / "corpus-index.json").exists()
 
 
-def test_a_cut_connection_is_tried_again_and_a_missing_file_is_no_whole_capture(tmp_path: Path) -> None:
-    record = _capture(tmp_path / "kit", _central(), {WEB: ["transport_ConnectionResetError", 503, 200]})
-    assert record["complete"] and record["tried_again"] == [f"transport_ConnectionResetError {WEB}", f"status_503 {WEB}"]
+@pytest.mark.parametrize(("status", "tries"), [(429, 1), (503, 3), ("transport_TimeoutError", 3), ("deadline", 1)])
+def test_a_refused_file_ends_the_crawl_and_keeps_what_was_read(tmp_path: Path, status: Any, tries: int) -> None:
+    record = _capture(tmp_path / "kit", _central(), {WEB: status})
+    assert str(status) in record["stopped"] and not record["complete"]
+    assert [row["url"] for row in record["exchanges"][-tries:]] == [WEB] * tries and record["exchanges"][-tries - 1]["url"] != WEB
+    assert json.loads((tmp_path / "kit" / fresh.CAPTURED / "capture.json").read_bytes()) == record
+    assert PAGE in _index(tmp_path / "kit") and record["walks"][LEDGER]["frontier"]
+
+
+def test_each_try_is_a_send_under_the_caps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    kit = tmp_path / "kit"
+    record = _capture(kit, _central(), {WEB: ["transport_ConnectionResetError", 503, 200]})
+    assert record["complete"] and record["sends"] == len(record["exchanges"]) == len(_central()) + 2
+    assert _index(kit)[WEB] == 200 and len(_index(kit)) == len(_central())  # the failed tries are in the record, not in the corpus
+    before = next(row["n"] for row in record["exchanges"] if row["url"] == WEB)
+    monkeypatch.setattr(fresh, "MAX_SENDS", before + 1)  # the cap falls between the second try and the third
+    record = _capture(tmp_path / "capped", _central(), {WEB: [503, 503, 200]})
+    assert record["sends"] == before + 1 and record["stopped"] == "send_cap" and WEB in _index(tmp_path / "capped")
+    monkeypatch.undo()
+    monkeypatch.setattr(fresh, "MAX_SECONDS", 0.25 * before + 5.0)  # and the deadline within the second pause
+    record = _capture(tmp_path / "late", _central(), {WEB: [503, 503, 200]})
+    assert record["stopped"] == "deadline" and [row["url"] for row in record["exchanges"]].count(WEB) == 2
+
+
+def test_a_missing_file_is_no_whole_capture_and_costs_nothing_else(tmp_path: Path) -> None:
     for name, url in (("pom", WEB), ("sidecar", WEB + ".sha1")):
         record = _capture(tmp_path / name, _central(), {url: 404})
-        assert record["stopped"] is None and not record["complete"]
-        assert record["walks"]["com.example.fresh:ledger-service:1.0.0"]["frontier"]
-        assert (tmp_path / name / "corpus-index.json").exists()  # kept: without that starter the workspace needs no other collection
+        assert record["stopped"] is None and not record["complete"] and record["walks"][LEDGER]["frontier"]
+        assert len(_index(tmp_path / name)) > 10  # without that starter the workspace needs no other collection
+
+
+def test_the_replacement_that_a_starters_own_note_names_is_read(tmp_path: Path) -> None:
+    note = {f"{BOOT}:spring-boot-starter-web:4.0.11": {"replacement": f"{BOOT}:spring-boot-starter-webmvc:4.0.11", "read": True}}
+    assert _capture(tmp_path / "kit", _central())["notes"] == note
+    record = _capture(tmp_path / "gone", _central(), {MVC: 404})
+    assert [one["read"] for one in record["notes"].values()] == [False] and not record["complete"] and record["stopped"] is None
+    assert not any(walk["frontier"] for walk in record["walks"].values()) and WEB in _index(tmp_path / "gone")
+    served = _central()
+    served[WEB] = served[WEB].replace(b"starter-webmvc)", b"starter-actuator)")  # another name, and nothing asked for beside it
+    served[WEB + ".sha1"] = hashlib.sha1(served[WEB], usedforsecurity=False).hexdigest().encode()
+    record = _capture(tmp_path / "other", served)
+    assert record["complete"] and MVC not in _index(tmp_path / "other")
 
 
 def test_the_capture_refuses_other_projects_and_no_release(tmp_path: Path) -> None:
@@ -221,7 +267,10 @@ def _loaded(tmp: Path) -> ev2.Verified:
     )
 
 
-PATH = {"paths": {"multiple_path_target": 1, "all_for_target": [[0, 1], [0, 2, 1]], "direct": [0, 1], "multi_hop": [0, 2, 1]}}
+PATH = {
+    "coordinates_ref": "cases.graph.coordinates",
+    "paths": {"multiple_path_target": 1, "all_for_target": [[0, 1], [0, 2, 1]], "direct": [0, 1], "multi_hop": [0, 2, 1]},
+}
 
 
 def _settle(monkeypatch: pytest.MonkeyPatch, loaded: ev2.Verified, a: Any, b: Any, rulings: Any = None) -> tuple[Any, Any]:
@@ -239,7 +288,7 @@ def test_the_maven_run_and_the_pinned_bytes_decide_before_any_third_author(tmp_p
     assert report["questions"] == {"graph": "same", "path": "same"} and report["whole"] and key == right
     assert report["always_empty"] == ["4.frontier"]
     lost_edge = {**GRAPH, "edges": GRAPH["edges"][:2]}
-    lost_path = {"paths": {**PATH["paths"], "all_for_target": [[0, 1]]}}
+    lost_path = {**PATH, "paths": {**PATH["paths"], "all_for_target": [[0, 1]]}}
     made_up = [
         {**GRAPH, "note": "hex:" + "0" * 64},
         {**GRAPH, "note": "2026-12-11T10:00:01.000000Z"},
@@ -248,6 +297,9 @@ def test_the_maven_run_and_the_pinned_bytes_decide_before_any_third_author(tmp_p
     for wrong in ({"graph": lost_edge, "path": lost_path}, {"graph": GRAPH, "path": lost_path}):
         for pair in ((right, wrong), (wrong, right)):
             assert _settle(monkeypatch, loaded, *pair)[0] == right
+    elsewhere = {"graph": GRAPH, "path": {**PATH, "coordinates_ref": "cases.other.coordinates"}}
+    assert _settle(monkeypatch, loaded, elsewhere, right)[0] == right
+    assert _settle(monkeypatch, loaded, elsewhere, elsewhere)[1]["questions"]["path"] == "dropped: coordinates_ref"
     for one in made_up:
         answer = {"graph": one, "path": PATH}
         assert _settle(monkeypatch, loaded, answer, right)[0] == right
@@ -260,6 +312,108 @@ def test_the_maven_run_and_the_pinned_bytes_decide_before_any_third_author(tmp_p
         "graph": "dropped: coordinates, edges, runtime_scope_on_compile_edges",
         "path": "open: coverage",
     }
+
+
+def _said(value: Any, path: tuple[Any, ...] = ()) -> dict[tuple[Any, ...], str]:
+    """Each digest and time in an answer, by where it stands."""
+    if isinstance(value, dict | list):
+        items = value.items() if isinstance(value, dict) else enumerate(value)
+        return {where: said for key, child in items for where, said in _said(child, (*path, key)).items()}
+    return {path: value} if isinstance(value, str) and (settle._DIGEST.fullmatch(value) or settle._TIME.fullmatch(value)) else {}
+
+
+def test_a_digest_or_a_time_is_the_one_of_the_source_that_its_field_names(tmp_path: Path) -> None:
+    """The four kinds whose answers quote one: each quote exchanged for that of another pinned source is refuted, agreed on or not."""
+    sha = lambda text: ev2.sha256(text.encode())  # noqa: E731
+    url = lambda gav: probe.CENTRAL + "/{0}/{1}/{2}/{1}-{2}.pom".format(gav.split(":")[0].replace(".", "/"), *gav.split(":")[1:])  # noqa: E731
+    starter, config = f"{CLOUD}:spring-cloud-starter-config", f"{CLOUD}:spring-cloud-config-dependencies:5.0.1"
+    poms = {
+        "boot_parent": f"{BOOT}:spring-boot-starter-parent:4.0.11",
+        "cloud_bom": f"{CLOUD}:spring-cloud-dependencies:2025.1.6",
+        "config_bom": config,
+        "config_starter": f"{starter}:5.0.1",
+    }
+    sources = {name: url(gav) for name, gav in poms.items()} | {f"{name}_sidecar": url(gav) + ".sha1" for name, gav in poms.items()}
+    sources |= {"cloud_train_metadata": LISTING, "initializr_capabilities": PAGE, "initializr_dependencies": MAPPING}
+    web, tomcat = f"{BOOT}:spring-boot-starter-web:4.0.11", f"{BOOT}:spring-boot-starter-tomcat:4.0.11"
+    rows = [
+        {"url": at, "body_sha256": sha(at), "started_utc": "2026-12-11T10:00:00.000000Z", "status": 200, "method": "GET"}
+        for at in [*sources.values(), url(web), url(tomcat)]
+    ]
+    descriptor = POMS[1].read_text(encoding="utf-8")
+
+    def reply(at: str, request: Any, second: int) -> dict[str, Any]:
+        return {"url": at, "request": request, "reply_body": f"{at} {request}", "observed_utc": f"2026-12-11T10:00:0{second}.000000Z"}
+
+    ask = [{"package": {"ecosystem": "Maven", "name": f"x:{name}"}, "version": "1"} for name in "ab"]
+    osv = "https://api.osv.dev/v1/query"
+    transport = [reply(url("x:a:1"), None, 1), reply(url("x:b:1"), None, 1), reply(osv + "batch", {"queries": ask}, 2)]
+    transport += [reply(osv, ask[0], 3), reply(osv, ask[1], 4)]
+    told = [{"response_sha256": sha(row["reply_body"]), "request_started_utc": row["observed_utc"]} for row in transport]
+    controls = {
+        "replies": {"kind": "transport", "payload": transport},
+        "reader": {"kind": "reader", "payload": {"files": {"pom.xml": "the workspace"}}},
+    }
+    loaded = dataclasses.replace(
+        _loaded(tmp_path), index={"exchanges": rows}, roots={ROOT: descriptor.encode()}, controls=controls, control_bytes={}
+    )
+    corpus, synthetic = {"corpus_root": ROOT}, {"controls": ["reader", "replies"]}
+    answers: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
+        "1": (
+            corpus,
+            {
+                "boot": "4.0.11",
+                "cloud_bom": poms["cloud_bom"],
+                "config_bom": config,
+                "config_starter": starter,
+                "evidence_sha256": {name: sha(at) for name, at in sources.items()} | {"cloud_descriptor": sha(descriptor)},
+            },
+        ),
+        "3": (corpus, {"release_notes": [{"starter": one, "note_sha256": sha(url(one))} for one in (web, tomcat)]}),
+        "6": (
+            synthetic,
+            {
+                "unmanaged": {
+                    "request_basis": {
+                        "root": sha("the workspace"),
+                        "x:a:1": told[0]["response_sha256"],
+                        "x:b:1": told[1]["response_sha256"],
+                    }
+                }
+            },
+        ),
+        "7": (
+            synthetic,
+            {
+                "live_observations": {
+                    "positive_coordinate": "x:a:1",
+                    "empty_coordinate": "x:b:1",
+                    "batch": told[2],
+                    "positive_singleton": told[3],
+                    "empty_singleton": told[4],
+                }
+            },
+        ),
+    }
+    quotes = 0
+    for kind, (inputs, answer) in answers.items():
+        question, said = {"mirrors": kind, "inputs": inputs}, _said(answer)
+        assert all(one in gives for _field, one, gives in settle._cited(loaded, question, answer)), kind
+        for path, other in ((p, o) for p, value in said.items() for o in {*said.values()} - {value} if o[:4] == value[:4]):
+            wrong = json.loads(json.dumps(answer))
+            holder = wrong
+            for step in path[:-1]:
+                holder = holder[step]
+            holder[path[-1]] = other
+            named = [field for field, one, gives in settle._cited(loaded, question, wrong) if one not in gives]
+            assert named == [path[0]], (kind, path)
+            pinned = {ev2.sha256(b""), *said.values()}, " ".join(said.values()) + descriptor + " x:a:1 x:b:1"
+            graph = {"mirrors": "4", "inputs": inputs}
+            asked = dataclasses.replace(loaded, questions={"q": question, "graph": graph})
+            refuted = settle.refuted(asked, "q", {"q": wrong, "graph": GRAPH}, pinned)
+            assert path[0] in refuted, (kind, path)
+        quotes += len(said)
+    assert quotes == 12 + 2 + 3 + 6
 
 
 def test_what_no_source_decides_is_one_closed_choice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

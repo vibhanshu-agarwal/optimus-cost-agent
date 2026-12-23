@@ -10,13 +10,14 @@ import argparse
 import json
 import subprocess
 import sys
-import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
 from context_engine.dependency import ModelUnavailable, walk_maven_closure
-from context_engine.maven_model import Coordinate, PomModel, parse_coordinate, project_pom
+from context_engine.dependency_evidence import parse_boot_dependencies, parse_capabilities, parse_publication
+from context_engine.maven_model import Coordinate, PomModel, PomRejected, coordinate, parse_coordinate, project_pom
+from optimus.context.dependency_release_notes import eligible, parse_note
 from tools.plan12_memory import m5a2_evaluate as ev2
 from tools.plan12_memory import m5a2_qualify as qualify
 from tools.plan12_memory import m5a_probe as probe
@@ -50,6 +51,23 @@ def _workspaces(poms: Sequence[Path]) -> tuple[dict[Coordinate, bytes], str]:
     return found, boots.pop()
 
 
+class Patient(Guard):
+    """A guard that tries a request again, up to three times in all, when the network or a server error cut it off: the collection is
+    released once, and one lost connection in hundreds would end it. Each try is a send of its own under the same caps."""
+
+    def send(self, method: str, url: str, **asked: Any) -> probe.Reply:
+        for pause in PAUSES:
+            try:
+                reply = super().send(method, url, **asked)
+                if reply.status < 500:
+                    return reply
+            except Stop as stop:
+                if not stop.reason.startswith("transport_"):
+                    raise
+            self.sleep(pause)
+        return super().send(method, url, **asked)
+
+
 def _page(guard: Guard, url: str, accept: str) -> bytes:
     reply = guard.send("GET", url, accept=accept, purpose="page")
     if reply.status != 200:
@@ -60,16 +78,19 @@ def _page(guard: Guard, url: str, accept: str) -> bytes:
 def _mapped(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> dict[Coordinate, bytes]:
     """The pages an advice asks for, first: what they do not give costs three requests and no crawl. Then the workspaces, with the
     train that Initializr maps to this Boot version written in: an advice on another train would ask for that one's files too."""
-    _page(guard, "https://start.spring.io/", INITIALIZR_JSON)
-    mapping = json.loads(_page(guard, f"https://start.spring.io/dependencies?bootVersion={boot}", INITIALIZR_JSON))
+    parse_capabilities(_page(guard, "https://start.spring.io/", INITIALIZR_JSON))
+    pages = f"https://start.spring.io/dependencies?bootVersion={boot}"
+    train = parse_boot_dependencies(_page(guard, pages, INITIALIZR_JSON), boot).boms["spring-cloud"].version
     group, artifact = CLOUD_BOM.split(":")
-    _page(guard, f"{probe.CENTRAL}/{group.replace('.', '/')}/{artifact}/maven-metadata.xml", "application/xml")
-    train = parse_coordinate(f"{CLOUD_BOM}:{mapping['boms']['spring-cloud']['version']}").version
+    listing = _page(guard, f"{probe.CENTRAL}/{group.replace('.', '/')}/{artifact}/maven-metadata.xml", "application/xml")
+    if train not in parse_publication(listing, group, artifact):
+        raise Stop(f"Central does not list the mapped train {train}")
     return {root: data.replace(TRAIN, train.encode()) for root, data in workspaces.items()}
 
 
-def crawl(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> dict[str, dict[str, Any]]:
-    """The starter that Boot 4 renamed the web one to; then the runtime closure of each workspace. No file is asked for twice."""
+def crawl(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> dict[str, Any]:
+    """The runtime closure of each workspace, then the replacement that a starter's own note names, which an answer has to prove. No
+    file is asked for twice. ``complete`` only when nothing was missing: what is missing never discards what was read."""
     reader = probe.CentralReader(guard, workspaces)
     kept: dict[Coordinate, PomModel] = {}
 
@@ -78,76 +99,60 @@ def crawl(workspaces: Mapping[Coordinate, bytes], boot: str, guard: Guard) -> di
             kept[identity] = reader(identity)
         return kept[identity]
 
-    read(parse_coordinate(f"{BOOT}:spring-boot-starter-webmvc:{boot}"))
-    walks = {}
+    walks, notes = {}, {}
     for root in workspaces:
         walk = walk_maven_closure((root,), read)
         walks[str(root)] = {
             "nodes": len(walk.nodes),
             "frontier": [{"reason": stop.reason, "subject": stop.subject} for stop in walk.frontier],
         }
-        if reader.stopped or not walk.nodes:
-            raise Stop(f"{root}: {reader.stopped or 'not read'}")
-    return walks
-
-
-def _patient(transport: probe.Transport, tried: list[str], sleep: Callable[[float], None]) -> probe.Transport:
-    """``transport`` with up to three tries of one request that the network or a server error cut off, each named in ``tried``: the
-    collection is released once, and one lost connection in hundreds would end it."""
-
-    def send(method: str, url: str, headers: Mapping[str, str], body: bytes | None, deadline: float, limit: int) -> probe.Reply:
-        for pause in PAUSES:
+    for starter, model in list(kept.items()):
+        replacement = parse_note(starter.artifact, model.description)[0] if eligible(starter.group, starter.artifact) else None
+        if replacement is not None:
+            proof = coordinate(BOOT, replacement, starter.version)
             try:
-                reply = transport(method, url, headers, body, deadline, limit)
-                if reply.status < 500:
-                    return reply
-                fault = f"status_{reply.status}"
-            except Stop as stop:
-                if not stop.reason.startswith("transport_"):
-                    raise
-                fault = stop.reason
-            tried.append(f"{fault} {url}")
-            sleep(pause)
-        return transport(method, url, headers, body, deadline, limit)
-
-    return send
+                read(proof)
+                notes[str(starter)] = {"replacement": str(proof), "read": True}
+            except ModelUnavailable, PomRejected:
+                notes[str(starter)] = {"replacement": str(proof), "read": False}
+    whole = all(walk["nodes"] and not walk["frontier"] for walk in walks.values()) and all(note["read"] for note in notes.values())
+    return {"walks": walks, "notes": notes, "stopped": reader.stopped, "complete": whole}
 
 
 def capture(poms: Sequence[Path], kit: Path, transport: probe.Transport, release: str, **guarded: Any) -> dict[str, Any]:
-    """One released collection into a fresh kit. The record is written whatever cuts the run short; the index only when nothing did.
-    ``complete`` says that no walk stopped short either: a workspace that does can lose a starter without another collection."""
+    """One released collection into a fresh kit. The record is written whatever cuts the run short, and once the workspaces are known
+    so is the index of what was read: a workspace can lose a starter without another collection. ``complete`` says nothing is missing."""
     if not release:
         raise Refused("the capture names no release")
     workspaces, boot = _workspaces(poms)
     output = probe.fresh(kit / CAPTURED)
-    tried: list[str] = []
-    transport = _patient(transport, tried, guarded.get("sleep", time.sleep))
-    guard = Guard(transport, HOSTS, MAX_SENDS, MAX_SECONDS, MIN_INTERVAL, output / "bodies", **guarded)
+    guard = Patient(transport, HOSTS, MAX_SENDS, MAX_SECONDS, MIN_INTERVAL, output / "bodies", **guarded)
     record: dict[str, Any] = {"schema": CAPTURE_SCHEMA, "release": release, "boot": boot, "stopped": "cut short", "complete": False}
     try:
         workspaces = _mapped(workspaces, boot, guard)
-        digests = record["workspace_roots"] = probe.workspace_digests(workspaces)
+        digests = probe.workspace_digests(workspaces)
         for root, data in workspaces.items():
             (output / "bodies" / digests[str(root)].removeprefix("hex:")).write_bytes(data)
-        record["walks"] = crawl(workspaces, boot, guard)
-        record["stopped"] = None
-        record["complete"] = not any(walk["frontier"] for walk in record["walks"].values())
-    except (Stop, ModelUnavailable, ValueError, KeyError, TypeError) as error:  # a refused send, or a page that is not what it should be
+        record["workspace_roots"] = digests
+        record |= crawl(workspaces, boot, guard)
+    except (Stop, ValueError, KeyError) as error:  # a refused send, or a page that is not what it should be
         record["stopped"] = f"{type(error).__name__}: {error}"
     finally:
-        record |= {"sends": guard.sends, "exchanges": guard.exchanges, "tried_again": tried}
+        record |= {"sends": guard.sends, "exchanges": guard.exchanges}
         write_canonical(output / "capture.json", record)
-    if record["stopped"] is None:
-        rows = [
-            {
-                "body_path": f"{CAPTURED}/bodies/{row['body_sha256'].removeprefix('hex:')}",
-                "location": row.get("location"),
-                "phase": "capture",
-                **{key: row[key] for key in ("body_sha256", "content_type", "method", "n", "started_utc", "status", "url")},
-            }
-            for row in guard.exchanges
-        ]
-        write_canonical(kit / "corpus-index.json", {"schema": ev2.INDEX_SCHEMA, "workspace_roots": digests, "exchanges": rows})
+        if "workspace_roots" in record:
+            last = {row["url"]: row for row in guard.exchanges if row.get("outcome") == "reply"}  # a try that failed is not the reply
+            rows = [
+                {
+                    "body_path": f"{CAPTURED}/bodies/{row['body_sha256'].removeprefix('hex:')}",
+                    "location": row.get("location"),
+                    "phase": "capture",
+                    **{key: row[key] for key in ("body_sha256", "content_type", "method", "n", "started_utc", "status", "url")},
+                }
+                for row in last.values()
+            ]
+            index = {"schema": ev2.INDEX_SCHEMA, "workspace_roots": record["workspace_roots"], "exchanges": rows}
+            write_canonical(kit / "corpus-index.json", index)
     return record
 
 
@@ -203,7 +208,7 @@ def main(argv: Sequence[str] | None = None, transport: Callable[[], probe.Transp
         raise Refused(f"the capture runs committed code only: {changed}")
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     record = capture(args.workspace, args.kit, transport(), f"{args.release} (code at {head})")
-    print(json.dumps({key: record.get(key) for key in ("sends", "stopped", "complete", "walks", "tried_again")}))
+    print(json.dumps({key: record.get(key) for key in ("sends", "stopped", "complete", "walks", "notes")}))
     return 0 if record["complete"] else 1
 
 
