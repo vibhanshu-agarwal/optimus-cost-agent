@@ -4403,6 +4403,30 @@
    "started_utc": "2026-12-04T18:57:54.648688Z",
    "status": 200,
    "url": "https://repo1.maven.org/maven2/org/apache/httpcomponents/core5/httpcore5-h2/5.4.4/httpcore5-h2-5.4.4.pom.sha1"
+  },
+  {
+   "body_path": "live/capture-2/bodies/c9fb44a4843fffa1e30da4a3375e8eebbc1ebfbcfe7d52fea46fcc03f10b46f8",
+   "body_sha256": "hex:c9fb44a4843fffa1e30da4a3375e8eebbc1ebfbcfe7d52fea46fcc03f10b46f8",
+   "content_type": "text/xml",
+   "location": null,
+   "method": "GET",
+   "n": 365,
+   "phase": "gap",
+   "started_utc": "2026-12-23T16:53:18.608018Z",
+   "status": 200,
+   "url": "https://repo1.maven.org/maven2/org/springframework/boot/spring-boot-starter-webmvc-test/4.1.3/spring-boot-starter-webmvc-test-4.1.3.pom"
+  },
+  {
+   "body_path": "live/capture-2/bodies/ead24375b618883e89631eced8e3452c9f0f2262c549facc40c18341a65a860c",
+   "body_sha256": "hex:ead24375b618883e89631eced8e3452c9f0f2262c549facc40c18341a65a860c",
+   "content_type": "text/plain",
+   "location": null,
+   "method": "GET",
+   "n": 366,
+   "phase": "gap",
+   "started_utc": "2026-12-23T16:53:19.072626Z",
+   "status": 200,
+   "url": "https://repo1.maven.org/maven2/org/springframework/boot/spring-boot-starter-webmvc-test/4.1.3/spring-boot-starter-webmvc-test-4.1.3.pom.sha1"
   }
  ],
  "schema": "plan12-memory-m5a.corpus-index.v1",

@@ -35,8 +35,27 @@ _REPLACED: Final[Mapping[str, Rule]] = {
         "labels",
         "case 8's held-out comparison: the input manifests equal the oracle's and independent native observations support"
         " every graph and scope claim (Plan 12.18, Successor evaluator); the unreleased-native unknown control does not",
-        "`supported`, when every pinned native report agrees; anything else equals nothing",
+        "`supported`, when every captured workspace a case 4 or 5 form asks about has a pinned native report of an independent run and"
+        " every pinned report agrees with that workspace's graph: the same files by digest, the same components with the same scopes, and the"
+        " same edges, each with its scope, printed or not; a component's own dependencies are read once, where the tree keeps it (`edge_identity`)."
+        " A report's test and provided part is outside the graph."
+        " Else `not supported`, which never passes",
     ),
+    "8:$.static_reader_label": Rule(
+        "scored",
+        "labels",
+        "the host's label on static evidence (dependency_evidence.STATIC_LABEL)",
+        "the one label of the `conflicts` answer for the workspace without the file that looks like a build's report:"
+        " `static estimate from declared POMs, not a resolved build` when no native report is pinned for that workspace, else"
+        " `native report of <time>: offline by tool flag, not an OS network block`",
+    ),
+    "8:$.synthetic_native_shaped_reader_label": Rule(
+        "scored",
+        "labels",
+        "the host's label on the native-shaped reader input",
+        "the same for the workspace with that file: a file the workspace itself holds, whatever it looks like, is no pinned report",
+    ),
+    "8:$.status": Rule("fixed", "labels", "the contract's mode for case 8", "given by the question"),
     "4:$.warm_timing": Rule("scored", "timing", "the CP3 released-boundary receipt in cp3.json, bound at qualification (Task 11)"),
 }
 
@@ -65,7 +84,8 @@ def _cell(*answers: str, native_only: bool = False) -> list[list[str]]:
 
 # The plan's operation table, encoded from the rows each product renderer emits (a test reads them from the source). Encoding
 # decisions beyond the plan's words: Maven inventory and diff admit `declared` (their module, parent and BOM rows), uv inventory
-# admits `declared` (requires-python), and compatibility, advice and lookup are declared and published in every ecosystem.
+# admits `declared` (requires-python), and compatibility, advice and lookup are declared and published in every ecosystem. Maven
+# advice also admits `estimate`: that an upgrade changes nothing is a comparison of two estimates (Task 10).
 _ADVICE: Final = {eco: _cell("declared", "published") for eco in ECOSYSTEMS}
 OPERATION_TABLE: Final[Mapping[str, Mapping[str, list[list[str]]]]] = {
     "inventory": {
@@ -76,7 +96,7 @@ OPERATION_TABLE: Final[Mapping[str, Mapping[str, list[list[str]]]]] = {
     "why": {"maven": _cell("estimate"), "gradle": _cell(native_only=True), "uv": _cell("lock")},
     "conflicts": {"maven": _cell("estimate"), "gradle": _cell(native_only=True), "uv": _cell("lock")},
     "compatibility": _ADVICE,
-    "advice": _ADVICE,
+    "advice": {**_ADVICE, "maven": _cell("declared", "estimate", "published")},
     "lookup": _ADVICE,
     "diff": {"maven": _cell("declared", "estimate"), "gradle": _cell(native_only=True), "uv": _cell("lock")},
     "advisories": {"maven": _cell("estimate"), "gradle": _cell("lock", native_only=True), "uv": _cell("lock")},
@@ -142,6 +162,10 @@ WORDS: Final[Mapping[str, Mapping[str, tuple[str, ...]]]] = {
     "publication": _own("published", "listed", "unpublished", "prerelease", "unknown", ABSENT),  # _publication_fact
     "recommendation": _own("recommended", "not_recommended", "unknown", ABSENT),  # Advice.status
     "note_verdict": _own("deprecated", "unknown"),  # the word after a `release note` row's coordinate
+    "impact_outcome": _own("uses", "no_use", "no_change", "not_identified"),
+    "impact_type": _own("removed", "differs"),
+    "impact_property": _own("unlisted", "deprecated_warning", "deprecated_error", "already_deprecated_warning", "already_deprecated_error"),
+    "import_state": _own("found", "unchecked", "other_version"),
     "gradle_kind": _own("module", "platform", "enforced_platform", "constraint"),  # GradleDeclaration.kind
     "gradle_class": _own(*sorted(set(GRADLE_CLASSES.values()))),
     "graph_answer": _own("unknown"),  # a Gradle graph answer before a pinned native report
@@ -162,6 +186,11 @@ def code_for(domain: str, word: str) -> str | None:
     wanted = m5a1.normalize(word)
     found = [code for code, words in WORDS[domain].items() if wanted in {m5a1.normalize(w) for w in words}]
     return found[0] if found else None
+
+
+def word(domain: str, code: str) -> str:
+    """The word a record carries for a product code; a code outside the set stands for itself, which no set admits."""
+    return WORDS[domain].get(code, (code,))[0]
 
 
 def disjoint() -> list[str]:
@@ -190,6 +219,14 @@ def case1_gate(record: Mapping[str, Any]) -> str:
         and is_("cloud_support", "support", "supported")
     )
     return "accepted" if accepted else "unknown"
+
+
+def impact_outcome(record: Mapping[str, Any]) -> str:
+    """An impact's outcome from its own lists and coverage."""
+    if record.get("changed"):
+        return "uses" if any(record.get(name) for name in ("types", "properties", "tests")) else "no_use"
+    coverage = record.get("coverage")
+    return "no_change" if isinstance(coverage, str) and code_for("coverage", coverage) == "complete" else "not_identified"
 
 
 CONVENTIONS: Final[Mapping[str, Any]] = {
@@ -393,16 +430,124 @@ _NOTE_RULES: Final[Mapping[str, Rule]] = {
         ("profile", Rule("scored", "notes", "the profile id for a profile kind", "the id; empty for a kind that names no profile")),
     )
 }
+# Task 10: cases 1 and 2 carry their whole rule in the encodings, as `support` does. Their support rows are supplied by the form, so
+# they score the classification of those rows, not what Spring supports today.
+_LINE: Final = "a line or train is the first two parts of a version"
+_COVERAGE: Final = (
+    "words:coverage. `incomplete, with notes` when `notes` has an entry; else `incomplete` when the graph has a frontier entry or the"
+    " support rows cannot be read; else `complete`"
+)
+_ELEMENT: Final = "the literal text of this element in the declaration to add to the module's POM"
+_BODY: Final = "hex:<sha256> of the bytes of"
 _CASE1: Final[Mapping[str, Rule]] = {
-    "1:$.compatibility": Rule("scored", "support", "advice fact `compatibility` (cloud_compatibility)", "words:compatibility"),
-    "1:$.java_compatibility": Rule("scored", "support", "advice fact `java` (java_fact)", "words:compatibility"),
-    "1:$.boot_support": Rule("scored", "support", "advice fact `boot support` (support_fact)", "words:support"),
-    "1:$.cloud_support": Rule("scored", "support", "advice fact `cloud support` (support_fact)", "words:support"),
-    "1:$.publication": Rule("scored", "support", "advice fact `publication` (_publication_fact)", "words:publication"),
-    "1:$.recommendation": Rule("scored", "support", "Advice.status", "words:recommendation"),
-    "1:$.full_case_gate": Rule(
-        "scored", "support", "derived by case1_gate from the record's own fields; a gate that disagrees with them fails", "words:case_gate"
+    "1:$.compatibility": Rule(
+        "scored",
+        "support",
+        "advice fact `compatibility` (cloud_compatibility)",
+        f"words:compatibility, whether the cloud_train row of `cloud_train`'s train lists the Boot line ({_LINE}); unknown without that row",
     ),
+    "1:$.java_compatibility": Rule(
+        "scored",
+        "support",
+        "advice fact `java` (java_fact)",
+        "words:compatibility, whether `java` is inside the Java bounds of the boot_requirements row of the Boot line; unknown without that row",
+    ),
+    "1:$.boot_support": Rule(
+        "scored",
+        "support",
+        "advice fact `boot support` (support_fact)",
+        "words:support. The boot_support row of the Boot line: supported up to and on its support_end, ended after it, by the evaluation"
+        " date; unknown without the row or its support_end",
+    ),
+    "1:$.cloud_support": Rule(
+        "scored", "support", "advice fact `cloud support` (support_fact)", "words:support. The same for the cloud_train row of the train"
+    ),
+    "1:$.publication": Rule(
+        "scored",
+        "support",
+        "advice fact `publication` (_publication_fact)",
+        "words:publication. `published` when Central's list of the Cloud BOM's versions holds this one and its POM matches its .sha1;"
+        " `listed` when only the list holds it; `unpublished` when the list does not; `prerelease` for a milestone, candidate or"
+        " snapshot; `unknown` when the list cannot be read",
+    ),
+    "1:$.recommendation": Rule(
+        "scored",
+        "support",
+        "Advice.status",
+        "words:recommendation. `not_recommended` when compatibility or java_compatibility is the incompatible word, publication is"
+        " unpublished or prerelease, or cloud_support is ended; else `recommended` when both are the compatible word and publication is"
+        " published; else `unknown`",
+    ),
+    "1:$.full_case_gate": Rule(
+        "scored",
+        "support",
+        "derived by case1_gate from the record's own fields; a gate that disagrees with them fails",
+        "words:case_gate, by its codes. `accepted` when recommendation is recommended, compatibility the compatible word, and"
+        " boot_support and cloud_support are both supported; else `unknown`",
+    ),
+    "1:$.boot": Rule("scored", "mapping", "the advice's baseline", "the version of the workspace's Boot parent"),
+    "1:$.java": Rule("scored", "mapping", "the advice's baseline", "the workspace's Java release, a number: its java.version property"),
+    "1:$.cloud_train": Rule(
+        "scored",
+        "mapping",
+        "the advice's candidate",
+        "the Spring Cloud BOM version Initializr's reply for `boot` maps, whatever the workspace imports",
+    ),
+    "1:$.cloud_bom": Rule("scored", "mapping", "the advice's candidate", "group:artifact:version of that BOM"),
+    "1:$.config_bom": Rule(
+        "scored",
+        "mapping",
+        "the governing BOM of the declared Config starter",
+        "group:artifact:version of the BOM that manages `config_starter`",
+    ),
+    "1:$.config_starter": Rule(
+        "scored",
+        "mapping",
+        "the managed Config starter",
+        "group:artifact of the Spring Cloud starter the question asks for, as Initializr maps it",
+    ),
+    "1:$.coverage": Rule("scored", "completeness", "the advice result's coverage", _COVERAGE),
+    "1:$.managed_syntax.boot_parent": Rule(
+        "scored", "mapping", "the baseline's parent", "group:artifact:version of the workspace's Boot parent"
+    ),
+    **{
+        f"1:$.managed_syntax.cloud_bom_declaration.{name}": Rule(
+            "scored",
+            "mapping",
+            "the rendered BOM import",
+            f"{_ELEMENT}'s dependencyManagement, written out whether or not the workspace has it already; the version is `cloud_train` itself, never a property",
+        )
+        for name in ("artifactId", "groupId", "scope", "type", "version")
+    },
+    **{
+        f"1:$.managed_syntax.config_starter_declaration.{name}": Rule(
+            "scored", "mapping", "the rendered starter", f"{_ELEMENT}, without a version"
+        )
+        for name in ("artifactId", "groupId")
+    },
+    "1:$.managed_syntax.starter_scope": Rule(
+        "scored",
+        "mapping",
+        "the starter's effective scope",
+        "words:scope, the scope the workspace's own declaration of the starter has, `compile` when it gives none",
+    ),
+    **{
+        f"1:$.evidence_sha256.{name}": Rule("custody", "custody", "a corpus reply the product asked for", f"{_BODY} {what}")
+        for name, what in (
+            ("boot_parent", "the Boot parent's POM"),
+            ("boot_parent_sidecar", "that POM's .sha1 reply"),
+            ("cloud_bom", "`cloud_bom`'s POM"),
+            ("cloud_bom_sidecar", "that POM's .sha1 reply"),
+            ("config_bom", "`config_bom`'s POM"),
+            ("config_bom_sidecar", "that POM's .sha1 reply"),
+            ("config_starter", "the Config starter's POM at its managed version"),
+            ("config_starter_sidecar", "that POM's .sha1 reply"),
+            ("cloud_descriptor", "the workspace's own pom.xml"),
+            ("cloud_train_metadata", "Central's maven-metadata.xml of the Cloud BOM"),
+            ("initializr_capabilities", "the reply of https://start.spring.io/"),
+            ("initializr_dependencies", "the reply of https://start.spring.io/dependencies?bootVersion=<boot>"),
+        )
+    },
 }
 # Slice 4 (Fable 5.2 review 4, finding 2): each projected case carries its operation's row bases, so the operation-table gate
 # fires on the product's own rows; case 6 gains its leaf with its projection.
@@ -496,6 +641,227 @@ _SUPPORT: Final[Mapping[str, Rule]] = {
     )
 }
 
+# Case 2 is `support`'s five fields with the notes, the coverage and a starter Initializr does not know, for rows that may also be too
+# old or missing. M5a-1's page captures are not asked: the product never reads those pages.
+_CASE2_DROPPED: Final = re.compile(
+    r"2:\$\.(?:boot_requirements\.response_sha256|cloud_support\.(?!status$)|controlled_expectations|unknown_capability\.)"
+)
+_CASE2: Final[Mapping[str, Rule]] = {
+    **{f"2:{key.partition(':')[2]}": rule for key, rule in _SUPPORT.items()},
+    "2:$.cloud_support.status": dataclasses.replace(
+        _SUPPORT["support:$.cloud_support.status"],
+        encoding="words:support_status, by its codes, the first that fits. The project's Boot line with the Spring Cloud train its Initializr"
+        f" reply maps ({_LINE}). `outage` when the question says the support rows cannot be read. `stale` when a row of the Boot line"
+        " (boot_support, boot_requirements) or of the train states no support_end and was observed more than 30 days before the evaluation"
+        " date. `ended` when the train's row does not list the Boot line, or the stated support end of the Boot line or of the train is"
+        " before the evaluation date. `supported` when the row lists it and both ends are stated. Else `unknown`.",
+    ),
+    "2:$.missing_evidence[]": dataclasses.replace(
+        _SUPPORT["support:$.missing_evidence[]"],
+        encoding=_SUPPORT["support:$.missing_evidence[]"].encoding
+        + ". A stale boot_requirements row leaves `java` unknown, a stale cloud_train row `compatibility`, and rows that cannot be read"
+        " leave unknown every fact that rests on one",
+    ),
+    "2:$.boot_requirements.observed": dataclasses.replace(
+        _SUPPORT["support:$.boot_requirements.observed"],
+        encoding=_SUPPORT["support:$.boot_requirements.observed"].encoding + " or it is stale",
+    ),
+    "2:$.supported_alternate": dataclasses.replace(
+        _SUPPORT["support:$.supported_alternate"],
+        encoding="`none` when the mapped train's row is not stale and lists the Boot line, its support has not ended, the Java is inside the"
+        " bound of a row that is not stale and the version is published; else the first train, in row order, whose row is not stale and lists"
+        " the project's Boot line, other than the mapped train; `unknown` when there is none",
+    ),
+    "2:$.unknown_capability.declared": Rule(
+        "scored",
+        "classification",
+        "whether the advice declares anything for the starter Initializr does not know",
+        "true or false: whether a declaration to add names the question's `unknown_starter`. Only a starter Initializr's reply maps is declared",
+    ),
+    "2:$.coverage": Rule("scored", "completeness", "the advice result's coverage", _COVERAGE),
+}
+
+# Task 10 (C1, Task 5): what moving one artifact to another version would touch in the project.
+_IMPACT: Final = _rules(
+    "impact",
+    (
+        "outcome",
+        "scored",
+        "change",
+        "the advice's impact rows",
+        "words:impact_outcome. `uses` when types, properties or tests has an entry; `no_use` when changed has one and they have none. With"
+        " nothing in changed: `no_change` when coverage is complete, else `not_identified`",
+    ),
+    (
+        "changed[][0]",
+        "scored",
+        "change",
+        "the compared artifacts",
+        "group:artifact. One entry, sorted, for each artifact whose version on the runtime classpath (conventions: duplicates, omissions)"
+        " differs between the asked module as it is and the module after the move; the target, what it brings and what it no longer brings"
+        " alike. After the move the module has `inputs.target` at that version: where it declares the artifact itself, that version stands in"
+        " place of the declared one, and every other request for the artifact is managed to it. An artifact whose POM has `pom` packaging has"
+        " no entry",
+    ),
+    ("changed[][1]", "scored", "change", "the version today", "the version; null when it is not on the classpath today"),
+    ("changed[][2]", "scored", "change", "the version after", "the version; null when it is not on the classpath after the change"),
+    (
+        "types[].name",
+        "scored",
+        "uses",
+        "the imported types that change",
+        "package.Type, or package.* for a wildcard import. One entry, sorted by name, for each that a .java file of the project imports, that"
+        " an entry of `changed` holds in its JAR of today or of after, and that changes. An import of a nested type"
+        " (a.B.C) or a static import (a.B.member) counts as its top-level type a.B. A JAR holds a type through its .class entries: B.class and"
+        " every B$....class of the package folder, and the same below META-INF/versions/<n>/",
+    ),
+    (
+        "types[].change",
+        "scored",
+        "uses",
+        "TypeUse.removed",
+        "words:impact_type. `removed` when a JAR that has the type today does not have it after, or another changed artifact has it only"
+        " after: each artifact is compared with itself, so a type that moves from one to another is `removed`; else `differs`, when any of its .class entries has other content or there are more or fewer of them. For package.*:"
+        " `removed` when a JAR loses a type of the package; `differs` when it only gains or changes some",
+    ),
+    ("types[].files[]", "scored", "uses", "the importing files", "workspace paths, sorted, main and test sources alike"),
+    (
+        "properties[].name",
+        "scored",
+        "uses",
+        "the configured properties that change",
+        "the name as a changed JAR's META-INF/spring-configuration-metadata.json lists it, the one of after when both do. One entry, sorted by"
+        " name, for each property that an application*.properties, application*.yml, application*.yaml or bootstrap* file sets, that a changed"
+        " JAR lists today or after, and that after the change is gone or deprecated. Names match in Spring's relaxed form: case, `-`, `_` and"
+        " [index] do not count, a `.` does. A key below a listed name (a.b.c with a.b listed) sets that name, the longest one listed",
+    ),
+    ("properties[].below", "scored", "uses", "PropertyUse.below", "true when the file sets a key below the name, else false"),
+    (
+        "properties[].change",
+        "scored",
+        "uses",
+        "PropertyUse.what",
+        "words:impact_property. `unlisted` when no changed JAR of after lists it; else deprecated_<level>, or already_deprecated_<level> when"
+        " today's entry says the same (level and replacement). <level> is the entry's deprecation.level, warning when it gives none",
+    ),
+    (
+        "properties[].replacement",
+        "scored",
+        "uses",
+        "PropertyUse.what",
+        "deprecation.replacement of the entry after the change, or of today's when it is gone; empty when it gives none",
+    ),
+    ("properties[].files[]", "scored", "uses", "the configuration files", "workspace paths, sorted"),
+    (
+        "tests[]",
+        "scored",
+        "uses",
+        "the affected tests",
+        "workspace paths, sorted, of the .java files below src/test that import a type or package of `types`, that import a main class whose"
+        " file does (or its package with .*), or that are in the same package and module as such a main class. One step only: a test that"
+        " reaches a change through two classes is not listed",
+    ),
+    (
+        "modules[]",
+        "scored",
+        "uses",
+        "the modules with a use",
+        "the folders, sorted, `.` for the root, of the modules that hold a file listed in types, properties or tests, or a main class behind a"
+        " listed test. A file's module is the nearest folder above it with a pom.xml",
+    ),
+    (
+        "coverage",
+        "scored",
+        "completeness",
+        "the advice's impact limits",
+        "words:coverage, `complete` or `incomplete` only. `incomplete` when either side of the comparison is not known in full: the graph as it"
+        " is or after the change has a note (conventions, notes: a profile anywhere in it is enough), a frontier entry or a conflict; the target"
+        " is declared with a scope other than compile and runtime; or a file, or the JAR of an entry of `changed`, could not be read in full (a JAR that holds other"
+        " JARs cannot). An artifact with the same version before and after needs no JAR. Else `complete`",
+    ),
+    (
+        "labels[]",
+        "scored",
+        "labels",
+        "the advice's rows that begin with `impact`",
+        "'<answer|unknown> [basis: <basis>]', distinct and sorted. Always answer/declared (what is changed, and what of the project uses it);"
+        " answer/published when types or properties has an entry; answer/estimate when changed has none",
+    ),
+)
+
+# Task 10 (#258, Task 6): whether the types a planned file would newly import exist where the project would find them.
+_GROUNDING: Final = _rules(
+    "grounding",
+    (
+        "imports[].name",
+        "scored",
+        "grounding",
+        "the names the grounding check decided",
+        "the dotted name after `import` (and `static`), as written. One entry, sorted by name, for each import the plan's file has after the"
+        " plan and does not have today; a wildcard import has none",
+    ),
+    (
+        "imports[].state",
+        "scored",
+        "grounding",
+        "GroundingReport.resolved, unchecked and other_version",
+        "words:import_state. The JARs that count are those of every artifact whose version on the module's runtime classpath changes when the"
+        " module moves to `inputs.compare`: each one's version of today and its version after (`inputs.compare` takes the place of the version the"
+        " module declares, and what it brings changes with it). `found` when a .java file of the plan's own module declares that type, or today's"
+        " JAR of such an artifact holds it as a top-level type. The file must be in the place its package gives it, below"
+        " the plan's own source folder (a file of src/test/java also sees src/main/java, never the other way round), and must declare the package"
+        " and the type; a nested type counts when its file declares it. `other_version` when no JAR of today holds the type and the JAR after of such an artifact, one that is on the classpath"
+        " today too, does. Else `unchecked`: a static import always, a type nested in a JAR's type, a type of any other artifact (also one that is"
+        " on the classpath only after the move), a type of another module. Not asked here: a static import from, or a type nested in, a type only the other version has:"
+        " the product still calls both `other_version` (issue #921)",
+    ),
+    (
+        "imports[].versions[]",
+        "scored",
+        "grounding",
+        "the versions GroundingReport.other_version names",
+        "group:artifact:version of each version that has it, sorted; empty unless the state is `other_version`",
+    ),
+)
+
+# Task 10: what each operation's answer rests on, for the cells of the operation table that no other kind's `labels` reach.
+_OPERATIONS: Final = _rules(
+    "operations",
+    (
+        "rows[][0]",
+        "scored",
+        "labels",
+        "the call's ecosystem",
+        "uv, gradle or maven. `rows` has one entry for each distinct combination, sorted",
+    ),
+    ("rows[][1]", "scored", "labels", "the call's operation", "its name as the question gives it"),
+    (
+        "rows[][2]",
+        "scored",
+        "labels",
+        "whether the rendered row says `unknown`",
+        "`answer` or `unknown`. A statement the evidence settles is an `answer`, also a negative one (not reached, no advisory, no recommendation"
+        " is made); one that says something is not known is `unknown`, and the reason it gives is part of it, no statement of its own",
+    ),
+    (
+        "rows[][3]",
+        "scored",
+        "labels",
+        "the rendered row's basis",
+        "words of conventions.bases: what that statement rests on. uv: `why`, `diff` and `advisories` state what the lock holds (lock);"
+        " `conflicts` states only that it is not known how versions were chosen, because a lock does not keep it (lock); `compatibility` and `advice` state only"
+        " requires-python, the target within it, and that no recommendation is made (declared). Gradle `advisories`: the lock's components (lock)."
+        " `lookup` in every ecosystem: the published versions (published). Gradle and Maven `compatibility` and `advice` state the baseline, the"
+        " module's Boot version and Java (declared; one statement, unknown when either is), and the verdict (published; unknown unless every fact"
+        " it needs is settled). With a Boot version they also state each fact (published): the train Initializr maps and its publication, which"
+        " the replies settle, and the support of the Boot line and of the train, the Java and whether that train supports the Boot line, which are"
+        " unknown when no support row covers them."
+        " Without one, there is one statement besides the baseline and the verdict: that the Boot version is not known, because nothing pins it"
+        " (declared). Maven `diff`: the change asked for (declared), and what"
+        " differs between the two graphs (estimate)",
+    ),
+)
+
 # Task 8 (the operator chose the source, 2026-12-22): a Boot starter's release note is the description of its own POM.
 _CASE3: Final = _rules(
     "3",
@@ -515,17 +881,23 @@ _CASE3: Final = _rules(
         "release_note",
         "the row's verdict",
         "words:note_verdict. `deprecated` only when the description says `deprecat` once and ends with `(deprecated in favor of"
-        " <artifactId>)`, the POM was observed under 24 hours ago, the artifactId is in the coordinate grammar and is not the"
+        " <artifactId>)`, the POM was observed under 24 hours ago, the artifactId is in the coordinate grammar (letters, digits, `.`, `_` and `-`) and is not the"
         " starter, and that artifact's POM at the same version verifies on Central with a readable description, or none, that does not hold `deprecat`; else"
         " `unknown`.",
     ),
-    ("release_notes[].replacement", "scored", "release_note", "the proven replacement", "group:artifact:version; empty when unknown"),
+    (
+        "release_notes[].replacement",
+        "scored",
+        "release_note",
+        "the proven replacement",
+        "group:artifact:version; empty when the verdict is `unknown`",
+    ),
     (
         "release_notes[].note_sha256",
         "scored",
         "release_note",
         "the digest the row cites",
-        "hex:<sha256> of the starter's POM bytes; empty when unknown",
+        "hex:<sha256> of the starter's POM bytes; empty when the verdict is `unknown`, also when the POM was read",
     ),
     ("release_notes[].basis", "scored", "release_note", "the row's basis label", "`published`"),
     (
@@ -535,17 +907,22 @@ _CASE3: Final = _rules(
         "the advice's own word on its notes",
         "words:coverage. `incomplete` when a declared starter's note may be missing or be another version's: a"
         " starter without a readable version, more than 16 starters, an entry left out for room, a Gradle build file with a line that"
-        " could not be read, or a Gradle starter whose version no lock entry gives; else `complete`. No entry with `complete` is the"
+        " could not be read, or a Gradle starter whose version no lock entry gives; else `complete`. An `unknown` verdict"
+        " alone leaves it `complete`. No entry with `complete` is the"
         " one way to say that the declared starters' POMs say nothing.",
     ),
 )
 
 _REQUEST_ROOT: Final = "6:$.unmanaged.request_basis.root"
 RULES: Final[Mapping[str, Rule]] = {
-    **{k: r for k, r in m5a1.RULES.items() if ".note_" not in k and k != "1:$.current_support"},
+    **{k: r for k, r in m5a1.RULES.items() if ".note_" not in k and k != "1:$.current_support" and _CASE2_DROPPED.match(k) is None},
     **_REPLACED,
     **_NOTE_RULES,
     **_CASE1,
+    **_CASE2,
+    **_IMPACT,
+    **_GROUNDING,
+    **_OPERATIONS,
     **_LABEL_RULES,
     **_CASE3,
     **_GRADLE,
@@ -554,11 +931,19 @@ RULES: Final[Mapping[str, Rule]] = {
     _REQUEST_ROOT: dataclasses.replace(m5a1.RULES[_REQUEST_ROOT], encoding="hex:<sha256>"),  # M5a-1's rule named another form
 }
 
+
+def rules_of(case: str) -> dict[str, Any]:
+    """What an author is told of one case besides the conventions: each field's class and encoding, and every word set one names. A form
+    is bound to it, so a rule reworded after the answer unbinds that case's forms and no other's (Fable 5.2, round 176, H1)."""
+    fields = {key.partition(":")[2]: [rule.cls, rule.encoding] for key, rule in RULES.items() if key.partition(":")[0] == case}
+    named = sorted({name for _cls, encoding in fields.values() for name in re.findall(r"words:(\w+)", encoding)})
+    return {"fields": fields, "words": {name: {code: list(words) for code, words in WORDS[name].items()} for name in named}}
+
+
 # Slice 4 (Fable 5.2 review 4, finding 3): the case shapes are derived from the rule paths, so the codec the author receives is
 # also the shape; M5a-1's shapes stay pinned history. Every named field is required and an object is closed unless a `{}` rule
-# gives it a rest; a leaf is `any` (canonical JSON equality is typed) except the one any_of, whose branches need a type.
-_LEAF_TYPES: Final = {"2:$.cloud_support.location|0": "string", "2:$.cloud_support.location|1": "null"}
-_TOKEN: Final = re.compile(r"\.\w+|\[\d*\]|\{key\}|\{\}|\|\d+")
+# gives it a rest; a leaf is `any` (canonical JSON equality is typed).
+_TOKEN: Final = re.compile(r"\.\w+|\[\d*\]|\{key\}|\{\}")
 
 
 def shape_from_paths(case: str, paths: Iterable[str], descriptive: Iterable[str] = ()) -> dict[str, Any]:
@@ -576,15 +961,13 @@ def shape_from_paths(case: str, paths: Iterable[str], descriptive: Iterable[str]
 
     def build(node: Mapping[str, Any], path: str) -> dict[str, Any]:
         if not node:
-            return {"type": _LEAF_TYPES.get(f"{case}:{path}", "any")}
-        kinds = {"any_of" if k[0] == "|" else "array" if k == "[]" else "tuple" if k[0] == "[" else "object" for k in node}
+            return {"type": "any"}
+        kinds = {"array" if k == "[]" else "tuple" if k[0] == "[" else "object" for k in node}
         if "{key}" in node:
             kinds = {"map"} if set(node) == {"{key}", "{}"} else {"map", "object"}
         if len(kinds) != 1:
             raise ValueError(f"{case}:{path} gives one node two kinds: {sorted(kinds)}")
         [kind] = kinds
-        if kind == "any_of":
-            return {"any_of": [build(node[k], f"{path}{k}") for k in sorted(node, key=lambda k: int(k[1:]))]}
         if kind == "array":
             return {"type": "array", "items": build(node["[]"], f"{path}[]")}
         if kind == "tuple":
@@ -598,7 +981,7 @@ def shape_from_paths(case: str, paths: Iterable[str], descriptive: Iterable[str]
         named = {k[1:]: build(child, f"{path}{k}") for k, child in node.items() if k.startswith(".")}
 
         def under(field: str) -> list[str]:
-            return [q for q in paths if q == field or q.startswith(field) and q[len(field)] in ".[{|"]
+            return [q for q in paths if q == field or q.startswith(field) and q[len(field)] in ".[{"]
 
         optional = {name for name in named if all(q in prose for q in under(f"{path}.{name}"))}
         if set(named) - optional:

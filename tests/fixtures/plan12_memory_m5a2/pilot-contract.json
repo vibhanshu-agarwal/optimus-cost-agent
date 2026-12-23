@@ -1,4 +1,9 @@
 {
+ "cases": {
+  "8": {
+   "mode": "synthetic labels, real comparison"
+  }
+ },
  "conventions": {
   "absent": "case 1: a fact the advice never reached (no Boot baseline or no candidate train).",
   "advisories": "Each queried identity has one OSV outcome: matched, no match, failed, not queried or unsupported identity; an identity never queried is never a no match. Case 7: one batch asks for every coordinate but the root, sorted by group, then artifact, then version, and slot_statuses follow it. A slot with a non-empty vulns list is matched; `{}` and an empty vulns list are no match; any other (an error, or only a page token) is failed. empty_slot is the parsed result object in empty_coordinate's slot of the batch reply, not the slot's number; request_started_utc is a reply's observed_utc, response_sha256 hex:<sha256> of its body's bytes, body the parsed body, and positive_ids_in_response_order the ids as the single reply lists them. citation_template is https://osv.dev/vulnerability/<id>. off_list_reference_example_host is a host a reply names and the product never shows.",
@@ -78,7 +83,7 @@
    "target": "The case's Python version, sys_platform and machine, and its selected extras and groups, normalized, sorted, with no duplicate."
   }
  },
- "corpus_index_sha256": "hex:377bd9b022badb0c8e7dfccec7f231bb03860d23aeed076aeaa0f346dd0a8a70",
+ "corpus_index_sha256": "hex:73a50dd92fdcdd6bdb4328919b62f5c02625079856d8d613b1875d84d92a01f5",
  "cutoff_utc": "2026-12-11T12:00:00+00:00",
  "evaluation_date_utc": "2026-12-11",
  "operation_table": {
@@ -108,6 +113,14 @@
     ],
     [
      "declared",
+     "unknown"
+    ],
+    [
+     "estimate",
+     "answer"
+    ],
+    [
+     "estimate",
      "unknown"
     ],
     [

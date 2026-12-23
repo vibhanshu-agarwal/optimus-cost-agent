@@ -18,11 +18,14 @@ import dataclasses
 import functools
 import hashlib
 import importlib.util
+import io
 import itertools
 import json
 import re
 import subprocess
 import sys
+import tempfile
+import zipfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -41,6 +44,12 @@ REHEARSAL_SCHEMA: Final = "plan12-memory-m5a2.rehearsal.v1"
 PILOT_SCHEMA: Final = "plan12-memory-m5a2.pilot-forms.v1"
 NATIVE_SCHEMA: Final = "plan12-memory-m5a2.native-report.v1"
 INDEX_SCHEMA: Final = "plan12-memory-m5a.corpus-index.v1"  # the corpus index format, not a pin: the fresh corpus reuses it
+ADVICE_ASKS: Final = (
+    "https://repo1.maven.org/maven2/org/springframework/cloud/spring-cloud-dependencies/",
+    "https://start.spring.io/",
+)
+_RELEASED: Final = re.compile(r"^https://repo1\.maven\.org/maven2/(?!.*-SNAPSHOT).+\.pom(?:\.sha1)?$")  # Central never changes one
+PYPI_PAGES: Final = "https://pypi.org/pypi/"
 MANIFEST_HOME: Final = PurePosixPath("tests/fixtures/plan12_memory_m5a2")
 CODEC_PATH: Final = "tools/plan12_memory/m5a2_codec.py"
 
@@ -62,18 +71,10 @@ HISTORICAL_STRINGS: Final = frozenset({m5a1.MANIFEST_SCHEMA, m5a1.TWIN_SCHEMA, m
 
 CASES: Final = ("1", "2", "3", "4", "5", "6", "7", "8", "gradle-inventory", "uv-inventory")
 PENDING_SLICES: Final = (
-    "Task 10: the corpus projections, and the operation-table cells no form scores yet: uv why, conflicts and diff; Gradle and uv"
-    " advisories, compatibility, advice and lookup",
-    "Task 10: the project impact of an upgrade (Task 5) and the imports an answer grounds (Task 6): no form scores either",
+    "Task 10: the corpus projections of the sealed cases, and M5a-1's predicates and timing gate on their questions (Fable, round 176, H3)",
 )
-PILOT_KINDS: Final = ("4", "5", "6", "7", "gradle-inventory", "uv-inventory", "support")  # each needs a passing form
-PILOT_OWED: Final = (  # Fable's pilot review, finding 3: no public form rehearses these, and sealing needs one
-    "Task 10: a public form for case 1",
-    "Task 10: a public form for case 3",
-    "Task 10: a public form for case 2's notes and coverage",
-    "Task 10: public forms for impact and grounding, and the operation table's `estimate` cell for Maven advice, which an impact that"
-    " finds no change carries",
-    "Task 10: in those forms, an upgrade that shows only in a profile, and an import whose file declares something else or is a test's",
+PILOT_KINDS: Final = (  # each needs a passing form
+    *(*CASES, "support", "impact", "grounding", "operations"),
 )
 NATIVE_KEYS: Final = {  # one independent native run, projected by whoever ran it
     "schema": str,
@@ -83,9 +84,9 @@ NATIVE_KEYS: Final = {  # one independent native run, projected by whoever ran i
     "root": str,
     "nodes": list,  # [group:artifact:version, scope], the root left out
     "edges": list,  # [group:artifact:version, group:artifact:version], as the plain tree prints them
-    # [requester, selected component, its scope on that path] for every edge the plain tree does not print, or prints with another
-    # scope: it prints a component once, under its widest scope. From the verbose tree's omitted lines or the requester's own published
-    # POM, never from this product: a path or scope nobody checked supports nothing.
+    # [requester, selected component, the scope printed] for every line of the verbose tree that the plain tree does not print, or prints
+    # with another scope: it prints a component once, under its widest scope. Never from this product, and never by following a component
+    # again on another path: Maven reads it once, where its tree keeps it (ADR-060's two readings; round 176's first report took the other).
     "unprinted": list,
     "tool": str,
     "executor": str,
@@ -250,15 +251,17 @@ def _native_shape(name: str, report: Any) -> None:
         raise Refused(f"{where} is malformed")
 
 
-def binding_sha256(contract: Mapping[str, Any]) -> str:
-    """The digest an author's form carries: the conventions and the operation table together (the author's basis labels follow
-    the table). The gold digest stays outside it, so a gold can name the convention it was written under."""
-    return sha256(canonical({"conventions": contract["conventions"], "operation_table": contract["operation_table"]}))
+def binding_sha256(contract: Mapping[str, Any], kind: str) -> str:
+    """The digest an author's form of ``kind`` carries: the conventions, the operation table (the author's basis labels follow it)
+    and the kind's own field rules, so a rule reworded after the answer unbinds it. The gold digest stays outside it, so a gold can
+    name the convention it was written under."""
+    told = {"conventions": contract["conventions"], "operation_table": contract["operation_table"], "rules": codec2.rules_of(kind)}
+    return sha256(canonical(told))
 
 
 def form_binding(form: Mapping[str, Any], contract: Mapping[str, Any]) -> str:
-    """A custody result for one author form: PASS only when it names this contract's conventions and table."""
-    if form.get("conventions_sha256") == binding_sha256(contract):
+    """A custody result for one author form: PASS only when it names this contract's conventions and table and its kind's rules."""
+    if form.get("conventions_sha256") == binding_sha256(contract, str(form.get("mirrors"))):
         return "PASS"
     return "convention mismatch: holds sealing"
 
@@ -456,6 +459,13 @@ def support_rows(loaded: Verified) -> tuple[Any, ...]:
     return tuple(row for row in load_support(loaded.support) if row.observed <= cutoff)
 
 
+def _late(loaded: Verified, observed_ms: int) -> bool:
+    """Captured after the evaluation date."""
+    from optimus_gateway.dependency_fixture import _epoch_ms
+
+    return observed_ms > _epoch_ms(f"{loaded.contract['evaluation_date_utc']}T23:59:59.999999Z")
+
+
 def corpus_exchanges(loaded: Verified) -> dict[tuple[str, str, str], Any]:
     """The corpus's GET exchanges from verified bytes. A captured error with no body replays as its captured status (M5a-1
     dropped it, so the product saw an unmatched request instead of the capture). POST replay is not here: it needs a
@@ -474,15 +484,41 @@ def corpus_exchanges(loaded: Verified) -> dict[tuple[str, str, str], Any]:
             body = b""
         else:
             continue
-        out.setdefault(("GET", row["url"], _request_digest(None)), Reply(status, body, _epoch_ms(row["started_utc"])))
+        observed = _epoch_ms(row["started_utc"])
+        if _late(loaded, observed) and _RELEASED.search(row["url"]) is None:  # a list or a mapping would answer for another day
+            raise Refused(f"captured after the evaluation date, and it can change: {row['url']}")
+        out.setdefault(("GET", row["url"], _request_digest(None)), Reply(status, body, observed))
     return out
+
+
+def _jar(entries: Mapping[str, str]) -> bytes:
+    """A JAR of text entries, stored in order under one fixed time, so its bytes depend on nothing but the entries."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for name, body in sorted(entries.items()):
+            item = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            item.create_system = 3
+            archive.writestr(item, body.encode("utf-8"))
+    return out.getvalue()
+
+
+def _archive_rows(payload: Iterable[Mapping[str, Any]]) -> Iterator[tuple[str, bytes, str]]:
+    """An archive control's replies: each release's JAR and its .sha1, by URL."""
+    from optimus_gateway.dependency_fetch import central_path
+
+    for row in payload:
+        data = _jar(row["entries"])
+        where = (row["group"], row["artifact"], row["version"])
+        url = "https://repo1.maven.org" + central_path(*where, f"{row['artifact']}-{row['version']}.jar")
+        yield url, data, row["observed_utc"]
+        yield url + ".sha1", hashlib.sha1(data).hexdigest().encode(), row["observed_utc"]  # noqa: S324 (Central's own checksum)
 
 
 def _control_exchanges(
     loaded: Verified, names: Sequence[str]
 ) -> tuple[dict[tuple[str, str, str], Any], dict[str, str], dict[tuple[str, str, str], dict[str, Any]]]:
-    """The named controls from their verified bytes: transport rows as exchanges, reader files as the workspace, and each row's
-    raw observed string, body and request by its exchange key (Fable 5.2 review 4, finding 4)."""
+    """The named controls from their verified bytes: transport rows and archives as exchanges, reader files as the workspace, and
+    each transport row's raw observed string, body and request by its exchange key (Fable 5.2 review 4, finding 4)."""
     from optimus_gateway.dependency_fetch import Reply
     from optimus_gateway.dependency_fixture import _epoch_ms, _request_digest
 
@@ -501,8 +537,15 @@ def _control_exchanges(
                 raise Unprojected(f"two reader controls write one workspace file: {sorted(set(control['payload']['files']) & set(files))}")
             files.update(control["payload"]["files"])
             continue
+        if control.get("kind") == "archive":
+            for url, data, observed in _archive_rows(control["payload"]):
+                key = ("GET", url, _request_digest(None))
+                if key in exchanges:
+                    raise Unprojected(f"two control rows answer one request: GET {url}")
+                exchanges[key] = Reply(200, data, _epoch_ms(observed))
+            continue
         if control.get("kind") != "transport":
-            raise Unprojected(f"control {name} is neither a reader nor a transport control")
+            raise Unprojected(f"control {name} is not a reader, transport or archive control")
         for row in control["payload"]:
             request = row["request"]
             body = None if request is None else json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -540,11 +583,14 @@ def _session(
     policy: Any,
     name: str,
     rows: Mapping[tuple[str, str, str], Mapping[str, Any]] | None = None,
+    outage: str | None = None,
 ) -> Iterator[tuple[Any, dict[str, Any]]]:
     """The host's dependency service over `files` and `exchanges`. A request nothing answers makes the case unprojected
-    when the session closes: an unmatched fixture is never a product answer (design D5)."""
+    when the session closes: an unmatched fixture is never a product answer (design D5). `outage` is why it has no support rows."""
     transport = _counted(exchanges, name)
-    start = max((reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None), default=None)
+    # a release file captured later fills a gap and never moves the clock: every other reply would be stale by it
+    times = [reply.observed_ms for reply in exchanges.values() if reply.observed_ms is not None]
+    start = max((at for at in times if not _late(loaded, at)), default=max(times, default=None))
     record: dict[str, Any] = {
         "hits": transport.hits,
         "misses": transport.misses,
@@ -553,7 +599,8 @@ def _session(
         "files": dict(files),
         "matched": transport.hits,  # every request answered, in order (M5a-1's `matched`)
     }
-    with m5a1._host_session(loaded, files, transport, policy, start, name, support_rows(loaded)) as session:  # type: ignore[arg-type]
+    support = support_rows(loaded) if outage is None else outage
+    with m5a1._host_session(loaded, files, transport, policy, start, name, support) as session:  # type: ignore[arg-type]
         yield session, record
     if transport.misses:
         raise Unprojected(f"{name}: {len(transport.misses)} request(s) no fixture answers, first {transport.misses[0][:2]}")
@@ -575,11 +622,16 @@ def mirror_session(
     # a case whose subject is a real group (case 3: only Boot starters have notes) still never answers over a capture
     if shared and {url for _method, url, _digest in exchanges} & {row.get("url") for row in loaded.index["exchanges"]}:
         raise Unprojected("a synthetic reply for a URL the corpus also serves")
+    # every advice asks for Spring Cloud's versions and, for a Boot version, Initializr: a mirror may not make up what was captured
+    exchanges |= {k: reply for k, reply in corpus_exchanges(loaded).items() if k[1].startswith(ADVICE_ASKS) and k not in exchanges}
     environ = dict(m5a1._APPROVED_POLICY)
     if direct:
         environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE"] = "true"
     if added := [group for group in groups if group not in shared]:  # a shared group is already approved: listing it twice is off
         environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "," + ",".join(added)
+    if names := sorted({url[len(PYPI_PAGES) :].split("/")[0] for _method, url, _digest in exchanges if url.startswith(PYPI_PAGES)}):
+        environ["OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS"] += ",pypi.org"
+        environ["OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS"] += "".join(f",pypi.{name}" for name in names)
     encoded = {rel: text.encode("utf-8") for rel, text in files.items()}
     with _session(loaded, encoded, exchanges, parse_policy(environ), "m5a2-evaluate-mirror", rows) as (session, record):
         record["synthetic_groups"] = groups
@@ -587,7 +639,7 @@ def mirror_session(
 
 
 @contextlib.contextmanager
-def corpus_session(loaded: Verified, root_text: str) -> Iterator[tuple[Any, dict[str, Any]]]:
+def corpus_session(loaded: Verified, root_text: str, *, outage: str | None = None) -> Iterator[tuple[Any, dict[str, Any]]]:
     """The host path over the pinned corpus with the root's descriptor as the workspace `pom.xml`: a workspace root from its
     verified descriptor, else the root's captured Central POM, whose captured `.sha1` must match it and whose identity must
     be the named root."""
@@ -614,7 +666,7 @@ def corpus_session(loaded: Verified, root_text: str) -> Iterator[tuple[Any, dict
     if (group, model.artifact, version) != (root.group, root.artifact, root.version):
         raise Refused("the root's POM names another identity")
     policy = parse_policy(dict(m5a1._APPROVED_POLICY))
-    with _session(loaded, {"pom.xml": body}, corpus_exchanges(loaded), policy, "m5a2-evaluate-corpus") as (session, record):
+    with _session(loaded, {"pom.xml": body}, corpus_exchanges(loaded), policy, "m5a2-evaluate-corpus", outage=outage) as (session, record):
         record["root_pom_sha256"] = sha256(body)
         yield session, record
 
@@ -708,11 +760,6 @@ def canonical_record(case_id: str, record: Any, spec: Mapping[str, Any], rules: 
         return codec2.code_for(domains[0], value) or m5a1._NO_WORD
 
     def walk(value: Any, sub: Mapping[str, Any], path: str) -> Any:
-        if "any_of" in sub:
-            for i, branch in enumerate(sub["any_of"]):
-                if m5a1._branch_fits(value, branch):
-                    return walk(value, branch, f"{path}|{i}")
-            return value
         kind = sub["type"]
         if kind == "object" and isinstance(value, dict):
             named = {**sub.get("required", {}), **sub.get("optional", {})}
@@ -838,6 +885,17 @@ def conventions(case_id: str, record: Mapping[str, Any]) -> list[tuple[str, str]
         out.append(("support", "$.full_case_gate disagrees with the record's own fields"))
     if case_id == "3" and any(claim.get("basis") != "published" for claim in record.get("release_notes", ())):
         out.append(("labels", "$.release_notes has a basis other than published"))  # a plain field: `split_bases` never sees it
+    if case_id == "impact" and record.get("outcome") != codec2.impact_outcome(record):
+        out.append(("change", "$.outcome disagrees with the record's own lists and coverage"))
+    if case_id == "grounding":
+        for entry in record.get("imports", ()):
+            if bool(entry.get("versions")) != (entry.get("state") == "other_version"):
+                out.append(("grounding", "$.imports names versions for another state than other_version, or none for it"))
+    if case_id == "operations":  # plain fields too, each row under the cell of its own operation and ecosystem
+        for row in record.get("rows", ()):
+            ecosystem, operation, kind, basis = row
+            if [basis, kind] not in codec2.OPERATION_TABLE.get(operation, {}).get(ecosystem, ()):
+                out.append(("labels", f"$.rows has {kind} on {basis}, which the {operation} cell of {ecosystem} does not admit"))
     if case_id in ("gradle-inventory", "uv-inventory"):  # slice 4b (finding 3): a wrong claim both sides share still fails
         raw = record.get("coverage")
         complete = isinstance(raw, str) and codec2.code_for("coverage", raw) == "complete"
@@ -883,6 +941,8 @@ def score(
 # --- slices 4a and 4b: the mirror projections and their regression controls (Fable 5.2 reviews 4 and 5) -------------------------
 
 MIRROR_OPERATIONS: Final = {  # each mirror form's operation and ecosystem
+    "1": ("advice", "maven"),
+    "2": ("advice", "maven"),
     "3": ("advice", "maven"),
     "4": ("inventory", "maven"),
     "5": ("why", "maven"),
@@ -892,6 +952,9 @@ MIRROR_OPERATIONS: Final = {  # each mirror form's operation and ecosystem
     "gradle-inventory": ("inventory", "gradle"),
     "uv-inventory": ("inventory", "uv"),
     "support": ("advice", "maven"),
+    "impact": ("advice", "maven"),
+    "grounding": ("advice", "maven"),  # the advice reads the JARs; the check itself shows no basis
+    "operations": ("advice", "maven"),  # its rows are plain fields, each judged against its own cell by `conventions`
 }
 _M5A1_NOTE_KEYS: Final = frozenset(
     {"note_subjects", "note_subjects_ref", "note_scope", "note_subject_encoding", "note_subject_encoding_ref"}
@@ -1164,14 +1227,17 @@ _UV_STALE: Final = re.compile(r"lock stale: (\w+); .*")
 _UV_NOTE: Final = re.compile(r"unsupported_source \w+: (.+); never looked up publicly")
 
 
+def _uv_selector(module: Any, target: Any) -> str:
+    chosen: Mapping[str, Any] = target if isinstance(target, dict) else {}
+    options = [(name, chosen.get(name)) for name in ("python", "platform", "machine")]
+    options += [(name[:-1], item) for name in ("extras", "groups") for item in chosen.get(name) or ()]
+    return ",".join([f"uv:{module}", *(f"{name}={value}" for name, value in options)])
+
+
 def _observe_uv(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any]:
     """One uv project's estimate and inventory for the form's target. The host refuses a target it cannot read, and the record
     carries the target it did read, so a form that states another one fails."""
-    raw = form.get("target")
-    target: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
-    options = [(name, target.get(name)) for name in ("python", "platform", "machine")]
-    options += [(name[:-1], item) for name in ("extras", "groups") for item in target.get(name) or ()]
-    selector = ",".join([f"uv:{form.get('module')}", *(f"{name}={value}" for name, value in options)])
+    selector = _uv_selector(form.get("module"), form.get("target"))
     with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
         estimate = session.estimate(selector, phase="explicit")
         if not hasattr(estimate, "graph"):
@@ -1245,30 +1311,262 @@ def _graph_session(loaded: Verified, form: Mapping[str, Any]) -> Any:
     return corpus_session(loaded, root)
 
 
-def _observe_support(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
-    """The host's advice on a corpus workspace with the form's one support control in place of the pinned rows."""
+def _advised(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, Any, Any, dict[str, Any]]:
+    """The host's advice on a corpus workspace with the form's one support control in place of the pinned rows, or with none when
+    the form asks about an outage: the typed advice, its rendered result, the estimate and the session's record."""
     from context_engine.dependency_evidence import EvidenceInvalid, load_support
 
-    root, names = _corpus_root(form), m5a1.mirror_controls(form)
+    root, inputs = _corpus_root(form), form["inputs"]
     if root is None:
         raise Unprojected("a support form without a corpus root")
-    if len(names) != 1 or names[0] not in loaded.control_bytes:
-        raise Unprojected("a support form does not name one pinned support control")
-    rows = loaded.control_bytes[names[0]]
-    try:
-        load_support(rows)
-    except EvidenceInvalid as error:
-        raise Unprojected(f"the support control {names[0]} is unusable: {error.reason}") from error
-    with corpus_session(dataclasses.replace(loaded, support=rows), root) as (session, _record), m5a1.recorded_advice() as made:
-        result = session.advice(phase="explicit", starters=tuple(form["inputs"].get("starters") or ()))
+    outage = "support_unreadable" if inputs.get("outage") is True else None
+    rows = loaded.support
+    if outage is not None:
+        if inputs.get("controls"):
+            raise Unprojected("a form that asks about an outage names support rows")
+    else:
+        names = m5a1.mirror_controls(form)
+        if len(names) != 1 or names[0] not in loaded.control_bytes:
+            raise Unprojected("a support form does not name one pinned support control")
+        rows = loaded.control_bytes[names[0]]
+        try:
+            load_support(rows)
+        except EvidenceInvalid as error:
+            raise Unprojected(f"the support control {names[0]} is unusable: {error.reason}") from error
+    starters = tuple(inputs.get("starters") or ())
+    if inputs.get("unknown_starter"):
+        starters += (inputs["unknown_starter"],)
+    world = dataclasses.replace(loaded, support=rows)
+    with corpus_session(world, root, outage=outage) as (session, record), m5a1.recorded_advice() as made:
+        result = session.advice(phase="explicit", starters=starters)
+        estimate = session.estimate(phase="explicit")
     if result.status == "failed" or len(made) != 1:
         raise Unprojected("the advice path built no single advice")
-    found = m5a1.classify_support(made[0], result)
+    return made[0], result, estimate, record
+
+
+def _classified(advice: Any, result: Any) -> dict[str, Any]:
+    found = m5a1.classify_support(advice, result)
     return {
         "boot_requirements": {"observed": found["observed"]},
         "cloud_support": {"status": found["status"]},
         **{name: found[name] for name in ("missing_evidence", "supported_alternate", "unsupported_pairing")},
     }
+
+
+def _estimate_notes(estimate: Any) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*estimate.closure.notes, *estimate.inventory.notes)))
+
+
+def _observe2(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+    unknown = form["inputs"].get("unknown_starter")
+    if not isinstance(unknown, str) or not unknown:
+        raise Unprojected("a case 2 form without an unknown starter")
+    advice, result, estimate, _record = _advised(loaded, form)
+    stopped = estimate.closure.frontier or result.frontier
+    record = {
+        **_classified(advice, result),
+        "unknown_capability": {"declared": any(unknown in declaration for declaration in advice.declarations)},
+        "coverage": m5a1.codec.word("coverage", "incomplete" if stopped else "complete"),
+    }
+    return successor_notes(record, _estimate_notes(estimate), str(estimate.root))
+
+
+def _observe1(loaded: Verified, form: Mapping[str, Any]) -> dict[str, Any]:
+    """M5a-1's projection with the advice's own baseline in place of its contract's selectors (here they are the author's answer), the
+    support facts as separate fields and the derived gate (#867)."""
+    advice, result, estimate, seen = _advised(loaded, form)
+    if advice.candidate is None:
+        raise Unprojected("the advice names no train")
+    root, notes = str(estimate.root), _estimate_notes(estimate)
+    if root not in loaded.roots:
+        raise Unprojected("a case 1 form on a workspace the corpus index does not list")
+    taken = {"boot": advice.baseline.boot, "cloud_train": advice.candidate.version, "java": advice.baseline.java}
+    asked = sorted({url for _method, url, _digest in seen["matched"] if url.startswith("https://start.spring.io/")})
+    if len(asked) != 2:
+        raise Unprojected("the advice did not ask Initializr its two questions")
+    contract = {**loaded.contract, "selectors": taken, "sources": {"initializr": {"endpoints": asked}}}
+    kept = dataclasses.replace(
+        estimate,
+        closure=dataclasses.replace(estimate.closure, notes=projectable(estimate.closure.notes)),
+        inventory=dataclasses.replace(estimate.inventory, notes=projectable(estimate.inventory.notes)),
+    )
+    world: Any = dataclasses.replace(loaded, contract=contract)
+    record = m5a1.project_case1(world, advice, result, kept, seen["matched"], root)
+    record = {key: value for key, value in record.items() if key not in ("current_support", "derivation")}
+    facts = dict(advice.facts)
+    for name, fact, words in (
+        ("java_compatibility", "java", "compatibility"),
+        ("boot_support", "boot support", "support"),
+        ("cloud_support", "cloud support", "support"),
+        ("publication", "publication", "publication"),
+    ):
+        record[name] = codec2.word(words, facts[fact].status if fact in facts else codec2.ABSENT)
+    record["recommendation"] = codec2.word("recommendation", advice.status)
+    record["full_case_gate"] = m5a1.codec.word("case_gate", codec2.case1_gate(record))
+    return successor_notes(record, notes, root)
+
+
+# --- Task 10: the project impact of an upgrade, and the imports a plan adds -------------------------------------------------------
+
+_IMPACT_OF: Final = re.compile(r"impact of: .+ \[basis: declared\]")
+_NO_CHANGE: Final = {
+    "impact: this change alters no artifact of the runtime path [basis: estimate]": "no_change",
+    "impact: no changed artifact was identified [basis: estimate]": "not_identified",
+}
+_PROPERTY_CHANGE: Final = re.compile(
+    r"(?:(?P<already>already )?deprecated \((?P<level>warning|error)\)|no longer listed by the compared artifacts"
+    r"(?: \(\d+ changed artifact\(s\) not read may list it\))?)(?:, replaced by (?P<replacement>\S+))?"
+)
+
+
+@contextlib.contextmanager
+def _recorded_impact() -> Iterator[list[tuple[tuple[Any, ...], Any]]]:
+    """Every comparison the host's advice makes, with the artifacts it compared: the rendered rows are its text form."""
+    from unittest import mock
+
+    from optimus.context import dependency_service as service
+
+    made: list[tuple[tuple[Any, ...], Any]] = []
+    real = service.assess
+
+    def record(changes: Iterable[Any], *rest: Any) -> Any:
+        changes = tuple(changes)
+        impact = real(changes, *rest)
+        made.append((changes, impact))
+        return impact
+
+    with mock.patch.object(service, "assess", record):
+        yield made
+
+
+def _target(form: Mapping[str, Any], name: str) -> dict[str, str]:
+    parts = str(form["inputs"].get(name)).split(":")
+    if len(parts) != 3 or not all(parts):
+        raise Unprojected(f"the form's `{name}` is not a group:artifact:version")
+    return dict(zip(("group", "artifact", "version"), parts, strict=True))
+
+
+def _observe_impact(loaded: Verified, form: Mapping[str, Any]) -> tuple[Any, list[tuple[tuple[Any, ...], Any]]]:
+    target = _target(form, "target")
+    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record), _recorded_impact() as made:
+        result = session.advice(form["inputs"].get("module"), phase="explicit", **target)
+    return result, made
+
+
+def impact_record(result: Any, made: Sequence[tuple[Sequence[Any], Any]]) -> dict[str, Any]:
+    """The impact an advice shows. Its lists are the typed comparison's, which the rows must render; whatever its rows and its
+    limits do not say in a known form is no answer (Fable 5.2, round 176, M2)."""
+    from context_engine.dependency_impact import impact_rows
+
+    rows = [row for row in result.rows if row.startswith("impact")]
+    if result.status == "failed" or not rows or _IMPACT_OF.fullmatch(rows[0]) is None:
+        raise Unprojected("the advice shows no impact of the change")
+    complete = not any(line.startswith("impact ") for line in result.frontier)
+    record: dict[str, Any] = {name: [] for name in ("changed", "types", "properties", "tests", "modules")}
+    if made:
+        [(changes, impact)] = made
+        if tuple(rows[1:]) != impact_rows(impact):
+            raise Unprojected("the impact rows shown are not the comparison's")
+        record["changed"] = [[change.key, change.before, change.after] for change in changes]
+        record["types"] = sorted(
+            ({"name": u.name, "change": "removed" if u.removed else "differs", "files": sorted(u.files)} for u in impact.types),
+            key=lambda entry: entry["name"],
+        )
+        for use in sorted(impact.properties, key=lambda use: use.name):
+            said = _PROPERTY_CHANGE.fullmatch(use.what)
+            if said is None:
+                raise Unprojected("a property change outside its known forms")
+            level = f"{'already_' if said['already'] else ''}deprecated_{said['level']}" if said["level"] else "unlisted"
+            replacement = said["replacement"] or ""
+            record["properties"].append(
+                {"name": use.name, "below": use.below, "change": level, "replacement": replacement, "files": sorted(use.files)}
+            )
+        record["tests"] = sorted(test.path for test in impact.tests)
+        record["modules"] = sorted(module or "." for module, _count in impact.modules)
+        said_outcome = None
+    elif len(rows) != 2 or rows[1] not in _NO_CHANGE:
+        raise Unprojected("the advice does not say what the change alters")
+    else:
+        said_outcome = _NO_CHANGE[rows[1]]
+    record |= {"coverage": m5a1.codec.word("coverage", "complete" if complete else "incomplete"), "labels": row_labels(rows)}
+    return {**record, "outcome": said_outcome or codec2.impact_outcome(record)}
+
+
+class _NoIndex:
+    """A memory index with no generation: what a plan imports is decided from the workspace and the JARs, never from an index."""
+
+    def call(self, _name: str, **_fields: Any) -> dict[str, Any]:
+        return {}
+
+
+def _observe_grounding(loaded: Verified, form: Mapping[str, Any]) -> Any:
+    """The host's own check of a plan awaiting approval, after an advice that read both versions' JARs."""
+    from optimus.context.memory_session import MemorySession
+    from optimus.context.project_registry import ProjectRegistration
+
+    compared = _target(form, "compare")
+    with (
+        mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record),
+        tempfile.TemporaryDirectory() as manifests,
+    ):
+        if session.advice(form["inputs"].get("module"), phase="explicit", **compared).status == "failed":
+            raise Unprojected("the advice that reads the JARs failed")
+        policy = session.files.__self__  # the workspace's own file policy
+        memory = MemorySession(
+            policy=policy,
+            registration=ProjectRegistration("evaluation", 1, "path:evaluation", str(policy.root), created=False),
+            storage_for=lambda _scope: _NoIndex(),  # type: ignore[arg-type,return-value]
+            embedder_for=lambda: None,  # type: ignore[arg-type,return-value]
+            embedding_identity="none@1",
+            parser_version="v1",
+            manifest_root=Path(manifests),
+            branch_of=lambda _root: "main",
+        )
+        turn = memory.turn()
+        turn.dependencies = session  # what the host's own `DependencyTurn` hands the question to
+        return turn.ground(form["inputs"]["plan"], plan=True)
+
+
+_ELSEWHERE: Final = re.compile(r"(?P<key>\S+:\S+) \S+, the estimated version, does not have it; (?P<versions>\S+(?:, \S+)*) does")
+
+
+def grounding_record(report: Any, plan: str) -> dict[str, Any]:
+    """What the check says of each import the plan adds. Files and backticked names it also resolved are no imports."""
+    imported = set(re.findall(r"^\s*import\s+(?:static\s+)?([\w$.]+)\s*;", plan, re.M))
+    found = [{"name": name, "state": "found", "versions": []} for name in report.resolved if name in imported]
+    found += [{"name": name, "state": "unchecked", "versions": []} for name in report.unchecked]
+    for name, where in report.other_version.items():
+        said = _ELSEWHERE.fullmatch(where)
+        if said is None:
+            raise Unprojected("another version named outside its known form")
+        found.append(
+            {"name": name, "state": "other_version", "versions": sorted(f"{said['key']}:{v}" for v in said["versions"].split(", "))}
+        )
+    if not found:
+        raise Unprojected("the plan adds no import the check reads")
+    return {"imports": sorted(found, key=lambda entry: entry["name"])}
+
+
+def _observe_operations(loaded: Verified, form: Mapping[str, Any]) -> list[list[str]]:
+    """What the question's calls answer, each asked of the module its ecosystem has in the form, as [ecosystem, operation, kind, basis]."""
+    inputs, found = form["inputs"], set()
+    with mirror_session(loaded, m5a1.mirror_controls(form)) as (session, _record):
+        for call in inputs["calls"]:
+            ecosystem, operation = call["ecosystem"], call["operation"]
+            asked = {name: call[name] for name in ("group", "artifact", "version") if name in call}
+            module = inputs["modules"][ecosystem]
+            if operation != "lookup":  # a lookup names a publication, not a module
+                asked["selector"] = _uv_selector(module, inputs["target"]) if ecosystem == "uv" else f"{ecosystem}:{module}"
+            if "against" in call:
+                asked["against"] = _uv_selector(module, {**inputs["target"], **call["against"]})
+            result = getattr(session, operation)(phase="explicit", **asked)
+            if result.status == "failed" or not result.rows:
+                raise Unprojected(f"{ecosystem} {operation} has no answer: {result.reason}")
+            for label in row_labels(result.rows):
+                kind, _, basis = label.partition(" [basis: ")
+                found.add((ecosystem, operation, kind, basis.removesuffix("]")))
+    return sorted(map(list, found))
 
 
 _NOTE_ROW: Final = re.compile(
@@ -1327,7 +1625,16 @@ def project_form(loaded: Verified, form: Mapping[str, Any], forms: Mapping[str, 
     if kind == "uv-inventory":
         return uv_record(*_observe_uv(loaded, form))
     if kind == "support":
-        return _observe_support(loaded, form)
+        advice, result, _estimate, _seen = _advised(loaded, form)
+        return _classified(advice, result)
+    if kind in ("1", "2"):
+        return (_observe1 if kind == "1" else _observe2)(loaded, form)
+    if kind == "operations":
+        return {"rows": _observe_operations(loaded, form)}
+    if kind == "impact":
+        return impact_record(*_observe_impact(loaded, form))
+    if kind == "grounding":
+        return grounding_record(_observe_grounding(loaded, form), form["inputs"]["plan"])
     if kind == "6":
         return _project6(_observe6(loaded, form), form, forms)
     if kind == "7":
@@ -1456,6 +1763,68 @@ def _support_rejections(base: Mapping[str, Any]) -> list[_Run]:
             ("pairing-changed", {"unsupported_pairing": "Boot 1.0 with Spring Cloud 1.0"}),
         )
     ]
+
+
+def _places(value: Any, steps: Sequence[str]) -> Iterable[list[Any]]:
+    """Every place in a record that a rule's path names; an empty step is any entry of a list."""
+    if not steps:
+        yield []
+        return
+    keys: Iterable[Any] = range(len(value)) if not steps[0] else [int(steps[0]) if steps[0].isdigit() else steps[0]]
+    for key in keys:
+        for rest in _places(value[key], steps[1:]):
+            yield [key, *rest]
+
+
+def _field_rejections(kind: str, base: Mapping[str, Any]) -> list[_Run]:
+    """From the kind's own rules: every scored or custody field it fills made wrong once, and one entry dropped from every list, each
+    under the field's gate. A list the form leaves empty has nothing to change; `_unwitnessed` asks some form to fill it."""
+    out: dict[str, _Run] = {}
+    for key, rule in codec2.RULES.items():
+        case, _, path = key.partition(":")
+        if case != kind or rule.cls not in ("scored", "custody"):
+            continue
+        steps = [step.strip("[].") for step in codec2._TOKEN.findall(path)]
+        for cut in (*(i for i, step in enumerate(steps) if not step), len(steps)):
+            wrong = copy.deepcopy(dict(base))
+            for place in _places(wrong, steps[:cut]):
+                holder: Any = wrong
+                for step in place[:-1]:
+                    holder = holder[step]
+                value = holder[place[-1]]
+                if cut < len(steps):
+                    if not value:
+                        continue  # another entry's list may hold something
+                    holder[place[-1]] = value[1:]
+                elif domain := re.search(r"words:(\w+)", rule.encoding):
+                    code = codec2.code_for(domain[1], value)
+                    holder[place[-1]] = codec2.word(domain[1], next(c for c in codec2.WORDS[domain[1]] if c != code))
+                else:
+                    other = (not value) if isinstance(value, bool) else value + 1 if isinstance(value, int) else f"{value or ''}.x"
+                    holder[place[-1]] = other
+                label = f"{'.'.join(filter(None, steps[:cut]))}-{'changed' if cut == len(steps) else 'dropped'}"
+                out.setdefault(label, (label, wrong, rule.gate))
+                break
+    return list(out.values())
+
+
+def _other_questions(loaded: Verified, form: Mapping[str, Any], product: Mapping[str, Any]) -> list[tuple[str, Any, str]]:
+    """The product's real answer to a neighbouring question, scored against this form."""
+    inputs = form["inputs"]
+
+    def ask(world: Verified = loaded, **change: Any) -> Any:
+        return functools.partial(project_form, world, {**form, "inputs": {**inputs, **change}}, {})
+
+    kind = form["mirrors"]
+    if kind in ("1", "2", "support") and inputs.get("controls"):
+        bare = dataclasses.replace(loaded, control_bytes=dict.fromkeys(loaded.control_bytes, loaded.support))
+        return [("without-its-rows", ask(bare), "support" if kind == "1" else "classification")]
+    if kind == "impact" and (now := next((c for c in product["changed"] if c[1] and inputs["target"] == f"{c[0]}:{c[2]}"), None)):
+        return [("target-already-used", ask(target=f"{now[0]}:{now[1]}"), "change")]
+    if kind == "grounding":
+        first = re.sub(r"^import (?!static ).*\n", "", inputs["plan"], count=1, flags=re.M)
+        return [("another-plan", ask(plan=first), "grounding")]
+    return [("a-call-left-out", ask(calls=inputs["calls"][1:]), "labels")] if kind == "operations" else []
 
 
 def _note_claim_rejections(base: Mapping[str, Any]) -> list[_Run]:
@@ -1613,7 +1982,7 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
         if kind == "6":
             for half in ("managed", "unmanaged"):
                 runs += [(f"{half}-{n}", {**base, half: m}, g) for n, m, g in _note_mutations(product[half], product[half]["root"])]
-        elif kind in ("4", "5", "7", "8"):
+        elif kind in ("1", "2", "4", "5", "7", "8"):
             root = str(product.get("root") or (product["notes"][0]["subject"] if product.get("notes") else "x:x:1"))
             runs += _note_mutations(base, root)
         if kind == "gradle-inventory" or kind == "uv-inventory":
@@ -1635,10 +2004,13 @@ def regression_controls(loaded: Verified, forms: Mapping[str, Mapping[str, Any]]
                 judge(f"{name}:{label}", {gate}, kind, base, functools.partial(_project6, tampered6, base, forms))
         elif kind == "4":
             runs += [r for r in m5a1._graph_rejections(base) if not r[0].startswith("note")]
-        elif kind == "support":
-            runs += _support_rejections(base)
-            bare = dataclasses.replace(loaded, control_bytes=dict.fromkeys(loaded.control_bytes, loaded.support))
-            judge(f"{name}:without-its-rows", {"classification"}, kind, base, functools.partial(project_form, bare, form, forms))
+        elif kind in ("1", "2", "support", "impact", "grounding", "operations"):
+            runs += _support_rejections(base) if kind == "support" else _field_rejections(kind, base)
+            for label, produce, gate in _other_questions(loaded, form, product):
+                judge(f"{name}:{label}", {gate}, kind, base, produce)
+            if kind == "operations":  # wrong on both sides at once
+                wrong = {"rows": sorted([*product["rows"], ["uv", "why", "answer", "native"]])}
+                judge(f"{name}:shared-native-claim", {"labels"}, kind, {**form, **wrong}, functools.partial(dict, wrong))
         elif kind == "5":
             runs += [r for r in m5a1._why_rejections(base) if not r[0].startswith("note")]
         elif kind == "7":
@@ -1768,7 +2140,6 @@ def pilot(loaded: Verified, output: Path | None) -> dict[str, Any]:
         "unwitnessed": unwitnessed,
         "misreading_shown_by": shown,
         "corpus_forms": corpus,
-        "owed_before_sealing": list(PILOT_OWED),
         "passed": clean and not missing and not unwitnessed and bool(shown) and bool(corpus),
     }
 
@@ -1800,8 +2171,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.output.exists():
         raise Refused(f"{args.output} exists: every run writes a fresh record")
     if args.phase == "qualification":
-        if owed := (*PENDING_SLICES, *PILOT_OWED):
-            raise Refused(f"nothing is opened while work is owed: {'; '.join(owed)}")
+        if PENDING_SLICES:
+            raise Refused(f"nothing is opened while work is owed: {'; '.join(PENDING_SLICES)}")
         raise Refused("the qualification phase lands in CP3 with cp3.json (Plan 12.18 Task 11); nothing is opened here")
     loaded = load(args.manifest, args.contract, args.kit, Path.cwd(), output=args.output)
     report = rehearsal(loaded, args.output)

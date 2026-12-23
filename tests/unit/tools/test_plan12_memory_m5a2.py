@@ -253,7 +253,7 @@ def test_the_cli_refuses_to_qualify_and_reports_unscored_cases(tmp_path: Path, m
     repo, kit, _ = _world(tmp_path)
     monkeypatch.chdir(repo)
     args = ["--manifest", MANIFEST, "--contract", "fixtures/contract.json", "--kit", str(kit)]
-    for done, reason in (((), "impact and grounding"), (("PILOT_OWED",), "Task 6"), (("PILOT_OWED", "PENDING_SLICES"), "CP3")):
+    for done, reason in (((), "timing gate"), (("PENDING_SLICES",), "CP3")):
         with monkeypatch.context() as patched, pytest.raises(ev2.Refused, match=reason):  # never while anything is owed
             for name in done:
                 patched.setattr(ev2, name, ())
@@ -572,7 +572,8 @@ def test_the_cell_comes_from_the_contracts_operation_table() -> None:
 def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_support() -> None:
     """Fable finding 2: no rule is fixed by a deferral, case 8's native comparison and case 4's warm timing are scored, and
     case 3 has Task 8's release-note rules. Slice 2: M5a-1's note maps and references (#868) and case 1's merged support (#867) are
-    replaced; every other M5a-1 rule is carried unchanged."""
+    replaced. Task 10: cases 1 and 2 state their whole rules, and case 2 leaves out M5a-1's page captures, whose bytes the successor
+    has not; case 8's rules say what M5a-1's left unsaid. Every other M5a-1 rule is carried unchanged."""
     from tools.plan12_memory import m5a_codec as codec1
 
     deferred = [k for k, r in codec2.RULES.items() if r.cls == "fixed" and re.search(r"defer|unrun|m5a-2|until", r.source, re.I)]
@@ -580,10 +581,20 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     assert codec2.RULES["8:$.actual_native_comparison"].cls == "scored" and codec2.RULES["4:$.warm_timing"].cls == "scored"
     assert not codec2.HELD
     gone = {k for k in codec1.RULES if ".note_" in k} | {"1:$.current_support"}
-    changed = gone | {"8:$.actual_native_comparison", "4:$.warm_timing", "1:$.compatibility", "1:$.full_case_gate"}
+    gone |= {f"2:$.cloud_support.{leaf}" for leaf in ("http_status", "location|0", "location|1", "request_started_utc", "request_url")}
+    gone |= {f"2:$.{part}.response_sha256" for part in ("boot_requirements", "cloud_support", "unknown_capability")}
+    gone |= {f"2:$.{name}" for name in ("controlled_expectations", "unknown_capability.establishes", "unknown_capability.status")}
+    changed = gone | {"8:$.actual_native_comparison", "4:$.warm_timing"} | {k for k in codec1.RULES if k[:2] in ("1:", "2:")}
+    for key in changed - gone - {"8:$.actual_native_comparison", "4:$.warm_timing"}:
+        old, new = codec1.RULES[key], codec2.RULES[key]
+        assert new.cls == old.cls or (key, new.cls) in {("1:$.boot", "scored"), ("1:$.java", "scored"), ("1:$.cloud_train", "scored")}, key
     root = "6:$.unmanaged.request_basis.root"  # M5a-1's rule named a coordinate where the product gives the POM's digest
     assert codec2.RULES[root] == dataclasses.replace(codec1.RULES[root], encoding="hex:<sha256>")
     changed.add(root)
+    for leaf in ("static_reader_label", "synthetic_native_shaped_reader_label", "status"):
+        old, new = codec1.RULES[f"8:$.{leaf}"], codec2.RULES[f"8:$.{leaf}"]
+        assert (new.cls, new.gate) == (old.cls, old.gate) and not old.encoding and new.encoding, leaf
+        changed.add(f"8:$.{leaf}")
     assert not gone & set(codec2.RULES)
     assert {k: r for k, r in codec2.RULES.items() if k in codec1.RULES and k not in changed} == {
         k: r for k, r in codec1.RULES.items() if k not in changed
@@ -593,9 +604,9 @@ def test_the_successor_codec_carries_m5a1_minus_its_deferrals_notes_and_case_1_s
     added |= {f"1:$.{name}" for name in ("java_compatibility", "boot_support", "cloud_support", "publication", "recommendation")}
     added |= {f"{case}:$.labels[]" for case in ("4", "5", "6", "7", "8")}  # slice 4: the operation's row bases
     added |= {f"3:$.release_notes[].{leaf}" for leaf in ("starter", "verdict", "replacement", "note_sha256", "basis")}  # Task 8
-    added.add("3:$.coverage")
+    added |= {"3:$.coverage", "2:$.unknown_capability.declared"}
     new = set(codec2.RULES) - set(codec1.RULES)
-    assert {k for k in new if "-inventory:" not in k and not k.startswith("support:")} == added  # slice 4b's two cases are new
+    assert {k for k in new if k.partition(":")[0].isdigit()} == added  # the other kinds are the successor's own
     support = {
         k: r for k, r in codec2.RULES.items() if k.startswith("support:")
     }  # slice 5d: five of case 2's fields, their rules written out
@@ -661,7 +672,7 @@ def test_the_roots_own_test_dependency_is_absent_and_its_optional_one_is_kept(tm
         assert root.count(name) == 1
         root = root.replace(name, name + extra)
     repo, kit, _ = _world(tmp_path, control_files=_controls_for({"reader": {"pom.xml": root}}, {COG: ()}))
-    form = ev2.project_form(_load(repo, kit), {**FORM, "mirrors": "4"}, {})
+    form = ev2.project_form(_load(repo, kit), _form("4"), {})
     assert form["coordinates"] == [WS, COG] and form["edges"] == [[0, 1, "compile"]]
 
 
@@ -841,9 +852,6 @@ RENDERERS = {
     ("src/context_engine/dependency_impact.py", "impact_rows"): [("advice", "maven")],
     ("src/optimus/context/dependency_release_notes.py", "_note"): [("advice", "maven"), ("advice", "gradle")],
 }
-# Impact that finds no change rests on two estimates (Fable's CP2 review, part B, major 2). The table has no cell for that basis yet,
-# and adding one unbinds the author's forms: Task 10's round adds it, as PILOT_OWED says.
-OWED_CELLS = {("_impact", "estimate")}
 # advisories_result takes its basis from the caller: Maven's estimate (its default) or a lock (Gradle, uv)
 ADVISORY_BASES = {"maven": "estimate", "gradle": "lock", "uv": "lock"}
 
@@ -879,16 +887,11 @@ def test_every_basis_a_product_renderer_emits_lies_in_its_frozen_cell() -> None:
         assert bases, (path, name)
         for operation, ecosystem in cells:
             cell = {tuple(pair) for pair in codec2.OPERATION_TABLE[operation][ecosystem]}
-            owed = {basis for renderer, basis in OWED_CELLS if renderer == name}
-            assert not owed & {basis for basis, _kind in cell} and owed <= bases
-            for basis in (
-                bases - owed - {"native"}
-            ):  # no cell has it: only a matching native report upgrades one, and an evaluation keeps none
+            for basis in bases - {"native"}:  # no cell has it: only a matching native report upgrades one, and an evaluation keeps none
                 assert (basis, "unknown") in cell, (name, operation, ecosystem, basis)
     for ecosystem, basis in ADVISORY_BASES.items():
         assert (basis, "answer") in {tuple(p) for p in codec2.OPERATION_TABLE["advisories"][ecosystem]}
     assert codec2.RULES["3:$.release_notes[].basis"].encoding == "`published`"
-    assert "`estimate` cell for Maven advice" in " ".join(ev2.PILOT_OWED)
     # every renderer that emits a basis is mapped: a new one fails here until it has a cell
     mapped = {name for _path, name in RENDERERS}
     for path in {path for path, _name in RENDERERS}:
@@ -905,20 +908,22 @@ def test_the_basis_vocabulary_lives_in_the_pinned_codec() -> None:
 
 
 def test_a_form_bound_to_other_conventions_or_another_table_is_refused_without_scoring(tmp_path: Path) -> None:
-    """Plan Task 9: inject a convention mismatch and require refusal; a mismatch holds sealing. The digest covers the conventions
-    and the operation table together (the author's basis labels follow the table)."""
+    """Plan Task 9: inject a convention mismatch and require refusal; a mismatch holds sealing. The digest covers the conventions,
+    the operation table (the author's basis labels follow the table) and the rules of the form's own kind."""
     contract = {"conventions": codec2.CONVENTIONS, "operation_table": codec2.OPERATION_TABLE, "gold_sha256": "hex:" + "0" * 64}
-    bound = ev2.binding_sha256(contract)
-    assert bound == ev2.binding_sha256({**contract, "gold_sha256": "hex:" + "1" * 64})  # the gold digest is outside it
-    assert ev2.form_binding({"conventions_sha256": bound}, contract) == "PASS"
+    bound = ev2.binding_sha256(contract, "4")
+    assert bound == ev2.binding_sha256({**contract, "gold_sha256": "hex:" + "1" * 64}, "4")  # the gold digest is outside it
+    assert ev2.form_binding({"mirrors": "4", "conventions_sha256": bound}, contract) == "PASS"
     reworded = json.loads(json.dumps(codec2.CONVENTIONS))
     reworded["omissions"] += " "
     recelled = json.loads(json.dumps(codec2.OPERATION_TABLE))
     recelled["why"]["maven"].reverse()
     for form in (
         {},
-        {"conventions_sha256": ev2.binding_sha256({**contract, "conventions": reworded})},
-        {"conventions_sha256": ev2.binding_sha256({**contract, "operation_table": recelled})},
+        {"conventions_sha256": bound},  # it names no kind
+        {"mirrors": "5", "conventions_sha256": bound},
+        {"mirrors": "4", "conventions_sha256": ev2.binding_sha256({**contract, "conventions": reworded}, "4")},
+        {"mirrors": "4", "conventions_sha256": ev2.binding_sha256({**contract, "operation_table": recelled}, "4")},
     ):
         assert ev2.form_binding(form, contract) != "PASS"
     output = tmp_path / "refusal.json"
@@ -926,7 +931,26 @@ def test_a_form_bound_to_other_conventions_or_another_table_is_refused_without_s
         ev2.bind_forms({"pilot/case-4.json": {}}, contract, "hex:" + "a" * 64, output)
     record = json.loads(output.read_bytes())
     assert record["scored"] is False and "holds sealing" in record["custody"]["form:pilot/case-4.json"]
-    ev2.bind_forms({"pilot/case-4.json": {"conventions_sha256": bound}}, contract, "hex:" + "a" * 64, tmp_path / "unused.json")
+    ev2.bind_forms(
+        {"pilot/case-4.json": {"mirrors": "4", "conventions_sha256": bound}}, contract, "hex:" + "a" * 64, tmp_path / "unused.json"
+    )
+
+
+def test_a_reworded_rule_unbinds_its_own_kinds_forms_and_no_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable's review of the forms design, H1: a rule changed after the answer went unnoticed, because no digest covered the rules."""
+
+    def reworded(key: str, **change: str) -> dict[str, str]:
+        rule = dataclasses.replace(codec2.RULES[key], **change)
+        with monkeypatch.context() as patched:
+            patched.setattr(codec2, "RULES", {**codec2.RULES, key: rule})
+            return {kind: ev2.binding_sha256(CONTRACT2, kind) for kind in codec2.SHAPES}
+
+    assert reworded("impact:$.tests[]", source="another function of the product") == BOUND  # the author never sees it
+    after = reworded("impact:$.tests[]", encoding="all of them")
+    assert {kind for kind in BOUND if after[kind] != BOUND[kind]} == {"impact"}
+    with monkeypatch.context() as patched:  # a word set counts for the kinds that name it
+        patched.setitem(codec2.WORDS, "impact_type", {**codec2.WORDS["impact_type"], "moved": ("moved",)})
+        assert {kind for kind in BOUND if ev2.binding_sha256(CONTRACT2, kind) != BOUND[kind]} == {"impact"}
 
 
 def test_the_case_shapes_are_derived_from_the_codecs_rule_paths() -> None:
@@ -943,8 +967,7 @@ def test_the_case_shapes_are_derived_from_the_codecs_rule_paths() -> None:
     edge = codec2.SHAPES["4"]["required"]["edges"]
     assert edge["type"] == "array" and edge["items"]["type"] == "tuple" and len(edge["items"]["items"]) == 3
     assert codec2.SHAPES["6"]["required"]["unmanaged"]["required"]["suffixes_by_version"]["type"] == "map"
-    location = codec2.SHAPES["2"]["required"]["cloud_support"]["required"]["location"]
-    assert [branch["type"] for branch in location["any_of"]] == ["string", "null"]
+    assert set(codec2.SHAPES["2"]["required"]["cloud_support"]["required"]) == {"status"}  # none of M5a-1's page captures
     assert "rest" in codec2.SHAPES["1"]["required"]["managed_syntax"] and "rest" not in codec2.SHAPES["4"]
     assert set(codec2.SHAPES["4"]["optional"]) == {"encoding"}  # descriptive prose: the author's, never the product's
     assert "remaining_controls" in codec2.SHAPES["7"]["optional"] and "root" in codec2.SHAPES["4"]["required"]
@@ -992,12 +1015,16 @@ def test_a_forms_own_keys_are_outside_its_shape() -> None:
 WS = "dev.test.alpha.workspace:root:1.0.0"
 GEAR = "dev.test.alpha:gear:1.0.0"
 COG = "dev.test.alpha:cog:1.0.0"
-BOUND = ev2.binding_sha256({"conventions": codec2.CONVENTIONS, "operation_table": codec2.OPERATION_TABLE})
+CONTRACT2 = {"conventions": codec2.CONVENTIONS, "operation_table": codec2.OPERATION_TABLE}
+BOUND = {kind: ev2.binding_sha256(CONTRACT2, kind) for kind in codec2.SHAPES}
 PROFILE = (
     "<profiles><profile><id>dev</id><dependencies><dependency><groupId>dev.test.alpha</groupId>"
     "<artifactId>cog</artifactId><version>1.0.0</version></dependency></dependencies></profile></profiles></project>"
 )
-FORM = {"inputs": {"controls": ["reader", "models"]}, "conventions_sha256": BOUND}
+
+
+def _form(kind: str, **more: Any) -> dict[str, Any]:
+    return {"mirrors": kind, "inputs": {"controls": ["reader", "models"]}, "conventions_sha256": BOUND[kind], **more}
 
 
 def _controls_for(readers: dict[str, dict[str, str]], models: dict[str, tuple[str, ...]]) -> dict[str, dict[str, Any]]:
@@ -1022,9 +1049,9 @@ def _mirror_world(tmp: Path, workspace: str | None = None, **readers: dict[str, 
 
 
 def _forms45(loaded: ev2.Verified) -> dict[str, dict[str, Any]]:
-    four = {**FORM, "mirrors": "4"}
+    four = _form("4")
     four.update(ev2.project_form(loaded, four, {}))
-    five = {**FORM, "mirrors": "5", "coordinates_ref": "cases.c4.coordinates"}
+    five = _form("5", coordinates_ref="cases.c4.coordinates")
     five["paths"] = {"multiple_path_target": four["coordinates"].index(GEAR)}
     five.update(ev2.project_form(loaded, five, {"c4": four}))
     return {"c4": four, "c5": five}
@@ -1054,7 +1081,7 @@ def test_the_session_record_carries_the_raw_rows_and_the_matched_requests(tmp_pa
 
 def test_profile_notes_reach_the_successor_notes_and_mark_the_answer_incomplete(tmp_path: Path) -> None:
     loaded = _mirror_world(tmp_path, _pom(WS, (GEAR,)).decode().replace("</project>", PROFILE))
-    record = ev2.project_form(loaded, {**FORM, "mirrors": "4"}, {})
+    record = ev2.project_form(loaded, _form("4"), {})
     assert record["notes"] == ev2.note_entries((f"profile_inactive:{WS}:dev", f"profile_inputs:{WS}:dev"), WS)
     assert record["coverage"] == ev1.codec.word("coverage", "incomplete_with_notes")
 
@@ -1077,7 +1104,7 @@ def test_an_unreadable_managed_version_reaches_the_successor_notes_through_a_rea
         "<version>${nope}</version></dependency></dependencies></dependencyManagement></project>"
     )
     loaded = _mirror_world(tmp_path, _pom(WS, (GEAR,)).decode().replace("</project>", managed))
-    record = ev2.project_form(loaded, {**FORM, "mirrors": "4"}, {})
+    record = ev2.project_form(loaded, _form("4"), {})
     assert record["notes"] == [{"subject": WS, "kind": "unresolved_management", "profile": ""}]
     assert record["coverage"] == ev1.codec.word("coverage", "incomplete_with_notes")
 
@@ -1109,7 +1136,7 @@ def test_a_native_relabel_or_a_native_only_answer_fails_labels_even_when_both_si
 def _world8(tmp: Path) -> tuple[ev2.Verified, dict[str, Any]]:
     bare = _pom(WS, ()).decode()
     loaded = _mirror_world(tmp, bare, static={"pom.xml": bare}, native={"pom.xml": bare, "extra.txt": "x"})
-    return loaded, {"mirrors": "8", "inputs": {"controls": ["static", "native"]}, "conventions_sha256": BOUND}
+    return loaded, {"mirrors": "8", "inputs": {"controls": ["static", "native"]}, "conventions_sha256": BOUND["8"]}
 
 
 def test_case_8s_native_comparison_equals_nothing_without_an_independent_report(tmp_path: Path) -> None:
@@ -1124,7 +1151,7 @@ def test_case_8s_native_comparison_equals_nothing_without_an_independent_report(
 
 
 DEP_A, DEP_B = f"{BOOT}:dep-a:1.0.0", f"{BOOT}:dep-b:1.0.0"
-CAPTURED = {"c4": {"mirrors": "4", "conventions_sha256": BOUND, "inputs": {"corpus_root": ROOT}}}
+CAPTURED = {"c4": {"mirrors": "4", "conventions_sha256": BOUND["4"], "inputs": {"corpus_root": ROOT}}}
 
 
 def _native(tmp: Path, **change: Any) -> tuple[ev2.Verified, dict[str, Any]]:
@@ -1150,7 +1177,7 @@ def _native(tmp: Path, **change: Any) -> tuple[ev2.Verified, dict[str, Any]]:
     repo, kit, _ = _world(tmp, rows=rows, control_files=controls, native_reports={"run": entry})
     loaded = _load(repo, kit)
     loaded = dataclasses.replace(loaded, contract={**loaded.contract, "cases": {"8": {"mode": "synthetic_only"}}})
-    return loaded, {"mirrors": "8", "inputs": {"controls": ["static-8", "native-8"]}, "conventions_sha256": BOUND}
+    return loaded, {"mirrors": "8", "inputs": {"controls": ["static-8", "native-8"]}, "conventions_sha256": BOUND["8"]}
 
 
 def test_case_8_is_supported_only_by_an_independent_run_that_agrees(tmp_path: Path) -> None:
@@ -1220,6 +1247,16 @@ def test_a_malformed_native_report_is_refused(tmp_path: Path, change: dict[str, 
         _native(tmp_path, **change)
 
 
+def test_case_8s_rules_tell_an_author_which_label_an_answer_carries() -> None:
+    from context_engine.dependency_evidence import STATIC_LABEL
+    from context_engine.native_answers import NATIVE_LABEL
+
+    told = {path: text for path, (_cls, text) in codec2.rules_of("8")["fields"].items()}
+    assert STATIC_LABEL in told["$.static_reader_label"] and NATIVE_LABEL in told["$.static_reader_label"]
+    assert "no pinned report" in told["$.synthetic_native_shaped_reader_label"]
+    assert all(told.values())
+
+
 def test_case_8_variants_whose_notes_differ_fail_notes() -> None:
     same = ev2.case8_record({"static": {"labels": ("a",), "notes": ()}, "native": {"labels": ("b",), "notes": ()}}, [], None, WS)
     assert same["notes"] == []
@@ -1243,7 +1280,7 @@ def test_every_regression_control_fails_its_own_gate(tmp_path: Path) -> None:
     assert {"c8:native-comparison-deferred", "c8:resolved-wording-on-static-evidence", "c8:both-labels-from-one-workspace"} <= set(report)
     assert {"c4:edge-dropped", "c4:edge-scope-flipped", "c4:node-changed", "c5:path-dropped", "c5:prose-coordinates-ref"} <= set(report)
     profiled = _mirror_world(tmp_path / "profiled", _pom(WS, (GEAR,)).decode().replace("</project>", PROFILE))
-    noted = ev2.regression_controls(profiled, {"p4": {**FORM, "mirrors": "4"}})
+    noted = ev2.regression_controls(profiled, {"p4": _form("4")})
     assert {"p4:note-removed", "p4:note-kind-changed", "p4:note-order-reversed"} <= set(noted)
     assert all(verdict == "PASS" for verdict in noted.values()), noted
 
@@ -1258,7 +1295,7 @@ def test_a_form_bound_to_other_conventions_is_refused_before_projection(tmp_path
 def test_a_case_with_no_mirror_is_not_scored(tmp_path: Path) -> None:
     loaded = _mirror_world(tmp_path)
     with pytest.raises(ev2.Unprojected, match="no mirror projection"):
-        ev2.project_form(loaded, {**FORM, "mirrors": "1"}, {})
+        ev2.project_form(loaded, {**_form("4"), "mirrors": "9"}, {})
 
 
 def test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer() -> None:
@@ -1341,8 +1378,19 @@ def _filled(loaded: ev2.Verified, form: dict[str, Any]) -> dict[str, Any]:
 
 
 def _inventory_forms(loaded: ev2.Verified) -> dict[str, dict[str, Any]]:
-    gradle = {"mirrors": "gradle-inventory", "module": ".", "inputs": {"controls": ["gradle"]}, "conventions_sha256": BOUND}
-    uv = {"mirrors": "uv-inventory", "module": ".", "target": LINUX, "inputs": {"controls": ["uv"]}, "conventions_sha256": BOUND}
+    gradle = {
+        "mirrors": "gradle-inventory",
+        "module": ".",
+        "inputs": {"controls": ["gradle"]},
+        "conventions_sha256": BOUND["gradle-inventory"],
+    }
+    uv = {
+        "mirrors": "uv-inventory",
+        "module": ".",
+        "target": LINUX,
+        "inputs": {"controls": ["uv"]},
+        "conventions_sha256": BOUND["uv-inventory"],
+    }
     return {"g": _filled(loaded, gradle), "u": _filled(loaded, uv)}
 
 
@@ -1590,10 +1638,10 @@ def _world6(tmp: Path, change: tuple[str, str] = ("", "")) -> tuple[ev2.Verified
     files["pom.xml"] = files["pom.xml"].replace(*change, 1)
     repo, kit, _ = _world(tmp, control_files=controls)
     loaded = _load(repo, kit)
-    four = {**FORM, "mirrors": "4"}
+    four = _form("4")
     four.update(ev2.project_form(loaded, four, {}))
     ref = {"coordinates_ref": "cases.c4.coordinates"}
-    six = {**FORM, "mirrors": "6", "managed": {**ref, "key": m}, "unmanaged": {**ref, "key": z}}
+    six = _form("6", managed={**ref, "key": m}, unmanaged={**ref, "key": z})
     forms = {"c4": four, "c6": six}
     six.update(ev2.project_form(loaded, six, forms))
     return loaded, forms
@@ -1694,7 +1742,7 @@ def _support_world(tmp: Path) -> tuple[ev2.Verified, dict[str, dict[str, Any]]]:
     forms = {
         name: {
             "mirrors": "support",
-            "conventions_sha256": BOUND,
+            "conventions_sha256": BOUND["support"],
             "inputs": {"corpus_root": CLOUD_ROOT, "controls": [name], "starters": ["web", "cloud-config-client"]},
         }
         for name in controls
@@ -1751,7 +1799,7 @@ def test_a_support_form_that_names_no_usable_rows_is_unprojected(tmp_path: Path,
 def test_a_graph_form_can_rest_on_the_corpus_alone(tmp_path: Path) -> None:
     """Fable's pilot review, finding 3: the corpus path, live evidence, and no mixing of the two kinds of input."""
     loaded = _corpus_world(tmp_path, (f"{BOOT}:dep-a:1.0.0",), [])
-    form = {"mirrors": "4", "conventions_sha256": BOUND, "inputs": {"corpus_root": ROOT}}
+    form = {"mirrors": "4", "conventions_sha256": BOUND["4"], "inputs": {"corpus_root": ROOT}}
     record = ev2.project_form(loaded, form, {})
     assert record["coordinates"] == [ROOT, f"{BOOT}:dep-a:1.0.0"] and record["evidence"] == "live"
     assert ev2.every_occurrence(loaded, form)["edges"] == record["edges"] == [[0, 1, "compile"]]
@@ -1795,9 +1843,9 @@ def _pilot_world(tmp: Path, *, split: bool = True, profile: str = PROFILE, **pin
                 controls["models"]["payload"][i + 1]["reply_body"] = hashlib.sha1(body.encode()).hexdigest()
     repo, kit, _ = _world(tmp, control_files=controls, **pins)
     loaded = _load(repo, kit)
-    four = {**FORM, "mirrors": "4"}
+    four = _form("4")
     four.update(ev2.project_form(loaded, four, {}))
-    five = {**FORM, "mirrors": "5", "coordinates_ref": "cases.c4.coordinates"}
+    five = _form("5", coordinates_ref="cases.c4.coordinates")
     five["paths"] = {"multiple_path_target": four["coordinates"].index(f"{g}:near:1")}
     five.update(ev2.project_form(loaded, five, {"c4": four}))
     return loaded, {"c4": four, "c5": five}
@@ -1810,7 +1858,7 @@ def _with_a_corpus_form(loaded: ev2.Verified, forms: dict[str, dict[str, Any]]) 
         {"method": "GET", "url": u, "status": s, "started_utc": AT, "body_sha256": _hex(b), "body_path": _hex(b)} for u, s, b in rows if b
     ]
     loaded = dataclasses.replace(loaded, index={**loaded.index, "exchanges": captured}, bodies={_hex(b): b for _u, _s, b in rows if b})
-    form: dict[str, Any] = {"mirrors": "4", "conventions_sha256": BOUND, "inputs": {"corpus_root": ROOT}}
+    form: dict[str, Any] = {"mirrors": "4", "conventions_sha256": BOUND["4"], "inputs": {"corpus_root": ROOT}}
     return loaded, {**forms, "corpus": {**form, **ev2.project_form(loaded, form, {})}}
 
 
@@ -1837,8 +1885,8 @@ def test_the_pilot_passes_only_when_every_check_holds(tmp_path: Path, monkeypatc
     report = _piloted(loaded, forms)
     assert {name: form["status"] for name, form in report["forms"].items()} == {"c4": "PASS", "c5": "PASS"}
     assert set(report["controls"].values()) == {"PASS"} and report["unwitnessed"] == [] and report["misreading_shown_by"] == ["c4"]
-    assert report["kinds_without_a_passing_form"] == ["6", "7", "gradle-inventory", "uv-inventory", "support"]
-    assert report["owed_before_sealing"] == list(ev2.PILOT_OWED) and "case 1" in " ".join(ev2.PILOT_OWED)
+    missing = ["1", "2", "3", "6", "7", "8", "gradle-inventory", "uv-inventory", "support", "impact", "grounding", "operations"]
+    assert report["kinds_without_a_passing_form"] == missing
     assert report["corpus_forms"] == [] and report["passed"] is False
     monkeypatch.setattr(ev2, "PILOT_KINDS", ("4", "5"))
     assert _piloted(loaded, forms)["passed"] is False  # no graph rests on the corpus
@@ -1883,7 +1931,7 @@ def test_a_list_no_form_fills_is_reported(tmp_path: Path, monkeypatch: pytest.Mo
 
 def test_a_form_that_cannot_be_projected_is_reported_and_the_controls_do_not_run(tmp_path: Path) -> None:
     loaded, forms = _pilot_world(tmp_path)
-    report = _piloted(loaded, {**forms, "c9": {**FORM, "mirrors": "4", "inputs": {"controls": ["absent"]}}})
+    report = _piloted(loaded, {**forms, "c9": _form("4", inputs={"controls": ["absent"]})})
     assert report["forms"]["c9"]["gates"] == ["unprojected"] and "absent" in report["forms"]["c9"]["reason"]
     assert report["controls"] == {} and report["passed"] is False
 
@@ -1927,8 +1975,13 @@ def test_the_pinned_pilot_belongs_to_this_codec_and_its_record() -> None:
     ev2._contract_shape(contract, manifest)
     ev2.bind_forms(pinned["forms"], contract, _hex(raw), None)
     record = json.loads((repo / "reports" / "plan12-memory-m5a2" / "pilot.json").read_bytes())
-    # round 4 wrote six forms again and round 5 the last three, under the conventions round 3 had corrected
-    assert record["manifest_sha256"] == _hex(raw) and {**record["rounds"][3]["forms"], **record["rounds"][4]["forms"]} == pinned["forms"]
+    # a form is pinned as its author last wrote it, once it agreed; the digest of its rules is judged above
+    agreed = {name: form for entry in record["rounds"] for name, form in entry["forms"].items() if name not in entry["differences"]}
+
+    def said(forms: dict[str, Any]) -> dict[str, Any]:
+        return {name: {**form, "conventions_sha256": ""} for name, form in forms.items()}
+
+    assert record["manifest_sha256"] == _hex(raw) and said(agreed) == said(pinned["forms"])
     assert record["pilot"]["passed"] is True
     assert {result["status"] for result in record["pilot"]["forms"].values()} == {"PASS"}
     assert set(record["pilot"]["controls"].values()) == {"PASS"}
@@ -2429,13 +2482,12 @@ def _note_world(tmp: Path, *, captured: str = f"{BOOT}:spring-boot:4.1.3", **con
 def _note_form(controls: dict[str, dict[str, Any]]) -> dict[str, Any]:
     [body] = [row["reply_body"] for row in controls["models"]["payload"] if row["url"] == _url(WEB)]
     claim = {"starter": WEB, "verdict": "deprecated", "replacement": MVC, "note_sha256": _hex(body.encode()), "basis": "published"}
-    return {**FORM, "mirrors": "3", "release_notes": [claim], "coverage": "complete"}
+    return _form("3", release_notes=[claim], coverage="complete")
 
 
-def test_case_3_is_scored_and_owes_its_public_form() -> None:
+def test_case_3_is_scored_and_needs_a_public_form() -> None:
     assert dict(codec2.HELD) == {} and ev2.MIRROR_OPERATIONS["3"] == ("advice", "maven")
-    assert not any("Task 8" in entry for entry in ev2.PENDING_SLICES)
-    assert "Task 10: a public form for case 3" in ev2.PILOT_OWED
+    assert "3" in ev2.PILOT_KINDS
     assert set(codec2.SHAPES["3"]["required"]["release_notes"]["items"]["required"]) == {
         "starter",
         "verdict",
@@ -2456,7 +2508,7 @@ def test_case_3_projects_the_products_note_rows_and_scores_them(tmp_path: Path) 
 
 def test_case_3_reads_a_note_it_cannot_prove_as_unknown(tmp_path: Path) -> None:
     loaded = _note_world(tmp_path, web_note="(deprecated in favor of spring-boot-starter-web)")
-    record = ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
+    record = ev2.project_form(loaded, _form("3"), {})
     claim = {"starter": WEB, "verdict": "unknown", "replacement": "", "note_sha256": "", "basis": "published"}
     assert record == {"release_notes": [claim], "coverage": "complete"}  # it was read, and that is what it says
 
@@ -2465,7 +2517,7 @@ def test_case_3_never_scores_a_starter_nobody_read_as_silence(tmp_path: Path, mo
     """Codex's CP2 review, major 5: an unread starter, a silent POM and an answer without room all gave the same empty list."""
     from optimus.context.dependency_service import DependencySession
 
-    form = {**FORM, "mirrors": "3", "release_notes": []}
+    form = _form("3", release_notes=[])
     silent = ev2.project_form(_note_world(tmp_path / "silent", web_note=""), form, {})
     assert silent == {"release_notes": [], "coverage": "complete"}
     controls = _note_controls()
@@ -2500,7 +2552,7 @@ def test_case_3_never_takes_an_answer_that_chose_no_module_for_silence(tmp_path:
     files |= {f"{name}/pom.xml": module.replace("<artifactId>root<", f"<artifactId>{name}<") for name in "ab"}
     repo, kit, _ = _world(tmp_path, rows=_served(f"{BOOT}:spring-boot:4.1.3"), control_files=controls)
     with pytest.raises(ev2.Unprojected, match="no module"):
-        ev2.project_form(_load(repo, kit), {**FORM, "mirrors": "3"}, {})
+        ev2.project_form(_load(repo, kit), _form("3"), {})
 
 
 def test_case_3_refuses_another_basis_even_when_both_sides_agree(tmp_path: Path) -> None:
@@ -2518,7 +2570,7 @@ def test_case_3_never_takes_a_failed_advice_for_silence(tmp_path: Path, monkeypa
         "optimus.context.dependency_service.DependencySession.advice", lambda *_a, **_k: OperationResult("advice", "failed")
     )
     with pytest.raises(ev2.Unprojected, match="failed"):
-        ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
+        ev2.project_form(loaded, _form("3"), {})
 
 
 def test_case_3_regression_controls_each_fail_the_scorer(tmp_path: Path) -> None:
@@ -2544,14 +2596,423 @@ def test_case_3_regression_controls_each_fail_the_scorer(tmp_path: Path) -> None
 def test_a_case_3_mirror_never_answers_over_a_captured_reply(tmp_path: Path) -> None:
     loaded = _note_world(tmp_path, captured=WEB)
     with pytest.raises(ev2.Unprojected, match="the corpus also serves"):
-        ev2.project_form(loaded, {**FORM, "mirrors": "3"}, {})
+        ev2.project_form(loaded, _form("3"), {})
 
 
 def test_a_case_3_form_with_nothing_proven_has_no_proof_to_withdraw(tmp_path: Path) -> None:
     own = "(deprecated in favor of spring-boot-starter-web)"
     loaded = _note_world(tmp_path, web_note=own)
-    form = {**FORM, "mirrors": "3"}
+    form = _form("3")
     form.update(ev2.project_form(loaded, form, {}))
     controls = ev2.regression_controls(loaded, {"c3": form})
     assert not {"c3:replacement-missing", "c3:note-withdrawn", "c3:displayed-name-changed"} & set(controls)
     assert set(controls.values()) == {"PASS"}, controls
+
+
+# --- Task 10: cases 1 and 2, impact, grounding and the operations (Fable 5.2's design review, round 176) -------------------------
+
+CONFIG_BOM = "org.springframework.cloud:spring-cloud-config-dependencies:5.0.7"
+CONFIG_STARTER = "org.springframework.cloud:spring-cloud-starter-config:5.0.7"
+
+
+def _gav(text: str, *, version: bool = True, more: str = "") -> str:
+    group, artifact, number = text.split(":")
+    stated = f"<version>{number}</version>" if version else ""
+    return f"<dependency><groupId>{group}</groupId><artifactId>{artifact}</artifactId>{stated}{more}</dependency>"
+
+
+def _advice_world(tmp: Path) -> tuple[ev2.Verified, dict[str, dict[str, Any]]]:
+    """A corpus workspace with the managed Config starter, its two BOMs, and three sets of support rows."""
+    imported = "<type>pom</type><scope>import</scope>"
+
+    def managing(text: str, entry: str) -> bytes:
+        managed = f"<dependencyManagement><dependencies>{entry}</dependencies></dependencyManagement></project>"
+        return _pom(text).decode().replace("</project>", f"<packaging>pom</packaging>{managed}").encode()
+
+    models = {
+        PARENT: _pom(PARENT),
+        CLOUD_BOM: managing(CLOUD_BOM, _gav(CONFIG_BOM, more=imported)),
+        CONFIG_BOM: managing(CONFIG_BOM, _gav(CONFIG_STARTER)),
+        CONFIG_STARTER: _pom(CONFIG_STARTER),
+    }
+    group, artifact, number = CLOUD_BOM.split(":")
+    starter = dict(zip(("groupId", "artifactId"), CONFIG_STARTER.split(":")[:2], strict=True))
+    mapping = {
+        "bootVersion": "4.1.3",
+        "boms": {"spring-cloud": {"groupId": group, "artifactId": artifact, "version": number}},
+        "dependencies": {"cloud-config-client": {**starter, "scope": "compile", "bom": "spring-cloud"}},
+    }
+    listed = f"<metadata><groupId>{group}</groupId><artifactId>{artifact}</artifactId><versioning><versions>"
+    listed += f"<version>{number}</version></versions></versioning></metadata>"
+    root = (
+        "<project><modelVersion>4.0.0</modelVersion><parent><groupId>org.springframework.boot</groupId>"
+        "<artifactId>spring-boot-starter-parent</artifactId><version>4.1.3</version></parent><groupId>com.example</groupId>"
+        "<artifactId>cloud-root</artifactId><version>1.0.0</version><properties><java.version>17</java.version></properties>"
+        f"<dependencyManagement><dependencies>{_gav(CLOUD_BOM, more=imported)}</dependencies></dependencyManagement>"
+        f"<dependencies>{_gav(CONFIG_STARTER, version=False)}</dependencies></project>"
+    ).encode()
+    _write(tmp / "kit" / "live" / "probe-1" / "bodies" / _hex(root).removeprefix("hex:"), root)
+    rows: list[tuple[str, int, bytes | None]] = [
+        ("https://start.spring.io/", 200, json.dumps({"bootVersion": {"values": [{"id": "4.1.3"}]}}).encode()),
+        ("https://start.spring.io/dependencies?bootVersion=4.1.3", 200, json.dumps(mapping).encode()),
+        (f"{CENTRAL}org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml", 200, listed.encode()),
+    ]
+    for text, body in models.items():
+        rows += [(_url(text), 200, body), (_url(text) + ".sha1", 200, hashlib.sha1(body).hexdigest().encode())]
+    current = _support_control(generations=("4.1",), java=True)
+    stale = json.loads(json.dumps(current))
+    for row in stale["rows"]:
+        if row["id"] in ("j", "t2025.1"):  # no stated end, and seen more than 30 days before the evaluation
+            row.update(support_end=None, observed_utc="2026-10-01T00:00:00Z")
+    repo, kit, _ = _world(tmp, rows=rows, control_files={"current": current, "stale": stale}, roots={CLOUD_ROOT: _hex(root)})
+    asked = {"corpus_root": CLOUD_ROOT, "starters": ["cloud-config-client"]}
+    unknown = {**asked, "unknown_starter": "cloud-teleport"}
+    return _load(repo, kit), {
+        "one": _form("1", inputs={**asked, "controls": ["current"]}),
+        "plain": _form("2", inputs={**unknown, "controls": ["current"]}),
+        "stale": _form("2", inputs={**unknown, "controls": ["stale"]}),
+        "outage": _form("2", inputs={**unknown, "outage": True}),
+    }
+
+
+def test_case_1_reads_its_mapping_from_the_corpus_and_its_support_from_the_forms_rows(tmp_path: Path) -> None:
+    loaded, forms = _advice_world(tmp_path)
+    record = ev2.project_form(loaded, forms["one"], {})
+    assert ev2.conforms(record, codec2.SHAPES["1"]) == [] and ev2.conventions("1", record) == []
+    evidence, syntax = record.pop("evidence_sha256"), record.pop("managed_syntax")
+    assert record == {
+        "boot": "4.1.3",
+        "java": 17,
+        "cloud_train": "2025.1.5",
+        "cloud_bom": CLOUD_BOM,
+        "config_bom": CONFIG_BOM,
+        "config_starter": CONFIG_STARTER.rpartition(":")[0],
+        "compatibility": "compatible",
+        "java_compatibility": "compatible",
+        "boot_support": "supported",
+        "cloud_support": "supported",
+        "publication": "published",
+        "recommendation": "recommended",
+        "full_case_gate": "accepted",
+        "coverage": "complete",
+        "notes": [],
+    }
+    assert evidence["cloud_descriptor"] == loaded.index["workspace_roots"][CLOUD_ROOT]
+    assert syntax["starter_scope"] == "compile" and "version" not in syntax["config_starter_declaration"]
+    controls = ev2.regression_controls(loaded, {"one": forms["one"]})
+    assert set(controls.values()) == {"PASS"}, controls
+    assert {"one:full_case_gate-changed", "one:evidence_sha256.cloud_bom-changed", "one:without-its-rows", "one:note-added"} <= set(
+        controls
+    )
+
+
+def test_case_2_tells_current_stale_and_missing_rows_apart(tmp_path: Path) -> None:
+    """Fable's design review, M1: M5a-1 judged a stale snapshot and an outage, and no public form did."""
+    loaded, forms = _advice_world(tmp_path)
+    bound, nothing = "Java 17 to 25", "unknown"
+    facts = {
+        "plain": ("supported", bound, [], "none", "none", "complete"),
+        "stale": ("stale", nothing, ["cloud support", "compatibility", "java"], "2026.1", nothing, "complete"),
+        "outage": ("outage", nothing, ["boot support", "cloud support", "compatibility", "java"], nothing, nothing, "incomplete"),
+    }
+    for name, (status, java, missing, alternate, pairing, coverage) in facts.items():
+        assert ev2.project_form(loaded, forms[name], {}) == {
+            "cloud_support": {"status": status},
+            "boot_requirements": {"observed": java},
+            "missing_evidence": missing,
+            "supported_alternate": alternate,
+            "unsupported_pairing": pairing,
+            "unknown_capability": {"declared": False},
+            "coverage": coverage,
+            "notes": [],
+        }, name
+    controls = ev2.regression_controls(loaded, {name: forms[name] for name in facts})
+    assert set(controls.values()) == {"PASS"}, controls
+    known = {**forms["plain"], "inputs": {**forms["plain"]["inputs"], "unknown_starter": "cloud-config-client"}}
+    assert ev2.project_form(loaded, known, {})["unknown_capability"] == {"declared": False}  # the declaration names the artifact
+    both = {**forms["outage"], "inputs": {**forms["outage"]["inputs"], "controls": ["current"]}}
+    with pytest.raises(ev2.Unprojected, match="outage names support rows"):
+        ev2.project_form(loaded, both, {})
+    with pytest.raises(ev2.Unprojected, match="without an unknown starter"):
+        ev2.project_form(loaded, {**forms["plain"], "inputs": forms["one"]["inputs"]}, {})
+
+
+A = "dev.test.alpha"
+JAVA_MAIN, JAVA_TEST = "src/main/java/app/Use.java", "src/test/java/app/UseTest.java"
+ADDED_IMPORTS = "import app.Use;\nimport lib.Fresh;\nimport lib.Kept;\nimport static lib.Kept.now;\nimport other.Thing;\n"
+PLAN = f"A new test.\n\nWRITE src/test/java/app/NewTest.java\npackage app;\n\n{ADDED_IMPORTS}\nclass NewTest {{\n}}\n"
+
+
+def _archive(artifact: str, version: str, **entries: str) -> dict[str, Any]:
+    names = {name.replace("__", "/").replace("_dot_", "."): text for name, text in entries.items()}
+    return {"group": A, "artifact": artifact, "version": version, "observed_utc": AT, "entries": names}
+
+
+def _java_controls(root: bytes | None = None) -> dict[str, dict[str, Any]]:
+    """An app on lib 1, whose move to 2 drops `Gone`, changes `Kept`, adds `Fresh` and deprecates a property."""
+
+    def metadata(**deprecation: Any) -> str:
+        return json.dumps({"properties": [{"name": "lib.size", "type": "java.lang.String", **deprecation}]})
+
+    controls = _controls_for(
+        {
+            "reader": {
+                "pom.xml": (root or _pom(WS, (f"{A}:lib:1",))).decode(),
+                JAVA_MAIN: "package app;\n\nimport lib.Gone;\nimport lib.Kept;\n\npublic class Use {\n}\n",
+                JAVA_TEST: "package app;\n\nclass UseTest {\n}\n",
+                "src/main/resources/application.properties": "lib.size=3\n",
+            }
+        },
+        {f"{A}:lib:1": (), f"{A}:lib:2": (), f"{A}:lib:3": ()},
+    )
+    spring = "META-INF__spring-configuration-metadata_dot_json"
+    listed = f"{CENTRAL}org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml"
+    row = {"method": "GET", "request": None, "status": 404, "observed_utc": AT, "url": listed, "reply_body": ""}
+    controls["models"]["payload"].append(row)
+    old = {"lib__Gone_dot_class": "g", "lib__Kept_dot_class": "k", spring: metadata()}
+    new = {"lib__Kept_dot_class": "k2", "lib__Fresh_dot_class": "f", spring: metadata(deprecation={"replacement": "lib.extent"})}
+    jars = [_archive("lib", "1", **old), _archive("lib", "2", **new), _archive("lib", "3", **old)]
+    controls["jars"] = {"schema": ev1.CONTROL_SCHEMA, "kind": "archive", "name": "jars", "payload": jars}
+    return controls
+
+
+JAVA_INPUTS = {"controls": ["reader", "models", "jars"]}
+
+
+def _java_world(tmp: Path, root: bytes | None = None) -> ev2.Verified:
+    repo, kit, _ = _world(tmp, control_files=_java_controls(root))
+    return _load(repo, kit)
+
+
+def test_an_archive_control_serves_one_fixed_jar_and_its_checksum(tmp_path: Path) -> None:
+    import io
+    import zipfile
+
+    entries = {"b/B.class": "b", "a.txt": "a"}
+    data = ev2._jar(entries)
+    assert data == ev2._jar(dict(reversed(entries.items())))
+    with zipfile.ZipFile(io.BytesIO(data)) as jar:
+        assert [(i.filename, i.compress_type, i.date_time) for i in jar.infolist()] == [
+            ("a.txt", zipfile.ZIP_STORED, (1980, 1, 1, 0, 0, 0)),
+            ("b/B.class", zipfile.ZIP_STORED, (1980, 1, 1, 0, 0, 0)),
+        ]
+    loaded = _java_world(tmp_path)
+    exchanges, _files, _raw = ev2._control_exchanges(loaded, ["jars"])
+    bodies = {url: reply.body for (_method, url, _digest), reply in exchanges.items()}
+    url = _url(f"{A}:lib:2").removesuffix(".pom") + ".jar"
+    assert bodies[url + ".sha1"].decode() == hashlib.sha1(bodies[url]).hexdigest() and len(bodies) == 6
+    with pytest.raises(ev2.Unprojected, match="two control rows answer one request"):
+        ev2._control_exchanges(loaded, ["jars", "jars"])
+    odd = dataclasses.replace(loaded, controls={**loaded.controls, "jars": {**loaded.controls["jars"], "kind": "other"}})
+    with pytest.raises(ev2.Unprojected, match="not a reader, transport or archive"):
+        ev2._control_exchanges(odd, ["jars"])
+
+
+def test_an_impact_form_carries_what_the_change_alters_and_what_uses_it(tmp_path: Path) -> None:
+    loaded = _java_world(tmp_path)
+    form = _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"})
+    config = "src/main/resources/application.properties"
+    size = {"name": "lib.size", "below": False, "change": "deprecated_warning", "replacement": "lib.extent", "files": [config]}
+    assert ev2.project_form(loaded, form, {}) == {
+        "outcome": "uses",
+        "changed": [[f"{A}:lib", "1", "2"]],
+        "types": [
+            {"name": "lib.Gone", "change": "removed", "files": [JAVA_MAIN]},
+            {"name": "lib.Kept", "change": "differs", "files": [JAVA_MAIN]},
+        ],
+        "properties": [size],
+        "tests": [JAVA_TEST],
+        "modules": ["."],
+        "coverage": "complete",
+        "labels": ["answer [basis: declared]", "answer [basis: published]"],
+    }
+    controls = ev2.regression_controls(loaded, {"i": form})
+    assert set(controls.values()) == {"PASS"}, controls
+    assert {"i:types.change-changed", "i:tests-dropped", "i:properties.files-dropped", "i:target-already-used"} <= set(controls)
+
+
+@pytest.mark.parametrize(
+    ("target", "profile", "outcome", "coverage", "basis"),
+    [
+        ("3", False, "no_use", "complete", None),
+        ("1", False, "no_change", "complete", "estimate"),
+        ("1", True, "not_identified", "incomplete", "estimate"),  # what the profile adds may be what the change alters
+    ],
+)
+def test_an_impact_that_finds_nothing_says_how_sure_it_is(
+    tmp_path: Path, target: str, profile: bool, outcome: str, coverage: str, basis: str | None
+) -> None:
+    root = _pom(WS, (f"{A}:lib:1",))
+    loaded = _java_world(tmp_path, root.replace(b"</project>", PROFILE.encode()) if profile else root)
+    record = ev2.project_form(loaded, _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:{target}"}), {})
+    assert (record["outcome"], record["coverage"]) == (outcome, coverage)
+    assert record["changed"] == ([[f"{A}:lib", "1", "3"]] if target == "3" else [])
+    assert record["labels"] == ["answer [basis: declared]", *([f"answer [basis: {basis}]"] if basis else [])]
+    assert not any(record[name] for name in ("types", "properties", "tests", "modules"))
+
+
+def test_an_impact_in_another_wording_is_no_answer(tmp_path: Path) -> None:
+    """Fable's design review, M2: a reworded or missing row must not read as an impact that found nothing."""
+    loaded = _java_world(tmp_path)
+    result, made = ev2._observe_impact(loaded, _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"}))
+    at = next(i for i, row in enumerate(result.rows) if row.startswith("impact"))
+    assert ev2.impact_record(result, made)["outcome"] == "uses"
+    [(changes, impact)] = made
+    odd = dataclasses.replace(impact, properties=(dataclasses.replace(impact.properties[0], what="listed twice"),))
+    for rows, calls, reason in (
+        (result.rows[:at], made, "no impact"),
+        ((*result.rows[:at], "impact: unknown [basis: estimate]", *result.rows[at + 1 :]), made, "no impact"),
+        (result.rows[:-1], made, "not the comparison's"),
+        (result.rows[: at + 1], [], "does not say"),
+        ((*result.rows[: at + 1], "impact: nothing found [basis: estimate]"), [], "does not say"),
+        ((*result.rows[: at + 1], *_impact_rows(odd)), [(changes, odd)], "outside its known forms"),
+    ):
+        with pytest.raises(ev2.Unprojected, match=reason):
+            ev2.impact_record(dataclasses.replace(result, rows=tuple(rows)), calls)
+    with pytest.raises(ev2.Unprojected, match="no impact"):
+        ev2.impact_record(dataclasses.replace(result, status="failed"), made)
+
+
+def _impact_rows(impact: Any) -> tuple[str, ...]:
+    from context_engine.dependency_impact import impact_rows
+
+    return impact_rows(impact)
+
+
+def test_an_outcome_or_versions_that_contradict_the_record_fail_on_either_side() -> None:
+    impact: dict[str, Any] = {"changed": [["g:a", "1", "2"]], "types": [], "properties": [], "tests": [], "coverage": "complete"}
+    assert ev2.conventions("impact", {**impact, "outcome": "no_use"}) == []
+    assert ev2.conventions("impact", {**impact, "changed": [], "outcome": "no_change"}) == []
+    assert ev2.conventions("impact", {**impact, "changed": [], "coverage": "incomplete", "outcome": "not_identified"}) == []
+    for wrong in ({"outcome": "uses"}, {"changed": [], "outcome": "not_identified"}, {"tests": ["t"], "outcome": "no_use"}):
+        assert [gate for gate, _fault in ev2.conventions("impact", {**impact, **wrong})] == ["change"], wrong
+    for state, versions, faults in (("found", [], 0), ("other_version", ["g:a:2"], 0), ("found", ["g:a:2"], 1), ("other_version", [], 1)):
+        assert len(ev2.conventions("grounding", {"imports": [{"name": "x.Y", "state": state, "versions": versions}]})) == faults
+
+
+def test_a_grounding_form_says_where_each_added_import_was_found(tmp_path: Path) -> None:
+    loaded = _java_world(tmp_path)
+    form = _form("grounding", inputs={**JAVA_INPUTS, "compare": f"{A}:lib:2", "plan": PLAN})
+    record = ev2.project_form(loaded, form, {})
+    assert [(entry["name"], entry["state"], entry["versions"]) for entry in record["imports"]] == [
+        ("app.Use", "found", []),
+        ("lib.Fresh", "other_version", [f"{A}:lib:2"]),
+        ("lib.Kept", "found", []),
+        ("lib.Kept.now", "unchecked", []),
+        ("other.Thing", "unchecked", []),
+    ]
+    controls = ev2.regression_controls(loaded, {"g": form})
+    assert set(controls.values()) == {"PASS"}, controls
+    assert {"g:imports-dropped", "g:imports.state-changed", "g:imports.versions-dropped", "g:another-plan"} <= set(controls)
+    report = ev2._observe_grounding(loaded, form)
+    reworded = dataclasses.replace(report, other_version={"lib.Fresh": "only lib 2 has it"})
+    with pytest.raises(ev2.Unprojected, match="outside its known form"):
+        ev2.grounding_record(reworded, PLAN)
+    with pytest.raises(ev2.Unprojected, match="no import"):
+        ev2.project_form(loaded, {**form, "inputs": {**form["inputs"], "plan": "Nothing to write."}}, {})
+    with pytest.raises(ev2.Unprojected, match="`compare` is not"):
+        ev2.project_form(loaded, {**form, "inputs": {**form["inputs"], "compare": "lib"}}, {})
+
+
+UV_OPS = {
+    "pyproject.toml": '[project]\nname = "stand"\nversion = "1"\nrequires-python = ">=3.13"\ndependencies = ["till"]\n',
+    "uv.lock": (
+        'version = 1\nrevision = 3\nrequires-python = ">=3.13"\n\n[[package]]\nname = "stand"\nversion = "1"\n'
+        'source = { virtual = "." }\ndependencies = [\n    { name = "till" },\n]\n\n[package.metadata]\n'
+        'requires-dist = [{ name = "till" }]\n\n[[package]]\nname = "till"\nversion = "3.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+    ),
+}
+
+
+def _operations_world(tmp: Path) -> tuple[ev2.Verified, dict[str, Any]]:
+    controls = _java_controls()
+    controls["reader"]["payload"]["files"] |= UV_OPS
+    page = json.dumps({"info": {"name": "till"}, "releases": {"3.0": [{"yanked": False}]}})
+    row = {"method": "GET", "request": None, "status": 200, "observed_utc": AT, "reply_body": page}
+    controls["models"]["payload"].append({**row, "url": "https://pypi.org/pypi/till/json"})
+    calls = [
+        {"ecosystem": "uv", "operation": "why", "group": "pypi", "artifact": "till"},
+        {"ecosystem": "uv", "operation": "lookup", "group": "pypi", "artifact": "till"},
+        {"ecosystem": "uv", "operation": "diff", "against": {"platform": "win32", "machine": "AMD64"}},
+        {"ecosystem": "maven", "operation": "diff", "group": A, "artifact": "lib", "version": "2"},
+    ]
+    target = {"python": "3.13.1", "platform": "linux", "machine": "x86_64"}
+    inputs = {"controls": ["reader", "models"], "modules": {"uv": ".", "maven": "."}, "target": target, "calls": calls}
+    repo, kit, _ = _world(tmp, control_files=controls)
+    return _load(repo, kit), _form("operations", inputs=inputs)
+
+
+def test_an_operations_form_scores_each_answer_under_its_own_cell(tmp_path: Path) -> None:
+    loaded, form = _operations_world(tmp_path)
+    assert ev2.project_form(loaded, form, {}) == {
+        "rows": [
+            ["maven", "diff", "answer", "declared"],
+            ["maven", "diff", "answer", "estimate"],
+            ["uv", "diff", "answer", "lock"],
+            ["uv", "lookup", "answer", "published"],
+            ["uv", "why", "answer", "lock"],
+        ]
+    }
+    controls = ev2.regression_controls(loaded, {"o": form})
+    assert set(controls.values()) == {"PASS"}, controls
+    assert {"o:rows-dropped", "o:rows.3-changed", "o:a-call-left-out", "o:shared-native-claim"} <= set(controls)
+    for row in (["uv", "why", "answer", "estimate"], ["gradle", "why", "answer", "native-only"], ["uv", "nothing", "answer", "lock"]):
+        assert [gate for gate, _fault in ev2.conventions("operations", {"rows": [row]})] == ["labels"], row
+    refused = {**form, "inputs": {**form["inputs"], "calls": [{**form["inputs"]["calls"][3], "version": "$"}]}}
+    with pytest.raises(ev2.Unprojected, match="maven diff has no answer"):
+        ev2.project_form(loaded, refused, {})
+
+
+def test_a_mirror_takes_the_captured_spring_replies_and_never_makes_them_up(tmp_path: Path) -> None:
+    """Every advice asks for Spring Cloud's versions: with a corpus that holds the list, the list answers, not a control."""
+    controls = _java_controls()
+    captured = [controls["models"]["payload"].pop()]
+    assert "spring-cloud-dependencies" in captured[0]["url"]
+    form = _form("impact", inputs={**JAVA_INPUTS, "target": f"{A}:lib:2"})
+    repo, kit, _ = _world(tmp_path / "none", control_files=controls)
+    with pytest.raises(ev2.Unprojected, match="no fixture answers"):
+        ev2.project_form(_load(repo, kit), form, {})
+    repo, kit, _ = _world(tmp_path / "held", rows=[(captured[0]["url"], 404, b"")], control_files=controls)
+    assert ev2.project_form(_load(repo, kit), form, {})["outcome"] == "uses"
+
+
+@pytest.mark.parametrize("kind", ["1", "2", "impact", "grounding", "operations"])
+def test_the_generated_controls_reach_every_scored_field(kind: str) -> None:
+    """One wrong value for each rule of the kind and one dropped entry for each list, on a record that fills them all."""
+
+    def filled(spec: dict[str, Any], path: str) -> Any:
+        if spec["type"] == "array":
+            return [filled(spec["items"], f"{path}[]")]
+        if spec["type"] == "tuple":
+            return [filled(item, f"{path}[{i}]") for i, item in enumerate(spec["items"])]
+        if spec["type"] == "object":
+            return {name: filled(inner, f"{path}.{name}") for name, inner in spec.get("required", {}).items()}
+        domain = re.search(r"words:(\w+)", codec2.RULES[f"{kind}:{path}"].encoding)
+        return codec2.word(domain[1], next(iter(codec2.WORDS[domain[1]]))) if domain else "x"
+
+    base = filled(codec2.SHAPES[kind], "$")
+    runs = ev2._field_rejections(kind, base)
+    rules = {key.partition(":")[2]: rule for key, rule in codec2.RULES.items() if key.startswith(f"{kind}:") and rule.cls != "descriptive"}
+    lists = {path[: i.start()] for path in rules for i in re.finditer(r"\[\]", path)}
+    assert len({label for label, _wrong, _gate in runs}) == len(runs) == len(rules) + len(lists)
+    for label, wrong, gate in runs:
+        scored = ev2.score(kind, wrong, base, codec2.SHAPES[kind], ev2.mirror_cell(kind))
+        assert scored["status"] == "FAIL" and gate in scored["gates"], (label, scored)
+
+
+def test_a_release_file_captured_later_fills_a_gap_and_never_moves_the_clock(tmp_path: Path) -> None:
+    """One POM fetched weeks after the capture would else make every Spring reply stale."""
+    loaded, forms = _advice_world(tmp_path)
+    before = ev2.project_form(loaded, forms["one"], {})
+    assert before["recommendation"] == "recommended"
+
+    def dated(wanted: str) -> ev2.Verified:
+        rows = [{**row, "started_utc": "2027-01-20T09:00:00.000000Z"} if wanted in row["url"] else row for row in loaded.index["exchanges"]]
+        assert rows != loaded.index["exchanges"]
+        return dataclasses.replace(loaded, index={**loaded.index, "exchanges": rows})
+
+    assert ev2.project_form(dated("spring-cloud-starter-config"), forms["one"], {}) == before
+    for wanted in ("start.spring.io/dependencies", "maven-metadata.xml"):
+        with pytest.raises(ev1.Refused, match="it can change"):
+            ev2.project_form(dated(wanted), forms["one"], {})
