@@ -8,11 +8,12 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Protocol, TypeVar
+from typing import IO, Protocol, TypeVar
 
 from optimus.guardrails.file_policy import FilePolicy
+from optimus.guardrails.native_recipe import Invocation
 from optimus.guardrails.permissions import ToolSurface
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolResult, PreToolVerdict
 from optimus.guardrails.runtime_tree import resolve_target, staging_name
@@ -68,7 +69,38 @@ class WriteRefused(Exception):
 
 
 class WriteSourceChanged(MutationForbidden):
-    """The target no longer has the content a write was computed from; nothing was written (#407)."""
+    """The target no longer has the content a write was computed from; nothing was written (#407). ``no_effect`` is false
+    when folders this write made had to stay, because the file that arrived is inside them (#258)."""
+
+    no_effect = True
+
+
+ABSENT = "absent"  # the state of a path that names nothing, beside a file's SHA-256 (#258)
+
+
+def in_state(path: Path, expected: str) -> bool:
+    """Whether the path provably names nothing (``ABSENT``), or its file has this SHA-256. An unreadable or irregular file raises ``OSError``."""
+    absent = _absent(path)
+    if absent or expected == ABSENT:
+        return absent and expected == ABSENT
+    data = _regular_bytes(path)
+    return data is not None and hashlib.sha256(data).hexdigest() == expected
+
+
+# more than any shipped planning route shows whole (ranged reads 10 KiB, packs at most 32,768 tokens at one token per byte), so a
+# larger file was never shown whole (#258); revisit if a route's estimator ever counts several bytes per token
+_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _regular_bytes(path: Path) -> bytes | None:
+    """The bytes of the regular file at ``path``, through one handle that never waits on a FIFO; anything else raises ``OSError``.
+    None for a file larger than ``_SNAPSHOT_MAX_BYTES``, which is read no further."""
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "the target is not a regular file")
+        data = handle.read(_SNAPSHOT_MAX_BYTES + 1)
+    return None if len(data) > _SNAPSHOT_MAX_BYTES else data
 
 
 def write_file(
@@ -123,20 +155,40 @@ def write_file_keeping_line_endings(
     requested_relative_path: str | None = None,
     target_unresolved: bool = False,
     workspace_root: Path | None = None,
+    expected_state: str | None = None,
+    named: Path | None = None,
 ) -> None:
     """An Agent WRITE (#410): only after the gate and the guard allow it is the target read, as bytes; the body then
     takes the file's line endings, final newline and BOM. A mixed-ending file is refused, unchanged.
 
     With ``workspace_root`` (#689), the target's missing folders are created first, inside that root. If a folder or the
     write fails, the folders this call created are removed again (only while empty and still resolving to itself) and the
-    failure is re-raised. The file itself is published atomically (#691): a failed write leaves its original bytes."""
+    failure is re-raised. The file itself is published atomically (#691): a failed write leaves its original bytes.
+
+    ``expected_state`` (#258) is the approved SHA-256 or ``ABSENT``: another state, a file at a path planned as new included, raises
+    ``WriteSourceChanged`` before anything is created and again just before the file is replaced. ``named`` is the path as the
+    plan names it, before links are followed: with ``ABSENT`` it must name nothing either."""
     _authorize_file_mutation(
         path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved
     )
     real = _resolved_now(Path(path))
     target = Path(path)
+
+    def as_approved() -> None:
+        if expected_state is not None and not in_state(target, expected_state):
+            raise WriteSourceChanged(f"source changed before write: {path}")
+
     try:
-        existing = target.read_bytes() if target.is_file() else None
+        if expected_state is None:
+            existing = target.read_bytes() if target.is_file() else None
+        elif expected_state == ABSENT:  # nothing is opened: whatever is there now is refused as it is (#258)
+            if not (_absent(target) and (named is None or _absent(named))):  # a dangling link at the named path is something
+                raise WriteSourceChanged(f"something is at {path} now")
+            existing = None
+        else:  # one snapshot is both checked and converted from (#258)
+            existing = None if _absent(target) else _regular_bytes(target)
+            if existing is None or hashlib.sha256(existing).hexdigest() != expected_state:
+                raise WriteSourceChanged(f"source changed before write: {path}")
     except OSError as error:  # nothing has been created yet (Codex r3 #5)
         raise WriteFailed("read", error, no_effect=True) from error
     if existing is not None and line_ending_style(existing) == "mixed":
@@ -146,7 +198,8 @@ def write_file_keeping_line_endings(
     try:
         if workspace_root is not None:
             _create_missing_folders(target.parent, workspace_root, created, attempted)
-        _publish(target, real, fit_body_to_file(body, existing).encode("utf-8"))
+        data = fit_body_to_file(body, existing).encode("utf-8")
+        _publish(target, real, data, before_replace=as_approved, create_only=expected_state == ABSENT)
     except (OSError, MutationForbidden) as failed:
         removed = 0
         for folder in reversed(created):
@@ -156,7 +209,7 @@ def write_file_keeping_line_endings(
                     removed += 1
         # gone only as far as it is proven: each folder made was removed, and a mkdir that failed left nothing there
         folders_gone = removed == len(created) and all(_absent(folder) for folder in attempted[len(created) :])
-        if isinstance(failed, WriteFailed):  # nothing remains only if every folder this write made is gone too
+        if isinstance(failed, (WriteFailed, WriteSourceChanged)):  # nothing remains only if every folder this write made is gone too
             failed.no_effect = failed.no_effect and folders_gone
         elif isinstance(failed, OSError):  # a folder could not be made (#689): no effect once the rollback removed them all
             raise WriteFailed("folders", failed, no_effect=folders_gone) from failed
@@ -200,16 +253,17 @@ def _write_refusal(target: Path) -> OSError | None:
     return None
 
 
-def _publish(path: Path, real: Path, data: bytes, *, before_replace: Callable[[], None] | None = None) -> None:
+def _publish(path: Path, real: Path, data: bytes, *, before_replace: Callable[[], None] | None = None, create_only: bool = False) -> None:
     """#691: write ``data`` to a staging file beside the resolved target, flush it to disk, give it the target's mode and
     replace the target with it, so a failure at any step leaves the target's original bytes. The target is resolved, so a
     link stays a link and the file the guard judged is the one changed. A target this process could not open for writing
     today (read-only, or hidden or system on Windows) is refused before anything is staged. Every failure raises
     ``WriteFailed``; the staging file is removed first, and if it cannot be, or is no longer where it was made (it moved,
     or a replace that reported an error may have happened), ``no_effect`` is false. ``before_replace`` runs before every
-    replace attempt, as does a check that the target still resolves where it did; either failing stops the write."""
+    replace attempt, as does a check that the target still resolves where it did; either failing stops the write. With
+    ``create_only`` (#258) the file is only ever created, never put over one that is there by then."""
     try:
-        facts: os.stat_result | None = os.stat(real)
+        facts: os.stat_result | None = None if create_only else os.stat(real)
     except FileNotFoundError:
         facts = None
     except OSError as error:
@@ -261,7 +315,7 @@ def _publish(path: Path, real: Path, data: bytes, *, before_replace: Callable[[]
     try:
         still_where_judged()  # before anything is created, as well as before every replace attempt
         stage()
-        _replace(staging, real, ready_to_replace, restage, existed=facts is not None)
+        _replace(staging, real, ready_to_replace, restage, existed=facts is not None, create_only=create_only)
     except (OSError, MutationForbidden) as error:
         if isinstance(error, _PublishUnconfirmed):  # never remove what may be the only copy; the outcome is unknown
             raise WriteFailed(f"{step}, unconfirmed", error, no_effect=False) from error
@@ -312,7 +366,7 @@ class _PublishUnconfirmed(OSError):
     only copy of anything, so cleanup never removes it, and the outcome is unknown."""
 
 
-def _swap_in(staging: Path, target: Path, *, existed: bool) -> None:
+def _swap_in(staging: Path, target: Path, *, existed: bool, create_only: bool = False) -> None:
     """Make ``staging`` the target. On Windows an existing target goes through ``ReplaceFileW``, which keeps its named
     streams (``Zone.Identifier``, the Mark of the Web), its ACL and its attributes, where ``os.replace`` drops them (#691,
     probe-replacefile.txt). A failure it reports leaves the target's bytes and the staging file under their names, so the
@@ -329,14 +383,42 @@ def _swap_in(staging: Path, target: Path, *, existed: bool) -> None:
             displaced = ctypes.WinError(code)
             raise _PublishUnconfirmed(displaced.errno, f"ReplaceFileW {code}: the original was displaced") from displaced
         raise ctypes.WinError(code)
-    os.replace(staging, target)
+    if sys.platform == "win32":
+        os.rename(staging, target)  # never over a file that arrived meanwhile (#258)
+    elif create_only:
+        try:
+            os.link(staging, target)  # fails if anything is at the target by then (#258)
+        except OSError:
+            if not _landed(staging, target):  # a lost reply (NFS) can report an error for a link that was made
+                raise
+        try:
+            staging.unlink()
+        except OSError as error:  # the new file is in place and the staging file is a second name for it
+            raise _PublishUnconfirmed(error.errno, "published, but the staging file stayed") from error
+    else:
+        os.replace(staging, target)  # a caller with no approved absence, as #691 accepts
 
 
-def _replace(staging: Path, target: Path, check: Callable[[], None], restage: Callable[[], None], *, existed: bool) -> None:
+def _landed(staging: Path, target: Path) -> bool:
+    """Whether the target is the staged file, after a link that reported an error. Unknown raises ``_PublishUnconfirmed``."""
+    try:
+        staged = os.lstat(staging)
+        try:
+            arrived = os.lstat(target)
+        except FileNotFoundError:
+            return False
+    except OSError as error:
+        raise _PublishUnconfirmed(error.errno, "the link may have been made") from error
+    return os.path.samestat(staged, arrived)
+
+
+def _replace(
+    staging: Path, target: Path, check: Callable[[], None], restage: Callable[[], None], *, existed: bool, create_only: bool = False
+) -> None:
     for wait in (*_REPLACE_RETRY_WAITS, None):
         check()
         try:
-            _swap_in(staging, target, existed=existed)
+            _swap_in(staging, target, existed=existed, create_only=create_only)
             return
         except PermissionError as error:
             if wait is None or getattr(error, "winerror", None) not in _SHARING_ERRORS:
@@ -429,9 +511,15 @@ def shell_exec(
     guard: PreToolGuardLike | None = None,
     deadline: float | None = None,
     cancelled: Callable[[], bool] | None = None,
+    cwd: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+    recipe: Invocation | None = None,
+    output: IO[bytes] | None = None,
 ) -> ShellResult | subprocess.CompletedProcess[str]:
     """Run `command` after the mutation gate and the guard allow it: contained, until it exits, `deadline`
-    (a `time.monotonic()` value; default 15 minutes from now) or `cancelled()`. A stop raises `CommandStopped`."""
+    (a `time.monotonic()` value; default 15 minutes from now) or `cancelled()`. A stop raises `CommandStopped`.
+    `cwd` and `env` default to this process's own. With `recipe` (Plan 12.18) the guard admits only that recipe's own command,
+    and whatever it leaves running is ended with it. `output` takes both of its streams."""
     assert_mutation_allowed(context, MutationKind.SHELL_EXEC)
     command_tuple = tuple(command)
     active_guard = guard or PreToolGuard.for_workspace(workspace_root=Path.cwd(), allowed_network_hosts=())
@@ -442,8 +530,9 @@ def shell_exec(
                 session_id=None,
                 execution_mode=context.execution_mode,
                 tool_surface=ToolSurface.SHELL,
-                action=" ".join(command_tuple),
+                action=" ".join(command_tuple if recipe is None else recipe.recipe.command),
                 command=command_tuple,
+                recipe=recipe,
                 generation_scope=GenerationScope.INLINE_SNIPPET,
                 approval_granted=context.approval_granted,
                 approver=context.user_approval_id,
@@ -456,6 +545,10 @@ def shell_exec(
         list(command),
         deadline=time.monotonic() + DEFAULT_TEST_DEADLINE_SECONDS if deadline is None else deadline,
         cancelled=cancelled or (lambda: False),
+        cwd=cwd,
+        env=env,
+        end_tree=recipe is not None,
+        output=output,
     )
 
 

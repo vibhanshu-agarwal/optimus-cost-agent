@@ -46,13 +46,16 @@ _EXTERNAL_EXCEPTIONS = frozenset(
 asyncio.CancelledError asyncio.TimeoutError binascii.Error concurrent.futures.CancelledError
 concurrent.futures.InvalidStateError decimal.InvalidOperation defusedxml.ElementTree.ParseError
 defusedxml.common.DefusedXmlException http.client.HTTPException importlib.metadata.PackageNotFoundError
-json.JSONDecodeError keyring.errors.NoKeyringError PIL.Image.DecompressionBombError PIL.UnidentifiedImageError
+json.JSONDecodeError keyring.errors.NoKeyringError packaging.markers.InvalidMarker
+packaging.markers.UndefinedComparison packaging.markers.UndefinedEnvironmentName packaging.requirements.InvalidRequirement
+packaging.specifiers.InvalidSpecifier packaging.utils.InvalidName packaging.version.InvalidVersion
+PIL.Image.DecompressionBombError PIL.UnidentifiedImageError
 psycopg.Error psycopg.OperationalError psycopg.errors.LockNotAvailable psycopg.errors.QueryCanceled
 pydantic.ValidationError queue.Empty queue.Full redis.exceptions.ConnectionError
 redis.exceptions.OutOfMemoryError redis.exceptions.RedisError redis.exceptions.ResponseError
-redis.exceptions.TimeoutError redis.exceptions.WatchError subprocess.CalledProcessError
+redis.exceptions.TimeoutError redis.exceptions.WatchError struct.error subprocess.CalledProcessError
 subprocess.TimeoutExpired tomllib.TOMLDecodeError urllib.error.HTTPError urllib.error.URLError
-yaml.YAMLError zoneinfo.ZoneInfoNotFoundError
+yaml.YAMLError zipfile.BadZipFile zlib.error zoneinfo.ZoneInfoNotFoundError
 """.split()
 )
 _BUILTIN_EXCEPTIONS = frozenset(

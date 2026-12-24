@@ -9,7 +9,7 @@ from importlib import resources
 
 import pytest
 
-from context_engine.dependency import ClosureResult, Conflict, Edge, FrontierStop
+from context_engine.dependency import ClosureResult, Conflict, Declaration, Edge, FrontierStop, Inventory
 from context_engine.dependency_evidence import (
     FALLBACK_LABEL,
     STATIC_LABEL,
@@ -28,6 +28,7 @@ from context_engine.dependency_evidence import (
     conflicts_result,
     diff_result,
     facts_result,
+    inventory_result,
     java_fact,
     java_release,
     load_support,
@@ -401,7 +402,9 @@ def test_coverage_counts_and_the_fixed_notice() -> None:
     }
     assert not coverage.complete and "INCOMPLETE: 2 not covered" in coverage.notice()
     result = advisories_result(coverage)
-    assert result.status == "partial" and result.rows[0] == coverage.notice() and result.citations[0].observed_utc == at
+    assert (
+        result.status == "partial" and result.rows[0] == coverage.notice() + " [basis: estimate]" and result.citations[0].observed_utc == at
+    )
     complete = AdvisoryCoverage(coverage.outcomes[:2])
     assert complete.complete and "INCOMPLETE" not in complete.notice()
 
@@ -425,11 +428,11 @@ def closure(frontier: tuple[FrontierStop, ...] = (), conflicts: tuple[Conflict, 
 
 def test_why_reports_direct_multi_hop_and_multiple_paths() -> None:
     direct = why_result(closure(), "x", "a")
-    assert direct.status == "ok" and direct.rows == ("direct: r:app:1 > x:a:1 [compile]",)
+    assert direct.status == "ok" and direct.rows == ("direct: r:app:1 > x:a:1 [compile] [basis: estimate]",)
     multi = why_result(closure(), "x", "lib")
     assert multi.rows[:2] == (
-        "2 hops: r:app:1 > x:a:1 [compile] > x:lib:2 [compile]",
-        "2 hops: r:app:1 > x:b:1 [runtime] > x:lib:2 [runtime]",
+        "2 hops: r:app:1 > x:a:1 [compile] > x:lib:2 [compile] [basis: estimate]",
+        "2 hops: r:app:1 > x:b:1 [runtime] > x:lib:2 [runtime] [basis: estimate]",
     )
     assert "more than one path" in multi.rows[-1]
     stopped = closure(frontier=(FrontierStop("not_found", "y:gone:1", ("r:app:1",)),))
@@ -443,7 +446,7 @@ def test_conflicts_keep_paths_and_an_unknown_winner() -> None:
     stop = FrontierStop("unmanaged_conflict", "x:lib:3", ())
     result = conflicts_result(closure(frontier=(stop,), conflicts=(conflict,)))
     assert result.status == "partial" and "winner unknown (static)" in result.rows[0] and len(result.rows) == 3
-    assert conflicts_result(closure()).rows == ("no unmanaged version conflict in the estimate",)
+    assert conflicts_result(closure()).rows == ("no unmanaged version conflict in the estimate [basis: estimate]",)
 
 
 def test_diff_marks_changes_and_carries_both_frontiers() -> None:
@@ -452,8 +455,51 @@ def test_diff_marks_changes_and_carries_both_frontiers() -> None:
         base.roots, (*base.nodes[:3], c("x:lib:3"), c("x:new:1")), base.edges, (), (FrontierStop("not_found", "x:deep:1", ()),), (), ()
     )
     result = diff_result(base, candidate, "set x:lib to 3")
-    assert result.rows == ("change: set x:lib to 3", "changed x:lib: 2 -> 3", "added x:new:1")
+    assert result.rows == (
+        "change: set x:lib to 3 [basis: declared]",
+        "changed x:lib: 2 -> 3 [basis: estimate]",
+        "added x:new:1 [basis: estimate]",
+    )
     assert result.status == "partial" and result.frontier == ("candidate stop not_found: x:deep:1",)
+
+
+def test_only_the_baseline_of_an_advice_is_declared() -> None:
+    """The verdict, each fact, each declaration and the alternates rest on published evidence, row by row."""
+    good = facts_result("advice", advice())
+    assert good.bases == ("declared", *["published"] * (len(good.rows) - 1)) and any(row.startswith("declare: ") for row in good.rows)
+    poor = facts_result("advice", replace(advice(), status="not_recommended", alternates=("2026.0",)))
+    assert poor.rows[-1] == "official trains for Boot 4.1: 2026.0 [basis: published]"
+    bare = facts_result("advice", replace(advice(), facts=(("baseline", Fact("unknown", "no Boot")), ("java", Fact("supported", "x")))))
+    assert bare.rows[2:4] == ("baseline: unknown: no Boot [basis: declared]", "java: supported: x [basis: published]")
+
+
+def test_every_graph_row_carries_its_own_basis() -> None:
+    """Codex's review of the sealed key's design: the evaluation scores the set of labels, so one row with another row's basis hides."""
+    plain = Declaration("x", "a", "jar", "", "compile", False, "1", "1", None, None)
+    inventory = Inventory(
+        c("x:app:1"), (c("x:parent:1"),), (c("x:bom:1"),), (plain, replace(plain, artifact="b", stop="missing")), 0, {}, ()
+    )
+    assert inventory_result(inventory, "").rows == (
+        "module .: x:app:1 [basis: declared]",
+        "parent x:parent:1 [basis: declared]",
+        "bom x:bom:1 [basis: declared]",
+        "dep x:a:1 [compile] declared [basis: estimate]",
+        "dep x:b [compile] unread (missing) [basis: declared]",
+    )
+    conflict = Conflict(("x", "lib"), ("1", "2"), (("x:app:1", "x:a:1", "x:lib:1"),))
+    assert why_result(closure(conflicts=(conflict,)), "x", "lib").rows[-2:] == (
+        "conflict path: x:app:1 > x:a:1 > x:lib:1 [basis: estimate]",
+        "x:lib is requested along more than one path [basis: estimate]",
+    )
+    head, path = "conflict x:lib: versions 1, 2", "  path x:app:1 > x:a:1 > x:lib:1 [basis: estimate]"
+    assert conflicts_result(closure(conflicts=(conflict,))).rows == (f"{head}; winner unknown (static) [basis: estimate]", path)
+    assert conflicts_result(closure(conflicts=(conflict,)), {("x", "lib"): "2"}).rows == (
+        f"{head} [basis: estimate]",
+        "  winner 2 [basis: native]",
+        path,
+    )
+    less = replace(closure(), nodes=closure().nodes[:3])
+    assert diff_result(closure(), less, "drop x:lib").rows[1:] == ("removed x:lib:2 [basis: estimate]",)
 
 
 def test_lookup_offers_stable_by_default_and_unknown_on_failure() -> None:
@@ -461,10 +507,10 @@ def test_lookup_offers_stable_by_default_and_unknown_on_failure() -> None:
         "observed", "2026-12-04T18:57:00Z", metadata("org.springframework.cloud", "spring-cloud-dependencies", *CLOUD_VERSIONS)
     )
     result = lookup_result(("org.springframework.cloud", "spring-cloud-dependencies"), observed)
-    assert result.rows[0] == "org.springframework.cloud:spring-cloud-dependencies: latest stable 2025.1.5"
-    assert "version 2026.0.0-RC1 (prerelease)" not in result.rows
+    assert result.rows[0] == "org.springframework.cloud:spring-cloud-dependencies: latest stable 2025.1.5 [basis: published]"
+    assert "version 2026.0.0-RC1 (prerelease) [basis: published]" not in result.rows
     assert (
-        "version 2026.0.0-RC1 (prerelease)"
+        "version 2026.0.0-RC1 (prerelease) [basis: published]"
         in lookup_result(("org.springframework.cloud", "spring-cloud-dependencies"), observed, allow_prerelease=True).rows
     )
     down = lookup_result(("a", "b"), Observed("unknown", reason="http_503"))
@@ -487,3 +533,12 @@ def test_render_keeps_whole_rows_and_says_what_it_cut() -> None:
     assert "shown " in cut and " of 200 rows" in cut
     assert "of 200 rows" not in render(OperationResult("inventory", "ok", result.rows[:3]), 8192)
     assert render(result, 40).startswith("deps.inventory: ok")
+
+
+@pytest.mark.parametrize("body", [b"not json", b"{}", b'{"versions": {"not a version": "available"}}', b'{"versions": []}'])
+def test_a_pypi_summary_that_cannot_be_read_is_unknown_never_unpublished(body: bytes) -> None:
+    """#334 site: a malformed Gateway summary says "publication unknown", never that nothing is published."""
+    from context_engine.dependency_evidence import Observed, pypi_lookup_result
+
+    result = pypi_lookup_result("idna", Observed(status="observed", observed_utc="2026-12-11T00:00:00Z", body=body))
+    assert result.status == "failed" and result.reason == "publication unknown (pypi_summary_malformed)"

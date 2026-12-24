@@ -21,6 +21,7 @@ from optimus.agent.defaults import resolve_agent_model
 from optimus.agent.runner import AgentRunner
 from optimus.config.gateway import OptimusGatewaySettings
 from optimus.context.dependency_client import DependencyClient
+from optimus.context.dependency_native import NativeChecks
 from optimus.context.dependency_service import DependencyService, packaged_support
 from optimus.gateway.client import GatewayClient
 from optimus.guardrails.file_policy import FilePolicy
@@ -111,6 +112,7 @@ def build_agent_harness_runtime(
     auto_composition: AutoComposition | None = None,
     durable_capture: DurableCapture | None = None,
     dependency_binding: LaunchBinding | str = "dependency.disabled",
+    native_environ: Mapping[str, str] | None = None,
 ) -> AgentHarnessRuntime:
     """
     Builds an AgentRunner and the Redis runtime it runs on, as ONE owned lifetime.
@@ -134,6 +136,8 @@ def build_agent_harness_runtime(
     :param model: Optional argument to specify the model to be used by the AgentRunner.
         Defaults to None, which means the model will be resolved from the environment.
     :type model: str | None
+    :param native_environ: ``native_environ_view`` of the captured launch environment, where Plan 12.18's native checks
+        look for the installed build tools; ``None`` means the session offers none.
     :return: The configured runner and the Redis runtime that owns its persistence.
     :rtype: AgentHarnessRuntime
     :raises StartupConfigurationError: Raised when a preflight failure occurs, such
@@ -156,9 +160,20 @@ def build_agent_harness_runtime(
             public_metadata_enabled=isinstance(dependency_binding, LaunchBinding),
         )
         dependency_client = DependencyClient(binding=dependency_binding, settings=settings, guard=guard)
+        native_checks = (
+            None
+            if native_environ is None
+            else NativeChecks(workspace_root=resolved_workspace, environ=native_environ, store=redis_runtime.native_report_store())
+        )
         # Plan 12.17 Task 4: one service per launch, beside the authenticated client and this workspace's file policy
         dependency_service = (
-            DependencyService(client=dependency_client, policy=FilePolicy(resolved_workspace), support=packaged_support(), today=date.today)
+            DependencyService(
+                client=dependency_client,
+                policy=FilePolicy(resolved_workspace),
+                support=packaged_support(),
+                today=date.today,
+                native=native_checks,
+            )
             if isinstance(dependency_binding, LaunchBinding)
             else None
         )
@@ -203,6 +218,7 @@ def build_agent_harness_runtime(
             planning_progress_observer=log_planning_replan_event,
             provider_attempt_observer=attempt_observer,
             dependency_verifier=None if dependency_service is None else dependency_service.verify,
+            native_checks=native_checks,
         )
     except BaseException as exc:
         _rollback_redis_runtime(redis_runtime, exc)
@@ -235,6 +251,7 @@ def build_configured_server(
     memory_store_notice: str | None = None,
     borrowed_gateway_check: Callable[[], bool] | None = None,
     dependency_binding: LaunchBinding | str = "dependency.disabled",
+    native_environ: Mapping[str, str] | None = None,
 ) -> AcpStreamServer:
     """
     Builds and configures an `AcpStreamServer` instance with the specified environment
@@ -279,6 +296,7 @@ def build_configured_server(
         auto_composition=auto_composition,
         durable_capture=durable_capture,
         dependency_binding=dependency_binding,
+        native_environ=native_environ,
     )
     client_mcp_runtime = None
     try:

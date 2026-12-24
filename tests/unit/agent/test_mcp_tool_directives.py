@@ -492,7 +492,7 @@ def test_runner_threads_keyword_only_mcp_runtime_and_keeps_them_off_request_resu
     gateway = ScriptingGateway(
         [
             ("MCP_LIST tools\n", Decimal("0.001"), "gw-1"),
-            ("WRITE a.py\nx = 2\n", Decimal("0.001"), "gw-2"),
+            ("WRITE b.py\nx = 2\n", Decimal("0.001"), "gw-2"),
         ]
     )
     runner = AgentRunner(gateway_client=gateway, model="glm-5.2")
@@ -774,7 +774,7 @@ def test_visibility_real_composition_survives_runner_and_stays_private(tmp_path,
     """Local controlled dispatch; real catalog/lease/guard/services, not live MCP protocol evidence."""
     session, guard, broker, dispatched = real_mcp_runtime
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
-    final = "REFUSE: Cannot safely continue.\n" if stop else "READ a.py\nWRITE a.py\nx = 2\n"
+    final = "REFUSE: Cannot safely continue.\n" if stop else "READ a.py\nWRITE b.py\nx = 2\n"
     gateway = ScriptingGateway(
         [
             (text, Decimal("0.001"), f"gw-{i}")
@@ -802,7 +802,7 @@ def test_visibility_real_composition_survives_runner_and_stays_private(tmp_path,
     [run_event] = [e for e in events if e.kind.value == "agent_run"]
     persisted = None if stop else store.load_plan(run_id=request.run_id, plan_hash=result.plan_hash)
     if not stop:
-        assert persisted.plan_text == final
+        assert persisted.plan_text == final.replace("WRITE b.py", "WRITE b.py base_sha256=absent")
         assert persisted.gateway_request_ids == ("gw-0", "gw-1", "gw-2")
     for payload in [
         request.model_dump_json(),

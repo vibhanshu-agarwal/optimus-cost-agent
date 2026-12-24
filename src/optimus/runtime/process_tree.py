@@ -34,8 +34,8 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
+from typing import IO, Any
 
 _CREATE_SUSPENDED = 0x00000004
 _PROCESS_SET_QUOTA = 0x0100
@@ -52,6 +52,9 @@ _jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], int | None] = weakref.We
 _api: Any = None
 _entry: Any = None
 _structures: Any = None
+MAX_OUTPUT_FILE_BYTES = (
+    64 * 1024 * 1024
+)  # a command whose `output` file grows past this is stopped at the next poll, or refused if it has ended
 _POLL_SECONDS = 0.2  # how quickly a cancellation is noticed while a command runs
 
 
@@ -66,25 +69,50 @@ class ContainmentError(OSError):
 
 
 class CommandStopped(RuntimeError):
-    """A bounded command that did not finish on its own. `outcome` is timed_out, cancelled,
-    containment_failed or stop_unconfirmed; the message is the user's text."""
+    """A bounded command that did not finish on its own. `outcome` is timed_out, cancelled, not_started, output_limit,
+    containment_failed or stop_unconfirmed, or files_left for one that did finish; the message is the user's text. `left_files`: something of it stays on disk."""
 
-    def __init__(self, outcome: str, text: str) -> None:
-        self.outcome = outcome
+    def __init__(self, outcome: str, text: str, *, left_files: bool = False) -> None:
+        self.outcome, self.left_files = outcome, left_files
         super().__init__(text)
 
 
-def run_bounded(args: Sequence[str], *, deadline: float, cancelled: Callable[[], bool]) -> subprocess.CompletedProcess[str]:
+def run_bounded(
+    args: Sequence[str],
+    *,
+    deadline: float,
+    cancelled: Callable[[], bool],
+    cwd: str | os.PathLike[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    end_tree: bool = False,
+    output: IO[bytes] | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Run `args` contained until it exits, `deadline` (a `time.monotonic()` value) passes or `cancelled()`.
 
     Every wait uses the remaining time and the pipes are drained as it runs, so a full pipe cannot block.
     A stop kills the whole tree, then reaps the root and drains the pipes within `_CLEANUP_SECONDS`, so
     this returns within deadline + `_CLEANUP_SECONDS`. Raises `CommandStopped` for anything but an exit.
+    `cwd` and `env` (the whole environment) default to this process's own. With `end_tree`, whatever the root left
+    running when it exited is ended too, and an end that cannot be confirmed is a stop that is unconfirmed.
+    With `output`, both streams go to that file, up to MAX_OUTPUT_FILE_BYTES, and none is held in memory.
     """
+    if cancelled():  # what comes before this call, a guard or a copy, takes time too, and so may this look
+        raise CommandStopped("cancelled", "cancelled before it started")
     allowed = max(0.0, deadline - time.monotonic())
+    if not allowed:
+        raise CommandStopped("timed_out", "timed out before it started")
     try:
         # errors="replace": output that is not valid text must not fail the run (#700); only the exit code is reported
-        process = popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        process = popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if output is None else output,
+            stderr=subprocess.PIPE if output is None else subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            cwd=cwd,
+            env=env,
+        )
     except ContainmentError as error:
         if not error.stopped:
             raise CommandStopped("stop_unconfirmed", "containment failed and the command may still be running") from error
@@ -93,15 +121,25 @@ def run_bounded(args: Sequence[str], *, deadline: float, cancelled: Callable[[],
         raise CommandStopped("containment_failed", "containment failed, so the command was not run") from error
     except OSError as error:  # #700: Popen itself failed (no such program): no process exists, nothing ran
         raise CommandStopped("not_started", "could not be started, so it did not run") from error
-    drained = False
+    drained = overfull = False
+
+    def filled() -> bool:
+        return output is not None and os.fstat(output.fileno()).st_size > MAX_OUTPUT_FILE_BYTES
+
+    finished: subprocess.CompletedProcess[str] | None = None
     while (remaining := deadline - time.monotonic()) > 0 and not cancelled():
         try:
             out, err = process.communicate(timeout=min(_POLL_SECONDS, remaining))
         except subprocess.TimeoutExpired:
+            if overfull := filled():
+                break
             continue
-        if not cancelled():
-            return subprocess.CompletedProcess(process.args, process.returncode, out, err)
-        drained = True  # cancelled while the root exited: a descendant may still run, so stop the tree
+        overfull = filled()
+        if not overfull and not cancelled():
+            finished = subprocess.CompletedProcess(process.args, process.returncode, out, err)
+            if not end_tree:
+                return finished
+        drained = True  # cancelled or overfull while the root exited: a descendant may still run, so stop the tree
         break
     cleanup_deadline = time.monotonic() + _CLEANUP_SECONDS
     try:
@@ -115,6 +153,10 @@ def run_bounded(args: Sequence[str], *, deadline: float, cancelled: Callable[[],
             time.sleep(0.05)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CommandStopped("stop_unconfirmed", "stop unconfirmed: the command may still be running") from error
+    if finished is not None and not (overfull := filled()):  # what still ran may have written more
+        return finished
+    if overfull:
+        raise CommandStopped("output_limit", f"wrote more than {MAX_OUTPUT_FILE_BYTES // 1024 // 1024} MiB of output")
     if remaining <= 0:
         raise CommandStopped("timed_out", f"timed out after {round(allowed)} s")
     raise CommandStopped("cancelled", "cancelled")

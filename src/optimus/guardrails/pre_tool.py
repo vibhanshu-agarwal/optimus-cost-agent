@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol
 from optimus.guardrails.audit import InMemoryAuditSink, ToolInvocationAuditEvent
 from optimus.guardrails.command_safety import CommandSafetyValidator
 from optimus.guardrails.mcp_trust import MCPServerManifest, MCPTrustRegistry
+from optimus.guardrails.native_recipe import Invocation
 from optimus.guardrails.network_safety import NetworkSafetyValidator
 from optimus.guardrails.path_safety import PathSafetyValidator
 from optimus.guardrails.permissions import PermissionPolicy, PermissionRequest, PermissionVerdict, ToolSurface
@@ -52,6 +53,8 @@ class PreToolRequest:
     target_unresolved: bool = False
     # Plan 12.17: (route, operation) for PUBLIC_METADATA. The Gateway owns the destination; a caller never names one.
     public_metadata_route: tuple[str, str] | None = None
+    # Plan 12.18: the typed native recipe ``command`` was built from; the validator admits nothing else for it.
+    recipe: Invocation | None = None
 
 
 @dataclass(frozen=True)
@@ -265,7 +268,10 @@ class PreToolGuard:
 
     def _validate_surface(self, request: PreToolRequest) -> PreToolResult | None:
         if request.tool_surface is ToolSurface.SHELL:
-            validation = self._command_validator.validate(request.command, env=request.environment)
+            if request.recipe is not None:
+                validation = self._command_validator.validate_recipe(request.command, request.recipe, approved=request.approval_granted)
+            else:
+                validation = self._command_validator.validate(request.command, env=request.environment)
             return _pre_tool_result(validation.verdict, validation.rule_id, validation.reason)
         if request.tool_surface is ToolSurface.FILE_WRITE and request.target_path:
             validation = self._path_validator.validate_write(
@@ -358,7 +364,10 @@ def _pre_tool_result(verdict: ValidationVerdict, rule_id: str, reason: str) -> P
 
 def _sanitize_subject(request: PreToolRequest, *, workspace_root: Path | None) -> str:
     # mcp_arguments must never appear in sanitized audit subjects.
-    subject = " ".join(request.command) if request.command else request.target_path or request.action
+    if request.recipe is not None:
+        subject: str | None = " ".join(request.recipe.recipe.command)  # its arguments hold this machine's own paths
+    else:
+        subject = " ".join(request.command) if request.command else request.target_path or request.action
     if subject is None:
         return ""
     return sanitize_workspace_text(subject, workspace_root=workspace_root)

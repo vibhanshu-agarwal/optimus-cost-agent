@@ -55,6 +55,7 @@ _EXCLUDED_MARKERS = {
     "requires_plan12_memory_redis",
     "requires_plan12_m6_stores",
     "requires_plan12_m5a_redis",
+    "requires_plan12_m5a2_native",
 }
 
 

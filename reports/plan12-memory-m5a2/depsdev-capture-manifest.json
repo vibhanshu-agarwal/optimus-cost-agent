@@ -1,0 +1,117 @@
+{
+ "captured_utc": "2026-12-22T02:21:43.308Z",
+ "mode": "live",
+ "release": "operator 2026-12-22 Release both",
+ "rows": [
+  {
+   "attempts": 1,
+   "bytes": 67868,
+   "observed_utc": "2026-12-22T02:21:41.537Z",
+   "reason": null,
+   "sha256": "hex:4596c9fe953751f923a3c156dce33e4a6f1c0bc18d0bcf319ae8ee749c68a425",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/maven/packages/org.springframework%3Aspring-core"
+  },
+  {
+   "attempts": 1,
+   "bytes": 899,
+   "observed_utc": "2026-12-22T02:21:41.681Z",
+   "reason": null,
+   "sha256": "hex:e5edd36b5d49c5ca6f58e0a51c89879b4176802c0ce4cda70a9cddd7327198c5",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/maven/packages/org.springframework%3Aspring-core/versions/7.0.11"
+  },
+  {
+   "attempts": 1,
+   "bytes": 22,
+   "observed_utc": "2026-12-22T02:21:41.808Z",
+   "reason": null,
+   "sha256": "hex:9a45f85df470628056004889257b0fd1377b57762ffd4b0ed3443ebc0814837a",
+   "status": 404,
+   "url": "https://api.deps.dev/v3/systems/maven/packages/org.springframework%3Aspring-core/versions/7.0.11:dependencies"
+  },
+  {
+   "attempts": 1,
+   "bytes": 49809,
+   "observed_utc": "2026-12-22T02:21:41.987Z",
+   "reason": null,
+   "sha256": "hex:e8fd670120afbe7682e7ef2090284f434c1707ca480801f44e2d6b95870a845f",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/maven/packages/com.fasterxml.jackson.core%3Ajackson-databind"
+  },
+  {
+   "attempts": 1,
+   "bytes": 1081,
+   "observed_utc": "2026-12-22T02:21:42.121Z",
+   "reason": null,
+   "sha256": "hex:7f929bc9f0c9d445651b0cd9c7d101fce6eea72934faff9818d3326f9dcc7e7e",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/maven/packages/com.fasterxml.jackson.core%3Ajackson-databind/versions/2.12.2"
+  },
+  {
+   "attempts": 1,
+   "bytes": 589,
+   "observed_utc": "2026-12-22T02:21:42.260Z",
+   "reason": null,
+   "sha256": "hex:285c9aee7b6bb9992c9df2ee6b94ae946f8a9b0529e4c0b72645b87ac485b963",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/maven/packages/com.fasterxml.jackson.core%3Ajackson-databind/versions/2.12.2:dependencies"
+  },
+  {
+   "attempts": 1,
+   "bytes": 9415,
+   "observed_utc": "2026-12-22T02:21:42.406Z",
+   "reason": null,
+   "sha256": "hex:2a555a7fdab1390b1a400c4d77923e1b2ba92a3403b8d728aaaf864fe97c99f2",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/pypi/packages/packaging"
+  },
+  {
+   "attempts": 1,
+   "bytes": 1151,
+   "observed_utc": "2026-12-22T02:21:42.521Z",
+   "reason": null,
+   "sha256": "hex:e90931d21242f726b0847daf50ab7f9fb19051c998abee6c6f75b675a6df5ded",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/pypi/packages/packaging/versions/26.3"
+  },
+  {
+   "attempts": 1,
+   "bytes": 150,
+   "observed_utc": "2026-12-22T02:21:42.653Z",
+   "reason": null,
+   "sha256": "hex:e4a380f2412bb56764e92d54967de75ab975117d38117c58a185ebf9ec9e29ba",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/pypi/packages/packaging/versions/26.3:dependencies"
+  },
+  {
+   "attempts": 1,
+   "bytes": 27116,
+   "observed_utc": "2026-12-22T02:21:42.815Z",
+   "reason": null,
+   "sha256": "hex:1a5310b009523069786bfec3c4f1fe9a4773face6eb449de08dcf91410de28c5",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/pypi/packages/requests"
+  },
+  {
+   "attempts": 1,
+   "bytes": 1134,
+   "observed_utc": "2026-12-22T02:21:42.939Z",
+   "reason": null,
+   "sha256": "hex:c8828e902a812e01eb53d86bed909ea1f4a87b628c5a60fd1b2f9aa8a29d31b0",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/pypi/packages/requests/versions/2.34.2"
+  },
+  {
+   "attempts": 1,
+   "bytes": 831,
+   "observed_utc": "2026-12-22T02:21:43.308Z",
+   "reason": null,
+   "sha256": "hex:1cd106d89af19347c75a21de68889c35a57c7b9fda657901bd268d521e418968",
+   "status": 200,
+   "url": "https://api.deps.dev/v3/systems/pypi/packages/requests/versions/2.34.2:dependencies"
+  }
+ ],
+ "schema": "plan12-memory-m5a2.depsdev-capture.v1",
+ "tool_version": "plan12-memory-m5a2.depsdev/1"
+}

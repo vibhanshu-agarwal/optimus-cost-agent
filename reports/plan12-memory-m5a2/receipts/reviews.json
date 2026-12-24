@@ -1,0 +1,25 @@
+{
+ "schema": "plan12-memory-m5a2.receipt.v1",
+ "name": "reviews",
+ "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+ "release": "none needed: standing direction to review every checkpoint",
+ "verdict": "PASS",
+ "evidence": [
+  {
+   "kit_path": "round-182-p1218-cp3/review-fable.md",
+   "sha256": "hex:94b34d1ce5a3c1b2bc005da4ce899f20469eda6896c83d8c36cdda4d5c5e7a31"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/codex-1-review.md",
+   "sha256": "hex:7eac18e1f5af58e1e83988652880b51b9052512d7f73ca184954e8ab7e9d91f7"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/answers.md",
+   "sha256": "hex:32ed57aeaaa42bf20ab9544bdcd60fd6a29968eaa9df57283ae5a8b99f17dcbc"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/codex-2-review.md",
+   "sha256": "hex:0d3b3c8faa339be597bab936e0b980614ca11eda266345c3570ea8b05516d64c"
+  }
+ ]
+}

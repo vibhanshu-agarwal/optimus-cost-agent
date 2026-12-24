@@ -41,6 +41,7 @@ POLICY_VERSION = "file-policy-v1"
 DEFAULT_MAX_INDEX_FILE_BYTES = 1024 * 1024
 IGNORE_FILE_NAMES = (".gitignore", ".optimusignore")
 SKIP_DIR_NAMES = frozenset({".git", "__pycache__", ".venv", "node_modules", ".idea"})
+_MAX_DEPTH = 200  # folders below the root; a deeper one is said as one that cannot be listed
 _MAX_IGNORE_FILE_BYTES = 1024 * 1024
 # NTFS and APFS treat names case-insensitively, and Git's core.ignorecase there depends on the repository. A file is
 # ignored if either the exact or the case-folded rules ignore it, so neither reading can make more files eligible.
@@ -138,6 +139,15 @@ class FilePolicy:
         """They are read once and then kept, so anything that lives longer than one operation says when to look at them again."""
         self._ignore_files = {}
 
+    def read_any(self, relative_path: str, *, max_bytes: int) -> bytes | None:
+        """The validated bytes of any file the path rules admit, an empty or binary one included, for a byte copy of the workspace; None
+        for a refused, changed or larger one."""
+        gate = self._gate(relative_path)
+        if isinstance(gate, FileDecision):
+            return None
+        outcome, data = _read_validated(gate[0], gate[1], max_bytes)
+        return data if outcome == ALLOWED else None
+
     def admitter(self) -> Callable[[str], bool]:
         """Whether the path, exclusions, links and ignore files admit a file, for many files at one moment. Nothing is opened, so what only
         its bytes can decide is open. Files of one folder share its verdicts, which a large repository's ignore rules would otherwise spend
@@ -156,16 +166,21 @@ class FilePolicy:
 
         return admits
 
-    def names(self) -> tuple[tuple[str, ...], int]:
+    def names(self, check: Callable[[], None] = lambda: None) -> tuple[tuple[str, ...], int]:
         """Every file an `admitter` admits, and how many folders could not be listed. A full `walk` reads every file, which takes most of a
         minute on a large repository; this is for what must look at the tree during a person's turn. A path with no link on the way cannot
-        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate."""
+        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate. ``check`` runs for every entry and
+        may raise to stop."""
         links: set[tuple[str, ...]] = set()
-        entries = list(self._listing(_extended(str(self._root)), (), frozenset(), links))
+        entries = []
+        for found in self._listing(_extended(str(self._root)), (), frozenset(), links, check):
+            check()
+            entries.append(found)
         folders: dict[tuple[tuple[str, ...], bool], str | None] = {}
         admits = self.admitter()
         kept: list[str] = []
         for parts in sorted(parts for parts, listed in entries if listed):
+            check()
             if links and any(parts[:end] in links for end in range(1, len(parts) + 1)):
                 admitted = admits("/".join(parts))
             else:
@@ -185,25 +200,47 @@ class FilePolicy:
             yield self.decide(relative, purpose=purpose) if found[path] else self._decision(relative, "excluded.unreadable", ())
 
     def _listing(
-        self, folder: str, parts: tuple[str, ...], ancestors: frozenset[tuple[int, int]], links: set[tuple[str, ...]] | None = None
+        self,
+        folder: str,
+        parts: tuple[str, ...],
+        ancestors: frozenset[tuple[int, int]],
+        links: set[tuple[str, ...]] | None = None,
+        check: Callable[[], None] = lambda: None,
     ) -> Iterator[tuple[tuple[str, ...], bool]]:
         """(parts, True) for each file and (parts, False) for each folder that cannot be listed. A junction is followed, so what
         it reaches is judged by its real target, and one leading back to its own ancestor ends here: no path limit stops it now."""
+        check()
+        if len(parts) > _MAX_DEPTH:  # each level is a frame of this generator
+            yield parts, False
+            return
         try:
             facts = os.stat(folder)
             identity = (facts.st_dev, facts.st_ino)
             if identity in ancestors:
                 return
-            entries = list(os.scandir(folder))
+            found = os.scandir(folder)
         except OSError:
             yield parts, False
             return
+        entries = []
+        with found as listing:
+            while True:
+                check()  # one folder may hold any number; outside the handler, which would take a TimeoutError for a folder's error
+                try:
+                    entry = next(listing, None)
+                except OSError:
+                    yield parts, False
+                    return
+                if entry is None:
+                    break
+                entries.append(entry)
         for entry in entries:
+            check()  # asking what a link is may resolve it, and a broken one yields nothing the caller could check at
             child = (*parts, entry.name)
             if links is not None and (entry.is_symlink() or entry.is_junction()):
                 links.add(child)
             if entry.is_dir(follow_symlinks=False):
-                yield from self._listing(entry.path, child, ancestors | {identity}, links)
+                yield from self._listing(entry.path, child, ancestors | {identity}, links, check)
                 continue
             try:
                 is_file = entry.is_file()
@@ -356,10 +393,10 @@ class FilePolicy:
         return "present", data
 
 
-def reachable_path(path: Path | str) -> str:
+def reachable_path(path: Path | str, *, room: int = _WINDOWS_PATH_ROOM) -> str:
     """The spelling to open a path with: itself, or the extended form on Windows once it nears the length limit."""
     text = os.fspath(path)
-    return _extended(text) if sys.platform == "win32" and len(text) >= _WINDOWS_PATH_ROOM else text
+    return _extended(text) if sys.platform == "win32" and len(text) >= room else text
 
 
 def _extended(text: str) -> str:

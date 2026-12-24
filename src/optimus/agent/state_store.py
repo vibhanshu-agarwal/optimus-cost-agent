@@ -155,10 +155,11 @@ def _attempt_result(completed: tuple[str, ...], *, uncertain: bool) -> PlanPersi
 # #711: a version 3 record was stored with quoted directive paths; an older one is replayed only where main's grammar
 # reads its text the same way.
 QUOTED_PATHS_RECORD_VERSION = 3
-# Plan 12.17 Task 4: a version 4 record always says whether dependency evidence was bound and carries its receipt, or the explicit
+# Plan 12.17 Task 4: a record from version 4 on always says whether dependency evidence was bound and carries its receipt, or the explicit
 # no-dependency value. Version 0 is what the reader gives a record that names dependency fields with a missing or malformed version
-# or flag: it never falls back to a legacy default, and application refuses it.
-DEPENDENCY_RECEIPT_RECORD_VERSION = 4
+# or flag: it never falls back to a legacy default, and application refuses it. Version 5 binds a WRITE to its file's digest or absence
+# (#258): a runtime before it would read that header as prose, so each side refuses the other's record and the person plans again.
+DEPENDENCY_RECEIPT_RECORD_VERSION = 5
 NO_DEPENDENCY_RECEIPT = "none"
 _DEPENDENCY_FIELDS = ("dependency_bound", "dependency_receipt")
 

@@ -1,0 +1,39 @@
+{
+ "schema": "plan12-memory-m5a2.issue-871-evidence.v1",
+ "plan": "docs/superpowers/plans/2026-12-11-plan-12-18-memory-m5a-2-dependency-intelligence-implementation.md",
+ "issue": 871,
+ "task": "Task 9 bullet 2 - check cases 1, 4, 5 and 6 against public evidence",
+ "recorded_utc": "2026-12-11",
+ "method": "Every public POM in M5a-1's corpus (reports/plan12-memory-m5a/corpus-index.json) was read from its indexed live/ body and checked against its digest; 106 declare profiles or repositories. No sealed or gold file was opened. The survey script and its output are kept in the review kit round-158-p1218-task9 (survey_871.py, survey-871.json).",
+ "sources": {
+  "maven_pom_reference": "https://maven.apache.org/pom.html (Repositories; Plugin Repositories: where Maven finds plugins)",
+  "maven_profiles": "https://maven.apache.org/guides/introduction/introduction-to-profiles.html (activeByDefault is deactivated when another profile in the POM is activated)",
+  "not_stated": "Maven's documentation does not say whether a dependency POM's own profiles activate during dependency resolution"
+ },
+ "items": [
+  {
+   "attribution": "1, 4, 6-unmanaged: note_subjects{} value_differs (src/context_engine/maven_model.py)",
+   "finding": "product fault",
+   "evidence": "Spring Cloud BOMs on cases 1 and 6 (spring-cloud-dependencies 2025.1.5 and its -config-, -commons-, -stream- and other BOMs, spring-cloud-dependencies-parent) declare repositories only inside a profile named spring with no activation; the product noted the profile and never the repositories. spring-cloud-vault-dependencies 5.0.4 declares top-level repositories, so not every Cloud BOM is profile-only. ee4j project parents declare repositories inside activeByDefault profiles.",
+   "fix": "profile_repositories kind, plus one kind per activation (profile_inactive, profile_default, profile_conditional) and profile_inputs for a profile that declares dependencies, dependencyManagement or properties"
+  },
+  {
+   "attribution": "same field: POMs with only top-level pluginRepositories noted as declares_repositories",
+   "finding": "product fault",
+   "evidence": "log4j 2.14.1 and slf4j-parent 1.7.25 declare only pluginRepositories; Maven resolves plugins, never project dependencies, from them",
+   "fix": "no note for pluginRepositories; this flips those POMs' note presence and so their completeness"
+  },
+  {
+   "attribution": "5 and 6-managed: note_subjects_ref uncoded_product (tools/plan12_memory/m5a_evaluate.py)",
+   "finding": "evaluator projection, not product",
+   "evidence": "the reference was M5a-1's projection form; the product's notes carry the declaring POM and profile",
+   "fix": "the successor records notes as explicit entries (subject, kind, profile), all scored (#868)"
+  },
+  {
+   "attribution": "which profiles of a dependency POM Maven activates",
+   "finding": "open, not a fault",
+   "evidence": "not stated by Maven's documentation",
+   "owner": "Task 7 native comparison: does a dependency POM's default profile apply, and does -P reach a dependency POM. Until then every note kind marks the answer incomplete."
+  }
+ ]
+}

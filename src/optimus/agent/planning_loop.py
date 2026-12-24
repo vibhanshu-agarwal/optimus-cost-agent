@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -16,8 +16,6 @@ from optimus.agent.directives import (
     _EDIT_PREFIX,
     _INDEX_TOOL_LINE,
     BULLET_PREFIXES,
-    EDIT_END_MARKER,
-    EDIT_OLD_MARKER,
     MAX_PATH_CHARS,
     QUOTED_PATH,
     READ_DIRECTIVE,
@@ -32,6 +30,8 @@ from optimus.agent.directives import (
     directive_path,
     directive_text,
     is_directive_line,
+    names_a_base,
+    outside_edit_blocks,
     parse_agent_plan,
     parse_index_tool_reply,
     parse_mcp_call_line,
@@ -161,6 +161,7 @@ PLANNING_TURN_PARSE_CODES = frozenset(
         "READ_RANGES_DUPLICATE",
         "READ_RANGES_OVERLAP",
         "PLAN_PATH_UNQUOTED",
+        "PLAN_BASE_UNEXPECTED",
     }
 )
 _MCP_AUTHORIZATION_OUTCOMES = frozenset({"ALLOW", "BLOCK", "HOLD"})
@@ -208,6 +209,7 @@ PLANNING_PARSE_FEEDBACK: dict[str, str] = {
     "READ_RANGES_DUPLICATE": "the READ: ranges must not repeat.",
     "READ_RANGES_OVERLAP": "the READ: ranges must not overlap.",
     "PLAN_PATH_UNQUOTED": 'a path that holds a space must be in double quotes, with nothing after it, as in WRITE "My Notes/a.md".',  # #711
+    "PLAN_BASE_UNEXPECTED": "never write base_sha256= on a WRITE or EDIT line; Optimus adds it.",  # #258
 }
 
 
@@ -286,6 +288,7 @@ class PlanningReadEvidence(BaseModel):
     end_byte: int = Field(ge=1)
     source_sha256: str = Field(min_length=1)
     range_text: str
+    source_bytes: int | None = Field(default=None, ge=0)  # the whole file's; None: unknown, so never read in full
     line_endings: LineEndingStyle  # the whole file's, from the hashed snapshot (#410)
 
     @property
@@ -337,6 +340,7 @@ class PlanningLoopResult(BaseModel):
     evidence_metadata: dict[str, str] = Field(default_factory=dict)
     # Path -> sha256 of the raw evidence visible on the final plan's turn; an EDIT is bound to it (#407).
     evidence_sha256s: dict[str, str] = Field(default_factory=dict)
+    whole_file_sha256s: dict[str, str] = Field(default_factory=dict)  # those shown complete on that turn; an overwrite needs it (#258)
 
 
 class PlanningProgressEvent(BaseModel):
@@ -513,6 +517,22 @@ def pack_planning_evidence(
         )
 
     return PlanningEvidenceEnvelope(text=combined_text, byte_size=combined_bytes)
+
+
+def whole_files(reads: Iterable[PlanningReadEvidence]) -> dict[str, str]:
+    """Path -> sha256 of each file these ranges show from its first byte to its last, all from one version of it (#258)."""
+    by_path: dict[str, list[PlanningReadEvidence]] = {}
+    for read in reads:
+        by_path.setdefault(read.path, []).append(read)
+    whole: dict[str, str] = {}
+    for path, ranges in by_path.items():
+        shown = 0
+        for read in sorted(ranges, key=lambda item: item.start_byte):
+            if read.start_byte <= shown:
+                shown = max(shown, read.returned_end_byte)
+        if len({(read.source_sha256, read.source_bytes) for read in ranges}) == 1 and shown == ranges[0].source_bytes:
+            whole[path] = ranges[0].source_sha256
+    return whole
 
 
 def verify_planning_source_hash(*, workspace_root: Path, path: str, expected_sha256: str) -> None:
@@ -699,6 +719,8 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
     if _surface_has_ranged_read(surface_lines):
         return _parse_intermediate_turn(stripped)
 
+    if names_a_base(text):  # e.g. a bound header copied from the conversation history (#258)
+        raise PlanningTurnParseError("PLAN_BASE_UNEXPECTED", "a plan line carries base_sha256")
     if _final_plan_path_refused(text):
         raise PlanningTurnParseError("PLAN_PATH_UNSAFE", "a plan path was refused")
     # #711: the reply failed to parse; this only picks the notice for it.
@@ -737,7 +759,7 @@ def _turn_markers_are_only_in_the_write_body(text: str, final_decision: Planning
 
 
 def _try_parse_mcp_turn(text: str) -> PlanningTurnDecision | None:
-    lines = [stripped for line in _outside_edit_blocks(text) if (stripped := plan_line_text(line))]  # #407; #410 R1
+    lines = [stripped for line in outside_edit_blocks(text) if (stripped := plan_line_text(line))]  # #407; #410 R1
     if not lines:
         return None
     # #410 R1: classify by directive text, so a line holding a content separator never counts as MCP.
@@ -779,27 +801,8 @@ def _try_parse_mcp_turn(text: str) -> PlanningTurnDecision | None:
     return None
 
 
-def _outside_edit_blocks(text: str) -> list[str]:
-    """The lines outside EDIT blocks: OLD/NEW bodies are opaque content, never directives (#407). Blocks end
-    at CR/LF lines, as the plan parser's do; the text outside them takes #410's R1 split (LF and CRLF lines that
-    keep their terminators), like the final-plan parser's."""
-    outside: list[str] = []
-    pending = ""
-    inside = False
-    for line in split_cr_lf_keepends(text):
-        marker = line.strip()
-        if inside:
-            inside = marker != EDIT_END_MARKER
-        elif marker == EDIT_OLD_MARKER:
-            outside += plan_lines(pending)
-            pending, inside = "", True
-        else:
-            pending += line
-    return outside + plan_lines(pending)
-
-
 def _directive_surface_lines(text: str) -> tuple[str, ...]:
-    lines = _outside_edit_blocks(text)  # #407: EDIT blocks are opaque; #410 R1: LF and CRLF lines elsewhere
+    lines = outside_edit_blocks(text)  # #407: EDIT blocks are opaque; #410 R1: LF and CRLF lines elsewhere
     surface_lines: list[str] = []
     index = 0
     while index < len(lines):
@@ -1272,6 +1275,7 @@ class PlanningLoopRunner:
         conversation_envelope: str = "",
         required_file_sizes: dict[str, int] | None = None,
         initial_workspace_sha256s: dict[str, str] | None = None,
+        initial_workspace_whole_paths: frozenset[str] = frozenset(),
         memory_context: str = "",
     ) -> PlanningLoopResult:
         # Only an evaluation caller's explicit cap can stop planning on money (Plan 12.2 Task 11).
@@ -1292,6 +1296,7 @@ class PlanningLoopRunner:
             initial_workspace_file_sizes=initial_workspace_file_sizes or {},
             required_file_sizes=required_file_sizes,
             initial_workspace_sha256s=initial_workspace_sha256s,
+            initial_workspace_whole_paths=initial_workspace_whole_paths,
             workspace_root=self._workspace_root,
             run_id=run_id,
             session_id=session_id,
@@ -1404,6 +1409,7 @@ class _PlanningIterationRunner:
         required_file_sizes: dict[str, int] | None = None,
         initial_workspace_fallback: str | None = None,
         initial_workspace_sha256s: dict[str, str] | None = None,
+        initial_workspace_whole_paths: frozenset[str] = frozenset(),
         workspace_root: Path,
         run_id: str,
         session_id: str | None,
@@ -1475,8 +1481,10 @@ class _PlanningIterationRunner:
         self._initial_workspace_file_sizes = initial_workspace_file_sizes
         self._required_file_sizes = required_file_sizes or {}
         self._initial_workspace_sha256s = initial_workspace_sha256s or {}
+        self._initial_whole_paths = initial_workspace_whole_paths
         # The raw evidence the final plan's turn showed, by path; set when a final plan settles (#407).
         self._final_evidence_sha256s: dict[str, str] = {}
+        self._final_whole_file_sha256s: dict[str, str] = {}
         self._workspace_root = workspace_root
         self._run_id = run_id
         self._session_id = session_id
@@ -2054,6 +2062,7 @@ class _PlanningIterationRunner:
                     # turn 1's edit evidence is the files the legacy pack showed, never the grown pack's (Fable review of the CP3 fix);
                     # without the legacy context nothing is claimed shown, so an edit must read its source first
                     self._initial_workspace_sha256s = dict(getattr(legacy, "file_sha256s", None) or {})
+                    self._initial_whole_paths = getattr(legacy, "whole_paths", None) or frozenset()
             # Each round's preparation, sent or not, for /why (Plan 12.13, frozen case E09; Codex CP3 review 2, finding 1).
             # Packers that predate the fact (test doubles) have none.
             prepared = getattr(self._context_packer, "record_preparation", None)
@@ -2323,6 +2332,8 @@ class _PlanningIterationRunner:
                 **(self._initial_workspace_sha256s if planning_turn == 1 else {}),
                 **{read.path: read.source_sha256 for read in self._current_reads},
             }
+            shown = {p: digest for p, digest in self._initial_workspace_sha256s.items() if p in self._initial_whole_paths}
+            self._final_whole_file_sha256s = {**(shown if planning_turn == 1 else {}), **whole_files(self._current_reads)}
             return IterationOutcome(
                 summary="planning settled with a final directive plan",
                 deterministic_completion=True,
@@ -2454,6 +2465,7 @@ class _PlanningIterationRunner:
                     directives=decision.directives,
                     evidence_metadata={"settled_turns": str(settled_turns)},
                     evidence_sha256s=dict(self._final_evidence_sha256s),
+                    whole_file_sha256s=dict(self._final_whole_file_sha256s),
                 )
 
             raise AssertionError("planning loop completed without a settled decision")

@@ -107,13 +107,14 @@ async def _turns(tmp_path: Path, shape: str, mode: str, texts, required, between
         required.append([])
         before = len(gateway.calls)
         seen = len(outbound.notifications)
+        if (tmp_path / "out.py").exists():
+            (tmp_path / "out.py").write_bytes(b"before\n")  # so the assertion below sees this turn's own WRITE
         prompt = {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]}
         task = asyncio.create_task(_rpc(adapter, {"jsonrpc": "2.0", "id": number, "method": "session/prompt", "params": prompt}))
         permission = asyncio.create_task(outbound.wait_for_request("session/request_permission"))
         await asyncio.wait({task, permission}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
         approved = permission.done()
         if approved:  # Agent asks before its WRITE; approved, so the turn completes and is kept in the history
-            (tmp_path / "out.py").unlink(missing_ok=True)
             outbound.respond(permission.result()["id"], {"outcome": {"outcome": "selected", "optionId": "approve"}})
             outbound.requests.clear()  # the next turn waits for its own request
         else:

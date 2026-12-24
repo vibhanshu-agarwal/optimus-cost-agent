@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
@@ -338,7 +339,7 @@ def test_a_link_that_loops_is_left_out_and_the_walk_goes_on(tmp_path, monkeypatc
         def is_file(self):
             raise OSError(40, "Too many levels of symbolic links")
 
-    monkeypatch.setattr(file_policy.os, "scandir", lambda path: [_Loop(), *real_scandir(path)])
+    monkeypatch.setattr(file_policy.os, "scandir", lambda path: nullcontext(iter([_Loop(), *real_scandir(path)])))
     assert set(_reasons(FilePolicy(tmp_path))) == {"a.py"}
 
 
@@ -768,3 +769,85 @@ def test_the_name_admitter_judges_a_name_alone_whether_or_not_a_file_has_it(tmp_
     assert not admits("private/config.py") and not admits("private/missing.py")
     assert not admits(".env") and not admits("../outside.py") and not admits("/abs.py")
     assert not FilePolicy(tmp_path).admitter()("missing.py")  # the file gate still needs the file
+
+
+def test_a_listing_stops_when_its_check_does(tmp_path):
+    for number in range(20):
+        _write(tmp_path, f"d{number}/a.py", SENTINEL)
+    calls = []
+
+    def check():
+        calls.append(1)
+        if len(calls) > 5:
+            raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        FilePolicy(tmp_path).names(check)
+    assert len(calls) == 6
+
+
+def test_a_listing_never_takes_a_whole_folder_before_its_check(tmp_path, monkeypatch):
+    for number in range(20):
+        _write(tmp_path, f"f{number}.py", SENTINEL)
+    taken, calls, real = [], [], os.scandir
+
+    @contextmanager
+    def counted(folder):
+        with real(folder) as found:
+            yield (taken.append(1) or entry for entry in found)
+
+    def check():
+        calls.append(1)
+        if len(calls) > 5:
+            raise TimeoutError
+
+    monkeypatch.setattr("optimus.guardrails.file_policy.os.scandir", counted)
+    with pytest.raises(TimeoutError):
+        FilePolicy(tmp_path).names(check)
+    assert len(taken) <= 6
+
+
+def test_a_very_deep_tree_is_cut_and_said(tmp_path):
+    """Each level is a frame: a chain of some 1,000 short folders ended in a RecursionError."""
+    made = [file_policy._extended(str(tmp_path))]
+    _write(tmp_path, "a.py", SENTINEL)
+    try:
+        for _ in range(1100):  # os.makedirs and shutil.rmtree recurse too
+            made.append(os.path.join(made[-1], "d"))
+            os.mkdir(made[-1])
+        assert FilePolicy(tmp_path).names() == (("a.py",), 1)
+    finally:
+        for folder in reversed(made[1:]):
+            os.rmdir(folder)
+
+
+def test_a_listing_checks_before_it_asks_what_an_entry_is(tmp_path, monkeypatch):
+    """A folder of broken links yields nothing, so the caller's own check never ran."""
+    asked, late = [], [False]
+
+    class _Broken:
+        path = str(tmp_path / "link")
+        name = "link"
+
+        def is_symlink(self):
+            asked.append(1)
+            late[0] = True
+            return True
+
+        def is_junction(self):
+            return False
+
+        def is_dir(self, follow_symlinks=True):
+            return False
+
+        def is_file(self):
+            return False
+
+    def check():
+        if late[0]:
+            raise TimeoutError
+
+    monkeypatch.setattr(file_policy.os, "scandir", lambda path: nullcontext(iter([_Broken()] * 50)))
+    with pytest.raises(TimeoutError):
+        FilePolicy(tmp_path).names(check)
+    assert len(asked) == 1

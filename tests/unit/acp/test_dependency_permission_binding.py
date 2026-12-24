@@ -20,6 +20,7 @@ from tests.unit.acp.test_context_engine_admission import (
     rpc,
     session_of,
 )
+from tests.unit.acp.test_guard_refusal_ends_turn import _drive
 
 FINAL = "f" * 64
 RECEIPT = "d" * 64
@@ -51,18 +52,18 @@ async def _approve(tmp_path, runner: Runner, response: dict[str, Any] | None = N
 
 
 async def test_the_approved_request_carries_the_binding_held_for_the_permission_call(tmp_path):
-    runner = _BoundRunner(binding={"context_digest": FINAL, "record_version": 4, "dependency_receipt_id": RECEIPT})
+    runner = _BoundRunner(binding={"context_digest": FINAL, "record_version": 5, "dependency_receipt_id": RECEIPT})
     # a client that tries to choose the binding in its response is ignored
     response = {"outcome": {"outcome": "selected", "optionId": "approve"}, "dependencyReceiptId": "0" * 64, "contextDigest": "0" * 64}
     planning, applied = await _approve(tmp_path, runner, response)
     assert applied.approval.approved and applied.context_digest == FINAL != planning.context_digest
-    assert (applied.approval.record_version, applied.approval.dependency_receipt_id) == (4, RECEIPT)
+    assert (applied.approval.record_version, applied.approval.dependency_receipt_id) == (5, RECEIPT)
 
 
 async def test_an_unbound_version_4_plan_is_approved_with_its_version_and_no_receipt(tmp_path):
-    runner = _BoundRunner(binding={"context_digest": None, "record_version": 4, "dependency_receipt_id": None})
+    runner = _BoundRunner(binding={"context_digest": None, "record_version": 5, "dependency_receipt_id": None})
     planning, applied = await _approve(tmp_path, runner)
-    assert (applied.approval.record_version, applied.approval.dependency_receipt_id) == (4, None)
+    assert (applied.approval.record_version, applied.approval.dependency_receipt_id) == (5, None)
     assert applied.context_digest == planning.context_digest is None
 
 
@@ -70,7 +71,7 @@ async def test_an_unbound_version_4_plan_is_approved_with_its_version_and_no_rec
 async def test_a_binding_held_for_another_run_approves_nothing(tmp_path, held_for):
     """Codex CP2 4 (and CP2 Fable 2, the session): the held binding is handed off only for the run and session it was held for;
     otherwise the plan is rejected unapplied and no approved request is made."""
-    runner = _BoundRunner(binding={"context_digest": FINAL, "record_version": 4, "dependency_receipt_id": RECEIPT, **held_for})
+    runner = _BoundRunner(binding={"context_digest": FINAL, "record_version": 5, "dependency_receipt_id": RECEIPT, **held_for})
     adapter, outbound, _ = make_adapter(tmp_path, make_attachment(), runner)  # attached, so the host records its approval fact
     session_id = await new_session(adapter, tmp_path)
     task = asyncio.create_task(rpc(adapter, prompt_request(session_id, "Bump the BOM", "p1")))
@@ -88,3 +89,17 @@ async def test_a_plan_with_no_record_version_is_approved_as_before(tmp_path):
     planning, applied = await _approve(tmp_path, _BoundRunner(binding=None))
     assert applied.approval.record_version is None and applied.approval.dependency_receipt_id is None
     assert applied.model_dump(exclude={"approval"}) == planning.model_dump(exclude={"approval"})
+
+
+@pytest.mark.parametrize("path, before, bound", [("small.py", b"old\n", "base_sha256="), ("new.py", None, "base_sha256=absent")])
+async def test_an_overwrite_is_approved_for_one_file_state_and_a_change_while_permission_is_pending_refuses(tmp_path, path, before, bound):
+    """#258 through ordinary ACP: the card shows the bound state, and a file that changed or appeared meanwhile is kept."""
+    if before is not None:
+        (tmp_path / path).write_bytes(before)
+    response, outbound, _runner, _records = await _drive(
+        tmp_path, f"WRITE {path}\nx = 1\n", before_approve=lambda: (tmp_path / path).write_bytes(b"theirs\n")
+    )
+    [request] = [r for r in outbound.requests if r["method"] == "session/request_permission"]
+    assert f"WRITE {path} {bound}" in request["params"]["toolCall"]["content"][0]["content"]["text"]
+    assert response["result"]["_meta"]["runStopReason"] == "EDIT_NOT_APPLICABLE"
+    assert (tmp_path / path).read_bytes() == b"theirs\n"

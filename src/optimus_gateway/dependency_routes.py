@@ -1,6 +1,6 @@
 """The dependency metadata routes (Plan 12.17 Task 2; controls E1, R1, K1 and the Gateway's share of D1).
 
-``POST /v1/tools/dependency/maven`` (open, cancel, publication, model, spring) and ``POST /v1/tools/dependency/advisory``
+``POST /v1/tools/dependency/maven`` (open, cancel, publication, model, archive, spring) and ``POST /v1/tools/dependency/advisory``
 (osv_batch, osv_query). The server has already checked the pinned identity and incarnation, the bearer key, strict
 framing and the authenticator over the exact raw body (`server._handle_dependency`); this module sees the parsed body.
 
@@ -15,6 +15,9 @@ endpoints. It does not decide public origin; the authenticated host does. Centra
 ``.sha1`` sidecar matches the exact bytes and Task 1's projection accepts them as the requested identity; anything else
 leaves the fact unknown and is neither served nor cached. OSV answers are reduced to validated identifiers and
 continuation flags; upstream references and details are dropped and never fetched.
+
+``archive`` reads one public release's main JAR (Plan 12.18 Task 5). The caller names a coordinate and nothing else. The sidecar is
+read first and must match the JAR's exact bytes; only the facts `context_engine.archive_facts` projects from them leave or are kept.
 """
 
 from __future__ import annotations
@@ -34,9 +37,20 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 from redis.exceptions import RedisError
 
-from context_engine.maven_model import CoordinateRejected, PomRejected, check_artifact, check_group, check_version, coordinate, project_pom
+from context_engine.archive_facts import ArchiveRejected, dump_facts, load_facts, project_archive
+from context_engine.maven_model import (
+    CoordinateRejected,
+    PomRejected,
+    check_artifact,
+    check_group,
+    check_version,
+    coordinate,
+    is_release,
+    project_pom,
+)
 from optimus_gateway.dependency_cache import CEILINGS_MS, DependencyCache
 from optimus_gateway.dependency_fetch import (
+    MAX_ARCHIVE_BYTES,
     MAX_DOCUMENT_BYTES,
     MAX_SIDECAR_BYTES,
     DependencyTransport,
@@ -52,13 +66,16 @@ from optimus_gateway.dependency_state import RUN_LIFETIME_MS, DependencyRunState
 from optimus_gateway.models import GatewayServiceConfig
 from optimus_gateway.tool_state import GatewayToolStateUnavailable, RedisGatewayToolStateStore
 from optimus_security.dependency_attestation import ServedAttestation, format_utc
-from optimus_security.dependency_policy import DependencyPolicy, is_closed_route
+from optimus_security.dependency_policy import CoordinateRejected as NameRejected
+from optimus_security.dependency_policy import DependencyPolicy, check_pypi_name, is_closed_route, pypi_group, reserved_for_pypi
 
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_OSV_BATCH = 24
 CENTRAL = "repo1.maven.org"
 INITIALIZR = "start.spring.io"
 OSV = "api.osv.dev"
+PYPI = "pypi.org"
+MAX_PYPI_VERSIONS = 5_000
 INITIALIZR_JSON = "application/vnd.initializr.v2.2+json"
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _OSV_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
@@ -68,10 +85,16 @@ _FIELDS: Mapping[str, frozenset[str]] = {
     "cancel": _COMMON,
     "publication": _COMMON | {"group", "artifact"},
     "model": _COMMON | {"group", "artifact", "version", "cache_only"},
+    "archive": _COMMON | {"group", "artifact", "version"},
     "spring": _COMMON | {"boot_version"},
     "osv_batch": _COMMON | {"identities"},
     "osv_query": _COMMON | {"identity"},
+    "osv_batch_pypi": _COMMON | {"identities"},
+    "pypi_publication": _COMMON | {"name"},
 }
+# A canonical PEP 440 public version: no local segment; the host sends only `str(Version(v)) == v` (Fable m3).
+_N = r"(?:0|[1-9][0-9]*)"
+_PYPI_VERSION = re.compile(rf"(?:{_N}!)?{_N}(?:\.{_N})*(?:(?:a|b|rc){_N})?(?:\.post{_N})?(?:\.dev{_N})?")
 
 
 _LOG = logging.getLogger(__name__)
@@ -202,8 +225,35 @@ def _cancel(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _private(run: _Run, group: str) -> None:
+    """The Maven actions' group check: the private deny, and never the `pypi` subtree (Fable M2)."""
+    if reserved_for_pypi(group):
+        raise _Refused(403, "dependency_denied", "reserved_group")
     if run.routes.policy.private_denies(group):
         raise _Refused(403, "dependency_denied", "private_group")
+
+
+def _listed_name(run: _Run, name: str) -> None:
+    """The per-name deny, then the public listing: a Python name has no direct or verified-Central origin, so the listing the
+    host requires is required here too (Plan 12.18, Codex CP1 minor 1)."""
+    if run.routes.policy.private_denies(pypi_group(name)):
+        raise _Refused(403, "dependency_denied", "private_group")
+    if not run.routes.policy.publicly_listed(pypi_group(name)):
+        raise _Refused(403, "dependency_denied", "unlisted_name")
+
+
+def _pypi_identity(run: _Run, item: object) -> tuple[str, str]:
+    """A normalized Python name and canonical version, refused (never normalized) otherwise; then the per-name policy."""
+    if not isinstance(item, dict) or set(item) != {"name", "version"}:
+        raise _Refused(400, "invalid_request", "identity_malformed")
+    version = item["version"]
+    try:
+        name = check_pypi_name(item["name"])
+    except NameRejected:
+        raise _Refused(400, "invalid_request", "coordinate_rejected") from None
+    if not isinstance(version, str) or len(version) > 48 or not _PYPI_VERSION.fullmatch(version):
+        raise _Refused(400, "invalid_request", "coordinate_rejected")
+    _listed_name(run, name)
+    return name, version
 
 
 def _model(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
@@ -254,6 +304,66 @@ def _verified(group: str, artifact: str, version: str, data: bytes, *, source: s
         "identity": {"group": group, "artifact": artifact, "version": version},
         "sha256": hashlib.sha256(data).hexdigest(),
         "body_b64": base64.b64encode(data).decode("ascii"),
+    }
+
+
+def _archive(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
+    group, artifact, version = _identity({k: body[k] for k in ("group", "artifact", "version")})
+    if not is_release(version):
+        raise _Refused(400, "invalid_request", "release_required")
+    _private(run, group)
+    run.check()
+    cached = _recorded_archive(run, group, artifact, version)
+    if cached is not None:
+        return cached
+    if run.routes.cache.archive_quarantined(group, artifact, version):
+        return {"status": "unknown", "reason": "artifact_digest_drift"}
+    run.charge()
+    path = central_path(group, artifact, version, f"{artifact}-{version}.jar")
+    sidecar = run.fetch(method="GET", host=CENTRAL, path=path + ".sha1", accept="text/plain", limit=MAX_SIDECAR_BYTES)
+    stated = sha1_sidecar(sidecar.body) if sidecar.status == 200 else None
+    if stated is None:
+        return {"status": "unknown", "reason": "sidecar_unusable"}
+    jar = run.fetch(method="GET", host=CENTRAL, path=path, accept="application/java-archive", limit=MAX_ARCHIVE_BYTES)
+    if jar.status != 200:
+        return {"status": "unknown", "reason": f"http_{jar.status}"}
+    if hashlib.sha1(jar.body, usedforsecurity=False).hexdigest() != stated:
+        return {"status": "unknown", "reason": "sidecar_mismatch"}
+    digest = hashlib.sha256(jar.body).hexdigest()
+    # other bytes than the recorded ones are drift whether or not they can be read
+    drifted = run.routes.cache.archive_conflicts(group, artifact, version, digest)
+    try:
+        facts = b"" if drifted else dump_facts(project_archive(jar.body))
+    except ArchiveRejected as rejected:
+        return {"status": "unknown", "reason": rejected.reason}
+    if drifted or run.routes.cache.fill_archive(group, artifact, version, digest, facts) == "quarantined":
+        return _recorded_archive(run, group, artifact, version) or {"status": "unknown", "reason": "artifact_digest_drift"}
+    return _archive_reply(group, artifact, version, digest, facts, source="central")
+
+
+def _recorded_archive(run: _Run, group: str, artifact: str, version: str) -> dict[str, Any] | None:
+    """The recorded original's facts, or None when they are absent, damaged or were written by another reader version."""
+    recorded = run.routes.cache.archive(group, artifact, version)
+    if recorded is None:
+        return None
+    try:
+        load_facts(recorded[1])
+    except ArchiveRejected:
+        return None
+    reply = _archive_reply(group, artifact, version, *recorded, source="cache")
+    if run.routes.cache.archive_quarantined(group, artifact, version):
+        reply["drift"] = True  # Central has since served other bytes for this release
+    return reply
+
+
+def _archive_reply(group: str, artifact: str, version: str, digest: str, facts: bytes, *, source: str) -> dict[str, Any]:
+    return {
+        "status": "verified",
+        "source": source,
+        "identity": {"group": group, "artifact": artifact, "version": version},
+        "sha256": digest,
+        "facts_sha256": hashlib.sha256(facts).hexdigest(),
+        "body_b64": base64.b64encode(facts).decode("ascii"),
     }
 
 
@@ -309,6 +419,56 @@ def _publication(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
         lambda: run.fetch(method="GET", host=CENTRAL, path=path, accept="application/xml"),
         lambda data: _maven_metadata(data, group, artifact),
     )
+
+
+def _pypi_publication(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
+    """The versions PyPI publishes for one normalized name, and whether each is yanked (Plan 12.18 Task 3). Only versions
+    and flags leave: never a URL, a file name or a yank reason (Fable M4)."""
+    try:
+        name = check_pypi_name(body["name"])
+    except NameRejected:
+        raise _Refused(400, "invalid_request", "coordinate_rejected") from None
+    _listed_name(run, name)
+    run.check()
+    run.charge()
+    path = f"/pypi/{name}/json"
+    observed = _observed(
+        run,
+        "pypi",
+        path.encode("ascii"),
+        lambda: run.fetch(method="GET", host=PYPI, path=path, accept="application/json"),
+        lambda data: _pypi_summary(data, name) is not None,
+    )
+    if observed["status"] == "observed":
+        summary = _pypi_summary(base64.b64decode(observed["body_b64"]), name)
+        observed["body_b64"] = base64.b64encode(json.dumps(summary, sort_keys=True, separators=(",", ":")).encode()).decode()
+    return observed
+
+
+def _pypi_summary(data: bytes, name: str) -> dict[str, Any] | None:
+    """`{name, versions: {version: available|yanked|no_files}, dropped}` from a PyPI JSON page naming exactly ``name``, or
+    None. A version is yanked only when it has files and every one is yanked; a version outside the canonical grammar is
+    counted, never shown."""
+    parsed = _json_object(data)
+    info = parsed.get("info") if parsed else None
+    releases = parsed.get("releases") if parsed else None
+    if not isinstance(info, dict) or not isinstance(info.get("name"), str) or not isinstance(releases, dict):
+        return None
+    if re.sub(r"[-_.]+", "-", info["name"]).lower() != name or len(releases) > MAX_PYPI_VERSIONS:
+        return None
+    versions: dict[str, str] = {}
+    dropped = 0
+    for version, files in releases.items():
+        if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
+            return None
+        if not isinstance(version, str) or len(version) > 48 or not _PYPI_VERSION.fullmatch(version):
+            dropped += 1
+            continue
+        if not files:
+            versions[version] = "no_files"
+        else:
+            versions[version] = "yanked" if all(item.get("yanked") is True for item in files) else "available"
+    return {"name": name, "versions": versions, "dropped": dropped}
 
 
 def _maven_metadata(data: bytes, group: str, artifact: str) -> bool:
@@ -432,6 +592,16 @@ def _osv_batch(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
     return _osv(run, "/v1/querybatch", {"queries": [_osv_package(*identity) for identity in identities]}, len(identities))
 
 
+def _osv_batch_pypi(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
+    """OSV for Python identities (Plan 12.18 Task 3): the same batch seam, ecosystem `PyPI`."""
+    items = body["identities"]
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_OSV_BATCH:
+        raise _Refused(400, "invalid_request", "batch_malformed")
+    identities = [_pypi_identity(run, item) for item in items]
+    queries = [{"package": {"ecosystem": "PyPI", "name": name}, "version": version} for name, version in identities]
+    return _osv(run, "/v1/querybatch", {"queries": queries}, len(identities))
+
+
 def _osv_query(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
     group, artifact, version = _identity(body["identity"])
     _private(run, group)
@@ -443,9 +613,12 @@ _ACTIONS: Mapping[str, Callable[[_Run, dict[str, Any]], dict[str, Any]]] = {
     "cancel": _cancel,
     "publication": _publication,
     "model": _model,
+    "archive": _archive,
     "spring": _spring,
     "osv_batch": _osv_batch,
     "osv_query": _osv_query,
+    "osv_batch_pypi": _osv_batch_pypi,
+    "pypi_publication": _pypi_publication,
 }
 
 

@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from optimus.agent.directives import bind_write_base
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import AgentPlanRecord, RedisAgentStateStore
@@ -263,6 +264,7 @@ def test_live_multi_turn_planning_persists_final_plan_and_replays_without_gatewa
 ) -> None:
     store, run_id = live_redis_store
     _write_oversized_required_file(tmp_path)
+    large_before = (tmp_path / "large.py").read_bytes()
     guard = PreToolGuard.for_workspace(workspace_root=tmp_path.resolve(), allowed_network_hosts=())
     redis_url = os.environ["OPTIMUS_REDIS_URL"]
     gateway = ScriptingGateway(
@@ -295,7 +297,7 @@ def test_live_multi_turn_planning_persists_final_plan_and_replays_without_gatewa
     assert stored.planning_turns == 2
     assert stored.gateway_request_ids == ("gw-live-mt-1", "gw-live-mt-2")
     assert stored.cost_usd == Decimal("0.005")
-    assert stored.plan_text == _FINAL_PLAN
+    assert stored.plan_text == bind_write_base(_FINAL_PLAN, base="absent")  # #258: approved as a new file
     assert "OBSERVE:" not in stored.plan_text
     assert "need header" not in stored.plan_text
 
@@ -322,5 +324,5 @@ def test_live_multi_turn_planning_persists_final_plan_and_replays_without_gatewa
 
     assert approved.status is AgentRunStatus.COMPLETED
     assert replay_gateway.calls == []
-    assert "updated header" in (tmp_path / "large.py").read_text(encoding="utf-8")
-    assert "stale replay" not in (tmp_path / "large.py").read_text(encoding="utf-8")
+    assert "updated header" in (tmp_path / "header.py").read_text(encoding="utf-8")
+    assert (tmp_path / "large.py").read_bytes() == large_before  # neither the plan nor the stale replay touches it

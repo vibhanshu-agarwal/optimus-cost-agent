@@ -13,7 +13,7 @@ not assumed: the guard refuses and counts any socket that would leave the machin
 
 Usage: python -m tests.support.gateway_dependency_fixture --slot <slot-dir> --corpus <corpus-index.json>
            --bodies <bodies-root> --record <record.ndjson> [--control <control.json> ...]
-           [--hold <url substring> --hold-seconds <n>]
+           [--hold <url substring> --hold-seconds <n>] [--hold-open-seconds <n>]
 """
 
 from __future__ import annotations
@@ -152,6 +152,32 @@ class RecordingTransport:
         return reply
 
 
+def hold_first_open(record: Record, seconds: float) -> None:
+    """Plan 12.18 Task 11: the first run is opened as always and its answer kept back, so a turn can be cancelled while its open is in
+    flight; every run the host then calls off is recorded, by run id. Runs in this process only, for its whole life."""
+    from optimus_gateway import dependency_routes
+
+    actions: dict[str, Any] = dependency_routes._ACTIONS  # type: ignore[assignment]  # noqa: SLF001
+    opening, cancelling = actions["open"], actions["cancel"]
+    held = threading.Event()
+
+    def open_late(run: Any, body: dict[str, Any]) -> dict[str, Any]:
+        reply = opening(run, body)
+        if not held.is_set():
+            held.set()
+            record.write({"event": "held", "action": "open", "run_id": run.run_id})
+            time.sleep(seconds)
+            record.write({"event": "released", "run_id": run.run_id})
+        return reply
+
+    def cancel(run: Any, body: dict[str, Any]) -> dict[str, Any]:
+        reply = cancelling(run, body)
+        record.write({"event": "run_cancelled", "run_id": run.run_id})
+        return reply
+
+    actions.update(open=open_late, cancel=cancel)
+
+
 # --- the socket guard -------------------------------------------------------------------------------------------------
 
 
@@ -202,8 +228,8 @@ class LaunchInputs:
     """What `ensure_local_gateway` would give its Gateway child for this slot: the child environment and the argv after
     ``-m optimus_gateway``, with a manifest signed by the launch key."""
 
-    env: dict[str, str]
-    argv: list[str]
+    env: dict[str, str] = field(repr=False)  # these three hold the launch's own secrets: no failure text may show them
+    argv: list[str] = field(repr=False)
     expected_identity: str = field(repr=False)
 
 
@@ -342,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--control", type=Path, action="append", default=[])
     parser.add_argument("--hold")
     parser.add_argument("--hold-seconds", type=float, default=0.0)
+    parser.add_argument("--hold-open-seconds", type=float, default=0.0)
     args = parser.parse_args(argv)
     if (args.hold is None) != (args.hold_seconds == 0.0):
         parser.error("--hold and a positive --hold-seconds go together")
@@ -358,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
     transport = RecordingTransport(
         corpus, tuple(row for _, _, rows in controls for row in rows), record, hold=args.hold, hold_seconds=args.hold_seconds
     )
+    if args.hold_open_seconds:
+        hold_first_open(record, args.hold_open_seconds)
     status = 1
     try:
         with socket_guard(record, hits):

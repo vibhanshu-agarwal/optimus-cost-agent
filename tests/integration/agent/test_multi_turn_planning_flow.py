@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import create_autospec
 
+from optimus.agent.directives import bind_write_base
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus
 from optimus.agent.planning_loop import (
     PLANNING_NEW_READ_MAX_BYTES,
@@ -26,7 +27,7 @@ from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.runtime.modes import ExecutionMode
 from optimus.usage.accounting import UsageAccountingService
 
-_FINAL_PLAN = "READ large.py\nWRITE large.py\nupdated header\n"
+_FINAL_PLAN = "READ large.py\nWRITE header.py\nupdated header\n"  # large.py is never shown whole, so no plan may replace it (#258)
 _READ_MORE = "OBSERVE: need header\nREAD: large.py#bytes=0:5\n"
 
 
@@ -118,7 +119,7 @@ def test_fake_integration_two_turn_read_more_then_final_settles(tmp_path: Path) 
     assert all(call["metadata"]["purpose"] == "planning_turn" for call in gateway.calls)
     assert result.status is AgentRunStatus.AWAITING_APPROVAL
     assert result.stop_reason is None
-    assert result.plan_hash == hashlib.sha256(_FINAL_PLAN.encode("utf-8")).hexdigest()
+    assert result.plan_hash == hashlib.sha256(bind_write_base(_FINAL_PLAN, base="absent").encode("utf-8")).hexdigest()
     stored = store.load_plan(run_id="run-integration", plan_hash=result.plan_hash or "")
     assert stored.planning_turns == 2
     assert stored.gateway_request_ids == ("gw-1", "gw-2")
@@ -255,7 +256,7 @@ def test_fake_integration_no_pre_settlement_mutation(tmp_path: Path) -> None:
 
     assert result.status is AgentRunStatus.AWAITING_APPROVAL
     assert result.mutation_count == 0
-    assert (tmp_path / "large.py").read_text(encoding="utf-8") == original
+    assert (tmp_path / "large.py").read_text(encoding="utf-8") == original and not (tmp_path / "header.py").exists()
 
 
 def test_fake_integration_exact_approval_replay_without_replanning(tmp_path: Path) -> None:
@@ -274,7 +275,7 @@ def test_fake_integration_exact_approval_replay_without_replanning(tmp_path: Pat
     assert plan_result.plan_hash is not None
     assert len(gateway.calls) == 2
 
-    replay_gateway = ScriptingGateway([("WRITE large.py\nshould not run\n", Decimal("0.01"), "gw-replay")])
+    replay_gateway = ScriptingGateway([("WRITE header.py\nshould not run\n", Decimal("0.01"), "gw-replay")])
     replay_runner = _integration_runner(tmp_path, gateway=replay_gateway, store=store)
     approved = replay_runner.run(
         AgentRunRequest(
@@ -292,5 +293,4 @@ def test_fake_integration_exact_approval_replay_without_replanning(tmp_path: Pat
 
     assert approved.status is AgentRunStatus.COMPLETED
     assert replay_gateway.calls == []
-    assert "updated header" in (tmp_path / "large.py").read_text(encoding="utf-8")
-    assert "should not run" not in (tmp_path / "large.py").read_text(encoding="utf-8")
+    assert (tmp_path / "header.py").read_text(encoding="utf-8") == "updated header\n"

@@ -10,12 +10,14 @@ from concurrent.futures import Future, InvalidStateError
 from concurrent.futures import wait as futures_wait
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Protocol
+from functools import partial
+from typing import Any, Protocol
 
 from optimus.agent.state_store import (
     DEFAULT_PLAN_TTL_SECONDS,
     AsyncRedisAgentStateStore,
     AsyncStateClient,
+    OwnerSubmit,
     RedisAgentStateStore,
     normalize_redis_ping_errors,
     validate_redis_url,
@@ -39,6 +41,26 @@ class RedisHealthDeadlineExceeded(ConnectionError):
 
 class RuntimeClient(AsyncStateClient, RedisTelemetryClient, Protocol):
     def aclose(self) -> Awaitable[None]: ...
+    def get(self, name: str, /) -> Awaitable[Any]: ...
+    def set(self, name: str, value: str, /, *, ex: int) -> Awaitable[Any]: ...
+
+
+NATIVE_REPORT_SECONDS = 30 * 24 * 3600  # a report also stops matching with the first change to what it was made on
+NATIVE_REPORT_WAIT_SECONDS = 2.0
+
+
+@dataclass(frozen=True)
+class NativeReportStore:
+    """Plan 12.18's kept native reports: whole text values on this runtime's own Redis."""
+
+    client: RuntimeClient
+    submit: OwnerSubmit
+
+    def read(self, key: str) -> str | None:
+        return self.submit(lambda: self.client.get(key))
+
+    def write(self, key: str, value: str) -> None:
+        self.submit(lambda: self.client.set(key, value, ex=NATIVE_REPORT_SECONDS))
 
 
 class RedisRuntimeState(str, Enum):
@@ -279,6 +301,9 @@ class RedisRuntime:
         """
         async_store = AsyncRedisAgentStateStore(client=self.required_client, ttl_seconds=self.ttl_seconds)
         return RedisAgentStateStore(async_store=async_store, submit=self.run_sync)
+
+    def native_report_store(self) -> NativeReportStore:
+        return NativeReportStore(client=self.required_client, submit=partial(self.run_sync, timeout=NATIVE_REPORT_WAIT_SECONDS))
 
     def telemetry_adapter(self) -> RedisTelemetryAdapter:
         return RedisTelemetryAdapter(client=self.required_client)

@@ -384,6 +384,7 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
             ("unresolved", "cited but not found"),
             ("ambiguous", "cited and ambiguous"),
             ("not_in_index", "not in the index"),
+            ("other_version", "only in a dependency version that is not selected"),
         ):
             if grounding.get(key):
                 lines.append(f"- {words}: {len(grounding[key])} symbol(s), not named here (no single file is known to admit them)")

@@ -230,3 +230,18 @@ def test_a_stored_plan_with_a_test_command_that_no_longer_parses_writes_nothing(
 
     assert result.stop_reason == "UNSAFE_TEST_DIRECTIVE" and result.mutation_count == 0
     assert (tmp_path / "example.py").read_text(encoding="utf-8") == before
+
+
+def test_the_approved_plan_names_the_file_state_it_replaces(tmp_path):
+    """#258: the digest is in the text that is hashed, stored and approved, so approval covers exactly that file."""
+    runner, _, store, _, planned = _plan(tmp_path)
+    source = (tmp_path / "example.py").read_bytes()
+    text = store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash).plan_text
+    assert f"WRITE example.py base_sha256={hashlib.sha256(source).hexdigest()}\n" in text
+    assert planned.plan_hash == hashlib.sha256(text.encode("utf-8")).hexdigest() != hashlib.sha256(PLAN.encode("utf-8")).hexdigest()
+
+    (tmp_path / "example.py").write_bytes(source + b"# mine\n")
+    result = runner.run(_request(tmp_path, digest="a" * 64, approval=_approval(planned)))
+
+    assert "EDIT_SOURCE_CHANGED" in result.output_text and result.mutation_count == 0
+    assert (tmp_path / "example.py").read_bytes() == source + b"# mine\n"

@@ -6,20 +6,32 @@ import stat
 import subprocess
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import IO, TYPE_CHECKING, Any
 
 from optimus.agent.directives import IndexToolRequest, validate_mcp_name, windows_path_shape
 from optimus.agent.models import AgentMcpToolOutput, AgentToolCall
+from optimus.guardrails.native_recipe import Invocation, Recipe, parse_recipe
 from optimus.guardrails.permissions import ToolSurface
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolVerdict
 from optimus.guardrails.runtime_tree import resolve_target
 from optimus.runtime.modes import GenerationScope
-from optimus.runtime.mutation import MutationForbidden
+from optimus.runtime.mutation import MutationForbidden, MutationKind, assert_mutation_allowed
+from optimus.runtime.process_tree import CommandStopped
 from optimus.runtime.state import RuntimeContext
-from optimus.tools.mutation_tools import WRITE_FOLDER_POLICY_REFUSAL, WriteSourceChanged, permitted_missing_write_folders, shell_exec
+from optimus.tools.mutation_tools import (
+    DEFAULT_TEST_DEADLINE_SECONDS,
+    WRITE_FOLDER_POLICY_REFUSAL,
+    WriteSourceChanged,
+    permitted_missing_write_folders,
+    shell_exec,
+)
 from optimus.tools.mutation_tools import write_file as exact_write_file
 from optimus.tools.mutation_tools import write_file_keeping_line_endings as guarded_write_file  # #410: a WRITE
+
+if TYPE_CHECKING:
+    from optimus.context.dependency_native import NativeChecks
 
 
 def format_test_command(command: tuple[str, ...]) -> str:
@@ -48,6 +60,7 @@ class AgentToolbox:
         shell_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
         client_mcp_service: Any | None = None,
         mcp_permission_broker: Any | None = None,
+        native_checks: NativeChecks | None = None,
     ) -> None:
         self._workspace_root = workspace_root.resolve()
         self._context = context
@@ -57,6 +70,7 @@ class AgentToolbox:
         self._shell_runner = shell_runner
         self._client_mcp_service = client_mcp_service
         self._mcp_permission_broker = mcp_permission_broker
+        self._native_checks = native_checks
 
     @classmethod
     def for_workspace(
@@ -70,6 +84,7 @@ class AgentToolbox:
         shell_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
         client_mcp_service: Any | None = None,
         mcp_permission_broker: Any | None = None,
+        native_checks: NativeChecks | None = None,
     ) -> "AgentToolbox":
         root = Path(workspace_root).resolve()
         return cls(
@@ -81,6 +96,7 @@ class AgentToolbox:
             shell_runner=shell_runner,
             client_mcp_service=client_mcp_service,
             mcp_permission_broker=mcp_permission_broker,
+            native_checks=native_checks,
         )
 
     def read_file(self, path: str | Path, *, requested: str | None = None, newline: str | None = None) -> tuple[str, AgentToolCall]:
@@ -200,11 +216,15 @@ class AgentToolbox:
         requested: str | None = None,
         newline: str | None = None,
         expected_sha256: str | None = None,
+        expected_state: str | None,  # required, so no WRITE path forgets it (#258); an EDIT passes None
     ) -> AgentToolCall:
         """Write one file after the guard allows it, judging ``requested`` beside the resolved target (Plan 12.2 W).
 
-        A WRITE body (no ``expected_sha256``) takes the file's line endings, final newline and BOM (#410). An EDIT's
+        A WRITE body (no ``expected_sha256``) takes the file's line endings, final newline and BOM (#410), and only over the
+        approved ``expected_state`` (#258). An EDIT's
         computed content is written exactly, with ``newline`` and ``expected_sha256`` passed through (#407)."""
+        if expected_sha256 is None and expected_state is None:
+            raise ValueError("a WRITE needs its approved state (#258)")
         resolved = resolve_target(Path(path))
         destination = path if resolved is None else resolved
         try:
@@ -217,6 +237,8 @@ class AgentToolbox:
                     requested_relative_path=requested,
                     target_unresolved=resolved is None,
                     workspace_root=self._workspace_root,  # #689: a WRITE may need new folders; an EDIT's file exists
+                    expected_state=expected_state,
+                    named=Path(path),  # a link that appeared at a path approved as absent is never followed (#258)
                 )
             else:
                 exact_write_file(
@@ -240,6 +262,9 @@ class AgentToolbox:
     def run_tests(
         self, command: tuple[str, ...], *, deadline: float | None = None, cancelled: Callable[[], bool] | None = None
     ) -> AgentToolCall:
+        recipe = parse_recipe(command)
+        if recipe is not None:
+            return self._run_recipe(recipe, deadline=deadline, cancelled=cancelled)
         result = shell_exec(
             command,
             context=self._context,
@@ -254,6 +279,33 @@ class AgentToolbox:
             summary=f"ran {command_text} exit={result.returncode}",
             authorization_outcome="ALLOW",
             exit_code=result.returncode,
+        )
+
+    def _run_recipe(self, recipe: Recipe, *, deadline: float | None, cancelled: Callable[[], bool] | None) -> AgentToolCall:
+        """A native dependency check (Plan 12.18). Its call has its own name and no exit code: it is no test, so it earns no outcome."""
+        assert_mutation_allowed(self._context, MutationKind.SHELL_EXEC)
+        if self._native_checks is None:
+            raise CommandStopped("not_started", "native checks are not available in this session")
+        until = time.monotonic() + DEFAULT_TEST_DEADLINE_SECONDS if deadline is None else deadline
+        stop = cancelled or (lambda: False)
+
+        def execute(invocation: Invocation, env: Mapping[str, str], output: IO[bytes]) -> subprocess.CompletedProcess[str]:
+            return shell_exec(
+                invocation.argv,
+                context=self._context,
+                guard=self._guard,
+                deadline=until,
+                cancelled=stop,
+                cwd=invocation.cwd,
+                env=env,
+                recipe=invocation,
+                output=output,
+            )
+
+        result = self._native_checks.run(recipe, execute, deadline=until, cancelled=stop)
+        named = replace(recipe, binding=None).command
+        return AgentToolCall(
+            tool_name="native_recipe", summary=f"ran {format_test_command(named)}: {result.text}", authorization_outcome="ALLOW"
         )
 
     def mcp_list_tools(self, server: str) -> tuple[AgentMcpToolOutput, AgentToolCall]:
