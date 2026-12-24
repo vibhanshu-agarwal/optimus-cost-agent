@@ -144,10 +144,11 @@ def _workflow_jobs() -> dict:
 
 
 def test_the_required_check_is_the_aggregate_of_every_other_job() -> None:
-    """ADR-052 Decision 5: the static job runs on every route and needs nothing; the aggregate keeps the required name."""
+    """ADR-052 and ADR-065 keep the required name and independent audit and static jobs on both routes."""
     jobs = _workflow_jobs()
-    assert set(jobs) == {"static-checks", "route", *_ROUTED_JOBS, "clean-environment-recheck"}
-    assert not {"needs", "if", "continue-on-error"} & jobs["static-checks"].keys()
+    assert set(jobs) == {"dependency-audit", "static-checks", "route", *_ROUTED_JOBS, "clean-environment-recheck"}
+    for name in ("dependency-audit", "static-checks"):
+        assert not {"needs", "if", "continue-on-error"} & jobs[name].keys()
     assert {name: jobs[name]["if"] for name in _ROUTED_JOBS} == {
         **dict.fromkeys(_ROUTED_JOBS, "needs.route.outputs.route == 'full'"),
         "documentary-tests": "needs.route.outputs.route == 'documentary'",
@@ -155,7 +156,8 @@ def test_the_required_check_is_the_aggregate_of_every_other_job() -> None:
     needs = {**dict.fromkeys(_ROUTED_JOBS, "route"), "product-coverage": ["route", "product-tests"]}
     assert {name: jobs[name]["needs"] for name in _ROUTED_JOBS} == needs
     aggregate = jobs["clean-environment-recheck"]
-    assert aggregate["needs"] == ["static-checks", "route", *_ROUTED_JOBS] and aggregate["if"] == "always()"
+    assert aggregate["needs"] == ["dependency-audit", "static-checks", "route", *_ROUTED_JOBS]
+    assert aggregate["if"] == "always()"
     for name in ("route", *_ROUTED_JOBS, "clean-environment-recheck"):
         assert "continue-on-error" not in jobs[name] and not any("continue-on-error" in step for step in jobs[name]["steps"]), name
     runs = {name: "\n".join(str(step.get("run", "")) for step in jobs[name]["steps"]) for name in _ROUTED_JOBS}
@@ -178,7 +180,7 @@ def test_the_route_is_judged_by_the_base_commit_s_rules() -> None:
 
 
 _FULL = {
-    **dict.fromkeys(("STATIC", "ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS"), "success"),
+    **dict.fromkeys(("AUDIT", "STATIC", "ROUTE_RESULT", "PRODUCT", "COMBINE", "TOOLS"), "success"),
     "ROUTE": "full",
     "DOCUMENTARY": "skipped",
     **dict.fromkeys(("UNIVERSE", "UNIVERSE_2"), "10"),
@@ -192,7 +194,7 @@ _FULL = {
 }
 _DOCUMENTARY = {
     **dict.fromkeys(_FULL, ""),
-    **dict.fromkeys(("STATIC", "ROUTE_RESULT"), "success"),
+    **dict.fromkeys(("AUDIT", "STATIC", "ROUTE_RESULT"), "success"),
     "ROUTE": "documentary",
     **dict.fromkeys(("PRODUCT", "COMBINE", "TOOLS"), "skipped"),
     "DOCUMENTARY": "success",
@@ -226,12 +228,10 @@ _DOCUMENTARY = {
     ],
 )
 def test_the_aggregate_passes_only_the_recorded_route_s_complete_result(tmp_path: Path, env: dict[str, str], passes: bool) -> None:
-    (step,) = _workflow_jobs()["clean-environment-recheck"]["steps"]
-    assert set(step["env"]) == set(env)
-    script = tmp_path / "aggregate.sh"
-    script.write_bytes(("".join(f"export {key}='{value}'\n" for key, value in env.items()) + step["run"]).encode("utf-8"))
-    result = _run([_bash(), "--noprofile", "--norc", "-eo", "pipefail", str(script)], tmp_path)
-    assert (result.returncode == 0) is passes and result.stdout.count("::error::") == (not passes), result.stdout + result.stderr
+    result = _run_aggregate(tmp_path, env)
+    output = result.stdout + result.stderr
+    assert (result.returncode == 0) is passes, output
+    assert result.stdout.count("::error::") == (not passes), output
 
 
 def test_ci_runs_the_requires_redis_tier_last_against_a_real_redis_service() -> None:
@@ -1327,6 +1327,18 @@ def _run(argv: list[str], repo: Path) -> subprocess.CompletedProcess[str]:
             pass
         raise AssertionError(f"fixture-owned process exceeded {STEP_TIMEOUT_SECONDS}s: {argv!r}") from None
     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+
+def _run_aggregate(tmp_path: Path, env: dict[str, str], *, unset: str | None = None) -> subprocess.CompletedProcess[str]:
+    (step,) = _workflow_jobs()["clean-environment-recheck"]["steps"]
+    assert set(step["env"]) == set(env)
+    exports = "".join(f"export {key}={shlex.quote(value)}\n" for key, value in env.items())
+    if unset is not None:
+        assert unset in env
+        exports += f"unset {unset}\n"
+    script = tmp_path / "aggregate.sh"
+    script.write_text(exports + step["run"], encoding="utf-8", newline="\n")
+    return _run([_bash(), "--noprofile", "--norc", "-eo", "pipefail", str(script)], tmp_path)
 
 
 def _assert_git_dir_inside_fixture(repo: Path) -> None:
