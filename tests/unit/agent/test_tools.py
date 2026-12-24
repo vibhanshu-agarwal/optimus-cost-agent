@@ -115,3 +115,43 @@ def test_toolbox_mcp_methods_exist_and_return_audit_only_tool_call(tmp_path):
     assert out.untrusted is True
     assert call.tool_name == "mcp_list_tools"
     assert set(call.model_dump()) <= {"tool_name", "summary", "cost_usd", "authorization_outcome", "status"}
+
+
+@pytest.mark.parametrize("newline", [None, ""])
+def test_nonregular_opened_descriptor_is_refused_and_closed(tmp_path, monkeypatch, newline):
+    """The type check rejects before decoding and releases the real descriptor, including for an EDIT read."""
+    import errno
+    import os
+    import stat
+    from types import SimpleNamespace
+
+    import optimus.agent.tools as agent_tools
+
+    target = tmp_path / "example.txt"
+    target.write_text("ordinary file", encoding="utf-8")
+    opened = []
+
+    def open_recorded(*args, **kwargs):
+        descriptor = os.open(*args, **kwargs)
+        opened.append(descriptor)
+        return descriptor
+
+    fake_os = SimpleNamespace(
+        O_RDONLY=os.O_RDONLY,
+        O_NONBLOCK=getattr(os, "O_NONBLOCK", 0),
+        O_BINARY=getattr(os, "O_BINARY", 0),
+        open=open_recorded,
+        fstat=lambda descriptor: SimpleNamespace(st_mode=stat.S_IFIFO),
+        close=os.close,
+    )
+    monkeypatch.setattr(agent_tools, "os", fake_os)
+    toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_context(), run_id="run-1")
+
+    with pytest.raises(OSError) as failure:
+        toolbox.read_file(target, newline=newline)
+
+    assert failure.value.errno == errno.EINVAL
+    assert len(opened) == 1
+    with pytest.raises(OSError) as closed:
+        os.fstat(opened[0])
+    assert closed.value.errno == errno.EBADF

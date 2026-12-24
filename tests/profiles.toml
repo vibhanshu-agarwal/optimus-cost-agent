@@ -5,6 +5,16 @@ schema = "test-profiles-v1"
 
 [[rules]]
 tier = "proc"
+paths = ["tests/unit/agent/test_fifo_guarded_read.py"]
+why = "The FIFO regressions own bounded Python children and run serially outside core-parallel."
+
+[[tags]]
+name = "platform"
+paths = ["tests/unit/agent/test_fifo_guarded_read.py"]
+why = "The regressions require POSIX FIFO support and skip on Windows."
+
+[[rules]]
+tier = "proc"
 paths = ["tests/unit/tools/test_acp_refusal.py"]
 why = "Two bounded child processes exercise temporary file locks; run outside core-parallel."
 

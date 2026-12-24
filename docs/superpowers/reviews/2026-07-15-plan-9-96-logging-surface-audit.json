@@ -1,6 +1,14 @@
 {
   "surfaces": [
     {
+      "key": "optimus.agent.tools:AgentToolbox.read_file:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: opens an allowed workspace file read-only and returns its content for the functional agent read; this site does not persist or export diagnostic bodies.",
+      "sanitizer": "functional workspace read; no diagnostic persistence at this site",
+      "test_node": "tests/unit/agent/test_tools.py::test_toolbox_reads_workspace_file_and_records_tool_call",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "context_engine.index_worker:IndexWorker._release:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection: builds or sends only the wire record, whose schema excludes source bodies; embedding text stays in RAM and reaches only the local embedder.",
