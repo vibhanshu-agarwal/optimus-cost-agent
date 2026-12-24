@@ -79,6 +79,7 @@ from optimus.runtime.state import RuntimeContext
 from optimus.telemetry.events import TelemetryEvent
 from optimus.telemetry.subjects import sanitize_workspace_text
 from optimus.tools.line_endings import LineEndingStyle
+from optimus.tools.regular_file import read_regular_file_bytes
 from optimus.usage.turn_settlement import publish_accounting_conflict
 from optimus_security.failure_facts import bounded
 
@@ -518,7 +519,10 @@ def verify_planning_source_hash(*, workspace_root: Path, path: str, expected_sha
     target = _resolve_workspace_file(workspace_root=workspace_root, relative_path=path)
     if not target.is_file():
         raise PlanningReadError("PLANNING_READ_FILE_NOT_FOUND", f"file not found: {path}")
-    actual_sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
+    file_bytes = read_regular_file_bytes(target)
+    if file_bytes is None:
+        raise PlanningReadError("PLANNING_READ_FILE_NOT_FOUND", f"file not found: {path}")
+    actual_sha256 = hashlib.sha256(file_bytes).hexdigest()
     if actual_sha256 != expected_sha256:
         raise PlanningReadError(
             "PLANNING_READ_SOURCE_CHANGED",

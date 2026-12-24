@@ -14,6 +14,7 @@ from optimus.guardrails.permissions import ToolSurface
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolVerdict
 from optimus.loops.tools import GuardedLoopToolExecutor, LoopToolBlocked
 from optimus.runtime.modes import ExecutionMode, GenerationScope
+from optimus.tools.regular_file import read_regular_file_bytes
 
 
 def executor(tmp_path) -> GuardedLoopToolExecutor:
@@ -153,6 +154,7 @@ def test_verify_planning_source_hash_detects_changed_file(tmp_path):
     target.write_text("version-1", encoding="utf-8")
     tools = executor(tmp_path)
     evidence = _read_range(tools, tmp_path, path="src/example.py", start_byte=0, end_byte=9)
+    verify_planning_source_hash(workspace_root=tmp_path, path=evidence.path, expected_sha256=evidence.source_sha256)
 
     target.write_text("version-2", encoding="utf-8")
 
@@ -172,18 +174,19 @@ def test_read_file_range_checks_guard_before_opening_file(tmp_path, monkeypatch)
     tools = executor(tmp_path)
     events: list[str] = []
     original_check = PreToolGuard.check
-    original_read_bytes = Path.read_bytes
+    original_open = os.open
 
     def tracking_check(self, request: PreToolRequest):
         events.append("guard")
         return original_check(self, request)
 
-    def tracking_read_bytes(self: Path):
-        events.append("open")
-        return original_read_bytes(self)
+    def tracking_open(path, flags, *args, **kwargs):
+        if Path(path) == target:
+            events.append("open")
+        return original_open(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(PreToolGuard, "check", tracking_check)
-    monkeypatch.setattr(Path, "read_bytes", tracking_read_bytes)
+    monkeypatch.setattr(os, "open", tracking_open)
 
     _read_range(tools, tmp_path, path="src/example.py", start_byte=0, end_byte=5)
 
@@ -229,8 +232,13 @@ def test_read_file_range_blocks_the_runtime_tree_before_reading(tmp_path, monkey
     _runtime_sentinel(tmp_path)
     tools = executor(tmp_path)
     opened: list[Path] = []
-    original_read_bytes = Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda self: opened.append(self) or original_read_bytes(self))
+    original_open = os.open
+
+    def tracking_open(path, flags, *args, **kwargs):
+        opened.append(Path(path))
+        return original_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", tracking_open)
 
     with pytest.raises(LoopToolBlocked) as exc:
         _read_range(tools, tmp_path, path=".optimus/telemetry.ndjson", start_byte=0, end_byte=7)
@@ -273,8 +281,13 @@ def test_read_file_range_blocks_an_ordinary_file_symlink_into_the_runtime_tree(t
         pytest.skip(f"file symlink unavailable: {exc}")
     tools = executor(tmp_path)
     opened: list[Path] = []
-    original_read_bytes = Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda self: opened.append(self) or original_read_bytes(self))
+    original_open = os.open
+
+    def tracking_open(path, flags, *args, **kwargs):
+        opened.append(Path(path))
+        return original_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", tracking_open)
 
     with pytest.raises(LoopToolBlocked) as exc:
         _read_range(tools, tmp_path, path="src/link.ndjson", start_byte=0, end_byte=7)
@@ -328,3 +341,47 @@ def test_a_read_carries_the_whole_files_line_endings(tmp_path, data, eol):
 
     assert evidence.line_endings == eol
     assert evidence.source_sha256 == hashlib.sha256(data).hexdigest()
+
+
+def test_regular_file_reader_refuses_nonregular_handle_and_closes_it(tmp_path, monkeypatch):
+    target = tmp_path / "source.py"
+    target.write_bytes(b"contents")
+    directory_stat = tmp_path.stat()
+    original_open, original_fstat = os.open, os.fstat
+    opened = []
+
+    def track_open(path, flags, *args, **kwargs):
+        fd = original_open(path, flags, *args, **kwargs)
+        opened.append(fd)
+        return fd
+
+    monkeypatch.setattr(os, "open", track_open)
+    monkeypatch.setattr(os, "fstat", lambda fd: directory_stat)
+    assert read_regular_file_bytes(target) is None
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        original_fstat(opened[0])
+
+
+@pytest.mark.parametrize("failing_call", ["fstat", "fdopen"])
+def test_regular_file_reader_closes_descriptor_when_read_setup_fails(tmp_path, monkeypatch, failing_call):
+    target = tmp_path / "source.py"
+    target.write_bytes(b"contents")
+    original_open, original_fstat = os.open, os.fstat
+    opened = []
+
+    def track_open(path, flags, *args, **kwargs):
+        fd = original_open(path, flags, *args, **kwargs)
+        opened.append(fd)
+        return fd
+
+    def fail(*args, **kwargs):
+        raise OSError("simulated read setup failure")
+
+    monkeypatch.setattr(os, "open", track_open)
+    monkeypatch.setattr(os, failing_call, fail)
+    with pytest.raises(OSError, match="simulated read setup failure"):
+        read_regular_file_bytes(target)
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        original_fstat(opened[0])
