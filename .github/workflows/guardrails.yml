@@ -15,6 +15,28 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        with:
+          enable-cache: false
+
+      - name: Install Python
+        run: uv python install 3.14
+
+      - name: "optimus-check: dependency-audit"
+        timeout-minutes: 15
+        env:
+          UV_KEYRING_PROVIDER: disabled
+        run: uv run --locked --script tools/check_dependency_audit.py
+
   static-checks:
     runs-on: ubuntu-latest
     # #620: a real TimeSeries-capable Redis for the requires_redis step at the end. Host port 16379, not the
@@ -64,12 +86,6 @@ jobs:
 
       - name: Install Python
         run: uv python install 3.14
-
-      - name: "optimus-check: dependency-audit"
-        timeout-minutes: 15
-        env:
-          UV_KEYRING_PROVIDER: disabled
-        run: uv run --locked --script tools/check_dependency_audit.py
 
       - name: Install dependencies
         run: uv sync --locked --all-extras
@@ -162,7 +178,7 @@ jobs:
           OPTIMUS_API_KEY: opt-live-test # pragma: allowlist secret - synthetic test value, not a credential
         run: uv run python -m pytest -m requires_redis -q -p no:cacheprovider --no-cov --ignore=tests/integration/acp/test_local_redis_attach_live.py
 
-  # ADR-052 Decisions 1 and 3: the base commit's rules choose the route; static-checks above runs on every route.
+  # ADR-052 and ADR-065: the base commit chooses the route. Audit and static checks run on every route.
   route:
     runs-on: ubuntu-latest
     outputs:
@@ -437,13 +453,14 @@ jobs:
   # other one was skipped, and the test jobs together ran the whole collected universe. Each job proved its own part
   # against that universe's digest.
   clean-environment-recheck:
-    needs: [static-checks, route, product-tests, product-coverage, tool-tests, documentary-tests]
+    needs: [dependency-audit, static-checks, route, product-tests, product-coverage, tool-tests, documentary-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Decide the route's result
         shell: bash
         env:
+          AUDIT: ${{ needs.dependency-audit.result }}
           STATIC: ${{ needs.static-checks.result }}
           ROUTE_RESULT: ${{ needs.route.result }}
           ROUTE: ${{ needs.route.outputs.route }}
@@ -463,8 +480,10 @@ jobs:
           TOOLS_3: ${{ needs.tool-tests.outputs.selected_3 }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
-          echo "static=$STATIC route=$ROUTE_RESULT/$ROUTE product=$PRODUCT combine=$COMBINE tools=$TOOLS documentary=$DOCUMENTARY"
-          [[ "$STATIC" == success && "$ROUTE_RESULT" == success ]] || fail "static or route result: static=$STATIC route=$ROUTE_RESULT"
+          audit="${AUDIT-missing}"
+          echo "audit=$audit static=$STATIC route=$ROUTE_RESULT/$ROUTE product=$PRODUCT combine=$COMBINE tools=$TOOLS documentary=$DOCUMENTARY"
+          [[ "$audit" == success && "$STATIC" == success && "$ROUTE_RESULT" == success ]] ||
+            fail "audit, static or route result: audit=$audit static=$STATIC route=$ROUTE_RESULT"
           case "$ROUTE/$PRODUCT/$COMBINE/$TOOLS/$DOCUMENTARY" in
             documentary/skipped/skipped/skipped/success) ;;
             full/success/success/success/skipped)

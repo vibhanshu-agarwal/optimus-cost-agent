@@ -73,6 +73,7 @@ unchanged, to [Archived moved plans](#archived-moved-plans).
 |---|---|---|---|
 | [Plan 11.32 — work-status Bugs table](2026-11-03-plan-11-32-work-status-bugs.md) | — | — | [#354](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/354) |
 | [Plan 12.18 memory M5a-2, Gradle and uv, project impact, grounding and requalification](2026-12-11-plan-12-18-memory-m5a-2-dependency-intelligence-implementation.md) | — | — | [#875](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/875) |
+| [Plan 12.19 v3 — Independent dependency audit and static checks](2026-12-23-plan-12-19-independent-dependency-audit-and-static-checks_v3.md) | — | — | [#918](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/918) |
 | [Plan 12.20 v3 — Expired advisory records](2026-12-23-plan-12-20-expired-advisory-records_v3.md) | — | — | [#919](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/919) |
 | [Idle client-MCP lifetime v3](2026-10-26-idle-mcp-suspension-main-port_v3.md) | — | — | [#427](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/427) |
 | [Ordering/lifecycle/signals and queue](2026-10-27-ordering-lifecycle-signals-queue-plan.md) | — | — | [#302](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/302) |

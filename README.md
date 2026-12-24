@@ -159,8 +159,13 @@ offline zizmor. A generated detect-secrets baseline keeps the real secret scan
 separate from the config-trust scan.
 
 Guardrails audits all public package/version pins in `uv.lock`, including
-development, optional and platform-specific pins, before installing project
-dependencies. Run the same audit with
+development, optional and platform-specific pins, on every pull request and
+every push to `main`. The `dependency-audit` and `static-checks` jobs run
+independently. The static job can start installing project dependencies before
+the audit finishes and can install dependencies that the audit later flags.
+`clean-environment-recheck` requires both jobs to succeed. An unexcepted
+advisory or failed audit blocks the gate, and a static check failure blocks it
+independently. Run the same audit with
 `uv run --locked --script tools/check_dependency_audit.py`. The audit uses an
 independently locked pip-audit environment. It verifies the PyPI release
 identity and each advisory's ID, aliases, fix versions, and withdrawal
