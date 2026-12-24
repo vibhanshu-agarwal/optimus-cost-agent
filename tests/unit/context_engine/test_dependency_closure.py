@@ -124,7 +124,6 @@ def test_a_name_that_never_resolves_is_no_open_end_where_the_entry_is_never_in_t
         )
 
     never = [native("tls", "<optional>true</optional>"), *(native("tls", f"<scope>{scope}</scope>") for scope in ("test", "provided"))]
-    never.append(dep("org.n:${undefined}:1", optional=True))
     for entry in never:
         repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=entry))
         result = walk(repo, "org.app:app:1")
@@ -135,6 +134,10 @@ def test_a_name_that_never_resolves_is_no_open_end_where_the_entry_is_never_in_t
     tested = pom("org.a:a:1", managed=native("tls", "<scope>test</scope>"), deps=native("tls", ""))  # the scope is not on the entry itself
     assert [stop.reason for stop in walk(Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), tested), "org.app:app:1").frontier]
     assert walk(Repo(pom("org.app:app:1", deps=native("tls", "<scope>test</scope>"))), "org.app:app:1").frontier == ()
+    # Maven refuses a model that holds one of these, whatever the entry's scope
+    for entry in (dep("org.n:${undefined}:1", optional=True), native("tls", "<scope>test</scope><systemPath>/tls.jar</systemPath>")):
+        repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=entry))
+        assert [stop.reason for stop in walk(repo, "org.app:app:1").frontier] == ["unresolved_interpolation"]
     own = Repo(pom("org.app:app:1", deps=native("tls", "<optional>true</optional>")))  # the project's own optional entry is in its graph
     assert [stop.reason for stop in walk(own, "org.app:app:1").frontier] == ["unresolved_interpolation"]
 

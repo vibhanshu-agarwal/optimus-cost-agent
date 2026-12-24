@@ -839,11 +839,11 @@ def _resolve_edge(
 ) -> tuple[Edge, tuple[Exclusion, ...]] | None:
     """The edge a declaration contributes to the runtime classpath and its exclusions, `None` when it contributes none, or `_Stop`."""
     properties = effective.properties
-    optional = interpolate(dependency.optional, properties) if dependency.optional else "false"
-    if optional == "true" and not is_root:
-        return None  # whatever its name: a published POM can hold a build machine's placeholder there
     group = interpolate(dependency.group, properties)
     artifact = interpolate(dependency.artifact, properties)
+    optional = interpolate(dependency.optional, properties) if dependency.optional else "false"
+    if optional == "true" and not is_root:
+        return None  # whatever its classifier: a published POM can hold a build machine's placeholder there
     if optional not in ("true", "false"):
         raise _Stop("unresolved_optional", f"{group}:{artifact}")
     kind = interpolate(dependency.type, properties)
@@ -851,7 +851,7 @@ def _resolve_edge(
     try:
         classifier = interpolate(dependency.classifier, properties) if dependency.classifier else ""
     except _Stop:
-        if declared_scope in ("test", "provided"):
+        if declared_scope in ("test", "provided") and not dependency.has_system_path:
             return None  # nothing the root says can match an unresolved classifier: the scope it declares stands
         raise
     key = (group, artifact, kind, classifier)
