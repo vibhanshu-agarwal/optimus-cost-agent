@@ -60,7 +60,7 @@ MANIFEST_OPTIONAL: Final = frozenset({"pilot", "gold", "native_reports", "questi
 CONTRACT_REQUIRED: Final = frozenset(
     {"schema", "corpus_index_sha256", "operation_table", "conventions", "evaluation_date_utc", "cutoff_utc"}
 )
-CONTRACT_OPTIONAL: Final = frozenset({"gold_sha256", "cases"})
+CONTRACT_OPTIONAL: Final = frozenset({"gold_sha256", "cases", "limits"})  # limits: what the held-out set cannot show
 REPO_ENTRY: Final = frozenset({"path", "sha256"})
 KIT_ENTRY: Final = frozenset({"kit_path", "sha256"})
 
@@ -220,6 +220,9 @@ def _contract_shape(contract: Any, manifest: Mapping[str, Any]) -> None:
     keys = set(contract)
     if not CONTRACT_REQUIRED <= keys <= CONTRACT_REQUIRED | CONTRACT_OPTIONAL:
         raise Refused(f"case contract keys {sorted(keys)} are not the closed set")
+    said = contract.get("limits", ["none"])
+    if not isinstance(said, list) or not said or not all(isinstance(one, str) and one for one in said):
+        raise Refused("the case contract's limits are not sentences")
     _no_history(contract, "the case contract")
     if contract["corpus_index_sha256"] != manifest["corpus_index"]["sha256"]:
         raise Refused("the case contract pins another corpus index than the manifest")

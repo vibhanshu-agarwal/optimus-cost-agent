@@ -273,6 +273,8 @@ def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
         raise Refused("cp3.json is of another candidate, or no key is pinned")
     if changed := ev2._changed_files(loaded.repository, CANDIDATE):
         raise Refused(f"the checkout is not its candidate: {changed}")
+    if not loaded.contract.get("limits") or cp3.get("limits") != loaded.contract["limits"]:
+        raise Refused("the contract and cp3.json do not state the same limits of this key")
     custodian = cp3.get("custodian") or {}
     if (custodian.get("gold_sha256"), custodian.get("verdict")) != (gold, "valid"):
         raise Refused("the custodian has not found this key valid")
@@ -346,6 +348,7 @@ def qualify(loaded: ev2.Verified, cp3: Any, output: Path) -> dict[str, Any]:
         "manifest_sha256": loaded.manifest_sha256,
         "gold_sha256": loaded.manifest["gold"]["sha256"],
         "candidate": cp3["candidate"],
+        "limits": loaded.contract["limits"],
         "preflight": ready,
         "gold_opened": False,
         "key": "not read",

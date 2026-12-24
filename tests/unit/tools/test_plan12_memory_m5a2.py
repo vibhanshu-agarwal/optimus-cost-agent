@@ -211,6 +211,14 @@ def _recontract(repo: Path, manifest: dict[str, Any], **change: Any) -> None:
     _write(repo / MANIFEST, ev1.canonical(manifest))
 
 
+def test_a_contracts_limits_are_sentences(tmp_path: Path) -> None:
+    repo, kit, manifest = _world(tmp_path)
+    for limits in ([], [""], "a sentence", [1]):
+        _recontract(repo, manifest, limits=limits)
+        with pytest.raises(ev2.Refused, match="limits"):
+            _load(repo, kit)
+
+
 def test_a_nested_waiver_key_in_the_contract_refuses(tmp_path: Path) -> None:
     repo, kit, manifest = _world(tmp_path)
     _recontract(repo, manifest, operation_table={"deps.why": {"maven": {"notes": {"Waived_At_Opening": []}}}})
@@ -3464,6 +3472,9 @@ def test_a_captured_note_a_day_older_than_the_clock_is_not_scored(tmp_path: Path
 # --- the held-out questions (Tasks 10 to 12) ---------------------------------------------------------------------------------------
 
 
+LIMITS = ["the support dates are supplied and not checked"]
+
+
 def _held_out(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, dict[str, Any], dict[str, Any]]:
     """Two questions of the roster on case 8's world, their key, and a checkpoint record under which it may be opened."""
     monkeypatch.setattr(qualify, "ROSTER", {"4": 1, "8": 1})
@@ -3486,7 +3497,7 @@ def _pin(repo: Path, kit: Path, manifest: dict[str, Any], questions: dict[str, A
     manifest["questions"] = {"path": "fixtures/questions.json", **_write(repo / "fixtures" / "questions.json", held)}
     key = _hex((kit.parent / "fresh" / "gold.json").read_bytes())
     manifest["gold"] = {"kit_path": "fresh/gold.json", "sha256": key}
-    _recontract(repo, manifest, gold_sha256=key, cases={"8": {"mode": "synthetic_only"}})
+    _recontract(repo, manifest, gold_sha256=key, cases={"8": {"mode": "synthetic_only"}}, limits=LIMITS)
 
 
 def _spent(kit: Path) -> bool:
@@ -3553,6 +3564,7 @@ def _cp3(repo: Path, kit: Path, practice: Any = None, **timing: Any) -> dict[str
     return {
         "schema": qualify.CP3_SCHEMA,
         "candidate": "hex:" + "e" * 64,
+        "limits": LIMITS,
         "custodian": {"session": "s", "gold_sha256": key, "verdict": "valid"},
         "approval": {"gold_sha256": key, "words": "yes"},
         "receipts": receipts,
@@ -3578,7 +3590,7 @@ def test_the_key_opens_once_and_its_report_holds_verdicts_alone(tmp_path: Path, 
     report = _qualify(repo, kit, _cp3(repo, kit), tmp_path / "one.json", monkeypatch)
     right = {"status": "PASS", "gates": [], "differs": []}
     assert report["verdict"] == "QUALIFIED" and report["questions"] == {"graph": right, "readers": right}
-    assert DEP_A not in json.dumps(report) and report["gold_opened"] is True
+    assert DEP_A not in json.dumps(report) and report["gold_opened"] is True and report["limits"] == LIMITS
     with pytest.raises(ev2.Refused, match="no second opening"):
         _qualify(repo, kit, _cp3(repo, kit), tmp_path / "another" / "two.json", monkeypatch)
     lines = [json.loads(line) for line in (tmp_path / "one.jsonl").read_text().splitlines()]
@@ -3702,6 +3714,7 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
     gone = {"kit_path": "kit/logs/gone.log", "sha256": "hex:" + "0" * 64}
     cases: list[tuple[dict[str, Any], str]] = [
         ({"candidate": "hex:" + "1" * 64}, "another candidate"),
+        ({"limits": []}, "the same limits"),
         ({"custodian": other}, "custodian"),
         ({"custodian": {**good["custodian"], "verdict": "graph"}}, "custodian"),
         ({"approval": other}, "operator"),
@@ -3765,6 +3778,9 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
     ]
     loaded = _load(repo, kit)
     qualify.check_opening(loaded, good)
+    unsaid = dataclasses.replace(loaded, contract={key: value for key, value in loaded.contract.items() if key != "limits"})
+    with pytest.raises(ev2.Refused, match="the same limits"):
+        qualify.check_opening(unsaid, {key: value for key, value in good.items() if key != "limits"})
     passed = receipt("suite", verdict="PASS", judged={}, evidence=_suite_run(kit, False))
     qualify.check_opening(loaded, {**good, **passed})
     for change, reason in cases:
