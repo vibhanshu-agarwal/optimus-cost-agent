@@ -1,0 +1,96 @@
+{
+ "codec": "git:0a2a977486829793531040befb8ce15514545162",
+ "contract": {
+  "path": "tests/fixtures/plan12_memory_m5a2/fresh-contract.json",
+  "sha256": "hex:718eb6b848370f5c3e0190affac9419770f73bf4c9cafd774a28e8f6260f0bb9"
+ },
+ "controls": {
+  "fresh-brewery-jars": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-brewery-jars.json",
+   "sha256": "hex:a94808cc928b4f943d43165049bac1ff59db10ff5df97b33b72ca947a6355c97"
+  },
+  "fresh-brewery-models": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-brewery-models.json",
+   "sha256": "hex:b3efc8e1e08e1b85785c023198553bd6214890345245db8bf16c144c810cba66"
+  },
+  "fresh-brewery-reader": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-brewery-reader.json",
+   "sha256": "hex:62e2ca34914146c7f36c666b66ee201a9beb06f70501a087383752bfc8cc5ad6"
+  },
+  "fresh-clock-models": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-clock-models.json",
+   "sha256": "hex:218a07c11f349af6adc8ddf13c232538bb19938d7922478ece44fdb2224bf804"
+  },
+  "fresh-clock-reader": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-clock-reader.json",
+   "sha256": "hex:d6890e288c3200004485a48bb1c86d15dad24e04e4b4565df172a0ee46fe8033"
+  },
+  "fresh-ferry-reader": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-ferry-reader.json",
+   "sha256": "hex:f0193478ecd9c7c87dd3dbed52bdc9d3b1102762427fd72d4a42a207299fb93a"
+  },
+  "fresh-ferry-replies": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-ferry-replies.json",
+   "sha256": "hex:52dfc68cd1652f7773f41bb109a4cedab2b3e55ec50fd5ae22d13cc6309b0558"
+  },
+  "fresh-gradle": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-gradle.json",
+   "sha256": "hex:863d04da269da0db6dffdf23f09a8a25c42f19b1f42f0398523908fbba9fb570"
+  },
+  "fresh-jetty-a": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-jetty-a.json",
+   "sha256": "hex:9b5a4c5db12a5ea8af319a6b92a5ee5d537f4ff525ba0fd72d426d541d9b9ab4"
+  },
+  "fresh-jetty-b": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-jetty-b.json",
+   "sha256": "hex:1aced38a3155d6481eda73f3856beae040b61a138e8303b0999c854da9be4aaa"
+  },
+  "fresh-kiln-reader": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-kiln-reader.json",
+   "sha256": "hex:240a37df2f53d3a7897d1fbd07a9c90c11db5a950682f7abe2b3d519562b3587"
+  },
+  "fresh-kiln-replies": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-kiln-replies.json",
+   "sha256": "hex:d26fe98248c86f750df19618c5c4cb82d82d6ac0668d44edb37ac190a07fbde5"
+  },
+  "fresh-support-a": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-support-a.json",
+   "sha256": "hex:0347dff1a11e682d7530fa030ec0460a31741aaf2d43e57bc48b4d5cb5ad3b94"
+  },
+  "fresh-support-b": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-support-b.json",
+   "sha256": "hex:20eb1eb5c53c131cd9e8cd3457fb6ff11367642db6667c33efa7478154bb7b1b"
+  },
+  "fresh-support-c": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-support-c.json",
+   "sha256": "hex:12427cbe9befb9a17a41b0a2f1d3b16051f86f98019b23ff2eb2bafbd76dc1f9"
+  },
+  "fresh-uv": {
+   "kit_path": "round-178-p1218-fresh/controls/fresh-uv.json",
+   "sha256": "hex:bbaa2072183882c901281a0676a9a4a662c6001dbe3ef4c87e6acc188c0ba19a"
+  }
+ },
+ "corpus_index": {
+  "path": "tests/fixtures/plan12_memory_m5a2/fresh-corpus-index.json",
+  "sha256": "hex:5f88799e9d1def0d4b3d804815ffb6b190c997122602bae1235248d2d58f5c9c"
+ },
+ "frontier_witness": {
+  "path": "tests/fixtures/plan12_memory_m5a2/fresh-frontier-witness.json",
+  "sha256": "hex:7414a14e2c4202a7fae8cdd14e1a2ef7267f35a9665b0633001349c698d4e4e7"
+ },
+ "native_reports": {
+  "graph": {
+   "kit_path": "round-178-p1218-fresh/native/graph.json",
+   "sha256": "hex:a3d290e0de2f35efb4b2bd1cb0e87efc8b8695b21f3b031197390961545e32c4"
+  }
+ },
+ "questions": {
+  "path": "tests/fixtures/plan12_memory_m5a2/fresh-questions.json",
+  "sha256": "hex:51524322cdce4c57d379ea1cb02d8a7b8ebb57811b0c059598a95277bf6f6d72"
+ },
+ "schema": "plan12-memory-m5a2.evaluation-manifest.v1",
+ "support": {
+  "path": "tests/fixtures/plan12_memory_m5a2/fresh-support.json",
+  "sha256": "hex:33330c976fcbb1d4a370b9609867aa9fa48739a4f96f52d479606993441282cc"
+ }
+}

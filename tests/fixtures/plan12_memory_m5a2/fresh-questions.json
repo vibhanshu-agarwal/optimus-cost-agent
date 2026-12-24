@@ -1,0 +1,306 @@
+{
+ "forms": {
+  "advice": {
+   "conventions_sha256": "hex:9d4f76fc217e580e633495c7aa448084baf7ca3688a5ee7085785fb53ceaa873",
+   "inputs": {
+    "controls": [
+     "fresh-support-a"
+    ],
+    "corpus_root": "com.example.fresh:config-reader:1.0.0",
+    "starters": [
+     "cloud-config-client"
+    ]
+   },
+   "mirrors": "1"
+  },
+  "advice-b": {
+   "conventions_sha256": "hex:ac10aed27e4408b8a25a2643a565a7ec84fd56e0030238213b8da6025ee10dfa",
+   "inputs": {
+    "controls": [
+     "fresh-support-b"
+    ],
+    "corpus_root": "com.example.fresh:config-reader:1.0.0",
+    "starters": [
+     "cloud-config-client"
+    ],
+    "unknown_starter": "config-lighthouse"
+   },
+   "mirrors": "2"
+  },
+  "advice-c": {
+   "conventions_sha256": "hex:ac10aed27e4408b8a25a2643a565a7ec84fd56e0030238213b8da6025ee10dfa",
+   "inputs": {
+    "corpus_root": "com.example.fresh:config-reader:1.0.0",
+    "outage": true,
+    "starters": [
+     "cloud-config-client"
+    ],
+    "unknown_starter": "config-lighthouse"
+   },
+   "mirrors": "2"
+  },
+  "advisories": {
+   "conventions_sha256": "hex:ae6dddf55b18ba1e00d2939234f2c06cfea629fe2d98bed8be8d010737b8a5ee",
+   "inputs": {
+    "ask": {
+     "live_observations.empty_coordinate": "dev.fresh.kiln:wheel:4.0",
+     "live_observations.off_list_reference_example_host": "bulletin.potters.invalid",
+     "live_observations.positive_coordinate": "dev.fresh.kiln:glaze:1.0"
+    },
+    "controls": [
+     "fresh-kiln-reader",
+     "fresh-kiln-replies"
+    ]
+   },
+   "mirrors": "7"
+  },
+  "clock": {
+   "conventions_sha256": "hex:3269de0844877139c961c38c6fe3ee2f5f1c87eb576d9798262f4d4f26205031",
+   "inputs": {
+    "controls": [
+     "fresh-clock-reader",
+     "fresh-clock-models"
+    ]
+   },
+   "mirrors": "4"
+  },
+  "conflict": {
+   "conventions_sha256": "hex:de49ec370e43c0fbb183a9384f5b48e7c8a6b40bdb7d46f8d247014b933ab2bf",
+   "inputs": {
+    "ask": {
+     "managed.key": "dev.fresh.clock:gear",
+     "unmanaged.key": "dev.fresh.clock:spring"
+    },
+    "controls": [
+     "fresh-clock-reader",
+     "fresh-clock-models"
+    ]
+   },
+   "mirrors": "6"
+  },
+  "gradle": {
+   "conventions_sha256": "hex:40faf83cd847c6c3a2f343d818244d67a03a1ce1cdbd0070c7df214705b545b2",
+   "inputs": {
+    "ask": {
+     "module": "pier"
+    },
+    "controls": [
+     "fresh-gradle"
+    ]
+   },
+   "mirrors": "gradle-inventory"
+  },
+  "graph": {
+   "conventions_sha256": "hex:3269de0844877139c961c38c6fe3ee2f5f1c87eb576d9798262f4d4f26205031",
+   "inputs": {
+    "corpus_root": "com.example.fresh:ledger-service:1.0.0"
+   },
+   "mirrors": "4"
+  },
+  "impact-a": {
+   "conventions_sha256": "hex:f2c2d6b5954b722137df02e8a69650cc168eec7c70379b61278497af3139b292",
+   "inputs": {
+    "controls": [
+     "fresh-brewery-reader",
+     "fresh-brewery-models",
+     "fresh-brewery-jars"
+    ],
+    "module": "vat",
+    "target": "dev.fresh.brewery:kettle:2.0"
+   },
+   "mirrors": "impact"
+  },
+  "impact-b": {
+   "conventions_sha256": "hex:f2c2d6b5954b722137df02e8a69650cc168eec7c70379b61278497af3139b292",
+   "inputs": {
+    "controls": [
+     "fresh-brewery-reader",
+     "fresh-brewery-models",
+     "fresh-brewery-jars"
+    ],
+    "module": "porch",
+    "target": "dev.fresh.brewery:cup:1.0"
+   },
+   "mirrors": "impact"
+  },
+  "imports": {
+   "conventions_sha256": "hex:b3794061c745cdb5e7384deed3e7241f7358c00382cf9f9cb5eed79aa0b4937d",
+   "inputs": {
+    "compare": "dev.fresh.brewery:kettle:2.0",
+    "controls": [
+     "fresh-brewery-reader",
+     "fresh-brewery-models",
+     "fresh-brewery-jars"
+    ],
+    "module": "vat",
+    "plan": "The tasting needs a test of its own for the late shift.\n\nWRITE vat/src/test/java/dev/brew/taste/LateTasteTest.java\npackage dev.brew.taste;\n\nimport static dev.fresh.kettle.Spout.pour;\n\nimport dev.brew.cellar.Barrel;\nimport dev.brew.taste.TasteTest;\nimport dev.brew.vat.Boiler.Shift;\nimport dev.fresh.kettle.Kettle.Lid;\nimport dev.fresh.kettle.Timer;\nimport dev.fresh.kettle.Whistle;\nimport dev.fresh.valve.Stem;\nimport java.time.*;\n\nclass LateTasteTest {\n}\n"
+   },
+   "mirrors": "grounding"
+  },
+  "native": {
+   "conventions_sha256": "hex:575f527929b4a9adc70d850929a13c369031250051afe096fca1f8706f846ffd",
+   "inputs": {
+    "ask": {
+     "inputs.native": "graph"
+    },
+    "controls": [
+     "fresh-jetty-a",
+     "fresh-jetty-b"
+    ]
+   },
+   "mirrors": "8"
+  },
+  "notes": {
+   "conventions_sha256": "hex:0912f8105e9db9b1208a85efd182ec80b65f3241eacd1e5ababf61dce16715b5",
+   "inputs": {
+    "corpus_root": "com.example.fresh:ledger-service:1.0.0"
+   },
+   "mirrors": "3"
+  },
+  "operations": {
+   "conventions_sha256": "hex:1f1a9eb9414f60180006ec1278a98888861ace4cf9ba8c6a9d8ddd08fce9f6a7",
+   "inputs": {
+    "calls": [
+     {
+      "ecosystem": "gradle",
+      "operation": "advice"
+     },
+     {
+      "ecosystem": "gradle",
+      "operation": "advisories"
+     },
+     {
+      "ecosystem": "gradle",
+      "operation": "compatibility"
+     },
+     {
+      "artifact": "ramp",
+      "ecosystem": "gradle",
+      "group": "dev.fresh.ferry",
+      "operation": "lookup"
+     },
+     {
+      "ecosystem": "maven",
+      "operation": "advice"
+     },
+     {
+      "ecosystem": "maven",
+      "operation": "compatibility"
+     },
+     {
+      "artifact": "turnstile",
+      "ecosystem": "maven",
+      "group": "dev.fresh.ferry",
+      "operation": "diff",
+      "version": "2.1"
+     },
+     {
+      "artifact": "turnstile",
+      "ecosystem": "maven",
+      "group": "dev.fresh.ferry",
+      "operation": "lookup"
+     },
+     {
+      "ecosystem": "uv",
+      "operation": "advice"
+     },
+     {
+      "ecosystem": "uv",
+      "operation": "advisories"
+     },
+     {
+      "ecosystem": "uv",
+      "operation": "compatibility"
+     },
+     {
+      "ecosystem": "uv",
+      "operation": "conflicts"
+     },
+     {
+      "against": {
+       "machine": "arm64",
+       "platform": "darwin"
+      },
+      "ecosystem": "uv",
+      "operation": "diff"
+     },
+     {
+      "artifact": "tide",
+      "ecosystem": "uv",
+      "group": "pypi",
+      "operation": "lookup"
+     },
+     {
+      "artifact": "moon",
+      "ecosystem": "uv",
+      "group": "pypi",
+      "operation": "why"
+     }
+    ],
+    "controls": [
+     "fresh-ferry-reader",
+     "fresh-ferry-replies"
+    ],
+    "modules": {
+     "gradle": "dock",
+     "maven": ".",
+     "uv": "."
+    },
+    "target": {
+     "machine": "x86_64",
+     "platform": "linux",
+     "python": "3.12.8"
+    }
+   },
+   "mirrors": "operations"
+  },
+  "support": {
+   "conventions_sha256": "hex:6e0fd88f053b63dd1bd3ff5326a34ff404e66d67a23be27dbb3b1529f157891a",
+   "inputs": {
+    "controls": [
+     "fresh-support-c"
+    ],
+    "corpus_root": "com.example.fresh:config-reader:1.0.0",
+    "starters": [
+     "cloud-config-client"
+    ]
+   },
+   "mirrors": "support"
+  },
+  "uv": {
+   "conventions_sha256": "hex:c23430c0ebf990c249ac02b7a15f3c577f536530cf796de29a20f21c4b112cfa",
+   "inputs": {
+    "ask": {
+     "module": ".",
+     "target": {
+      "extras": [
+       "camera"
+      ],
+      "groups": [
+       "night",
+       "survey"
+      ],
+      "machine": "arm64",
+      "platform": "darwin",
+      "python": "3.13.2"
+     }
+    },
+    "controls": [
+     "fresh-uv"
+    ]
+   },
+   "mirrors": "uv-inventory"
+  },
+  "why": {
+   "conventions_sha256": "hex:ca0be5c3fdd72594a9677c1936373a15739a9d7bee22aa5102232c09de15aee5",
+   "inputs": {
+    "ask": {
+     "paths.multiple_path_target": "org.hibernate.validator:hibernate-validator:9.0.3.Final"
+    },
+    "corpus_root": "com.example.fresh:ledger-service:1.0.0"
+   },
+   "mirrors": "5"
+  }
+ },
+ "schema": "plan12-memory-m5a2.questions.v1"
+}
