@@ -273,13 +273,23 @@ Use `pytest`, `pytest-asyncio`, and `pytest-cov` as defined in `pyproject.toml` 
 
 ### What CI runs on a pull request
 
-The required check is `clean-environment-recheck` in the Guardrails workflow
-([ADR-052](docs/decisions/ADR-052-parallel-ci-jobs-and-documentary-route.md)). It is an aggregate:
-it passes only when every job its route requires has succeeded.
+The required `clean-environment-recheck` check in Guardrails passes only when
+`dependency-audit`, `static-checks` and every job required by the chosen route
+succeed. The audit and static jobs run independently on every pull request,
+including documentary pull requests, and every push to `main`.
+[ADR-052](docs/decisions/ADR-052-parallel-ci-jobs-and-documentary-route.md) and
+[ADR-065](docs/decisions/ADR-065-independent-dependency-audit-and-static-results.md)
+record the workflow decisions.
 
-`static-checks` runs on every pull request. The `route` job chooses one of two routes with the
-rules in the base commit's `tools/ci_route.py`, so a pull request cannot change the rules it is
-judged by. Anything the rules do not positively admit, and any classifier error, is the full route.
+The static job can install project dependencies while the audit is pending or
+when it fails. An unexcepted advisory, scanner error or missing audit success
+blocks the required check. A static failure also blocks it. Check both job logs
+for independent failures and record advisory triage on the owning issue with a
+target of one working day from detection.
+
+The `route` job chooses one of two routes with the rules in the base commit's
+`tools/ci_route.py`, so a pull request cannot change the rules it is judged by.
+Anything the rules do not positively admit, and any classifier error, is the full route.
 
 | Route | When | Test jobs |
 |---|---|---|
