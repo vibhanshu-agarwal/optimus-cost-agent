@@ -93,6 +93,23 @@ def test_redis_runtime_shares_pool_between_state_store_and_telemetry():
     assert runtime.state is RedisRuntimeState.CLOSED
 
 
+def test_native_reports_are_whole_text_values_that_expire(owner):
+    runtime = _runtime(owner, client=_CountingResource())
+    kept: dict[str, tuple[str, int]] = {}
+
+    async def put(name, value, *, ex):
+        kept[name] = (value, ex)
+
+    async def get(name):
+        return kept.get(name, (None, 0))[0]
+
+    runtime.client.set.side_effect, runtime.client.get.side_effect = put, get
+    store = runtime.native_report_store()
+    assert store.read("k") is None
+    store.write("k", "whole")
+    assert store.read("k") == "whole" and kept == {"k": ("whole", 30 * 24 * 3600)}
+
+
 def test_from_url_builds_pool_and_client_on_the_owner_loop():
     runtime = RedisRuntime.from_url("redis://127.0.0.1:6379/0")
     try:

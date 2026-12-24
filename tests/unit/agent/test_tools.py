@@ -33,7 +33,7 @@ def test_toolbox_blocks_secret_file_write(tmp_path):
     toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_context(), run_id="run-1")
 
     with pytest.raises(PermissionError, match="secret or credential path access is denied"):
-        toolbox.write_file(tmp_path / ".env", "OPENAI_API_KEY=local")
+        toolbox.write_file(tmp_path / ".env", "OPENAI_API_KEY=local", expected_state="absent")
 
 
 def test_toolbox_runs_pytest_through_guard(tmp_path):
@@ -73,7 +73,7 @@ def test_a_guarded_write_carries_its_relative_path_outside_every_serialized_form
     (tmp_path / "src").mkdir()
     toolbox = AgentToolbox.for_workspace(workspace_root=tmp_path, context=approved_context(), run_id="run-1")
 
-    call = toolbox.write_file(tmp_path / "src" / "new.py", "x = 1\n", requested="src/new.py")
+    call = toolbox.write_file(tmp_path / "src" / "new.py", "x = 1\n", requested="src/new.py", expected_state="absent")
 
     assert call.written_path == "src/new.py" and (tmp_path / "src" / "new.py").read_text(encoding="utf-8") == "x = 1\n"
     assert "written_path" not in call.model_dump() and "written_path" not in call.model_dump_json()

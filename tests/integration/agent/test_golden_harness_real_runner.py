@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from decimal import Decimal
 
+from optimus.agent.directives import bind_write_base
 from optimus.agent.golden import AgentGoldenTaskHarness
 from optimus.agent.runner import AgentRunner
 from optimus.gateway.models import GatewayResponse, GatewayUsage
@@ -83,6 +84,7 @@ def test_plan_then_approve_agent_carries_plan_hash(tmp_path):
     target = tmp_path / "src" / "example.py"
     target.parent.mkdir()
     target.write_text("def f():\n    return 1\n", encoding="utf-8")
+    before = target.read_bytes()
     output_text = 'WRITE src/example.py\ndef f():\n    """Planned."""\n    return 1\n'
     runner = RecordingRunner(
         AgentRunner(
@@ -94,7 +96,8 @@ def test_plan_then_approve_agent_carries_plan_hash(tmp_path):
 
     result = harness.run(task_by_id("plan-then-approve-agent"))
 
-    expected_plan_hash = hashlib.sha256(output_text.encode("utf-8")).hexdigest()
+    bound = bind_write_base(output_text, base=hashlib.sha256(before).hexdigest())  # #258: approved with the digest it replaces
+    expected_plan_hash = hashlib.sha256(bound.encode("utf-8")).hexdigest()
     assert len(runner.requests) == 2
     assert runner.requests[1].approval.plan_hash == expected_plan_hash
     assert evaluate_golden_task(task_by_id("plan-then-approve-agent"), result).passed is True

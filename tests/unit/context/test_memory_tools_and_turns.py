@@ -1117,9 +1117,10 @@ def test_after_its_rounds_agent_tool_lines_are_no_longer_grammar(workspace):
 
 def test_a_tool_line_inside_a_plan_is_not_a_request_and_a_plan_still_needs_approval(workspace):
     before = (workspace / "pkg" / "a.py").read_bytes()
-    result, _ = _agent(workspace, ["READ pkg/a.py\nWRITE pkg/a.py\nowned\nSEARCH not a tool\n"])
+    result, _ = _agent(workspace, ["READ pkg/a.py\nWRITE pkg/new.py\nowned\nSEARCH not a tool\n"])
     assert not [call for call in result.tool_calls if call.tool_name.startswith("index_")]
     assert result.status is AgentRunStatus.AWAITING_APPROVAL and (workspace / "pkg" / "a.py").read_bytes() == before
+    assert not (workspace / "pkg" / "new.py").exists()
 
 
 def test_an_agent_without_an_index_has_no_such_grammar(workspace):

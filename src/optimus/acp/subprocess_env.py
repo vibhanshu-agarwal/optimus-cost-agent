@@ -105,6 +105,16 @@ def system_environ_view(environ: Mapping[str, str], *, windows_semantics: bool |
     return view
 
 
+_NATIVE_TOOL_KEYS = ("JAVA_HOME", "GRADLE_HOME", "GRADLE_USER_HOME", "USERPROFILE", "HOME")
+
+
+def native_environ_view(environ: Mapping[str, str]) -> dict[str, str]:
+    """The system view and the few names that say where build tools and their homes are (Plan 12.18). It only finds tools: a native
+    check's own process gets an environment built from nothing."""
+    named = {key.upper() if _windows_semantics_default() else key: value.strip() for key, value in environ.items()}
+    return system_environ_view(environ) | {name: named[name] for name in _NATIVE_TOOL_KEYS if named.get(name)}
+
+
 def build_acp_subprocess_env(
     *,
     operator_environ: Mapping[str, str] | None = None,

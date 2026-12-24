@@ -26,6 +26,10 @@ _QUOTED_SPACED = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:READ:?|WRITE|EDIT|OUTLIN
 _UNQUOTED_SPACED = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:(?:READ|WRITE|EDIT|OUTLINE|LIST)[ \t]+[^"\s]\S* +\S|READ:\s+[^"\s]\S* .*#bytes=)')
 
 
+# #258: a model's WRITE or EDIT that names a base itself is refused, with its own notice.
+_FORGED_BASE = re.compile(r'^[ \t]*(?:[-*+][ \t]+)*(?:WRITE|EDIT)[ \t]+(?:"[^"]+"|\S+)[ \t]+base_sha256=')
+
+
 def _branch() -> dict[str, dict[str, str]]:
     return {name: reading(case["input"], directives, planning_loop) for name, case in CASES.items()}
 
@@ -59,7 +63,8 @@ def test_every_change_names_a_spaced_path():
         lines = case["input"].splitlines()
         quoted = any(_QUOTED_SPACED.match(line) for line in lines)
         notice_only = any(_UNQUOTED_SPACED.match(line) for line in lines) and all(key.startswith("turn") for key in case["changed"])
-        if case["changed"] and not (quoted or notice_only):
+        forged = any(_FORGED_BASE.match(line) for line in re.split(r"\r\n|\r|\n", case["input"]))
+        if case["changed"] and not (quoted or notice_only or forged):
             unexplained.append(name)
     assert unexplained == []
 

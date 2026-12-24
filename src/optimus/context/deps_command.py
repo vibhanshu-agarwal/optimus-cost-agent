@@ -26,14 +26,18 @@ _LOG = logging.getLogger(__name__)
 
 COMMAND: Final = "deps"
 DESCRIPTION: Final = "Look up this workspace's Maven dependencies from its POMs and public sources"
-HINT: Final = "[inventory | why <g:a> | conflicts | compatibility | advice | diff <g:a> <version> | advisories | lookup <g:a>]"
+HINT: Final = (
+    "[inventory | why <g:a> | conflicts | compatibility | advice [<g:a> <version>] | diff <g:a> <version> | advisories | lookup <g:a>]"
+)
 WAIT_SECONDS: Final = 45.0  # five seconds to open the run plus its thirty seconds of explicit work, with room for the answer
 HELP: Final = (
     "`/deps` shows dependency facts for this workspace without asking a model. Send it as the whole message:\n"
     "- `/deps inventory` lists the module's declared dependencies; `/deps conflicts` and `/deps compatibility` check them.\n"
     "- `/deps why <group:artifact>` explains why a dependency is on the classpath.\n"
     "- `/deps diff <group:artifact> <version>` compares the module with that version.\n"
+    "- `/deps diff module=uv:<folder> module=uv:<folder>` compares two uv locks of one project.\n"
     "- `/deps advice [prerelease] [unsupported]` suggests a Spring Boot and Cloud baseline.\n"
+    "- `/deps advice <group:artifact> <version>` also lists the project files and tests that change would affect.\n"
     "- `/deps advisories` lists known advisories for the resolved dependencies.\n"
     "- `/deps lookup <group:artifact> [prerelease]` lists the published versions of that coordinate.\n"
     "Add `module=<name>` to pick a module of an aggregator."

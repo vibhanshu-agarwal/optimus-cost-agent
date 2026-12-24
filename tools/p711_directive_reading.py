@@ -154,9 +154,15 @@ def corpus() -> dict[str, str]:
     return cases
 
 
+_UNBOUND_WRITE = re.compile(
+    r"(AgentWriteDirective\(path=(?:'[^']*'|\"[^\"]*\"), content=(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")), base_sha256=None\)"
+)
+
+
 def _outcome(call) -> str:
     try:
-        return repr(call())
+        # A model's WRITE has no base (#258), and main's directive has no such field: only a bound one is a reading.
+        return _UNBOUND_WRITE.sub(r"\1)", repr(call()))
     except Exception as exc:  # the reading is the exception itself: its type and message
         return f"!{type(exc).__name__}: {getattr(exc, 'code', '')} {exc}"
 

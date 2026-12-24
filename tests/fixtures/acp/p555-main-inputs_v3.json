@@ -1,0 +1,65 @@
+{
+ "both-then-reversed|absent|agent": [
+  "sha256:ca3249234ef2eccb7662beb45afb0714ce70b7d61206dd47511f85c2264bf20b",
+  "sha256:a99bb3e2a05a7decca2458e686da48dcc7a8143b33f04bfbfebf63e916b7f97b"
+ ],
+ "both-then-reversed|attached|agent": [
+  "sha256:b2db1cf9f8c27daef9e032e439b5ad562c8c50b40ccba3f01745db938ac55762",
+  "sha256:70518a8c0f7dd0fca71be21c303d5f20f95f4b1e801f0af3701e95cabcf453ce"
+ ],
+ "f4-newline|attached|agent": [
+  "sha256:ae2e18d8694c6782602daa65e85d9a1b95e85ca9fb515b497d70ffa266f7b4c6",
+  "sha256:57c6c39b49b11aeb479cbc66da9791531248833b469c6da3cd0804c4250ce553"
+ ],
+ "f4-real-file|attached|agent": [
+  "sha256:0ba6fb785270277e5c1dda31f1338a62cbda9f83f8bda3d3a03491433bdd7889",
+  "sha256:0fbcb4689c7e3a8db6150bd305f9c608da5b68c5b7ff91336c1fc68dea80b0b1"
+ ],
+ "follow-up|absent|agent": [
+  "sha256:36500cff96d068a5be8c46cd93ccb9b5055ba5596dd3765413eabe058b0106f0",
+  "sha256:0cf1e8d738a6252c34fb7ebf4f05128ca8e16e0bbdc3e9aa68aa0fa03d13b299"
+ ],
+ "follow-up|attached|agent": [
+  "sha256:a182298cb2589dd4a01a02decc36361c3d21e59f980f19ae0f57fab6fc2a3efb",
+  "sha256:6298e674bc9071f696136e52027487be09da1dd0242d3788a19212dde80d4596"
+ ],
+ "history-then-both|absent|agent": [
+  "sha256:36500cff96d068a5be8c46cd93ccb9b5055ba5596dd3765413eabe058b0106f0",
+  "sha256:eb5a85efe1b1fafcca1273649877b39f9d76adf4774ed0fc32b1a44fdaf45b96"
+ ],
+ "history-then-both|attached|agent": [
+  "sha256:a182298cb2589dd4a01a02decc36361c3d21e59f980f19ae0f57fab6fc2a3efb",
+  "sha256:b79a38d1451fc05104470095a8c7b1bbadc62b1d7a583db169a46d17738a7510"
+ ],
+ "no-file|absent|agent": [
+  "sha256:895f3a5769a3fab826dca0fc307d483da8f2ebabc0318511c36dcf9110aed408",
+  "sha256:e6e617321af7dd077b3650fee3630c8b42ac0896d016fa3457db2b7269296486"
+ ],
+ "no-file|attached|agent": [
+  "sha256:77c3a20a255a14bdefbf4e90c831bf4d3edb09e7d78deab7af55f4ea846d11a0",
+  "sha256:fdbbedeb3864ea5f4998ebc79d627b67f9bb43d500fa7af4d5116a4432a669bc"
+ ],
+ "prompt-and-history|absent|agent": [
+  "sha256:36500cff96d068a5be8c46cd93ccb9b5055ba5596dd3765413eabe058b0106f0",
+  "sha256:ed44948e47d4bd6807aadbec7c3eceea8f1e87dcf589e25aacc3f0888d97114a"
+ ],
+ "prompt-and-history|attached|agent": [
+  "sha256:a182298cb2589dd4a01a02decc36361c3d21e59f980f19ae0f57fab6fc2a3efb",
+  "sha256:481c19871c8f34466f9367e0faaa1c07292a2fb2bc16105d34be969e90754e80"
+ ],
+ "r1-too-large|absent|agent": [
+  "sha256:6cb9d7b40fa4b7728fd472d397f3cce0c667b0cc78244c45428b573790f3cbde"
+ ],
+ "r1-too-large|attached|agent": [
+  "sha256:e82bbd5a001a45dc484898cd3d77a383e18c4a7f71e1b92c3dbf65396ef6b655"
+ ],
+ "r4-retry|attached|agent": [
+  "sha256:9cf16581cb2d2dc20bf568073dd182f545723fb70bd5f2f7254459d158053891"
+ ],
+ "single-file|absent|agent": [
+  "sha256:36500cff96d068a5be8c46cd93ccb9b5055ba5596dd3765413eabe058b0106f0"
+ ],
+ "single-file|attached|agent": [
+  "sha256:a182298cb2589dd4a01a02decc36361c3d21e59f980f19ae0f57fab6fc2a3efb"
+ ]
+}

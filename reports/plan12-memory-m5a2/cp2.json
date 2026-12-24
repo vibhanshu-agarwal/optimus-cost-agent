@@ -1,0 +1,130 @@
+{
+  "schema": "plan12-memory-m5a2.cp2.v1",
+  "plan": "docs/superpowers/plans/2026-12-11-plan-12-18-memory-m5a-2-dependency-intelligence-implementation.md",
+  "plan_sha256": "sha256:11cb3eaf928313eee4d82929358b0d14e671baf6f2b5ef01d213abbfb635644d",
+  "issue": 875,
+  "checkpoint": "2: Tasks 9, 5, 6, 7 and 8, in the order they were built",
+  "recorded_utc": "2026-12-23",
+  "accepted_commit": "git:45ac95593373e26de195f707e1ccb47451083b55",
+  "tasks": {
+    "9": {
+      "state": "built in checkpoint 1 and 2; its review is part of this checkpoint",
+      "owed": "tools.plan12_memory.m5a2_evaluate PILOT_OWED and PENDING_SLICES, all Task 10"
+    },
+    "5": {
+      "state": "accepted by Codex at 727a811; closed at dd30039"
+    },
+    "6": {
+      "state": "accepted by Codex at b3d886f",
+      "issue": 258
+    },
+    "7": {
+      "state": "closed by the operator at a071054 after Codex's review 29, whose four findings were fixed; Codex had not accepted it then",
+      "operator_words": "Fix all four, close",
+      "limits": "issue #914"
+    },
+    "8": {
+      "state": "closed at b4d5354",
+      "departure": "case 3's source is the description of the starter's own published POM, not the 4.0 migration guide, so no release-note route was built; Task 11's wording follows this record",
+      "operator_words": "Use the 4.0.0 POM"
+    }
+  },
+  "full_suite": {
+    "commit": "git:fa61d21ad270c77746e096d39e84675b8292d29d",
+    "run_id": "20261223T095844-56052-a9da63",
+    "platform": "native Windows, Python 3.14.4",
+    "exit": 1,
+    "failed": 1,
+    "passed": 22809,
+    "skipped": 107,
+    "deselected": 667,
+    "failure": "tests/unit/tools/test_run_context_lifecycle.py::test_this_session_keeps_node_identities_phases_and_samples: the recorder kept 60000 phases and the suite has more",
+    "records": "TRUNCATED",
+    "coverage_products_validate_exit": 3,
+    "validity": "NOT established: the run's record is incomplete. The outcomes and the coverage are reported as observed and support no full-run claim",
+    "coverage_percent": {
+      "optimus": 91.04,
+      "context_engine": 94.41,
+      "optimus_model_policy": 95.93,
+      "aggregate": 89.75
+    },
+    "evidence_sha256sums": "sha256:4af74971e44ce4912e0888fa4965f014979032c17af6eed8e2408ab95da48fa7"
+  },
+  "not_covered_by_the_full_suite": {
+    "range": "fa61d21..45ac955",
+    "what": "the recorder's ceiling and every fix for the reviews below; each had focused suites, the gates tier, the real Maven, Gradle and uv tier, Linux (WSL) runs and revert checks, listed on issue #875",
+    "next_full_suite": "checkpoint 3"
+  },
+  "reviews": [
+    {
+      "by": "Fable 5.2 high, part A",
+      "commit": "fa61d21",
+      "verdict": "ACCEPT WITH CHANGES",
+      "issue_comment": 7992090662,
+      "output": "sha256:90382ebd6ee1161bb4e970628f05ee02a2f54266dc46bcbce973f5d0b2198833"
+    },
+    {
+      "by": "Fable 5.2 high, part B",
+      "commit": "fa61d21",
+      "verdict": "ACCEPT WITH CHANGES",
+      "issue_comment": 7992091588,
+      "output": "sha256:d0ca57049c2f588ef412e799ca8348667c8e2039f53cc235b926bfc58a5a5301"
+    },
+    {
+      "by": "Codex gpt-6.2-sol high",
+      "commit": "d72001d",
+      "verdict": "BLOCK",
+      "issue_comment": 7994003339,
+      "output": "sha256:72d8c9f0850a287a175905e45964577eefc67be5ffd7448d559afc26666da115"
+    },
+    {
+      "by": "Codex gpt-6.2-sol high, confirmation 1",
+      "commit": "78d1f82",
+      "verdict": "BLOCK (5 of 7 resolved)",
+      "issue_comment": 7995350107,
+      "output": "sha256:fd863dcadd73bbe02077896db7799a27d45290f4b0deb64ed96fc7e48dd66e5c"
+    },
+    {
+      "by": "Codex gpt-6.2-sol high, session 01a2a340-4ca0-7e12-8c6a-e751a930a305",
+      "commit": "45ac955",
+      "verdict": "ACCEPT",
+      "issue_comment": 7995979855,
+      "output": "sha256:4d2dbb50ddb351e8035fb86646dcf35a5e219ccadf3e0635ab872e46e722d1ba"
+    }
+  ],
+  "answers": {
+    "fable": 7993808622,
+    "codex": [
+      7995110045,
+      7995808581
+    ]
+  },
+  "native_recipes": {
+    "host_scripts": {
+      "report.init.gradle": "sha256:e5ce523b327c69964458f6d88d0274eb8b88c263850b39bcf11ae42d37c71b03",
+      "import_check.py": "sha256:89c49421f9b5680b96302c25263f4697937ac5ce385b3fd1b33bc5024f1956bf"
+    },
+    "note": "these replace the host script digests of cp1.json, which are Task 7's at its closing"
+  },
+  "follow_ups": [
+    "#914 native check limits",
+    "#916 closed uv input list",
+    "#921 static import on the grounding card",
+    "#903",
+    "#905",
+    "#906",
+    "#907",
+    "#878"
+  ],
+  "estimate_to_done": {
+    "working_days": "5-7 for Tasks 10-12",
+    "agreed_by": [
+      "Codex",
+      "Claude"
+    ],
+    "label": "unchanged: a label edit needs the operator"
+  },
+  "needs_operator": [
+    "name the executor for case 8's independent native runs, who cannot be Claude (Task 10)"
+  ]
+}

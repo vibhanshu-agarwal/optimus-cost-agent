@@ -11,7 +11,8 @@ from collections.abc import Sequence
 
 from optimus.agent.directives import AgentEditBlock
 
-# Closed reason codes for an EDIT that cannot be applied; the run stops with EDIT_NOT_APPLICABLE.
+# Closed reason codes for a change that cannot be applied; the run stops with EDIT_NOT_APPLICABLE. A WRITE (#258) has its own
+# two, and shares EDIT_SOURCE_CHANGED.
 EDIT_FAILURE_CODES = frozenset(
     {
         "EDIT_TARGET_MISSING",
@@ -21,6 +22,8 @@ EDIT_FAILURE_CODES = frozenset(
         "EDIT_OLD_NOT_FOUND",
         "EDIT_OLD_NOT_UNIQUE",
         "EDIT_BLOCKS_OVERLAP",
+        "WRITE_SOURCE_UNSEEN",
+        "WRITE_TARGET_APPEARED",
     }
 )
 
@@ -47,6 +50,14 @@ _FAILURE_TEXT = {
     "EDIT_BLOCKS_OVERLAP": (
         "two parts of the planned change replace the same lines",
         "Send your request again to get a new plan",
+    ),
+    "WRITE_SOURCE_UNSEEN": (
+        "the plan replaces the whole file, and the file had not been read in full when the plan was made",
+        "Send your request again, naming the file, or ask for a change to one part of it",
+    ),
+    "WRITE_TARGET_APPEARED": (
+        "the plan was to create it, and something is now at that path",
+        "Send your request again so the file is read as it is now",
     ),
 }
 assert set(_FAILURE_TEXT) == EDIT_FAILURE_CODES

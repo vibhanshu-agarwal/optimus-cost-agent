@@ -130,7 +130,7 @@ def test_the_toolbox_denies_a_reserved_requested_name_and_still_reads_ordinary_s
     with pytest.raises(PermissionError):
         toolbox.read_file(tmp_path / "src" / "a.py", requested="a/.optimus/a.py")
     with pytest.raises(PermissionError):
-        toolbox.write_file(tmp_path / "src" / "a.py", "forged\n", requested="a/.optimus/a.py")
+        toolbox.write_file(tmp_path / "src" / "a.py", "forged\n", requested="a/.optimus/a.py", expected_state="absent")
 
     text, call = toolbox.read_file(tmp_path / "src" / "a.py", requested="src/a.py")
     assert text == "ordinary\n" and call.summary == "read src/a.py"

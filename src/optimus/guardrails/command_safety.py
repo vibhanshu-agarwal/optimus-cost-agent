@@ -6,6 +6,7 @@ import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
+from optimus.guardrails.native_recipe import Invocation
 from optimus.guardrails.network_safety import NetworkSafetyValidator
 from optimus.guardrails.path_safety import PathSafetyValidator
 from optimus.guardrails.unicode_confusables import contains_ascii_control as _contains_control_sequence
@@ -53,6 +54,15 @@ class CommandSafetyValidator:
         inline_env, effective_command = _extract_inline_env(command)
         merged_env = {**inline_env, **dict(env or {})}
         return self._validate_command(effective_command, env=merged_env, depth=0)
+
+    def validate_recipe(self, command: tuple[str, ...], recipe: Invocation, *, approved: bool) -> ValidationResult:
+        """A native recipe (Plan 12.18): admitted only when approved and only as the exact arguments the host's own type builds. Its
+        paths are the host's (a tool home, the run's scratch folder), so the rules for a typed command do not read them."""
+        if not approved:
+            return ValidationResult(ValidationVerdict.BLOCK, "shell.recipe_unapproved", "a native recipe needs an approved plan")
+        if type(recipe) is not Invocation or command != recipe.argv or any(_contains_control_sequence(token) for token in command):
+            return ValidationResult(ValidationVerdict.BLOCK, "shell.recipe_mismatch", "not the command this recipe builds")
+        return ValidationResult(ValidationVerdict.ALLOW, "shell.recipe", "host-built native recipe")
 
     def _validate_command(self, command: tuple[str, ...], *, env: Mapping[str, str], depth: int) -> ValidationResult:
         if not command:

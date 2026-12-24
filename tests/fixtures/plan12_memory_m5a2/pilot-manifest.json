@@ -1,0 +1,104 @@
+{
+ "codec": "git:0a2a977486829793531040befb8ce15514545162",
+ "contract": {
+  "path": "tests/fixtures/plan12_memory_m5a2/pilot-contract.json",
+  "sha256": "hex:83e17274d412e26316a041f8fb165a951abea5e93ca50eb507ae351a5902f5f5"
+ },
+ "controls": {
+  "pilot-gradle": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-gradle.json",
+   "sha256": "hex:a7e4d02c4fb94482e86d283a4cc91babb5ff0136226807bec3c2cdab5effb262"
+  },
+  "pilot-lantern-built": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-lantern-built.json",
+   "sha256": "hex:df79274b9260ddf9e17c4e967ec6accd3cd93067ff2cc99f04497830ad1d3ed0"
+  },
+  "pilot-lantern-static": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-lantern-static.json",
+   "sha256": "hex:6c700c9eb59bab49b87cb2d2d5faf55099eb2631222adfe2e26aa42d4371cd64"
+  },
+  "pilot-market-reader": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-market-reader.json",
+   "sha256": "hex:43aefb5fb54b457623f86c9a5b67e616b58de92438308d0dd78ed938c818bc58"
+  },
+  "pilot-market-replies": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-market-replies.json",
+   "sha256": "hex:87be7b8e51da7e043fa3503640c7a5fa9cad86733853e288730c2cab27ed8012"
+  },
+  "pilot-orchard-models": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-orchard-models.json",
+   "sha256": "hex:8ef26dfcecfea89951c32dea4ffaea9fddc3d1cfd24999c93ac756428db8fcb1"
+  },
+  "pilot-orchard-reader": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-orchard-reader.json",
+   "sha256": "hex:8f7a0d1de06721a4269819772c3e26ce858340a5c9e43ff547f591ca3a57a023"
+  },
+  "pilot-quarry-jars": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-quarry-jars.json",
+   "sha256": "hex:1f234fdb13917b3b8ed09eb8b376081094deced1e52e8e374db4ac992edd5c9e"
+  },
+  "pilot-quarry-models": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-quarry-models.json",
+   "sha256": "hex:5edae533053c718dfcdeb8fcf54ba57174e3d8a3bd1ebd7daf06719273d765e0"
+  },
+  "pilot-quarry-reader": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-quarry-reader.json",
+   "sha256": "hex:7e45b30edfe8deba1fbd5b42239ccd4ce283a26d7530262147910bd6debe57dc"
+  },
+  "pilot-stall-reader": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-stall-reader.json",
+   "sha256": "hex:f4c711634d46306bc086dd12de847739cf7933cc109507b19b40543c59431a70"
+  },
+  "pilot-stall-replies": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-stall-replies.json",
+   "sha256": "hex:a4831dfcbdc7fc4ecfa0930559e62b646a9845df5de47c4d26a0de4409c0b6b4"
+  },
+  "pilot-starters-models": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-starters-models.json",
+   "sha256": "hex:fad0cb2090d9d2aa694edfd08d2085cce7da8675bf7fd250651772da72b1a55d"
+  },
+  "pilot-starters-reader": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-starters-reader.json",
+   "sha256": "hex:5edfd65f616a412bf184c7c5504695f6e34f45b13daf576299a8ccbaee480ef8"
+  },
+  "pilot-support-a": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-support-a.json",
+   "sha256": "hex:eec52dd8586c82407a811cbae7a824625b6a152bab43e5531303a9d3435af43b"
+  },
+  "pilot-support-b": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-support-b.json",
+   "sha256": "hex:7c058912672a6348b081a914b84c420b2291e7ccf11f81b02625e931f4fca618"
+  },
+  "pilot-support-c": {
+   "kit_path": "round-176-p1218-cp3-forms/pilot-controls/pilot-support-c.json",
+   "sha256": "hex:abe27e0bdd5c00887ea0949eb939079b2ba4f2114ff4606b7bf1bc38303b8599"
+  },
+  "pilot-uv": {
+   "kit_path": "round-160-p1218-pilot/pilot-controls/pilot-uv.json",
+   "sha256": "hex:f92a59640b7f259a70c44d7d3513dc80aa330c01a00a16fbeb803632afdd6e60"
+  }
+ },
+ "corpus_index": {
+  "path": "tests/fixtures/plan12_memory_m5a2/pilot-corpus-index.json",
+  "sha256": "hex:73a50dd92fdcdd6bdb4328919b62f5c02625079856d8d613b1875d84d92a01f5"
+ },
+ "frontier_witness": {
+  "path": "tests/fixtures/plan12_memory_m5a2/pilot-frontier-witness.json",
+  "sha256": "hex:7414a14e2c4202a7fae8cdd14e1a2ef7267f35a9665b0633001349c698d4e4e7"
+ },
+ "native_reports": {
+  "web": {
+   "kit_path": "round-176-p1218-cp3-forms/native/web.json",
+   "sha256": "hex:b81877776e8d9a1b0504ceae36f61fd3023498af28b33f873bb38fdc3f36a008"
+  }
+ },
+ "pilot": {
+  "path": "tests/fixtures/plan12_memory_m5a2/pilot-forms.json",
+  "sha256": "hex:34644e80d759b4bdb92d7645e63f2bcfb1bcd2ee83077d3bc42fd5cdb37aa0c5"
+ },
+ "schema": "plan12-memory-m5a2.evaluation-manifest.v1",
+ "support": {
+  "path": "tests/fixtures/plan12_memory_m5a2/pilot-support.json",
+  "sha256": "hex:33330c976fcbb1d4a370b9609867aa9fa48739a4f96f52d479606993441282cc"
+ }
+}

@@ -23,7 +23,7 @@ from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.usage import savings_report
 from optimus.usage.savings_report import ReportTransportError, gateway_post
 from optimus_security import dependency_attestation as da
-from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, parse_policy
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_ROUTE, PolicyOff, parse_policy
 from tests.unit.optimus_gateway import test_dependency_routes as routes_test
 from tests.unit.optimus_gateway.test_dependency_routes import KEY, POLICY, SHARED_SECRET, Rig, _run
 
@@ -157,8 +157,8 @@ def test_another_policy_another_key_or_an_old_gateway_is_refused_at_attestation(
 def _policy_env() -> dict[str, str]:
     return {
         "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
-        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
-        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
         "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
         "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "10",
@@ -408,6 +408,39 @@ def test_verified_central_is_exactly_what_the_registered_closure_needs_next(rig:
         == (OSV_JACKSON["identities"])
     )
     run._admit("osv_batch", OSV_JACKSON, None, None)  # a node of this run's closure, declared by bytes the host holds
+
+
+def test_a_jar_is_asked_for_only_when_this_run_holds_its_verified_pom(rig: Rig) -> None:
+    run = _open(_client(rig))
+    run._binding = replace(run._binding, policy=replace(POLICY, allow_direct_coordinate=True))
+    jar = {name: JACKSON[name] for name in ("group", "artifact", "version")}
+    listed = {name: BOOT[name] for name in ("group", "artifact", "version")}
+    grant = run.grant_direct("archive", jar)
+    for fields, more in ((jar, {}), (listed, {}), (jar, {"origin": "listed"}), (jar, {"origin": "direct", "grant": grant})):
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):  # a listed group or a grant is not enough
+            run.call(MAVEN_ROUTE, "archive", fields, phase="explicit", **more)
+    assert rig.transport.calls == [] and _run(rig, run.run_id)["ops"] == "0"
+    run.register_closure((APP,), {APP: APP_POM})
+    run.call(MAVEN_ROUTE, "model", BOM_FIELDS, phase="explicit", origin="listed")
+    assert not run.archive_admissible(jar)  # named by the verified BOM, but its own POM is not here yet
+    run.call(MAVEN_ROUTE, "model", JACKSON, phase="explicit", origin="verified_central")
+    routes_test._serve_jar(rig, routes_test.SMALL_JAR)
+    assert run.archive_admissible(jar)
+    assert run.call(MAVEN_ROUTE, "archive", jar, phase="explicit")["status"] == "verified"
+    for fields in ({**jar, "version": "2.19.0"}, {**jar, "classifier": "sources"}, {**jar, "artifact": 3}, {"group": jar["group"]}):
+        with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
+            run.call(MAVEN_ROUTE, "archive", fields, phase="explicit")
+    assert rig.transport.calls[-1].endswith("jackson-core-2.20.0.jar")
+
+
+def test_a_local_modules_jar_is_never_asked_for() -> None:
+    descriptor = f"{_HEAD}<groupId>org.x</groupId><artifactId>lib</artifactId><version>1.0.0</version></project>".encode()
+    local = coordinate("org.x", "lib", "1.0.0")
+    provenance = dc._Provenance()
+    provenance.add(local, project_pom(descriptor))
+    assert provenance.published(local) and not provenance.published(coordinate("org.x", "lib", "2.0.0"))
+    provenance.register((local,), {local: project_pom(descriptor)})  # Central has one too, but this build uses the module
+    assert not provenance.published(local)
 
 
 def test_a_direct_grant_is_one_use_for_exactly_its_action_and_selector(rig: Rig) -> None:
@@ -758,3 +791,172 @@ def test_a_local_boot_version_is_refused_under_either_origin(rig: Rig) -> None:
         with pytest.raises(dc.DependencyStop, match="dependency.origin_unknown"):
             run.call(MAVEN_ROUTE, "spring", {"boot_version": "4.1.3"}, phase="explicit", origin=origin)
     assert len(rig.transport.calls) == sent
+
+
+def test_every_routed_action_has_one_host_admission_rule_and_one_gateway_handler() -> None:
+    """Fable B1: both sides dispatch by action, so an action name is unique across routes, and an action with no host
+    admission rule is refused rather than sent unchecked."""
+    from optimus_gateway import dependency_routes as dr
+    from optimus_security.dependency_policy import ROUTE_OPERATIONS
+
+    actions = [action for operations in ROUTE_OPERATIONS.values() for action in operations]
+    assert len(actions) == len(set(actions))
+    identity = set(actions) - {"open", "cancel"}
+    assert identity == dc._IDENTITY_ACTIONS | dc._PYPI_ACTIONS | {"spring", "archive"}
+    assert identity <= set(dr._ACTIONS) and identity <= set(dr._FIELDS)
+
+
+def test_an_unclassified_or_misrouted_action_is_never_sent(rig: Rig) -> None:
+    run = _open(_client(rig))
+    sent = len(rig.transport.calls)
+    with pytest.raises(dc.DependencyStop, match="route_mismatch"):
+        run.call(MAVEN_ROUTE, "osv_batch_pypi", {"identities": [{"name": "idna", "version": "3.10"}]}, phase="explicit")
+    with pytest.raises(dc.DependencyStop, match="route_mismatch"):
+        run.call(ADVISORY_ROUTE, "publication", {"group": "org.springframework.boot", "artifact": "x"}, phase="explicit")
+    assert len(rig.transport.calls) == sent
+
+
+@pytest.mark.parametrize("entry", ["pypi.Requests", "pypi.requests_x", "pypi.a.b"])
+def test_a_pypi_policy_entry_must_name_exactly_one_normalized_python_name(entry: str) -> None:
+    environ = {**_policy_env(), "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": entry}
+    assert isinstance(parse_policy(environ), PolicyOff)
+    assert not isinstance(parse_policy({**environ, "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "pypi.requests-x"}), PolicyOff)
+
+
+def test_a_python_identity_needs_public_pypi_lock_provenance_and_no_local_name() -> None:
+    """Fable B2: provenance is positive (this exact pair from public PyPI in a lock read this run), and any local name wins."""
+    provenance = _provenance(_app(("org.springframework.boot", "spring-boot-starter-parent", "4.1.3")))
+    provenance.register_pypi((), {("idna", "3.10"), ("app", "1.0")})
+    assert provenance.pypi_public("idna", "3.10")
+    assert not provenance.pypi_public("idna", "3.11") and not provenance.pypi_public("requests", "2.32.3")
+    assert not provenance.pypi_public("app", "1.0")  # the workspace POM's own artifact name
+    provenance.register_pypi({"idna"}, ())
+    assert not provenance.pypi_public("idna", "3.10")
+
+
+def test_a_python_identity_packaging_cannot_read_is_refused_without_a_send(rig: Rig) -> None:
+    """#334 site: a name outside the grammar or an unreadable version is simply not admissible; nothing raises or leaves."""
+    run = _open(_client(rig))
+    sent = len(rig.transport.calls)
+    bad = [{"name": "Bad_Name", "version": "1.0"}, {"name": "idna", "version": "not a version"}, {"name": "idna", "version": 3}]
+    assert run.pypi_admissible(bad) == []
+    assert len(rig.transport.calls) == sent
+
+
+def test_host_admission_for_python_and_direct_osv_matches_the_gateway(rig: Rig) -> None:
+    """Fable CP1 minor 4: a PyPI action is admitted by its own rule whatever fields it carries, and a direct OSV grant never
+    names the reserved `pypi` subtree; both are refused before anything is sent."""
+    run = _open(_client(rig))
+    sent = len(rig.transport.calls)
+    hosts = POLICY.hosts | {dc.OSV_HOST, dc.PYPI_HOST}
+    run._binding = replace(run._binding, policy=replace(POLICY, hosts=hosts, public_groups=(*POLICY.public_groups, "pypi.idna")))
+    run._provenance.register_pypi((), {("idna", "3.10")})  # `idna` is a known public Python name in this run
+    assert run.pypi_name_admissible("idna") and run.pypi_admissible([{"name": "idna", "version": "3.10"}])
+    for action, fields in (
+        ("pypi_publication", {"identities": [{"name": "idna", "version": "3.10"}]}),  # another action's fields
+        ("osv_batch_pypi", {"name": "idna"}),
+        ("pypi_publication", {"name": "idna", "version": "3.10"}),
+    ):
+        with pytest.raises(dc.DependencyStop, match="origin_unknown"):
+            run.call(PYPI_ROUTE if action == "pypi_publication" else ADVISORY_ROUTE, action, fields, phase="explicit")
+    run._binding = replace(
+        run._binding, policy=replace(run._binding.policy, allow_direct_coordinate=True)
+    )  # the signed literal is unchanged
+    fields = {"identities": [{"group": "pypi.idna", "artifact": "idna", "version": "3.10"}]}
+    grant = run.grant_direct("osv_batch", fields)
+    with pytest.raises(dc.DependencyStop, match="origin_unknown"):
+        run.call(ADVISORY_ROUTE, "osv_batch", fields, phase="explicit", origin="direct", grant=grant)
+    assert len(rig.transport.calls) == sent
+
+
+PYPI_VERSION_CORPUS = [
+    "1.0",
+    "1.0.0",
+    "01.0",
+    "1.00",
+    "0",
+    "2026.12.11",
+    "1!2.0",
+    "1.0a1",
+    "1.0.a1",
+    "1.0rc1",
+    "1.0c1",
+    "1.0A1",
+    "1.0-1",
+    "1.0.post1",
+    "1.0post1",
+    "1.0.dev0",
+    "1.0-dev",
+    "1.0a1.post2.dev3",
+    "1.0+local",
+    "v1.0",
+    "1.0.0-rc.1",
+    " 1.0",
+    "1.0 ",
+    "1.0.0.0.0",
+    "1.0b2.post0",
+    "1.0alpha1",
+    "",
+    "1..0",
+    "1.0.",
+]
+
+
+@pytest.mark.parametrize("version", PYPI_VERSION_CORPUS)
+def test_the_hosts_canonical_python_version_is_the_gateways(version: str) -> None:
+    """Fable CP1 minor 10: what the host sends and what the Gateway admits are one grammar."""
+    from optimus_gateway.dependency_routes import _PYPI_VERSION
+
+    assert dc.canonical_pypi_version(version) == bool(_PYPI_VERSION.fullmatch(version))
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"], ids=["connect", "tls"])
+@pytest.mark.parametrize("request_number", [1, 2], ids=["attestation", "open"])
+def test_a_cancel_while_the_connection_is_set_up_writes_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, scheme: str, request_number: int
+) -> None:
+    """Codex CP1 review major 4: the last cancel check is made after the connection and TLS are set up and before the first
+    byte, so a cancel that returned during either never sees the request leave."""
+    stopped, opened, connections, written = threading.Event(), [], [], []
+
+    class Socket(socket.socket):
+        def connect(self, address) -> None:
+            super().connect(address)
+            connections.append(self)
+            if scheme == "http" and len(connections) == request_number:
+                stopped.set()
+
+        def sendall(self, data) -> None:  # type: ignore[override]
+            written.append(connections.index(self) + 1)
+            super().sendall(data)
+
+    class Tls:
+        def wrap_socket(self, sock, *, server_hostname):  # the fixture Gateway speaks plain HTTP: only the timing is TLS's
+            if len(connections) == request_number:
+                stopped.set()
+            return sock
+
+    monkeypatch.setattr(savings_report, "_new_socket", Socket)
+    monkeypatch.setattr(savings_report.ssl, "create_default_context", Tls)
+    monkeypatch.setitem(routes_test.dr._ACTIONS, "open", lambda run, body: opened.append(body) or {"status": "open"})
+    client = _client(rig)
+    client._settings = client._settings.model_copy(update={"gateway_url": f"{scheme}://127.0.0.1:{rig.port}"})
+    with pytest.raises(dc.DependencyStop, match="dependency.cancelled"):
+        client.open_run(session_id="s", mode=ExecutionMode.AGENT, stop_requested=stopped.is_set)
+    assert len(connections) == request_number and request_number not in written and opened == []
+
+
+def test_a_cancel_while_a_read_connects_writes_nothing(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same for a run already open: `stop` returns while a read is connecting, and the read never leaves."""
+    run = _open(_client(rig))
+    real = savings_report._connect
+
+    def connect(*args):
+        sock = real(*args)
+        run.stop()
+        return sock
+
+    monkeypatch.setattr(savings_report, "_connect", connect)
+    with pytest.raises(dc.DependencyStop, match="dependency.cancelled"):
+        run.call(MAVEN_ROUTE, "model", BOOT, phase="explicit", origin="listed")
+    assert rig.transport.calls == []

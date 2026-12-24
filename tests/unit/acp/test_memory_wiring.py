@@ -33,7 +33,7 @@ class FakeTurn:
     def status(self) -> str:
         return self.session.state
 
-    def ground(self, text: str) -> GroundingReport:
+    def ground(self, text: str, *, plan: bool = False) -> GroundingReport:
         self.session.grounded.append(text)
         return self.session.report
 

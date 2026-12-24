@@ -1,0 +1,30 @@
+{
+ "schema": "plan12-memory-m5a2.receipt.v1",
+ "name": "suite",
+ "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+ "release": "none needed: a local run that uses no service, sends nothing and opens nothing",
+ "verdict": "FAIL",
+ "observed": "exit 1; 23,047 passed, 1 failed, 109 skipped; the suite is not green",
+ "judged": {
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_code_of_another_checkout_is_never_scored": "#930: another test leaves a stand-in module loaded; a fault between two tests, not of the product"
+ },
+ "utc_offset": "+05:30",
+ "evidence": [
+  {
+   "kit_path": "round-182-p1218-cp3/full-1/product-coverage-report.json",
+   "sha256": "hex:cf94d89ec39453cde8a6a43637cebccd4a72e31bd1f358701d3ec4f20ffd297d"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/full-1/coverage.json",
+   "sha256": "hex:981629e5d5b2da5a27cb584a49452b5d8cf1663a76a884c8727eb3c7db214b8b"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/20261224T112805-29808-43f058/run.json",
+   "sha256": "hex:ec58c2566de7818ddfaaad9af5d020457c15f2026a315128ff471eba17a61713"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/20261224T112805-29808-43f058/phases.jsonl",
+   "sha256": "hex:5b1de55e23475de227a1e3db7c0f71ff3b433926d920505e80c0d58c884f6b4f"
+  }
+ ]
+}

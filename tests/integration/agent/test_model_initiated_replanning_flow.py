@@ -11,6 +11,7 @@ import hashlib
 from decimal import Decimal
 from pathlib import Path
 
+from optimus.agent.directives import bind_write_base
 from optimus.agent.models import AgentRunRequest, AgentRunStatus
 from optimus.agent.planning_loop import PlanningProgressEvent
 from optimus.agent.prompts import MULTI_TURN_PLANNER_PROMPT_VERSION, WORKSPACE_FILES_HEADER
@@ -147,7 +148,8 @@ def test_fitting_context_model_initiated_replanning_refreshes_guarded_reads(tmp_
     assert result.status is AgentRunStatus.AWAITING_APPROVAL
     assert result.stop_reason is None
     assert result.mutation_count == 0
-    assert result.plan_hash == hashlib.sha256(final_plan.encode("utf-8")).hexdigest()
+    bound = bind_write_base(final_plan, base=refreshed_sha256)  # #258: approved with the digest the final turn showed
+    assert result.plan_hash == hashlib.sha256(bound.encode("utf-8")).hexdigest()
     stored = store.load_plan(run_id="run-replan", plan_hash=result.plan_hash or "")
     assert stored.planning_turns == 2
     assert stored.gateway_request_ids == ("gw-1", "gw-2")

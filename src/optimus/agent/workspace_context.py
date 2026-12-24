@@ -184,6 +184,8 @@ class WorkspaceContextResult:
     blocking_message: str | None = None
     # Path -> sha256 of the bytes each shown file had when it was read, whole or truncated (#407).
     file_sha256s: Mapping[str, str] = field(default_factory=dict)
+    # Those of them the text shows from the first byte to the last: only these may be overwritten on it (#258).
+    whole_paths: frozenset[str] = frozenset()
     # Every file the text shows anything of, a signature or description alone included, for memory lineage (Plan 12.11).
     shown_paths: tuple[str, ...] = ()
     # Coverage: the file policy revision, and how many workspace files each rule excluded (never their content).
@@ -301,6 +303,7 @@ def assemble_workspace_context_for_prompt(
             )
 
         file_sha256s: dict[str, str] = {}
+        whole: set[str] = set()
         refused: dict[str, str] = {}
         oversized: set[str] = set()
         text, used_bytes, omitted_paths, pack_blocking = _pack_workspace_context(
@@ -311,6 +314,7 @@ def assemble_workspace_context_for_prompt(
             file_sha256s=file_sha256s,
             refused=refused,
             oversized=oversized,
+            whole=whole,
         )
         for reason in refused.values():
             counts[reason] = counts.get(reason, 0) + 1
@@ -356,6 +360,7 @@ def assemble_workspace_context_for_prompt(
             omitted_paths=omitted_paths,
             diagnostics=diagnostic_tuple,  # settled ambiguities are gone (Plan 12.13 Task 4)
             file_sha256s=file_sha256s,
+            whole_paths=frozenset(whole),
             policy_revision=policy.revision(),
             excluded_counts=counts,
         )
@@ -863,8 +868,10 @@ def _pack_workspace_context(
     file_sha256s: dict[str, str],
     refused: dict[str, str],
     oversized: set[str] | None = None,
+    whole: set[str] | None = None,
 ) -> tuple[str, int, tuple[str, ...], bool]:
-    """``file_sha256s`` receives the digest of every file whose bytes the text shows (#407). Each file is read
+    """``file_sha256s`` receives the digest of every file whose bytes the text shows (#407), ``whole`` those shown complete
+    (#258). Each file is read
     through the policy, which rechecks its identity; ``refused`` receives the rule for any file that became
     unavailable since listing. A refused required file ends packing at once; the caller stops preparation."""
     if not candidate_paths and not priority_relative:
@@ -893,6 +900,8 @@ def _pack_workspace_context(
         priority_bytes += block_bytes
         priority_blocks.append(block)
         file_sha256s[relative_posix] = hashlib.sha256(data).hexdigest()
+        if whole is not None:
+            whole.add(relative_posix)
 
     if priority_bytes > max_total_bytes:
         return "", 0, (), True
@@ -946,6 +955,8 @@ def _pack_workspace_context(
             lines.append(block)
             used_bytes += separator_bytes + block_bytes
             file_sha256s[relative_posix] = hashlib.sha256(data).hexdigest()
+            if whole is not None:
+                whole.add(relative_posix)
             continue
 
         header_bytes = len(header.encode("utf-8")) + 1

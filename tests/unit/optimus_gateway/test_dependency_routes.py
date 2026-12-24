@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.client
+import io
 import json
 import socket
 import threading
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 import pytest
 from redis.exceptions import RedisError
 
+from context_engine import archive_facts
+from context_engine.archive_facts import load_facts
 from optimus_gateway import dependency_routes as dr
 from optimus_gateway.dependency_cache import DependencyCache, InMemoryCacheClient
 from optimus_gateway.dependency_fetch import Destination, FetchStop, Reply
@@ -22,7 +27,7 @@ from optimus_gateway.models import GatewayServiceConfig
 from optimus_gateway.server import serve_gateway
 from optimus_security import dependency_attestation as da
 from optimus_security import gateway_identity as gi
-from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, DependencyPolicy, parse_policy
+from optimus_security.dependency_policy import ADVISORY_ROUTE, MAVEN_ROUTE, PYPI_ROUTE, DependencyPolicy, parse_policy
 
 SHARED_SECRET = "dep-route-secret"  # pragma: allowlist secret - synthetic test fixture
 KEY = b"k" * 32
@@ -30,8 +35,8 @@ NOW_MS = 1_800_000_000_000
 POLICY = parse_policy(
     {
         "OPTIMUS_GATEWAY_DEPENDENCY_ENABLED": "true",
-        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev",
-        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot",
+        "OPTIMUS_GATEWAY_DEPENDENCY_ALLOWED_HOSTS": "repo1.maven.org,start.spring.io,api.osv.dev,pypi.org",
+        "OPTIMUS_GATEWAY_DEPENDENCY_PUBLIC_GROUPS": "org.springframework.boot,pypi",
         "OPTIMUS_GATEWAY_DEPENDENCY_PRIVATE_GROUPS": "com.acme",
         "OPTIMUS_GATEWAY_DEPENDENCY_ALLOW_DIRECT_COORDINATE": "false",
         "OPTIMUS_GATEWAY_DEPENDENCY_MAX_CALLS_PER_RUN": "10",
@@ -459,7 +464,18 @@ def test_osv_replies_keep_only_validated_ids_and_continuations() -> None:
 
 def test_no_action_names_a_probe_only_host() -> None:
     assert {dr.CENTRAL, dr.INITIALIZR, dr.OSV}.isdisjoint({"spring.io", "docs.spring.io"})
-    assert set(dr._ACTIONS) == {"open", "cancel", "publication", "model", "spring", "osv_batch", "osv_query"}
+    assert set(dr._ACTIONS) == {
+        "open",
+        "cancel",
+        "publication",
+        "model",
+        "archive",
+        "spring",
+        "osv_batch",
+        "osv_query",
+        "osv_batch_pypi",
+        "pypi_publication",
+    }
 
 
 def test_composition_is_independent_of_the_legacy_allowlist() -> None:
@@ -822,3 +838,410 @@ def test_a_refusal_leaves_one_gateway_log_line_with_fixed_codes_only(rig: Rig, c
     lines = [r.getMessage() for r in caplog.records if r.name == "optimus_gateway.dependency_routes"]
     assert lines == ["Dependency request refused: action_malformed (status 400, sends 0)"]
     assert marker not in caplog.text
+
+
+def _pypi_batch(rig: Rig, identities: list[dict[str, object]]):
+    body = {"action": "osv_batch_pypi", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "identities": identities}
+    return rig.post(ADVISORY_ROUTE, body)
+
+
+def _pypi_request(*pairs: tuple[str, str]) -> bytes:
+    queries = [{"package": {"ecosystem": "PyPI", "name": name}, "version": version} for name, version in pairs]
+    return json.dumps({"queries": queries}, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def test_an_osv_pypi_batch_asks_for_the_pypi_ecosystem_and_keeps_empty_and_incomplete_slots_apart(rig: Rig) -> None:
+    """Plan 12.18 Task 3: the same OSV seam, ecosystem `PyPI`; an empty slot, a match and a continuation stay distinct."""
+    upstream = {"results": [{}, {"vulns": [{"id": "GHSA-abcd-1234-wxyz"}]}, {"vulns": [], "next_page_token": "t"}]}
+    request = _pypi_request(("idna", "3.10"), ("requests", "2.32.3"), ("urllib3", "2.2.2"))
+    rig.transport.inner = FixtureTransport.controls(
+        [("POST", "https://api.osv.dev/v1/querybatch", request, 200, json.dumps(upstream).encode())], label="pypi"
+    )
+    assert rig.open()[0] == 200
+    identities: list[dict[str, object]] = [
+        {"name": "idna", "version": "3.10"},
+        {"name": "requests", "version": "2.32.3"},
+        {"name": "urllib3", "version": "2.2.2"},
+    ]
+    for _ in range(2):  # the second answer is the cache: the Maven batch's key never answers it, the ecosystem is in the bytes
+        status, answer = _pypi_batch(rig, identities)
+        assert (status, answer["status"]) == (200, "observed")
+        assert [slot["ids"] for slot in answer["results"]] == [[], ["GHSA-abcd-1234-wxyz"], []]
+        assert [slot["continuation"] for slot in answer["results"]] == [False, False, True]
+    assert len(rig.transport.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("identity", "rule"),
+    [
+        ({"name": "Requests", "version": "2.32.3"}, "coordinate_rejected"),  # refused, never normalized
+        ({"name": "requests_oauthlib", "version": "1.0"}, "coordinate_rejected"),
+        ({"name": "requests", "version": "2.32.3+local"}, "coordinate_rejected"),
+        ({"name": "requests", "version": "02.1"}, "coordinate_rejected"),
+        ({"name": "requests", "version": "1." + "1" * 48}, "coordinate_rejected"),
+        ({"name": "requests", "version": "2.32.3", "group": "x"}, "identity_malformed"),
+    ],
+)
+def test_an_osv_pypi_identity_outside_the_grammar_is_refused_before_any_send(rig: Rig, identity: dict[str, object], rule: str) -> None:
+    assert rig.open()[0] == 200
+    status, reply = _pypi_batch(rig, [identity])
+    assert (status, reply["rule_id"]) == (400, rule) and rig.transport.calls == []
+
+
+def test_the_gateway_repeats_the_per_name_pypi_deny_and_never_takes_the_pypi_subtree_as_a_maven_group(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fable M1 and M2: `pypi.<name>` denies one Python name; `pypi` and `pypi.*` are never Maven groups."""
+    monkeypatch.setattr(DependencyPolicy, "private_denies", lambda self, group: group == "pypi.corp-billing")
+    assert rig.open()[0] == 200
+    status, reply = _pypi_batch(rig, [{"name": "idna", "version": "3.10"}, {"name": "corp-billing", "version": "1.0"}])
+    assert (status, reply["rule_id"]) == (403, "private_group")
+    for group in ("pypi", "pypi.requests"):
+        status, reply = rig.model(group, "requests", "2.32.3")
+        assert (status, reply["rule_id"]) == (403, "reserved_group")
+    assert rig.transport.calls == []
+
+
+def test_an_osv_pypi_batch_is_bounded_and_an_osv_pypi_action_is_not_a_maven_route_action(rig: Rig) -> None:
+    assert rig.open()[0] == 200
+    assert _pypi_batch(rig, [])[1]["rule_id"] == "batch_malformed"
+    assert _pypi_batch(rig, [{"name": "idna", "version": "3.10"}] * (dr.MAX_OSV_BATCH + 1))[1]["rule_id"] == "batch_malformed"
+    body = {"action": "osv_batch_pypi", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "identities": []}
+    assert rig.post(MAVEN_ROUTE, body)[1]["rule_id"] == "action_malformed"
+    assert rig.transport.calls == []
+
+
+def pypi_page(name: str = "requests", **releases: list[dict[str, object]]) -> bytes:
+    """A PyPI JSON page in the legacy shape the plan's seam reads; each file carries what PyPI's does, URL included."""
+    files = {version.replace("_", "."): entries for version, entries in releases.items()}
+    return json.dumps({"info": {"name": name, "version": "x"}, "releases": files, "urls": [], "vulnerabilities": []}).encode()
+
+
+def pypi_file(*, yanked: bool = False) -> dict[str, object]:
+    return {"filename": "x.whl", "url": "https://files.pythonhosted.org/x.whl", "yanked": yanked, "yanked_reason": "secret why"}
+
+
+def test_a_pypi_publication_returns_only_versions_and_their_state(rig: Rig) -> None:
+    """Fable M4: a version is yanked only when it has files and all are; no file, URL or yank reason leaves the Gateway;
+    a version outside the canonical grammar is counted, never shown."""
+    page = pypi_page(
+        **{
+            "2_32_3": [pypi_file(), pypi_file(yanked=True)],
+            "2_32_0": [pypi_file(yanked=True)],
+            "2_0_0": [],
+            "1.0-beta": [pypi_file()],
+        }
+    )
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)], label="pypi")
+    assert rig.open()[0] == 200
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "name": "requests"}
+    for _ in range(2):
+        status, answer = rig.post(PYPI_ROUTE, body)
+        summary = json.loads(base64.b64decode(answer["body_b64"]))
+        assert status == 200 and summary == {
+            "name": "requests",
+            "versions": {"2.32.3": "available", "2.32.0": "yanked", "2.0.0": "no_files"},
+            "dropped": 1,
+        }
+        assert "pythonhosted" not in json.dumps(answer) and "secret why" not in json.dumps(answer)
+    assert len(rig.transport.calls) == 1  # the second is the `pypi` cache kind
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        pypi_page("urllib3", **{"1_0": [pypi_file()]}),  # another project's page
+        b'{"info": {"name": "requests"}, "releases": []}',
+        b"<html>not json</html>",
+    ],
+)
+def test_a_pypi_page_that_is_not_this_projects_is_unknown_and_never_cached(rig: Rig, page: bytes) -> None:
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)] * 2, label="pypi")
+    assert rig.open()[0] == 200
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "name": "requests"}
+    for _ in range(2):
+        status, answer = rig.post(PYPI_ROUTE, body)
+        assert (status, answer["status"], answer["reason"]) == (200, "unknown", "invalid_reply")
+    assert len(rig.transport.calls) == 2
+
+
+def test_a_pypi_publication_repeats_the_name_grammar_and_the_per_name_deny(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DependencyPolicy, "private_denies", lambda self, group: group == "pypi.corp-billing")
+    assert rig.open()[0] == 200
+    common = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000)}
+    assert rig.post(PYPI_ROUTE, {**common, "name": "corp-billing"})[1]["rule_id"] == "private_group"
+    assert rig.post(PYPI_ROUTE, {**common, "name": "Requests"})[1]["rule_id"] == "coordinate_rejected"
+    assert rig.post(MAVEN_ROUTE, {**common, "name": "requests"})[1]["rule_id"] == "action_malformed"
+    assert rig.transport.calls == []
+
+
+def test_a_python_name_the_policy_does_not_list_is_refused_by_the_gateway_itself(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP1 review minor 1: Python has no direct or verified-Central origin, so a signed request for an unlisted name is
+    refused at both handlers before anything is reserved."""
+    monkeypatch.setattr(DependencyPolicy, "publicly_listed", lambda self, group: group == "pypi.idna")
+    assert rig.open()[0] == 200
+    common = {"run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000)}
+    lookup = rig.post(PYPI_ROUTE, {**common, "action": "pypi_publication", "name": "requests"})
+    batch = _pypi_batch(rig, [{"name": "idna", "version": "3.10"}, {"name": "requests", "version": "2.32.3"}])
+    for status, reply in (lookup, batch):
+        assert (status, reply["rule_id"], reply["sends"]) == (403, "unlisted_name", 0)
+    assert rig.transport.calls == []
+
+
+# Plan 12.18 Task 5: the archive (JAR) action
+
+
+def _jar(entries: dict[str, bytes], *, pad: int = 0) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for name, data in {**entries, **({"pad.bin": b"\0" * pad} if pad else {})}.items():
+            archive.writestr(zipfile.ZipInfo(name), data)
+    return out.getvalue()
+
+
+LIB = ("com.fasterxml.jackson.core", "jackson-core", "2.20.0")
+SMALL_JAR = _jar({"com/fasterxml/jackson/core/JsonFactory.class": b"one"})
+
+
+def _archive_url(group: str = LIB[0], artifact: str = LIB[1], version: str = LIB[2]) -> str:
+    return _central(group, artifact, version).removesuffix(".pom") + ".jar"
+
+
+def _serve_jar(rig: Rig, jar: bytes, *, sidecar: bytes | None = None, url: str = "", status: int = 200, sidecar_status: int = 200) -> str:
+    url = url or _archive_url()
+    controls = [
+        *CONTROLS,
+        ("GET", url, None, status, jar),
+        ("GET", url + ".sha1", None, sidecar_status, _sha1(jar) if sidecar is None else sidecar),
+    ]
+    rig.transport.inner = FixtureTransport.controls(controls, label="test controls")
+    return url
+
+
+def _archive(rig: Rig, identity: tuple[str, str, str] = LIB, **extra: object):
+    body = {
+        "action": "archive",
+        "run_id": "a" * 32,
+        "deadline_utc": dr.format_utc(rig.clock[0] + 5_000),
+        "group": identity[0],
+        "artifact": identity[1],
+        "version": identity[2],
+        **extra,
+    }
+    return rig.post(MAVEN_ROUTE, body)
+
+
+def _entries(rig: Rig) -> dict[str, str]:
+    client = rig.routes.cache._client
+    assert isinstance(client, InMemoryCacheClient)
+    return client.values
+
+
+def test_a_jar_over_one_mebibyte_is_reduced_to_facts_and_its_bytes_are_never_kept(rig: Rig) -> None:
+    jar = _jar({"com/fasterxml/jackson/core/JsonFactory.class": b"one"}, pad=1024 * 1024 + 1)
+    url = _serve_jar(rig, jar)
+    rig.open()
+    status, reply = _archive(rig)
+    assert (status, reply["status"], reply["source"], reply["sends"]) == (200, "verified", "central", 2)
+    assert reply["sha256"] == hashlib.sha256(jar).hexdigest()
+    facts = base64.b64decode(reply["body_b64"])
+    assert reply["facts_sha256"] == hashlib.sha256(facts).hexdigest()
+    assert set(load_facts(facts).classes) == {"com.fasterxml.jackson.core"}
+    assert rig.transport.calls == [url + ".sha1", url]  # the sidecar first: an unusable one costs no JAR
+    assert (_run(rig)["ops"], _run(rig)["sends"]) == ("1", "2")
+    assert all(len(value) < 10_000 for value in _entries(rig).values())
+    status, again = _archive(rig)
+    assert (again["status"], again["source"], again["sends"], again["body_b64"]) == ("verified", "cache", 0, reply["body_b64"])
+    assert (_run(rig)["ops"], _run(rig)["sends"]) == ("1", "2") and len(rig.transport.calls) == 2
+
+
+def test_a_restarted_gateway_serves_the_stored_facts_without_a_send(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    first = _archive(rig)[1]
+    calls = len(rig.transport.calls)
+    later = replace(rig.routes, cache=DependencyCache(client=rig.routes.cache._client, wall_ms=lambda: rig.clock[0] + 90 * 86_400_000))
+    server, thread = _serve(later, replace(_config(), dependency_attestation=later.attestation))
+    try:
+        restarted = Rig(server.server_address[1], later, rig.transport, rig.scripts, rig.clock)
+        reply = _archive(restarted)[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert (reply["source"], reply["sha256"], reply["body_b64"]) == ("cache", first["sha256"], first["body_b64"])
+    assert len(rig.transport.calls) == calls
+
+
+@pytest.mark.parametrize("version", ["1.0-SNAPSHOT", "1.0-snapshot", "LATEST", "RELEASE", "1.0-20261221.101500-3", "SNAPSHOT"])
+def test_a_version_that_names_no_fixed_release_is_refused_before_a_charge(rig: Rig, version: str) -> None:
+    rig.open()
+    status, reply = _archive(rig, (LIB[0], LIB[1], version))
+    assert (status, reply["rule_id"]) == (400, "release_required")
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize("version", ["[1.0,2.0)", "1.0,2.0", "(,1.0]", "../1.0", "${v}"])
+def test_a_version_range_or_expression_is_refused_before_a_charge(rig: Rig, version: str) -> None:
+    rig.open()
+    status, reply = _archive(rig, (LIB[0], LIB[1], version))
+    assert (status, reply["rule_id"]) == (400, "coordinate_rejected")
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize(
+    "extra", [{"url": "https://evil.test/a.jar"}, {"filename": "a-sources.jar"}, {"classifier": "sources"}, {"cache_only": True}]
+)
+def test_the_caller_supplies_a_coordinate_and_nothing_else(rig: Rig, extra: dict[str, object]) -> None:
+    rig.open()
+    assert _archive(rig, **extra)[1]["rule_id"] == "action_malformed"
+    assert rig.transport.calls == []
+
+
+def test_a_private_or_python_group_never_reaches_the_archive_host(rig: Rig) -> None:
+    rig.open()
+    assert _archive(rig, ("com.acme.billing", "core", "1.0"))[1]["rule_id"] == "private_group"
+    assert _archive(rig, ("pypi.requests", "core", "1.0"))[1]["rule_id"] == "reserved_group"
+    assert rig.transport.calls == [] and _run(rig)["ops"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("served", "reason", "calls"),
+    [
+        ({"sidecar_status": 404}, "sidecar_unusable", 1),
+        ({"sidecar": b"not a digest"}, "sidecar_unusable", 1),
+        ({"sidecar": b"0" * 40}, "sidecar_mismatch", 2),
+        ({"status": 404}, "http_404", 2),
+        ({"status": 302}, "http_302", 2),
+        ({"jar": b"<html>gone</html>"}, "archive_malformed", 2),
+        ({"jar": SMALL_JAR[:-1]}, "archive_malformed", 2),
+    ],
+)
+def test_an_unusable_jar_is_unknown_and_leaves_no_entry(rig: Rig, served: dict[str, object], reason: str, calls: int) -> None:
+    _serve_jar(rig, served.pop("jar", SMALL_JAR), **served)  # type: ignore[arg-type]
+    rig.open()
+    before = dict(_entries(rig))
+    status, reply = _archive(rig)
+    assert (status, reply["status"], reply["reason"]) == (200, "unknown", reason)
+    assert len(rig.transport.calls) == calls and _entries(rig) == before
+    assert "body_b64" not in reply
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "reason"), [("MAX_ENTRIES", 0, "archive_too_many_entries"), ("MAX_FACTS_BYTES", 10, "facts_too_large")]
+)
+def test_an_archive_past_a_cap_is_unknown_and_leaves_no_entry(rig: Rig, monkeypatch, name: str, value: int, reason: str) -> None:
+    monkeypatch.setattr(archive_facts, name, value)
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    assert _archive(rig)[1]["reason"] == reason
+    assert _entries(rig) == {}
+
+
+def test_cancellation_between_the_sidecar_and_the_jar_stops_before_the_jar(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    exchange = rig.transport.exchange
+
+    def cancelling(destination: Destination, *, deadline: float) -> Reply:
+        reply = exchange(destination, deadline=deadline)
+        rig.routes.state.cancel(run_id="a" * 32, incarnation=rig.routes.attestation.incarnation, deadline_ms=rig.clock[0] + 5_000)
+        return reply
+
+    rig.transport.exchange = cancelling  # type: ignore[method-assign]
+    status, reply = _archive(rig)
+    assert (status, reply["rule_id"]) == (403, "cancelled")
+    assert len(rig.transport.calls) == 1 and _entries(rig) == {}
+
+
+def test_the_send_cap_stops_before_the_jar(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    _run(rig)["sends"] = str(POLICY.max_sends_per_run - 1)
+    status, reply = _archive(rig)
+    assert (status, reply["rule_id"], len(rig.transport.calls)) == (429, "sends_cap", 1)
+
+
+def _keys(rig: Rig, part: str) -> list[str]:
+    return [key for key in _entries(rig) if part in key]
+
+
+@pytest.mark.parametrize("damage", ["", "not base64!", base64.b64encode(b'{"schema":"x"}').decode()])
+def test_damaged_facts_are_a_miss_and_are_replaced_from_the_same_jar(rig: Rig, damage: str) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    good = _archive(rig)[1]
+    (content,) = _keys(rig, ":jar:")
+    _entries(rig)[content] = damage
+    again = _archive(rig)[1]
+    assert (again["source"], again["body_b64"]) == ("central", good["body_b64"])
+    assert _archive(rig)[1]["source"] == "cache"
+
+
+@pytest.mark.parametrize("damage", ["", "x", "0" * 64, ":".join(["0" * 64] * 2)])
+def test_a_damaged_pointer_never_serves_another_jars_facts(rig: Rig, damage: str) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    good = _archive(rig)[1]
+    (pointer,) = _keys(rig, "jarptr:")
+    _entries(rig)[pointer] = damage
+    reply = _archive(rig)[1]
+    if damage.count(":") == 1:  # a well-formed pointer to another digest: this JAR differs from the recorded original
+        assert (reply["status"], reply["reason"]) == ("unknown", "artifact_digest_drift")
+    else:
+        assert (reply["status"], reply["body_b64"]) == ("verified", good["body_b64"])
+
+
+def test_a_changed_jar_is_reported_as_drift_and_its_coordinate_is_left_alone_for_a_day(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    original = _archive(rig)[1]
+    (content,) = _keys(rig, ":jar:")
+    kept = _entries(rig).pop(content)
+    _serve_jar(rig, _jar({"com/fasterxml/jackson/core/Other.class": b"two"}))
+    drifted = _archive(rig)[1]
+    assert (drifted["status"], drifted["reason"], "body_b64" in drifted) == ("unknown", "artifact_digest_drift", False)
+    (quarantine,) = _keys(rig, "quarantine:jar:")
+    assert rig.routes.cache._client.expiry_ms[quarantine] == 24 * 3_600_000  # type: ignore[attr-defined]
+    calls = len(rig.transport.calls)
+    assert _archive(rig)[1]["reason"] == "artifact_digest_drift" and len(rig.transport.calls) == calls  # nothing is sent meanwhile
+    _entries(rig)[content] = kept
+    served = _archive(rig)[1]
+    assert (served["status"], served["sha256"], served["drift"]) == ("verified", original["sha256"], True)
+    del _entries(rig)[quarantine]
+    assert "drift" not in _archive(rig)[1]
+
+
+def test_other_bytes_are_drift_even_when_they_are_no_archive(rig: Rig) -> None:
+    """The projection error was returned first, so nothing was quarantined and the release was fetched again (Codex on Task 5)."""
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    original = _archive(rig)[1]
+    (content,) = _keys(rig, ":jar:")
+    kept = _entries(rig).pop(content)
+    _serve_jar(rig, b"no archive at all")
+    reply = _archive(rig)[1]
+    assert (reply["status"], reply["reason"]) == ("unknown", "artifact_digest_drift")
+    assert len(_keys(rig, "quarantine:jar:")) == 1
+    calls = len(rig.transport.calls)
+    assert _archive(rig)[1]["reason"] == "artifact_digest_drift" and len(rig.transport.calls) == calls
+    _entries(rig)[content] = kept
+    assert (_archive(rig)[1]["sha256"], _archive(rig)[1]["drift"]) == (original["sha256"], True)
+
+
+def test_a_race_that_stored_another_jar_first_serves_that_original_and_says_so(rig: Rig) -> None:
+    _serve_jar(rig, SMALL_JAR)
+    rig.open()
+    exchange = rig.transport.exchange
+    other = _jar({"com/fasterxml/jackson/core/Other.class": b"two"})
+    first = archive_facts.dump_facts(archive_facts.project_archive(other))
+
+    def racing(destination: Destination, *, deadline: float) -> Reply:
+        if destination.path.endswith(".jar"):
+            assert rig.routes.cache.fill_archive(*LIB, hashlib.sha256(other).hexdigest(), first) == "filled"
+        return exchange(destination, deadline=deadline)
+
+    rig.transport.exchange = racing  # type: ignore[method-assign]
+    reply = _archive(rig)[1]
+    assert (reply["status"], reply["sha256"], reply["drift"]) == ("verified", hashlib.sha256(other).hexdigest(), True)
+    assert base64.b64decode(reply["body_b64"]) == first

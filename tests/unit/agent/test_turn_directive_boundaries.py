@@ -19,6 +19,7 @@ import pytest
 from optimus.acp.lifecycle import DirectiveKind, StartLease, TurnControl
 from optimus.acp.settlement import EffectState
 from optimus.agent import tools as agent_tools
+from optimus.agent.directives import bind_write_base
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import InMemoryAgentStateStore
@@ -292,9 +293,13 @@ def test_a_guard_refused_read_before_write_suppresses_the_write_and_tests(tmp_pa
     (tmp_path / "secrets").mkdir()
     credential = tmp_path / "secrets" / "example.py"
     credential.write_text("KEY=value\n", encoding="utf-8")
+    (tmp_path / "alias").mkdir()
+    (tmp_path / "alias" / "example.py").write_text("old\n", encoding="utf-8")
     control = _RecordingControl()
     shell = _Shell(control)
     runner, request = _approved(tmp_path, "WRITE alias/example.py\nnew\nTEST pytest -q", shell)
+    (tmp_path / "alias" / "example.py").unlink()
+    (tmp_path / "alias").rmdir()
     directory_alias(tmp_path / "alias", tmp_path / "secrets")
 
     result = runner.run(request, operation_control=control)
@@ -412,7 +417,8 @@ def test_runs_without_a_control_keep_their_behavior(tmp_path: Path) -> None:
 def test_unreachable_pre_approved_branch_threads_the_control(tmp_path: Path) -> None:
     """``_finish_agent_planning``'s approved branch is unreachable through ``run()``: every approved
     Agent request takes the stored-plan path. Its wiring is still pinned so a future caller is exact."""
-    (tmp_path / "example.py").write_text("old\n", encoding="utf-8")
+    (tmp_path / "example.py").write_bytes(b"old\n")
+    source = hashlib.sha256(b"old\n").hexdigest()
     control = _RecordingControl()
     shell = _Shell(control)
     runner = AgentRunner(
@@ -421,7 +427,7 @@ def test_unreachable_pre_approved_branch_threads_the_control(tmp_path: Path) -> 
         state_store=InMemoryAgentStateStore(),
         shell_runner=shell,
     )
-    plan_hash = hashlib.sha256(WRITE_THEN_TEST.encode("utf-8")).hexdigest()
+    plan_hash = hashlib.sha256(bind_write_base(WRITE_THEN_TEST, base=source).encode("utf-8")).hexdigest()
     request = AgentRunRequest(
         run_id="run-1",
         session_id="sess-1",
@@ -445,6 +451,7 @@ def test_unreachable_pre_approved_branch_threads_the_control(tmp_path: Path) -> 
         planning_turns=1,
         provider="test",
         operation_control=control,
+        whole_file_sha256s={"example.py": source},
     )
 
     assert result.status is AgentRunStatus.COMPLETED
@@ -490,12 +497,13 @@ def test_a_mixed_target_is_a_typed_refusal_before_any_test(tmp_path: Path) -> No
 
 def test_the_unreachable_pre_approved_branch_refuses_the_same_way(tmp_path: Path) -> None:
     (tmp_path / "example.py").write_bytes(b"a\r\nb\n")
+    source = hashlib.sha256(b"a\r\nb\n").hexdigest()
     control = _RecordingControl()
     shell = _Shell(control)
     runner = AgentRunner(
         gateway_client=_PlanGateway(WRITE_THEN_TEST), model="test-model", state_store=InMemoryAgentStateStore(), shell_runner=shell
     )
-    plan_hash = hashlib.sha256(WRITE_THEN_TEST.encode("utf-8")).hexdigest()
+    plan_hash = hashlib.sha256(bind_write_base(WRITE_THEN_TEST, base=source).encode("utf-8")).hexdigest()
     request = AgentRunRequest(
         run_id="run-1",
         session_id="sess-1",
@@ -519,6 +527,7 @@ def test_the_unreachable_pre_approved_branch_refuses_the_same_way(tmp_path: Path
         planning_turns=1,
         provider="test",
         operation_control=control,
+        whole_file_sha256s={"example.py": source},
     )
 
     assert (result.status, result.stop_reason, result.output_text) == (AgentRunStatus.FAILED, "WRITE_LINE_ENDINGS_MIXED", _REFUSAL_TEXT)
@@ -575,7 +584,7 @@ def test_the_refusal_never_denies_an_earlier_mcp_effect(tmp_path: Path) -> None:
     (tmp_path / "example.py").write_bytes(b"a\r\nb\n")
     service = _ApprovingMcp()
     runner = AgentRunner(
-        gateway_client=_ScriptedPlans("MCP_CALL tools write {}", WRITE_THEN_TEST),
+        gateway_client=_ScriptedPlans("MCP_CALL tools write {}", "OBSERVE: the file\nREAD: example.py#bytes=0:5\n", WRITE_THEN_TEST),
         model="test-model",
         state_store=InMemoryAgentStateStore(),
         shell_runner=_Shell(),

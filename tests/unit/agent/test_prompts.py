@@ -92,7 +92,7 @@ def test_multi_turn_prompt_marks_initial_context_ephemeral_and_requires_complete
         remaining_wall_clock_minutes=30,
         initial_workspace_context="--- target.py ---\noriginal\n",
     )
-    assert MULTI_TURN_PLANNER_PROMPT_VERSION.endswith("2026-12-05-p721-quoted-test-paths")  # #721, after #711, #512, #407 and #410
+    assert MULTI_TURN_PLANNER_PROMPT_VERSION.endswith("2026-12-22-p258-whole-file-overwrite")  # #258, after #721, #711, #512, #407 and #410
     assert "available on planning turn 1 only" in prompt
     assert "will not be carried to planning turn 2" in prompt
     assert "request every raw byte range" in prompt
@@ -181,10 +181,11 @@ def test_both_grammars_state_the_write_line_ending_rule():
         assert "Optimus writes them in the existing file's line-ending style (LF for a new file)" in prompt
         assert "the body's last line ends the way the existing file's last line did" in prompt
         assert "A file with mixed line endings is refused." in prompt
+        assert "A WRITE over an existing file is refused unless" in prompt  # #258
         assert "One empty line directly before the next directive separates it from the body" in prompt
     assert "apart from line endings, as described above" in single
-    assert AGENT_PLANNER_PROMPT_VERSION.endswith("2026-12-05-p721-quoted-test-paths")  # #721 bumped it after #711 and #410
-    assert MULTI_TURN_PLANNER_PROMPT_VERSION.endswith("2026-12-05-p721-quoted-test-paths")  # #721 adds the spaced TEST example
+    assert AGENT_PLANNER_PROMPT_VERSION.endswith("2026-12-22-p258-whole-file-overwrite")  # #258 bumped it after #721, #711 and #410
+    assert MULTI_TURN_PLANNER_PROMPT_VERSION.endswith("2026-12-22-p258-whole-file-overwrite")  # #258 adds the overwrite rule
 
 
 def test_a_read_block_names_the_files_line_endings():

@@ -156,6 +156,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "100")
             self.end_headers()
             self.wfile.write(b"cut")
+        elif self.mode == "jar":
+            self.send_response(200)
+            self.send_header("Content-Length", str(2 * 1024 * 1024))
+            self.end_headers()
+            self.wfile.write(b"j" * 2 * 1024 * 1024)
+        elif self.mode == "over_archive":
+            self.send_response(200)
+            self.send_header("Content-Length", str(df.MAX_ARCHIVE_BYTES + 1))
+            self.end_headers()
         elif self.mode in {"stall_sized", "stall_unsized"}:
             self.send_response(200)
             if self.mode == "stall_sized":
@@ -446,3 +455,64 @@ def test_each_address_gets_its_share_and_the_attempt_ends_with_the_budget(monkey
     with pytest.raises(TimeoutError):
         df._connect("repo1.maven.org", 4.0)
     assert timeouts == [2.0, 2.0] and clock[0] == 104.0
+
+
+# Plan 12.18 Task 5: the archive limit and its attempt time
+
+JAR = "/maven2/a/b/1/b-1.jar"
+
+
+def test_only_a_central_jar_may_ask_for_the_archive_limit() -> None:
+    assert df.MAX_ARCHIVE_BYTES == 32 * 1024 * 1024
+    jar = _get(path=JAR, limit=df.MAX_ARCHIVE_BYTES)
+    assert jar.attempt_seconds == df.ARCHIVE_ATTEMPT_SECONDS > df.ATTEMPT_SECONDS
+    assert _get().attempt_seconds == _get(limit=df.MAX_SIDECAR_BYTES).attempt_seconds == 3.0
+    for host, path in (
+        ("repo1.maven.org", "/maven2/a/b/1/b-1.pom"),
+        ("repo1.maven.org", JAR + ".sha1"),
+        ("api.osv.dev", JAR),
+        ("start.spring.io", JAR),
+        ("spring.io", JAR),
+        ("docs.spring.io", JAR),
+    ):
+        with pytest.raises(df.FetchStop, match="destination_refused"):
+            df.destination(method="GET", host=host, path=path, allowed_hosts=CLOSED_HOSTS, accept="*/*", limit=df.MAX_ARCHIVE_BYTES)
+    for extra in ({"method": "POST", "body": b"{}"}, {"method": "GET", "query": (("a", "b"),)}):
+        with pytest.raises(df.FetchStop, match="destination_refused"):
+            df.destination(host="repo1.maven.org", path=JAR, allowed_hosts=ALLOWED, accept="*/*", limit=df.MAX_ARCHIVE_BYTES, **extra)  # type: ignore[arg-type]
+
+
+def test_each_attempt_gets_its_destinations_own_time_inside_the_deadline() -> None:
+    seen: list[float] = []
+
+    class Slow:
+        def exchange(self, destination: df.Destination, *, deadline: float) -> df.Reply:
+            seen.append(deadline)
+            raise df.FetchStop("deadline", transient=True)
+
+    for target in (_get(), _get(path=JAR, limit=df.MAX_ARCHIVE_BYTES)):
+        with pytest.raises(df.FetchStop):
+            df.fetch(Slow(), target, deadline=1_000.0, reserve=lambda: None, clock=lambda: 0.0)
+    assert seen == [3.0] * 3 + [df.ARCHIVE_ATTEMPT_SECONDS]  # the same link would not carry the JAR the next time
+
+
+def test_a_jar_over_one_mebibyte_arrives_whole(server) -> None:
+    server.mode = "jar"
+    reply = df.HttpsTransport().exchange(_get(path=JAR, limit=df.MAX_ARCHIVE_BYTES), deadline=time.monotonic() + 10)
+    assert reply.body == b"j" * 2 * 1024 * 1024
+
+
+def test_a_jar_is_asked_for_again_after_a_failure_that_is_not_its_time() -> None:
+    transport = _Script(df.FetchStop("transport_OSError", transient=True), df.Reply(200, b"jar"))
+    target = _get(path=JAR, limit=df.MAX_ARCHIVE_BYTES)
+    assert df.fetch(transport, target, deadline=time.monotonic() + 30, reserve=lambda: None).body == b"jar"
+
+
+def test_a_jar_past_the_archive_limit_stops_declared_or_streamed(server, monkeypatch: pytest.MonkeyPatch) -> None:
+    server.mode = "over_archive"
+    with pytest.raises(df.FetchStop, match="reply_too_large"):
+        df.HttpsTransport().exchange(_get(path=JAR, limit=df.MAX_ARCHIVE_BYTES), deadline=time.monotonic() + 5)
+    server.mode = "big"
+    monkeypatch.setattr(df, "MAX_ARCHIVE_BYTES", df.MAX_SIDECAR_BYTES)
+    with pytest.raises(df.FetchStop, match="reply_too_large"):
+        df.HttpsTransport().exchange(_get(path=JAR, limit=df.MAX_ARCHIVE_BYTES), deadline=time.monotonic() + 5)

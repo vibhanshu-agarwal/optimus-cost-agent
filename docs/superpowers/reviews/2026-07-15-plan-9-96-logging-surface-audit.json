@@ -9,6 +9,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.acp.__main__:main:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: startup exports only the fixed AttachmentLimitsError message. Numeric inputs and the original cause stay out of stderr. Registry errors use refusal_text, and cleanup diagnostics report the presence of notes without their contents.",
+      "sanitizer": "fixed typed exception message and bounded registry projection",
+      "test_node": "tests/unit/acp/test_configuration_changed_during_launch.py::test_context_attachment_numeric_refusal_keeps_startup_cleanup_and_omits_the_value",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.dependency_impact:ProjectFiles.digest:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: serializes workspace-relative paths and content digests only to digest them for the approval receipt; the text is never stored, returned or logged.",
+      "sanitizer": "not applicable: digest input; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_dependency_impact.py::test_the_projects_files_are_ordered_by_the_listing_alone_and_bound_as_one_set",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "context_engine.index_worker:IndexWorker._release:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection: builds or sends only the wire record, whose schema excludes source bodies; embedding text stays in RAM and reaches only the local embedder.",
@@ -22,6 +38,30 @@
       "rationale": "Inspection: builds or sends only the wire record, whose schema excludes source bodies; embedding text stays in RAM and reaches only the local embedder.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/context_engine/test_code_index.py::test_nothing_from_a_body_comment_or_literal_leaves_the_engine",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.archive_facts:_properties:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: opens one entry of a ZIP archive held in memory for a bounded read; no file system access, no write and no diagnostic body.",
+      "sanitizer": "not applicable: in-memory read; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_archive_facts.py::test_metadata_is_never_expanded_past_its_bound",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.archive_facts:dump_facts:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: canonical bytes of bounded class names, digests and published property names for the Gateway cache; upstream prose and defaults are dropped first, and nothing is logged.",
+      "sanitizer": "not applicable: closed projection; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_archive_facts.py::test_spring_metadata_keeps_names_deprecation_and_replacement_and_never_prose",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.archive_facts:project_archive:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: serializes sorted entry CRCs and sizes only to digest them; the text is never stored, returned or logged.",
+      "sanitizer": "not applicable: digest input; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_archive_facts.py::test_the_order_of_entries_and_how_they_are_compressed_change_no_fact",
       "evidence_tier": "unit"
     },
     {
@@ -526,14 +566,6 @@
       "rationale": "Inspection: AST overmatch. client.info(\"server\") is the Redis INFO command that reads the listener's run_id for #480's identity check, not a logger call; it exports nothing.",
       "sanitizer": "Redis INFO read; no logging",
       "test_node": "tests/unit/acp/test_local_infra.py::test_a_malformed_info_reply_is_refused_as_unconfirmed",
-      "evidence_tier": "unit"
-    },
-    {
-      "key": "optimus.acp.__main__:main:exception_export",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection: startup exports only the fixed AttachmentLimitsError message. Numeric inputs and the original cause stay out of stderr. Registry errors use refusal_text, and cleanup diagnostics report the presence of notes without their contents.",
-      "sanitizer": "fixed typed exception message and bounded registry projection",
-      "test_node": "tests/unit/acp/test_configuration_changed_during_launch.py::test_context_attachment_numeric_refusal_keeps_startup_cleanup_and_omits_the_value",
       "evidence_tier": "unit"
     },
     {
@@ -5017,6 +5049,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "context_engine.native_answers:NativeReport.receipt:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes the report's closed graph only to hash it for an approval's receipt; the text is kept nowhere.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_the_approval_check_reads_again_what_a_native_answer_rests_on",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "context_engine.selection:render_ordinary_turn:json_serialization",
       "policy": "protocol-only",
       "rationale": "Inspection: render_ordinary_turn serializes one committed turn's already-sanitized ordinary text (the host adapter sanitizes before the engine sees it) as the functional unit the history estimator measures and that maintenance input carries to the host's injected summarizer call; the engine persists and logs nothing.",
@@ -5833,6 +5873,78 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m5a2_fresh:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the counts, stops and verdict of a capture of public metadata or of a timing run; no body is printed.",
+      "sanitizer": "counts, public coordinates and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_the_capture_asks_for_each_file_once_and_its_index_loads",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_fresh:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the counts, stops and verdict of a capture of public metadata or of a timing run; no body is printed.",
+      "sanitizer": "counts, public coordinates and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_the_capture_asks_for_each_file_once_and_its_index_loads",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_qualify:_lasting:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the opening record, the journal and the qualification report: names of questions, fields and gates, verdicts, digests and the line that raised an error; no answer's value is in it.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_the_key_opens_once_and_its_report_holds_verdicts_alone",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_qualify:qualify:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the opening record, the journal and the qualification report: names of questions, fields and gates, verdicts, digests and the line that raised an error; no answer's value is in it.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_the_key_opens_once_and_its_report_holds_verdicts_alone",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_settle:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the names of questions and fields, a digest and verdicts while the held-out key is settled; no answer's value is in the report.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_what_no_source_decides_is_one_closed_choice",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_settle:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the names of questions and fields, a digest and verdicts while the held-out key is settled; no answer's value is in the report.",
+      "sanitizer": "question names, field names and verdicts only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2_fresh.py::test_what_no_source_decides_is_one_closed_choice",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_qualify:_open:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the opening record of the sealed answers holds three SHA-256 digests (key, manifest, candidate) and is created once, before the key is read; no answer or question text enters it.",
+      "sanitizer": "digest fields only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_the_key_opens_once_and_its_report_holds_verdicts_alone",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_qualify:qualify:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: a refusal before the opening names each public question with its state and the gates it broke; the sealed answers have not been read at that point.",
+      "sanitizer": "question names, gate names and booleans only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_nothing_is_spent_while_one_condition_of_the_opening_is_open",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_qualify:note:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: one line of the opening's journal: a question's name, its verdict, gates and field names, and the line that raised an error, never its words.",
+      "sanitizer": "question names, gate names and booleans only",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_a_run_that_is_cut_off_after_the_opening_leaves_what_it_scored",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.client_probe:serve:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: the Plan 12.7 stub ACP agent appends its own JSONL journal under the operator-released probe directory; rows carry event names, protocol version, advertised client capabilities and SHA-256 digests of the buffer and disk text, never buffer content or the synthetic canaries.",
@@ -5878,6 +5990,14 @@
       "rationale": "Inspection: writes the journal rows described for Probe.record:file_open; no secret, buffer text or model output exists in the probe.",
       "sanitizer": "event names and synthetic ACP messages only",
       "test_node": "tests/unit/acp/test_memory_notices.py::test_the_probe_answers_without_a_network_and_emits_the_real_cards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_evaluate:pilot:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the pilot report keeps an unprojected form's own reason, the evaluator's fixed text with control names and request URLs from pinned public fixtures; no body, credential or workspace content is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_a_form_that_cannot_be_projected_is_reported_and_the_controls_do_not_run",
       "evidence_tier": "unit"
     },
     {
@@ -7689,6 +7809,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.tools.mutation_tools:_regular_bytes:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "optimus.tools.mutation_tools:_regular_bytes:file_open opens an approved WRITE target read-only, without waiting on a FIFO, to hash the regular file's bytes against the approved state (#258); nothing is written and no diagnostic is persisted.",
+      "sanitizer": "MutationGuard and PreToolGuard authorization; no diagnostic sanitization",
+      "test_node": "tests/unit/tools/test_mutation_tools.py::test_the_bytes_checked_are_the_bytes_converted",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.tools.mutation_tools:_write_refusal:file_open",
       "policy": "safe-by-construction",
       "rationale": "optimus.tools.mutation_tools:_write_refusal:file_open opens an existing approved WRITE target for writing without creating or truncating it, and closes it at once, to keep today's refusals (#691); nothing is written and no diagnostic is persisted.",
@@ -8145,6 +8273,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.archive_conflicts:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch: a fixed quarantine mark under a public release's coordinate, with a 24-hour expiry; no body or diagnostic is stored or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_other_bytes_are_drift_even_when_they_are_no_archive",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_cache:DependencyCache.fill_archive:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes only the bounded facts of a SHA-1-verified public Central JAR under the JAR's SHA-256 key and a pointer to both digests in tool-state Redis; no JAR bytes, request, credential or diagnostic text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_jar_over_one_mebibyte_is_reduced_to_facts_and_its_bytes_are_never_kept",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus_gateway.dependency_cache:DependencyCache.fill_pom:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection: writes only SHA-1-verified public Central POM bytes under their own SHA-256 key and a pointer to that digest in tool-state Redis; no request, credential or diagnostic text.",
@@ -8182,6 +8326,14 @@
       "rationale": "Inspection: serializes only the typed OSV query (package names and versions from checked public coordinates) sent to the closed OSV host; nothing is persisted from it.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_osv_replies_keep_only_validated_ids_and_continuations",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus_gateway.dependency_routes:_pypi_publication:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes only the typed PyPI summary (a checked normalized name, canonical versions and fixed state words) returned to the host; no URL, file name or yank reason is kept, and nothing is persisted from it.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_pypi_publication_returns_only_versions_and_their_state",
       "evidence_tier": "unit"
     },
     {
@@ -8246,6 +8398,102 @@
       "rationale": "Inspection: one fixed warning when a /deps command faults inside the dependency service, naming only the operation (from the fixed operation set) and the exception class; never the message, a traceback, a coordinate or a path.",
       "sanitizer": "constant diagnostic",
       "test_node": "tests/unit/context/test_deps_command.py::test_a_fault_inside_the_service_is_answered_and_logged",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_evaluate:_control_exchanges:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a verified control row's JSON request as sorted compact bytes only to compute its exchange-key digest; nothing is logged or written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_sessions_run_from_verified_bytes_with_the_kit_and_fixtures_gone",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_evaluate:_refuse:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: renders the failing custody checks (check names and fixed fault codes) into a Refused message; no input content, path value or body is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_a_refusal_records_every_failing_pin_before_it_stops",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:rehearsal_transport:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes a rehearsal fixture's reply object into the bytes the fixture transport serves; nothing is logged or written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:capture:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: the manifest and one event per fetch hold only the fixed public URL, HTTP status, a fixed stop reason, byte count, SHA-256, attempt count, UTC times, tool version and the operator's release name; no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:capture:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints one JSON line per fetch with the fixed public URL, status, fixed stop reason, byte count, digest, attempts and time; no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes the verify result (fixed problem texts) and the comparison report of public package coordinates and versions; no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_compare_reports_discrepancies_coverage_freshness_and_leaves_the_decision_open",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints the verify result as one JSON line of fixed problem texts; no file content, body or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_records_the_release_and_a_digest_per_reply_and_verify_checks_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:_bounded:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: opens one capture file read-only, to read at most the reply cap; nothing is logged or written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_reads_each_capture_file_once_and_never_past_its_cap",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: creates the comparison report named by --report, exclusively; it holds public package coordinates and versions, no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_reads_each_capture_file_once_and_never_past_its_cap",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:main:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: writes the comparison report to the file just created exclusively for --report; it holds public package coordinates and versions, no reply body, header or credential.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_reads_each_capture_file_once_and_never_past_its_cap",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:refuse:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: serializes one of the fixed refusal reasons; no input value is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_never_sends_without_a_release",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5a2_depsdev:refuse:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: prints one of the fixed refusal reasons; no input value is included.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_never_sends_without_a_release",
       "evidence_tier": "unit"
     },
     {
@@ -8382,6 +8630,158 @@
       "rationale": "Inspection: returns a registry refusal's text only for the two codes whose detail is the override's file name, and the code alone for every other refusal, because those details can quote the file (#726). The two file-name cases are proven by test_a_launch_refuses_a_configuration_it_cannot_read and test_a_registry_override_that_is_not_utf8_is_refused_by_name.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/acp/test_config_reader_refusals.py::test_a_registry_override_value_yaml_cannot_convert_is_refused_without_the_value",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._keep_absent:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes a published POM of the run's own Maven repository back into it, with a path in the run's scratch folder for each outside file it names; not a log, and removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_the_run_goes_on_as_if_the_file_were_absent_whatever_appears",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._own_files:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes the person's own Maven settings, or Gradle properties and init scripts, unchanged into the scratch folder of one run; not a log, and removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_gradle_gets_a_home_of_its_own",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._publish:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes one closed report (coordinates, versions, scopes, digests and a UTC time) that the projection's grammar has already checked; no path, tool output or message.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_only_a_whole_attributable_run_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._publish:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when a report could not be kept, with the exception's type name only; never its text, a key or a coordinate.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_and_answers_nothing",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._publish:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes that one digest-prefixed report to the host's own Redis, never through the Gateway and never to a log.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_only_a_whole_attributable_run_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._run_in:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): creates the file in the run's scratch folder that takes the tool's own output, so none is held in memory; it is read once, bounded, for Maven's plugin check, never shown or logged, and removed with the folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._run_in:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes package names and versions from this project's uv lock for the host's own import script, in the run's scratch folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks._run_in:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes the host's fixed scripts and that lock projection into the run's scratch folder, which is removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.configurations:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when the kept reports could not be read, with the exception's type name only.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_for_gradle_too",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.copy:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): creates one admitted workspace file in the run's scratch folder, which is removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.copy:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes that file's own bytes into the scratch copy; not a log.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_bound_recipe_runs_on_a_copy_that_is_gone_afterwards",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:NativeChecks.report:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when the kept reports could not be read, with the exception's type name only.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_damaged_or_unreachable_store_is_said_and_answers_nothing",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): serializes the binding's manifest only to hash it; the text is kept nowhere.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_nothing_starts_once_anything_bound_has_changed",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_listing:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes Maven's own notes on where cached files came from (file and repository names) into the run's scratch folder, for Maven to read; not a log, and removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_tool_finds_what_was_approved_and_nothing_that_came_later",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_new:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): creates one such copy in the run's scratch folder, which is removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_tool_finds_what_was_approved_and_nothing_that_came_later",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_plain:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): the one place this module opens a file to read it: the tool's report or log in the run's scratch folder, or a tool or settings file. It is hashed or parsed under a size limit, never shown or logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_report_that_grows_after_it_was_looked_at_is_still_cut",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_read_through:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): writes the bytes of what can change in the tool's caches into the run's scratch folder, for the tool to read instead of the live ones; not a log, and removed when the run ends.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_tool_finds_what_was_approved_and_nothing_that_came_later",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.context.dependency_native:_remove:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): one fixed warning when a run's scratch folder could not be removed: the exception's type name, its error number and that folder's own random name; no workspace path or file name.",
+      "sanitizer": "constant diagnostic",
+      "test_node": "tests/unit/context/test_dependency_native.py::test_a_copy_that_cannot_be_removed_is_said",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.redis.runtime:NativeReportStore.write:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.18 Task 7): stores one closed native report under a hashed key with a 30-day expiry on the host's own Redis; no path, tool output or message.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/redis/test_runtime.py::test_native_reports_are_whole_text_values_that_expire",
       "evidence_tier": "unit"
     }
   ]

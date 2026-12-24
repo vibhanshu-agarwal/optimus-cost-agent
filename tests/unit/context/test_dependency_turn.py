@@ -5,15 +5,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from context_engine.dependency_evidence import load_support
-from optimus.context.dependency_service import DependencyService, workspace_reader
+from optimus.context.dependency_service import DependencyService, project_reader, workspace_reader
 from optimus.context.dependency_turn import (
     SECTION_FOOTER,
     SECTION_HEADER,
@@ -21,6 +25,7 @@ from optimus.context.dependency_turn import (
     SECTION_MAX_TOKENS,
     DependencyTurn,
     bind_dependency_digest,
+    parse_operation,
     receipt_id,
     verify_receipt,
     wants_dependencies,
@@ -28,7 +33,23 @@ from optimus.context.dependency_turn import (
 from optimus.guardrails.file_policy import FilePolicy
 from optimus.guardrails.permissions import ExecutionMode
 from optimus_gateway import dependency_routes as dr
-from tests.unit.context.test_dependency_service import TODAY, World, controls, dep, pom, workspace, world
+from tests.unit.context.test_dependency_service import (
+    APP,
+    GRADLE_FILES,
+    PROJECT,
+    PYPI_FILES,
+    TODAY,
+    UV_FILES,
+    UV_LINUX,
+    World,
+    controls,
+    dep,
+    impact_world,
+    pom,
+    pypi_lookup_world,
+    workspace,
+    world,
+)
 from tests.unit.optimus_gateway.test_dependency_routes import NOW_MS
 
 NOW = datetime.fromtimestamp(NOW_MS / 1000, tz=UTC)  # the fixture Gateway's wall clock: every observation carries it
@@ -40,9 +61,15 @@ def online() -> Iterator[World]:
     yield from world(controls())
 
 
-def service(world: World, root: Path) -> DependencyService:
+@pytest.fixture
+def with_jars() -> Iterator[World]:
+    yield from impact_world()
+
+
+def service(world: World, root: Path, native: Any = None) -> DependencyService:
     support = load_support((Path(dr.__file__).parent / "dependency_sources" / "spring_support.json").read_bytes())
-    return DependencyService(client=world.client, policy=FilePolicy(root), support=support, today=lambda: TODAY, now=lambda: NOW)
+    policy = FilePolicy(root)
+    return DependencyService(client=world.client, policy=policy, support=support, today=lambda: TODAY, now=lambda: NOW, native=native)
 
 
 def tokens(text: str) -> int:
@@ -63,6 +90,10 @@ def tokens(text: str) -> int:
         ("List the starters in the onboarding doc", False),
         ("Upgrade the Spring starters", True),
         ("Which artifacts does this library pull in?", True),
+        ("Why does this project depend on dev.firgrove.sample:needle?", True),  # #865, the acpx-m5a-4 question
+        ("Which modules depends on spring-web?", True),
+        ("Does the controller depend on an injected service?", False),  # #865: injection still wins
+        ("This class depends on dependency injection", False),
     ],
 )
 def test_only_an_explicit_dependency_question_asks_for_metadata(prompt: str, wanted: bool) -> None:
@@ -99,9 +130,13 @@ def test_deps_lines_return_typed_blocks_and_a_refused_line_sends_nothing(online:
     turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
     text, lookup = turn.run("lookup org.x:a")
     # a lookup binds the workspace files that decided which names are local (CP2 Fable review of 4a3a9bb, 2)
-    assert lookup is not None and lookup.operation == "lookup" and set(lookup.inputs) == {"pom.xml"} and lookup.text == text
+    # and the Gradle settings and build files, which name Gradle projects (Plan 12.18 Task 2)
+    names = {"pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"}
+    assert lookup is not None and lookup.operation == "lookup" and set(lookup.inputs) == names and lookup.text == text
     _, why = turn.run("why org.x:a")
-    assert why is not None and why.phase == "explicit" and set(why.inputs) == {"pom.xml"} and why.module == "com.acme:app:1"
+    # a module block also binds the Gradle build paths that made it a Maven module (Plan 12.18 Task 2)
+    assert why is not None and why.phase == "explicit" and why.module == "com.acme:app:1"
+    assert set(why.inputs) == names | {"pyproject.toml", "uv.lock"}  # and a uv project's files (Plan 12.18 Task 3)
     sent = len(online.sent())
     for argument in ("install org.x:a", "lookup ../etc/passwd", "why org.x:a extra", "diff org.x:a", "why org.x:a prerelease",
                      "lookup org.x:a module=app", "lookup " + "g" * 121 + ":a", "diff org.x:a " + "1" * 49):  # fmt: skip
@@ -130,6 +165,50 @@ def test_the_receipt_holds_only_dispatched_blocks_and_is_verified_offline(online
     assert svc.verify(receipt) is None and len(online.sent()) == sent  # after the run ended, with no Gateway call
     (root / "pom.xml").write_bytes(pom("com.acme:app:1", deps=dep("org.x:a:2")))
     assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_gradle_build_added_after_a_maven_block_needs_fresh_planning(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 2: the ecosystem decision is bound, so a module that became ambiguous is never approved as Maven."""
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a")
+    assert why is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "build.gradle").write_bytes(b"dependencies {}\n")
+    assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_uv_project_added_after_a_maven_block_needs_fresh_planning(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 3: a module that became ambiguous with a uv project is never approved as Maven."""
+    root = workspace(tmp_path)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    _, why = turn.run("why org.x:a")
+    assert why is not None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "pyproject.toml").write_bytes(b"[project]\nname = 'x'\n")
+    (root / "uv.lock").write_bytes(b"version = 1\n")
+    assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_deps_line_selects_the_gradle_module_and_binds_its_files(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 2: `module=gradle:.` passes the shared grammar; its block binds the build, catalog and lock."""
+    turn = service(online, workspace(tmp_path, {**GRADLE_FILES, "pom.xml": APP})).turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, ambiguous = turn.run("inventory")
+    assert ambiguous is not None and "ecosystem_ambiguous" in text and "gradle:." in text
+    text, block = turn.run("inventory module=gradle:.")
+    assert block is not None and "[basis: lock]" in text and "[basis: native-only]" in text
+    for path in ("build.gradle", "gradle/libs.versions.toml", "gradle.lockfile"):
+        assert block.inputs[path] == hashlib.sha256(GRADLE_FILES[path]).hexdigest()
+    assert block.module is None and block.models == {}  # no Maven estimate stands behind a Gradle block
+    _, why = turn.run("why org.x:a module=gradle:.")
+    assert why is not None and why.text.startswith("deps.why: failed")
+    assert online.sent() == []
 
 
 def test_an_input_no_dispatched_block_read_never_refuses(online: World, tmp_path: Path) -> None:
@@ -163,7 +242,7 @@ def test_evidence_past_its_validity_limit_or_under_another_policy_needs_fresh_pl
     limits = {s["valid_until"] for b in json.loads(receipt)["blocks"].values() for s in b["sources"]}
     assert limits == {(NOW + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")}  # OSV's ceiling from when it was observed
     read = workspace_reader(FilePolicy(root))
-    check = lambda now, policy=svc.policy_digest: verify_receipt(receipt, read=read, policy_digest=policy, now=now)  # noqa: E731
+    check = lambda now, policy=svc.policy_digest: verify_receipt(receipt, read=read, policy_digest=policy, now=lambda: now)  # noqa: E731
     assert check(NOW + timedelta(hours=5)) is None
     assert check(NOW + timedelta(hours=6)) == "dependency.evidence_expired"
     assert check(NOW, "0" * 64) == "dependency.policy_changed"
@@ -212,14 +291,14 @@ def test_an_all_clear_advisory_answer_is_cited_with_its_time_so_it_expires() -> 
     )
     result = advisories_result(coverage)
     assert result.status == "ok" and [(c.label, c.source, c.observed_utc) for c in result.citations] == [("OSV", OSV_QUERY, observed)]
-    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn = DependencyTurn(start=lambda _stop: "dependency.disabled", policy_digest="p")
     from types import SimpleNamespace
 
     session = SimpleNamespace(selection_reads={}, estimate=lambda selector, phase: None)
     turn.dispatched(planning_round=1, attempt=1, blocks=[turn._block("x", result, session, "explicit", None)])  # noqa: SLF001
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None
-    check = lambda now: verify_receipt(receipt, read=lambda path: b"", policy_digest="p", now=now)  # noqa: E731
+    check = lambda now: verify_receipt(receipt, read=lambda path: b"", policy_digest="p", now=lambda: now)  # noqa: E731
     assert check(NOW + timedelta(hours=5)) is None and check(NOW + timedelta(hours=6)) == "dependency.evidence_expired"
     assert "Dependency evidence: OSV observed 2027-01-15T08:00:00.000Z." in turn.notices()
 
@@ -255,7 +334,7 @@ class _FaultySession:
         return failed("inventory", "root_missing")
 
 
-def _faulty_start() -> object:
+def _faulty_start(_stop: object) -> object:
     raise OSError("run could not start")
 
 
@@ -265,7 +344,7 @@ def _faulty_start() -> object:
 def test_a_failed_or_faulting_automatic_inventory_is_left_out_and_binds_nothing(fault: Any, reason: str) -> None:
     """CP2 (Fable 4; Codex 8 for a fault while the run starts): no Maven root, or a fault, puts nothing in the prompt, binds
     nothing and never fails the turn."""
-    start = _faulty_start if fault == "start" else (lambda: _FaultySession(fault))
+    start = _faulty_start if fault == "start" else (lambda _stop: _FaultySession(fault))
     turn = DependencyTurn(start=start, policy_digest="p")
     turn.prepare("Which dependencies does this need?")
     assert turn.fit_section(tokens, 10_000) == 0 and turn.section_text == ""
@@ -295,7 +374,7 @@ def test_a_damaged_receipt_needs_fresh_planning(damage: Any, online: World, tmp_
     turn.dispatched(planning_round=1, attempt=1, blocks=[why])
     _, receipt, _, _ = turn.seal(CONTEXT)
     assert receipt is not None
-    assert verify_receipt(damage(receipt), read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=NOW) == (
+    assert verify_receipt(damage(receipt), read=workspace_reader(FilePolicy(root)), policy_digest=svc.policy_digest, now=lambda: NOW) == (
         "dependency.receipt_invalid"
     )
 
@@ -329,7 +408,7 @@ def test_identical_results_from_different_inputs_are_two_receipt_entries(online:
     assert len(blocks) == 2 and {entry["scope"] for entry in blocks.values()} == {"runtime"}
     assert all(entry["profiles"] == [] for entry in blocks.values())
     read = workspace_reader(FilePolicy(root))
-    assert verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=NOW) == "dependency.input_changed"  # the twin's
+    assert verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=lambda: NOW) == "dependency.input_changed"  # the twin's
 
 
 class _Unrecordable:
@@ -347,14 +426,14 @@ class _Unserializable:
 
 @pytest.mark.parametrize("block", [_Unrecordable(), _Unserializable()])
 def test_the_latch_holds_when_the_receipt_cannot_be_produced(block: Any) -> None:
-    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn = DependencyTurn(start=lambda _stop: "dependency.disabled", policy_digest="p")
     turn.dispatched(planning_round=1, attempt=1, blocks=[block])
     assert turn.bound
     assert turn.seal(CONTEXT) == (True, None, None, CONTEXT)  # bound, no receipt: application refuses on the missing receipt
 
 
 def test_nothing_sent_leaves_the_turn_unbound() -> None:
-    turn = DependencyTurn(start=lambda: "dependency.disabled", policy_digest="p")
+    turn = DependencyTurn(start=lambda _stop: "dependency.disabled", policy_digest="p")
     turn.dispatched(planning_round=1, attempt=1, blocks=[])
     assert turn.seal(CONTEXT) == (False, None, None, CONTEXT)
     assert turn.run("lookup org.x:a") == ("Refused: dependency.disabled", None)
@@ -458,3 +537,263 @@ def test_the_run_dispatch_and_receipt_check_leave_body_free_trace_rows(online: W
     assert receipt_valid_until(receipt) == min(
         (s["valid_until"] for s in json.loads(receipt)["blocks"][why.digest]["sources"] if s["valid_until"] is not None), default=None
     )
+
+
+def test_a_deps_line_selects_a_uv_project_and_binds_its_files(online: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 3: `module=uv:.,...` passes the shared grammar, Python names use the `pypi` group, and the block binds
+    the project and its lock, so a changed lock needs fresh planning."""
+    from tests.unit.context.test_dependency_service import UV_FILES, UV_LINUX
+
+    root = workspace(tmp_path, UV_FILES)
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, why = turn.run(f"why pypi:urllib3 module={UV_LINUX}")
+    assert why is not None and "requests 2.32.3 > urllib3 2.2.2 [basis: lock]" in text
+    assert why.inputs["uv.lock"] == hashlib.sha256(UV_FILES["uv.lock"]).hexdigest() and why.module is None
+    turn.dispatched(planning_round=1, attempt=1, blocks=[why])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "uv.lock").write_bytes(UV_FILES["uv.lock"].replace(b"2.2.2", b"2.2.3"))
+    assert svc.verify(receipt) == "dependency.input_changed"
+    assert online.sent() == []
+
+
+class _HeldRun:
+    def __init__(self) -> None:
+        self.stopped = threading.Event()
+        self.cancelled = threading.Event()
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+
+
+def test_a_cancel_during_the_turns_open_returns_at_once_and_the_late_open_is_withdrawn() -> None:
+    """#859: the stop flag is published outside the open, `start` reads it, and a run that opens after the cancel is stopped
+    and cancelled at the Gateway off the caller's thread."""
+    entered, release = threading.Event(), threading.Event()
+    seen: list[bool] = []
+    run = _HeldRun()
+
+    def start(stop_requested: Callable[[], bool]) -> Any:
+        entered.set()
+        release.wait(5)  # the attestation and open, in flight
+        seen.append(stop_requested())
+        return SimpleNamespace(run=run)
+
+    turn = DependencyTurn(start=start, policy_digest="p")
+    opening = threading.Thread(target=turn.prepare, args=("Which dependencies does this need?",))
+    opening.start()
+    assert entered.wait(5)
+    began = time.monotonic()
+    turn.cancel()  # on the event loop in production: it must not wait for the open
+    assert time.monotonic() - began < 0.5 and opening.is_alive()
+    release.set()
+    opening.join(5)
+    assert seen == [True]  # the open's own last checks see the cancel
+    assert run.stopped.wait(5) and run.cancelled.wait(5)
+    assert not turn.started and "automatic: dependency.turn_closed" in turn.why_facts()["omitted"]
+
+
+def test_the_turns_stop_flag_reaches_the_real_open(online: World, tmp_path: Path) -> None:
+    """#859: `DependencyService.turn` passes the flag into `open_run`, whose last checks refuse before the open is sent."""
+    turn = service(online, workspace(tmp_path)).turn(session_id="s", mode=ExecutionMode.AGENT)
+    factory, posts = online.client._post_factory, []
+
+    def recording(settings: Any, **options: Any) -> Any:
+        post = factory(settings, **options)
+
+        def sent(raw: bytes, **kwargs: Any) -> Any:
+            posts.append(options.get("path"))  # every Gateway post sent: the attestation, then the signed open
+            return post(raw, **kwargs)
+
+        return sent
+
+    online.client._post_factory = recording  # type: ignore[method-assign]
+    stopped = turn._start(lambda: True)
+    assert isinstance(stopped, str) and stopped.startswith("dependency.")
+    assert posts == [] and online.sent() == []  # refused before the attestation's transport (Fable CP1 minor 10)
+    assert not isinstance(turn._start(lambda: False), str)  # the same start opens when nothing asked it to stop
+
+
+@pytest.mark.parametrize("changed", ["uv.lock", "pyproject.toml"])
+def test_a_python_lookup_binds_the_project_and_lock_that_admitted_it(tmp_path: Path, changed: str) -> None:
+    """Codex CP1 review major 1: `DEPS: lookup pypi:<name>` is admitted by the root lock, so an approval checks it again."""
+    from tests.unit.optimus_gateway.test_dependency_routes import pypi_file, pypi_page
+
+    for live in pypi_lookup_world(pypi_page(**{"2_32_3": [pypi_file()]})):
+        root = workspace(tmp_path, PYPI_FILES)
+        svc = service(live, root)
+        turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+        text, block = turn.run("lookup pypi:requests")
+        assert block is not None and "latest stable 2.32.3" in text
+        assert block.inputs["uv.lock"] == hashlib.sha256(PYPI_FILES["uv.lock"]).hexdigest() and "pyproject.toml" in block.inputs
+        turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+        _, receipt = turn.binding()
+        assert receipt is not None and svc.verify(receipt) is None
+        (root / changed).write_bytes(PYPI_FILES[changed] + b"\n")
+        assert svc.verify(receipt) == "dependency.input_changed"
+
+
+def test_a_diff_of_two_uv_locks_binds_both_projections(online: World, tmp_path: Path) -> None:
+    """Codex CP1 review major 5: the request form names two uv modules and no coordinate, and the receipt binds both inputs."""
+    root = workspace(tmp_path, {**UV_FILES, **{f"next/{name}": data for name, data in UV_FILES.items()}})
+    svc = service(online, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, block = turn.run(f"diff module={UV_LINUX} module=uv:next,python=3.12.4,platform=win32")
+    assert block is not None and "added colorama==0.4.6" in text
+    assert {"uv.lock", "pyproject.toml", "next/uv.lock", "next/pyproject.toml"} <= set(block.inputs)
+    turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+    _, receipt = turn.binding()
+    assert receipt is not None and svc.verify(receipt) is None
+    (root / "next" / "uv.lock").write_bytes(b"version = 1\n")
+    assert svc.verify(receipt) == "dependency.input_changed"
+    for argument in (
+        "diff module=uv:.",  # one lock is no comparison
+        "diff module=uv:. module=maven:.",
+        "diff module=uv:. module=uv:a module=uv:b",
+        "diff org.x:a 2 module=uv:. module=uv:a",
+        "why org.x:a module=uv:. module=uv:a",
+    ):
+        refused, none = turn.run(argument)
+        assert refused.startswith("Refused: ") and none is None, argument
+
+
+def test_an_impact_answer_binds_every_project_file_it_looked_at(with_jars: World, tmp_path: Path) -> None:
+    """Plan 12.18 Task 5: "nothing else uses it" rests on the files the answer does not name too (Codex)."""
+    root = workspace(tmp_path, PROJECT)
+    svc = service(with_jars, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    text, block = turn.run("advice org.x:lib 3")
+    assert block is not None and "impact org.x.lib.Gone: no longer in org.x:lib 3 (in 2)" in text
+    assert "//project-files/4/" in block.inputs
+    assert "jar:org.x:lib:2" in block.models and "org.x:lib:2" in block.models
+    turn.dispatched(planning_round=1, attempt=1, blocks=[block])
+    _, receipt, _, _ = turn.seal(CONTEXT)
+    assert receipt is not None
+    now = datetime(2027, 1, 1, tzinfo=UTC)  # within the packaged support snapshot's own limit
+
+    def check(**project: Any) -> str | None:
+        read = workspace_reader(FilePolicy(root))
+        given = project or {"project": project_reader(FilePolicy(root), read)}
+        return verify_receipt(receipt, read=read, policy_digest=svc.policy_digest, now=lambda: now, **given)
+
+    assert check() is None
+    assert check(project=None) == "dependency.input_changed"  # a caller that cannot check it never passes it
+    (root / "README.md").write_bytes(b"no source")
+    assert check() is None
+    free, new = root / "src/main/java/com/acme/Free.java", root / "src/main/java/com/acme/New.java"
+    free.write_bytes(b"import org.x.lib.Gone; class Free {}")
+    assert check() == "dependency.input_changed"
+    free.write_bytes(PROJECT["src/main/java/com/acme/Free.java"])
+    assert check() is None
+    new.write_bytes(b"import org.x.lib.Gone; class New {}")
+    assert check() == "dependency.input_changed"
+    new.unlink()
+    (root / "src/main/java/com/acme/Uses.java").unlink()
+    assert check() == "dependency.input_changed"
+
+
+def test_the_service_checks_the_project_files_of_a_receipt(with_jars: World, tmp_path: Path) -> None:
+    """A cut reading binds the listing and what was looked at, and `verify` lists and reads the same files again."""
+    root = workspace(tmp_path, PROJECT)
+    svc = service(with_jars, root)
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("optimus.context.dependency_service.IMPACT_FILES", 2)
+        block = turn.run("advice org.x:lib 3")[1]
+    assert block is not None and "//project-files/2/" in block.inputs
+    turn.dispatched(planning_round=1, attempt=1, blocks=[replace(block, sources=())])  # the support snapshot's own limit is not the point
+    receipt = turn.binding()[1]
+    assert receipt is not None and svc.verify(receipt) is None
+    new = root / "src/main/java/com/acme/New.java"
+    new.write_bytes(b"class New {}")
+    assert svc.verify(receipt) == "dependency.input_changed"
+    new.unlink()
+    assert svc.verify(receipt) is None
+    inner = root / "src/main/java/pom.xml"  # the same sources, now another module's
+    inner.write_bytes(PROJECT["pom.xml"])
+    assert svc.verify(receipt) == "dependency.input_changed"
+    inner.unlink()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("optimus.context.dependency_service.VERIFY_SECONDS", 0.0)
+        assert svc.verify(receipt) == "dependency.check_timed_out"
+    assert svc.verify(receipt) is None
+
+
+def test_what_expires_or_runs_out_during_the_check_does_not_pass(with_jars: World, tmp_path: Path) -> None:
+    """The time was taken before the reads, and nothing looked at the clock after the last one (Codex)."""
+    root = workspace(tmp_path, PROJECT)
+    clock = [NOW]
+    svc = service(with_jars, root)
+    svc._now = lambda: clock[0]  # noqa: SLF001
+    turn = svc.turn(session_id="s", mode=ExecutionMode.AGENT)
+    block = turn.run("advice org.x:lib 3")[1]
+    assert block is not None
+    until = (NOW + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    turn.dispatched(planning_round=1, attempt=1, blocks=[replace(block, sources=({"source": "x", "valid_until": until},))])
+    receipt = turn.binding()[1]
+    assert receipt is not None and svc.verify(receipt) is None
+    real, last = svc._policy.read, sorted(name for name in PROJECT if name.endswith(".java"))[-1]  # noqa: SLF001
+
+    def slow(path: str, **kwargs: Any) -> Any:
+        clock[0] = NOW + timedelta(minutes=2)  # the reads outlast the source
+        return real(path, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(svc._policy, "read", slow)  # noqa: SLF001
+        assert svc.verify(receipt) == "dependency.evidence_expired"
+    clock[0] = NOW
+    ticks = iter([0.0])
+
+    def monotonic() -> float:
+        return next(ticks, late[0])
+
+    late = [0.0]
+
+    def last_is_slow(path: str, **kwargs: Any) -> Any:
+        late[0] = 1000.0 if path == last else late[0]
+        return real(path, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(svc._policy, "read", last_is_slow)  # noqa: SLF001
+        patch.setattr("optimus.context.dependency_service.time.monotonic", monotonic)
+        assert svc.verify(receipt) == "dependency.check_timed_out"
+
+
+def test_a_file_read_in_two_generations_matches_no_read(with_jars: World, tmp_path: Path) -> None:
+    """Mixed generations: one answer that rests on two contents of a file is bound to a value no later read can give."""
+    root = workspace(tmp_path, PROJECT)
+    turn = service(with_jars, root).turn(session_id="s", mode=ExecutionMode.AGENT)
+    assert turn.run("advice org.x:lib 3")[1] is not None
+    session = turn._session  # noqa: SLF001
+    result = session.advice(phase="explicit", group="org.x", artifact="lib", version="3")
+    mixed = replace(result, extra_inputs={**result.extra_inputs, "pom.xml": "0" * 64})
+    assert turn._block("x", mixed, session, "explicit", None).inputs["pom.xml"] == "reason:conflicting_reads"  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    ("line", "wanted"),
+    [
+        ("advice", {"allow_prerelease": False, "allow_unsupported": False, "selector": None}),
+        (
+            "advice org.x:lib 3 module=web prerelease",
+            {
+                "group": "org.x",
+                "artifact": "lib",
+                "version": "3",
+                "allow_prerelease": True,
+                "allow_unsupported": False,
+                "selector": "web",
+            },
+        ),
+        ("advice org.x:lib", "deps advice takes 2 argument(s)"),
+        ("advice org.x:lib ../3", "the version is outside the coordinate grammar"),
+        ("advice org.x 3", "the coordinate is outside the group:artifact grammar"),
+    ],
+)
+def test_advice_takes_an_optional_change(line: str, wanted: Any) -> None:
+    parsed = parse_operation(line)
+    assert (parsed if isinstance(parsed, str) else parsed[1]) == wanted

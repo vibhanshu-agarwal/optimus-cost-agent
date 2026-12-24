@@ -8,6 +8,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
+from optimus.agent.directives import bind_write_base
 from optimus.agent.models import WRITE_GUARD_REFUSED, AgentApproval, AgentRunRequest, AgentRunStatus, WorkspaceSelection
 from optimus.agent.prompts import MULTI_TURN_PLANNER_PROMPT_VERSION
 from optimus.agent.runner import AgentRunner
@@ -727,7 +728,8 @@ def test_fitting_agent_context_uses_planning_loop_and_settles_in_one_turn(tmp_pa
     assert "original" in input_text
     assert result.status is AgentRunStatus.AWAITING_APPROVAL
     assert result.total_cost_usd == Decimal("0.002")
-    assert result.plan_hash == hashlib.sha256(final_plan.encode("utf-8")).hexdigest()
+    bound = bind_write_base(final_plan, base=hashlib.sha256(b"original\n").hexdigest())  # #258: approved with the digest it replaces
+    assert result.plan_hash == hashlib.sha256(bound.encode("utf-8")).hexdigest()
     stored = store.load_plan(run_id="run-1", plan_hash=result.plan_hash or "")
     assert stored.planning_turns == 1
     assert stored.gateway_request_ids == ("gw-1",)
@@ -782,7 +784,7 @@ def test_oversized_chat_mode_fails_before_gateway(tmp_path):
 def test_required_overflow_agent_plans_with_both_file_sizes(tmp_path, large_size):
     (tmp_path / "small.py").write_text("s" * 8000, encoding="utf-8")
     (tmp_path / "large.py").write_text("x" * large_size, encoding="utf-8")
-    gateway = ScriptingGateway([("READ large.py\nWRITE large.py\nupdated\n", Decimal("0.002"), "gw-1")])
+    gateway = ScriptingGateway([("READ large.py\nWRITE header.py\nupdated\n", Decimal("0.002"), "gw-1")])
     runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore())
 
     result = runner.run(
@@ -894,7 +896,7 @@ def test_an_oversized_file_that_goes_while_planning_sizes_it_is_left_out_of_the_
 
 def test_oversized_required_file_triggers_multi_turn_planning(tmp_path):
     (tmp_path / "large.py").write_text("x" * (17 * 1024), encoding="utf-8")
-    final_plan = "READ large.py\nWRITE large.py\nupdated header\n"
+    final_plan = "READ large.py\nWRITE header.py\nupdated header\n"
     gateway = ScriptingGateway([(final_plan, Decimal("0.002"), "gw-1")])
     store = InMemoryAgentStateStore()
     runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=store)
@@ -912,7 +914,7 @@ def test_oversized_required_file_triggers_multi_turn_planning(tmp_path):
     assert gateway.calls[0]["metadata"]["purpose"] == "planning_turn"
     assert result.status is AgentRunStatus.AWAITING_APPROVAL
     assert result.total_cost_usd == Decimal("0.002")
-    assert result.plan_hash == hashlib.sha256(final_plan.encode("utf-8")).hexdigest()
+    assert result.plan_hash == hashlib.sha256(bind_write_base(final_plan, base="absent").encode("utf-8")).hexdigest()
     stored = store.load_plan(run_id="run-1", plan_hash=result.plan_hash or "")
     assert stored.planning_turns == 1
     assert stored.gateway_request_ids == ("gw-1",)
@@ -922,7 +924,7 @@ def test_oversized_required_file_triggers_multi_turn_planning(tmp_path):
 def test_oversized_required_file_settles_after_read_more_then_final(tmp_path):
     (tmp_path / "large.py").write_text("alpha" + ("x" * (17 * 1024)), encoding="utf-8")
     read_more = "OBSERVE: need header\nREAD: large.py#bytes=0:5\n"
-    final_plan = "READ large.py\nWRITE large.py\nupdated header\n"
+    final_plan = "READ large.py\nWRITE header.py\nupdated header\n"
     gateway = ScriptingGateway(
         [
             (read_more, Decimal("0.002"), "gw-1"),
@@ -955,7 +957,7 @@ def test_oversized_required_file_settles_after_read_more_then_final(tmp_path):
     assert stored.planning_turns == 2
     assert stored.gateway_request_ids == ("gw-1", "gw-2")
     assert stored.cost_usd == Decimal("0.005")
-    assert stored.plan_text == final_plan
+    assert stored.plan_text == bind_write_base(final_plan, base="absent")
     # ScriptingGateway's usage envelopes carry no wire `service`/`native_unit`; every
     # accepted envelope is still recorded with the caller-owned persistence context.
     assert [entry.gateway_request_id for entry in accounting.provider_ledger.entries] == ["gw-1", "gw-2"]
@@ -988,7 +990,7 @@ def test_oversized_required_file_lists_its_size_on_every_planning_turn(tmp_path)
     size = 2 * (PLANNING_NEW_READ_MAX_BYTES - 1024)
     assert size > 16 * 1024
     (tmp_path / "large.py").write_text("x" * size, encoding="utf-8")
-    final_plan = "READ large.py\nWRITE large.py\nupdated header\n"
+    final_plan = "READ large.py\nWRITE header.py\nupdated header\n"
     gateway = OversizedSizeReadGateway(
         [("", Decimal("0.001"), "gw-1"), ("", Decimal("0.001"), "gw-2"), (final_plan, Decimal("0.001"), "gw-3")]
     )
@@ -1036,7 +1038,7 @@ def test_oversized_required_file_honors_max_planning_turns_override(tmp_path):
 
 def test_oversized_planning_retries_gateway_without_extra_settled_turn(tmp_path):
     (tmp_path / "large.py").write_text("x" * (17 * 1024), encoding="utf-8")
-    final_plan = "READ large.py\nWRITE large.py\nupdated header\n"
+    final_plan = "READ large.py\nWRITE header.py\nupdated header\n"
     gateway = FlakyPlanningGateway(
         final_text=final_plan,
         cost_usd=Decimal("0.002"),
@@ -1802,7 +1804,7 @@ def test_ordinary_source_is_still_read_by_plan_and_planner_reads_and_through_a_n
     directory_alias(workspace / "lib", workspace / "src")
     gateway = ScriptingGateway(
         [
-            ("OBSERVE: need the header\nREAD: src/a.py#bytes=0:5\n", Decimal("0.002"), "gw-1"),
+            (f"OBSERVE: need the file\nREAD: src/a.py#bytes=0:{(workspace / 'src' / 'a.py').stat().st_size}\n", Decimal("0.002"), "gw-1"),
             ("READ lib/a.py\nREAD src/a.py\nWRITE src/a.py\nx = 1\n", Decimal("0.003"), "gw-2"),
         ]
     )
