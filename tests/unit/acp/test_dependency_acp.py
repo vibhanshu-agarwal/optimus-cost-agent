@@ -6,6 +6,8 @@ refuses, an unchanged workspace applies, and a record stripped of its version an
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -153,3 +155,74 @@ def test_a_lookup_as_the_first_tool_request_never_sends_a_local_only_name(online
     asyncio.run(run.turn("Set VALUE in pkg/a.py"))
     assert "deps.lookup: failed" in run.gateway.inputs[1]
     assert not any("org/x/fork" in sent for sent in online.sent())
+
+
+def _cancelled_while_held(run: _Run, prompt: str, entered: threading.Event, release: threading.Event, *, closing: bool = False) -> float:
+    """Send the prompt, cancel the turn once something is held, and let go only when the turn has answered. Returns how long it took."""
+
+    async def go() -> float:
+        session_id = await new_session(run.adapter, run.root)
+        task = asyncio.create_task(rpc(run.adapter, prompt_request(session_id, prompt, "p1")))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            began = time.monotonic()
+            if closing:
+                run.adapter._cancel_loop_work()  # noqa: SLF001 - what the server's teardown runs first
+            else:
+                await run.adapter.handle_client_notification({"method": "session/cancel", "params": {"sessionId": session_id}})
+            run.response = await asyncio.wait_for(asyncio.shield(task), timeout=3)
+            return time.monotonic() - began
+        finally:
+            release.set()
+            await task
+
+    try:
+        return asyncio.run(go())
+    finally:
+        for thread in threading.enumerate():  # the word to the Gateway goes out on its own thread: none outlives the test
+            if thread.name == "dependency-cancel":
+                thread.join(5)
+
+
+def test_a_cancel_during_the_automatic_open_ends_the_turn_at_once_and_asks_for_nothing(online: World, root: Path) -> None:
+    """#859 through ACP: the turn does not wait for the open, no lookup follows it, and the late run is withdrawn at the Gateway."""
+    run, entered, release, withdrawn = _Run(online, root, [PLAN]), threading.Event(), threading.Event(), threading.Event()
+    factory = online.client._post_factory  # noqa: SLF001
+
+    def holding(settings: Any, **options: Any) -> Any:
+        post = factory(settings, **options)
+
+        def sent(raw: bytes, **kwargs: Any) -> Any:
+            reply = post(raw, **kwargs)
+            if b'"action":"open"' in raw:  # the Gateway has opened it; its answer is late
+                entered.set()
+                assert release.wait(5)
+            if b'"action":"cancel"' in raw:
+                withdrawn.set()
+            return reply
+
+        return sent
+
+    online.client._post_factory = holding  # type: ignore[method-assign]  # noqa: SLF001
+    assert _cancelled_while_held(run, "Which dependencies does the app have? Then set VALUE", entered, release) < 1
+    assert run.response["result"]["stopReason"] == "cancelled" and run.gateway.inputs == [] and not run.written()
+    assert withdrawn.wait(5) and online.sent() == []
+
+
+@pytest.mark.parametrize("closing", [False, True], ids=["session/cancel", "the server closes"])
+def test_a_cancel_during_a_requested_lookup_lets_no_further_request_leave(online: World, root: Path, closing: bool) -> None:
+    """The cancel reaches the turn's run itself: the read in flight is discarded and the walk it belongs to stops there."""
+    run, entered, release = _Run(online, root, ["DEPS: why org.x:lib", PLAN]), threading.Event(), threading.Event()
+    exchange = online.transport.exchange
+
+    def held(destination: Any, *, deadline: float) -> Any:
+        if not entered.is_set():
+            entered.set()
+            threading.Timer(0.5, release.set).start()  # the read ends on its own, after the cancel
+            assert release.wait(5)
+        return exchange(destination, deadline=deadline)
+
+    online.transport.exchange = held  # type: ignore[method-assign]
+    _cancelled_while_held(run, "Bump org.x:a and set VALUE", entered, release, closing=closing)
+    assert run.response["result"]["stopReason"] == "cancelled" and len(run.gateway.inputs) == 1 and not run.written()
+    assert len({url.removesuffix(".sha1") for url in online.sent()}) == 1, online.sent()  # the POM in flight, and at most its checksum

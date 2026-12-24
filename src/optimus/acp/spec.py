@@ -1255,6 +1255,8 @@ class AcpDuplexAdapter:
             reservation.cancel()
         for turn in list(self._active_turns.values()):
             turn.turn_control.request_session_cancel()
+            if turn.dependencies is not None:
+                turn.dependencies.cancel()
             if turn.permission_handle is not None:
                 turn.permission_handle.cancel()
             elif turn.pending_permission_request_id is not None:
@@ -1940,6 +1942,8 @@ class AcpDuplexAdapter:
         if turn is None:
             return
         turn.turn_control.request_session_cancel()
+        if turn.dependencies is not None:
+            turn.dependencies.cancel()  # no lookup starts after the person's cancel, and an open still in flight is withdrawn (#859)
         if turn.permission_handle is not None:
             turn.permission_handle.cancel()
         elif turn.pending_permission_request_id is not None:
@@ -2686,7 +2690,9 @@ class AcpDuplexAdapter:
                         planning_fields["context_digest"] = memory_serving.bind_digest(admitted.digest, block)
                 if turn.dependencies is not None:
                     # Plan 12.17 Task 4: the automatic phase, for an explicit dependency question only (bounded by its own deadline)
-                    await asyncio.to_thread(turn.dependencies.prepare, admitted.current_prompt)
+                    preparing = asyncio.create_task(asyncio.to_thread(turn.dependencies.prepare, admitted.current_prompt))
+                    while not preparing.done() and not turn.turn_control.halt_requested():  # a cancelled turn does not wait for it (#859)
+                        await asyncio.wait({preparing}, timeout=0.1)
             if self._max_planning_turns is not None:
                 planning_fields["max_planning_turns"] = self._max_planning_turns
             planning_request = AgentRunRequest(**planning_fields)
