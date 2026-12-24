@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1500,6 +1501,22 @@ def test_a_copy_that_cannot_be_removed_is_said(fake: Fake, tmp_path: Path, monke
     keep, fake.during = fake.during, lambda: (keep(), stop.append(True))
     with pytest.raises(CommandStopped, match="could not be removed"):
         fake.run(recipe, cancelled=lambda: bool(stop))
+
+
+def test_a_removal_longer_than_its_grace_is_tried_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file still open for a moment left the whole copy behind when removing the rest had taken more than the grace itself."""
+    now, passes, remove = 0.0, [True, False], shutil.rmtree
+
+    def slow(path: Any, *, onexc: Any) -> None:
+        nonlocal now
+        now += dependency_native._CLEANUP_SECONDS * 2
+        onexc(None, path, PermissionError(13, "held")) if passes.pop(0) else remove(path)
+
+    monkeypatch.setattr(dependency_native.time, "monotonic", lambda: now)
+    monkeypatch.setattr(dependency_native.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("shutil.rmtree", slow)
+    (tmp_path / "copy").mkdir()
+    assert dependency_native._remove(tmp_path / "copy") and not (tmp_path / "copy").exists()
 
 
 def test_the_card_says_what_a_check_can_do(fake: Fake) -> None:

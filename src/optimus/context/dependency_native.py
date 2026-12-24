@@ -1597,7 +1597,7 @@ def _import_result(data: bytes) -> NativeResult:
 
 def _remove(scratch: Path) -> bool:
     """The copy holds the person's source: it goes in every case, and one that would not go is logged and said."""
-    until = time.monotonic() + _CLEANUP_SECONDS
+    until: float | None = None
     errors: list[BaseException] = []
     while True:
         errors.clear()
@@ -1606,7 +1606,10 @@ def _remove(scratch: Path) -> bool:
         kept = next((error for error in errors if not isinstance(error, FileNotFoundError)), None)
         if kept is None:
             return True
-        if time.monotonic() >= until:  # a file can still be open for a moment after its process ended
+        now = time.monotonic()
+        if until is None:  # from the end of the first pass, which can itself take longer than this
+            until = now + _CLEANUP_SECONDS
+        if now >= until:  # a file can still be open for a moment after its process ended
             _log.warning(
                 "a native check's copy could not be removed: %s errno=%s folder=%s",
                 type(kept).__name__,
