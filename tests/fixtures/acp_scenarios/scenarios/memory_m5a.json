@@ -2,7 +2,7 @@
   "name": "memory_m5a",
   "about": "Plan 12.17 Task 7 (M5a-1) on a dependency slot: a context index and the fixture Gateway serving the public corpus and two approved synthetic controls (graph-models-a, osv-overlay-b), with the case 7 mirror's reader (osv-reader-b) as the workspace pom.xml. /deps answers locally with no model call (A1): help, the static inventory, a two-hop why, a lookup the fixture refuses unmatched with no network fallback (K1), and an advisory read cancelled while the fixture Gateway holds it. Indexed Chat then dispatches a scripted DEPS: why (A1, real dispatch) that /why records; a scripted advisory answer that omits the label and claims an all-clear still carries the host's fixed label and incomplete-coverage notice over a mixed matched and failed result (O1); a question with no dependency intent dispatches nothing (A1 negative), and /why says so. Plan 12.18 Task 11 adds: a turn cancelled while its run is still opening ends at once and the late run is withdrawn at the Gateway (#859); the \"depend on\" question gets its evidence in the first round (#865); an Agent plan that asks for a native build check on a slot with no build tool released to it is denied before any approval; and, with no dependency evidence at all, an overwrite is refused when the final round did not show the whole file, refused when the file changed after it was read, and applied when it is read whole and current (#258). Last, an Agent plan bound to dependency evidence is refused before mutation when its bound pom.xml changes while permission is pending (A2). Every model reply is scripted (zero paid) and the fixture Gateway refuses any non-loopback connection; the late-approval control is memory_m5a_late.",
   "needs": ["context_index", "dependency_fixture"],
-  "fixture": {"controls": ["graph-models-a", "osv-overlay-b"], "unmatched": 1, "hold": "api.osv.dev/v1/querybatch", "hold_seconds": 30, "hold_open_seconds": 4},
+  "fixture": {"controls": ["graph-models-a", "osv-overlay-b"], "unmatched": 1, "hold": "api.osv.dev/v1/querybatch", "hold_seconds": 30, "hold_open_seconds": 2.5},
   "stub": {
     "C0-c": {"systemone": [{"tier": "easy"}]},
     "C1-c": {"systemone": [{"tier": "easy"}], "chat": [{"content": "DEPS: why dev.firgrove.sample:needle"}, {"content": "needle comes in through spindle, a runtime dependency of the workspace."}]},
@@ -19,7 +19,7 @@
      "expect": {"calls": [], "stop": ["end_turn", null], "text": ["`/deps` shows dependency facts for this workspace without asking a model.", "`/deps lookup <group:artifact> [prerelease]`"], "usage": "none"}},
     {"id": "to-chat", "set_mode": "chat"},
     {"id": "open-cancelled", "prompt": "[s:C0-c] Which dependencies does this project declare?", "cancel": "in_dependency_read",
-     "expect": {"calls": ["systemone C0-c"], "stop": ["cancelled", "cancelled"], "max_seconds": 2, "usage": "reported"}},
+     "expect": {"calls": ["systemone C0-c"], "stop": ["cancelled", "cancelled"], "max_seconds": 2, "usage": "none"}},
     {"id": "inventory", "prompt": "/deps inventory",
      "expect": {"calls": [], "stop": ["end_turn", null], "text": ["label: static estimate from declared POMs, not a resolved build", "dep dev.firgrove.sample:spindle:73.9.41 [runtime] declared"], "usage": "none"}},
     {"id": "why-command", "prompt": "/deps why dev.firgrove.sample:needle",

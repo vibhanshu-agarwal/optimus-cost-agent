@@ -25,7 +25,7 @@ from optimus.context.dependency_native import NativeChecks, NativeUnavailable
 from optimus.guardrails.native_recipe import parse_recipe
 from optimus.redis.runtime import NATIVE_REPORT_SECONDS, RedisRuntime
 from optimus_gateway import dependency_routes as dr
-from optimus_gateway.dependency_cache import PREFIX, QUARANTINE_MS, DependencyCache
+from optimus_gateway.dependency_cache import PREFIX, DependencyCache
 from optimus_gateway.dependency_fixture import FixtureTransport
 from optimus_gateway.dependency_state import DependencyRunState, ReplayFence
 from optimus_gateway.tool_state import RedisGatewayToolStateStore
@@ -48,6 +48,7 @@ from tests.unit.optimus_gateway.test_dependency_routes import (
 
 pytestmark = [pytest.mark.requires_plan12_m5a_redis]
 URL_NAME = "P1217_DEPENDENCY_REDIS_URL"
+DAY_MS = 24 * 60 * 60 * 1000  # the plan's own quarantine, not the product's constant
 BOOT_ARGS = ("org.springframework.boot", "spring-boot", "4.1.3")
 
 
@@ -171,11 +172,10 @@ def _opened(rig: Rig) -> str:
     return run_id
 
 
-def _stored_bytes(value: str) -> bytes:
-    try:
-        return value.encode() + base64.b64decode(value, validate=True)
-    except ValueError:
-        return value.encode()
+def _holds(value: str, marker: bytes) -> bool:
+    """Whether ``value`` holds ``marker`` as it is or inside any base64 text, wherever in a record that text stands."""
+    shifted = [base64.b64encode(bytes(pad) + marker)[4:-4].decode() for pad in range(3)]
+    return marker.decode() in value or any(part in value for part in shifted)
 
 
 def test_a_jars_facts_are_reused_by_a_restarted_gateway_and_its_bytes_are_never_stored(client, gateways) -> None:
@@ -193,7 +193,9 @@ def test_a_jars_facts_are_reused_by_a_restarted_gateway_and_its_bytes_are_never_
     created = set(client.scan_iter(match=f"{PREFIX}*")) - before
     assert {f"{PREFIX}jar:{digest}", f"{PREFIX}jarptr:central:{':'.join(identity)}"} <= created
     for key in created:
-        assert marker not in _stored_bytes(client.get(key)), key
+        assert not _holds(client.get(key), marker), key
+    facts = base64.b64decode(client.get(f"{PREFIX}jar:{digest}"))
+    assert facts == dump_facts(project_archive(jar))  # exactly the projection, and nothing beside it
 
 
 def test_a_poisoned_facts_record_is_a_miss_refetched_and_repaired(client, gateways) -> None:
@@ -227,7 +229,7 @@ def test_a_later_jar_with_another_digest_is_drift_quarantined_for_a_day(client, 
     status, reply = _archive(rig, identity, run_id=run_id)
     assert (status, reply["status"], reply["reason"], reply["sends"]) == (200, "unknown", "artifact_digest_drift", 2)
     assert "body_b64" not in reply
-    assert QUARANTINE_MS - 60_000 < client.pttl(f"{PREFIX}quarantine:jar:central:{':'.join(identity)}") <= QUARANTINE_MS
+    assert DAY_MS - 60_000 < client.pttl(f"{PREFIX}quarantine:jar:central:{':'.join(identity)}") <= DAY_MS
     assert client.get(f"{PREFIX}jarptr:central:{':'.join(identity)}").startswith(hashlib.sha256(jar).hexdigest() + ":")
     assert not client.exists(f"{PREFIX}jar:{hashlib.sha256(changed).hexdigest()}")
     sent = len(rig.transport.calls)

@@ -184,9 +184,12 @@ def _cancelled_while_held(run: _Run, prompt: str, entered: threading.Event, rele
                 thread.join(5)
 
 
-def test_a_cancel_during_the_automatic_open_ends_the_turn_at_once_and_asks_for_nothing(online: World, root: Path) -> None:
-    """#859 through ACP: the turn does not wait for the open, no lookup follows it, and the late run is withdrawn at the Gateway."""
-    run, entered, release, withdrawn = _Run(online, root, [PLAN]), threading.Event(), threading.Event(), threading.Event()
+OPENING = "Which dependencies does the app have? Then set VALUE"
+
+
+def _hold_open(online: World) -> tuple[threading.Event, threading.Event, threading.Event]:
+    """Keep back the Gateway's answer to an open: (the run is open there, let the answer go, the run was withdrawn there)."""
+    entered, release, withdrawn = threading.Event(), threading.Event(), threading.Event()
     factory = online.client._post_factory  # noqa: SLF001
 
     def holding(settings: Any, **options: Any) -> Any:
@@ -204,9 +207,34 @@ def test_a_cancel_during_the_automatic_open_ends_the_turn_at_once_and_asks_for_n
         return sent
 
     online.client._post_factory = holding  # type: ignore[method-assign]  # noqa: SLF001
-    assert _cancelled_while_held(run, "Which dependencies does the app have? Then set VALUE", entered, release) < 1
+    return entered, release, withdrawn
+
+
+def test_a_cancel_during_the_automatic_open_ends_the_turn_at_once_and_asks_for_nothing(online: World, root: Path) -> None:
+    """#859 through ACP: the turn does not wait for the open, no lookup follows it, and the late run is withdrawn at the Gateway."""
+    run, (entered, release, withdrawn) = _Run(online, root, [PLAN]), _hold_open(online)
+    assert _cancelled_while_held(run, OPENING, entered, release) < 3  # the open alone may take five
     assert run.response["result"]["stopReason"] == "cancelled" and run.gateway.inputs == [] and not run.written()
     assert withdrawn.wait(5) and online.sent() == []
+
+
+def test_a_request_cancelled_on_its_own_during_the_open_still_withdraws_the_run(online: World, root: Path) -> None:
+    """A host that cancels the request's task sends no session/cancel, and the turn never reaches planning's own clean-up."""
+    run, (entered, release, withdrawn) = _Run(online, root, [PLAN]), _hold_open(online)
+
+    async def go() -> None:
+        session_id = await new_session(run.adapter, run.root)
+        task = asyncio.create_task(rpc(run.adapter, prompt_request(session_id, OPENING, "p1")))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            task.cancel()
+            await asyncio.wait({task}, timeout=3)
+            assert task.done()
+        finally:
+            release.set()
+
+    asyncio.run(go())
+    assert withdrawn.wait(5) and online.sent() == [] and run.gateway.inputs == []
 
 
 @pytest.mark.parametrize("closing", [False, True], ids=["session/cancel", "the server closes"])

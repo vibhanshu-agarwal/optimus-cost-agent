@@ -864,6 +864,8 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "stop": stop,
         "text": text,
         "trace": trace,
+        "no_trace": no_trace,
+        "wrote": wrote,
         "cancel": cancel,
         "late": late,
         "max_seconds": max_seconds,
@@ -882,6 +884,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "wrote": "write_before_answer" in step,
         "capture": "capture" in step,
     }
+    assert set(present) <= set(named), "a declared check that never runs"
     return {name: check for name, check in named.items() if present.get(name, True)}
 
 

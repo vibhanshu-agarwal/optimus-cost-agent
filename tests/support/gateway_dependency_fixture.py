@@ -228,8 +228,8 @@ class LaunchInputs:
     """What `ensure_local_gateway` would give its Gateway child for this slot: the child environment and the argv after
     ``-m optimus_gateway``, with a manifest signed by the launch key."""
 
-    env: dict[str, str]
-    argv: list[str]
+    env: dict[str, str] = field(repr=False)  # these three hold the launch's own secrets: no failure text may show them
+    argv: list[str] = field(repr=False)
     expected_identity: str = field(repr=False)
 
 

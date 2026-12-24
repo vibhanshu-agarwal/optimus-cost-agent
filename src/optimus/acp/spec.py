@@ -3033,6 +3033,8 @@ class AcpDuplexAdapter:
                 # Plan 12.8: the turn's terminal state closes its coverage epoch once every worker has settled.
                 session.cost_settlement.finalize_turn(turn.run_id)
                 self._report_context_faults(turn)
+                if turn.dependencies is not None:
+                    turn.dependencies.cancel()  # a request task cancelled before planning skips planning's own (#859)
                 self._capture_why(session, turn)
                 # Recompute after any cancellation so settlement telemetry is exact even for a turn that
                 # ends without a commit (Plan 12.2 Task 2). After transport teardown this is a no-op.
