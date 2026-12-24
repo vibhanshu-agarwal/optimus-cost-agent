@@ -1,0 +1,13 @@
+{
+ "schema": "plan12-memory-m5a2.receipt.v1",
+ "name": "timing",
+ "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+ "release": "none needed: a local run that uses no service, sends nothing and opens nothing",
+ "verdict": "PASS",
+ "evidence": [
+  {
+   "kit_path": "round-181-p1218-live-tiers/timing-1.json",
+   "sha256": "hex:99ace1b3197ad10d36dfd7a3f274f5576d0a3803f11fbf8bd321df55e6528a02"
+  }
+ ]
+}

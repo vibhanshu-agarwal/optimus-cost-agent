@@ -1,0 +1,134 @@
+{
+ "schema": "plan12-memory-m5a2.receipt.v1",
+ "name": "native",
+ "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+ "release": "the operator, 2026-12-24: \"Release all four\"",
+ "verdict": "PASS",
+ "tree_before": "clean: the pinned launcher stops at a tree with any change that Git reports (ignored files are not), before it writes the run's context",
+ "runs": [
+  {
+   "run_id": "20261224T110105-16060-7432c0",
+   "label": "native-50",
+   "head": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+   "exit": 0,
+   "passed": 24,
+   "skipped": []
+  },
+  {
+   "run_id": "20261224T110105-58324-6bb5a7",
+   "label": "native-51",
+   "head": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+   "exit": 0,
+   "passed": 23,
+   "skipped": [
+    "tests/integration/memory/test_dependency_native_m5a2.py::test_an_installed_file_that_is_a_link_to_a_checkout_is_not_run[module]"
+   ]
+  },
+  {
+   "run_id": "20261224T110105-50196-08c68f",
+   "label": "native-52",
+   "head": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+   "exit": 0,
+   "passed": 22,
+   "skipped": [
+    "tests/integration/memory/test_dependency_native_m5a2.py::test_an_installed_file_that_is_a_link_to_a_checkout_is_not_run[part]"
+   ]
+  },
+  {
+   "run_id": "20261224T110105-32916-583127",
+   "label": "native-53",
+   "head": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+   "exit": 0,
+   "passed": 22,
+   "skipped": [
+    "tests/integration/memory/test_dependency_native_m5a2.py::test_a_report_whose_build_takes_a_moving_version_is_not_kept[catalog-1.0-1._-False]"
+   ]
+  }
+ ],
+ "evidence": [
+  {
+   "kit_path": "round-182-p1218-cp3/live/live-at.sh",
+   "sha256": "hex:ce8e9148288171ef6b308e39ff5a12f75a414ed8dc17d4c29cc9e62247aec3b9"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-16060-7432c0/native-50.context",
+   "sha256": "hex:dd8e3d089687b2e9d2dd865d68a60606e6d38d1e47e28fe40ed85e11e04950a3"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-16060-7432c0/native-50.log",
+   "sha256": "hex:fd2e1f7eab7b9dce6362210800e9b4252c46c8a82fb92fd9e82297d57c2d904c"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-16060-7432c0/nodes.jsonl",
+   "sha256": "hex:2ac9313242757debd908ca174ef4edc445fe5aff705b37996f220139343ab619"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-16060-7432c0/phases.jsonl",
+   "sha256": "hex:68e2094bacd70e6e7efdc7ac179a8e1a93f5a9ff8f6e579b888d7d332c4f1355"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-16060-7432c0/run.json",
+   "sha256": "hex:1f19e55e826cb7c54d991d9d66c85b87fa157fe24015e5ce8f6329ba86e40bcf"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-58324-6bb5a7/native-51.context",
+   "sha256": "hex:cbcc78f4fb7dd8105956278bc15c81d842a969361b7d94c14aff5d0e5706c3c7"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-58324-6bb5a7/native-51.log",
+   "sha256": "hex:06b3b5ba3c9b6ed938ddd42b1671718de15a98beb7389e3ad604c43e7bac37ee"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-58324-6bb5a7/nodes.jsonl",
+   "sha256": "hex:653924c47da35bfa8f2ede983ebb73bf2e0f21292a1229ead457dad100765e23"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-58324-6bb5a7/phases.jsonl",
+   "sha256": "hex:873a708bd79e4d1253fcaac9750e4d5470309f9769bb7cd1de77b0ce09e5be07"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-58324-6bb5a7/run.json",
+   "sha256": "hex:9e21e0d5936a77e20c8f7fc234f79c2f34dcd9ea26fa4d6c905130cf98340c9d"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-50196-08c68f/native-52.context",
+   "sha256": "hex:6d0eefcbafc6f5fbffa8473ba71129e994f65979d973187e7fd2ff2aaa9add31"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-50196-08c68f/native-52.log",
+   "sha256": "hex:6193477c7e13109eb6241fa4dd80b3117ba5338443b29c51ea18281176f18470"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-50196-08c68f/nodes.jsonl",
+   "sha256": "hex:659b9ef21b8ca0610403c64d8ef71854aedad62484c088a1c9dc1e6b2f5e351b"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-50196-08c68f/phases.jsonl",
+   "sha256": "hex:4d6ffeacca2656995af80602dc4af768f7eab051c696eef09a093cac84c61865"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-50196-08c68f/run.json",
+   "sha256": "hex:31a14ab7da473787c992bfa5fa0fc985e06b14a3ddbe7b2fabeaaa629c4885e2"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-32916-583127/native-53.context",
+   "sha256": "hex:da9b5f3add4bb6806e5d31d0e8cc1b9f862918b00241e5d6dcfdb74232c9617b"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-32916-583127/native-53.log",
+   "sha256": "hex:446cec0eb4c4b15f3ec96dcc7715878d3b9485f2fff9f118d8d49b8f27ac6e09"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-32916-583127/nodes.jsonl",
+   "sha256": "hex:03243d519e091bcb3c595466440d64c2ad9ff5cf3d3db0155bde41ba9c99ff1f"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-32916-583127/phases.jsonl",
+   "sha256": "hex:f3840185a7f2ca2ffe12c658d6c0f9aca5bf509325504bb9fa739934675a9345"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110105-32916-583127/run.json",
+   "sha256": "hex:533eb30a8f793cc5f7ac5a5e7d32b927ace5ef3b1e6b908d7820a7025154916a"
+  }
+ ]
+}

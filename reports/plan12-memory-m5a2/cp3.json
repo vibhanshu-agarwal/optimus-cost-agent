@@ -1,0 +1,96 @@
+{
+ "schema": "plan12-memory-m5a2.cp3.v1",
+ "issue": 875,
+ "commit": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+ "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+ "platform": "native Windows, Python 3.14.4",
+ "limits": [
+  "The support dates are made up and supplied with the questions, not read from Spring's pages: cases 1 and 2 and the support question show that dates are applied correctly, not that they are current.",
+  "The graph workspace lost its Redis starter after the capture showed a fault of the product on it (Netty's optional and test entries, fixed in 4e95912 and 0fb1773). That the smaller workspace is whole was seen in an offline walk of it by the product, before the questions were sealed; the corpus still holds Netty's and Reactor's management BOMs, which Boot imports, but no library of theirs. No question shows that fix, or any project with Netty; the size of case 4 and the warm time are those of the smaller workspace.",
+  "The run's `requested` rows are not printed by Maven: its runner read them from the POMs by the rule the product follows too. The run's nodes, edges and unprinted requests are what Maven printed, on JDK 21 and Windows.",
+  "Case 1 asks only for a combination that should be recommended.",
+  "The synthetic questions show the mechanism on other inputs than the practice set's, not a rule that the practice set never reached. The outage, the unchanged target behind a profile, the two readers of case 8, the conflict workspace and the operations are close to it.",
+  "The operations question shows which kinds of statement and basis occur, nothing about a single row.",
+  "A misreading that both authors share is found only where a pinned file or the independent Maven run contradicts it.",
+  "Whether the Maven run agrees is filled in while settling, from the run and the settled graph; no author answered it.",
+  "The one opening is guarded by a record beside the key: a copy of the folder without that record is not."
+ ],
+ "further_limits": [
+  "Case 3's source is the description in the starter's own published 4.0.0 POM (operator: \"Use the 4.0.0 POM\"), not a release note: there is no release-note route.",
+  "Three lists are empty in every held-out answer: case 5's frontier, case 6's missing required bodies without management, and the support question's missing evidence. Nothing here shows that the product fills them rightly.",
+  "Four questions (advice, advice-b, advice-c and operations) were answered a second time, in full and by two fresh authors, after the wording of the authors' brief was cleared up; no question or rule changed.",
+  "The product's own code changed after the capture was planned: 4e95912 and 0fb1773 (a fault that the capture found), c2486b1 and 33c2492 (a cancelled turn stops its dependency run) and 8f43a19 (the clean-up after a native check). None came from a held-out question."
+ ],
+ "unrun": [
+  "Zed",
+  "keyring writes",
+  "the paid case",
+  "Linux on this commit"
+ ],
+ "custodian": {
+  "session": "codex 01a2a600-6c22-7ef3-90bf-81603ae60bb2",
+  "gold_sha256": "hex:5959702c2674912c90f6159124adf0a0df56e1a9c18d9e669d8ce4aad64eae72",
+  "verdict": "valid"
+ },
+ "approval": {
+  "gold_sha256": "hex:5959702c2674912c90f6159124adf0a0df56e1a9c18d9e669d8ce4aad64eae72",
+  "words": "Approve the key",
+  "date": "2026-12-24"
+ },
+ "native": {
+  "plain": {
+   "kit_path": "round-178-p1218-fresh/native/run/logs/tree-plain.log",
+   "sha256": "hex:46f8020e48582251ec203e09a415b017a0caed207b75a34541f4ad7eb7ffe9be"
+  },
+  "repository": {
+   "kit_path": "round-178-p1218-fresh/native/run/logs/repo-copies.tsv",
+   "sha256": "hex:e1e57385a60a0ca5373a7964c009c4a0a6d94e821201cad3a5cc24648ea11218"
+  },
+  "settings": {
+   "kit_path": "round-178-p1218-fresh/native/run/settings.xml",
+   "sha256": "hex:ee6885c097c2a81b59682d70e2f94843103a476345501b1e66f8f5fa0bdf3719"
+  },
+  "tool": {
+   "kit_path": "round-178-p1218-fresh/native/run/logs/version.log",
+   "sha256": "hex:3a1c0cb6c68fa3466b502ce9b58b37c4e2200367f1a87683c952010e25eec40b"
+  },
+  "verbose": {
+   "kit_path": "round-178-p1218-fresh/native/run/logs/tree-verbose.log",
+   "sha256": "hex:614f638e5a52a60ae4b999b5cf883b35df2d0491175c652edccdc53cdb64824e"
+  }
+ },
+ "receipts": {
+  "acpx": {
+   "path": "reports/plan12-memory-m5a2/receipts/acpx.json",
+   "sha256": "hex:7aabb5c15a60b5743e94db08783ecf25d24db50f11f3df86e139dfa6c79d0370"
+  },
+  "gateway": {
+   "path": "reports/plan12-memory-m5a2/receipts/gateway.json",
+   "sha256": "hex:623656f3295c945db4e558092283e20da0a7442131402d82cc4e93ec0ced9d81"
+  },
+  "native": {
+   "path": "reports/plan12-memory-m5a2/receipts/native.json",
+   "sha256": "hex:072e9655d0e84b9ec95669dc41891641c9a6facb516359fdca1f6baa4e384669"
+  },
+  "pilot": {
+   "path": "reports/plan12-memory-m5a2/receipts/pilot.json",
+   "sha256": "hex:38e70f5ffb1130c0fcfe580cfc6afea3ca1691f5f01205b1c61765fef013b0a1"
+  },
+  "redis": {
+   "path": "reports/plan12-memory-m5a2/receipts/redis.json",
+   "sha256": "hex:9437a4fc822e61acddcbc8492693175664496ad0f9fd83c12036f6b876e074f8"
+  },
+  "reviews": {
+   "path": "reports/plan12-memory-m5a2/receipts/reviews.json",
+   "sha256": "hex:7013182ddae087bdac5bd81ac9cca206f7b089ddaa5442ba08fa9618978b1a56"
+  },
+  "suite": {
+   "path": "reports/plan12-memory-m5a2/receipts/suite.json",
+   "sha256": "hex:b229e61374cae6df0cc21b52d85c3d8305865e4c68cb506b32ce5a9cae0312ec"
+  },
+  "timing": {
+   "path": "reports/plan12-memory-m5a2/receipts/timing.json",
+   "sha256": "hex:ffe09caf52931539447ebff3f9d2899c9cfd7adb2e9e2737a70b223fe664dbe2"
+  }
+ }
+}
