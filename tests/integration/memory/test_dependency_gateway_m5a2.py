@@ -174,8 +174,8 @@ def live(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactor
         client = DependencyClient(binding=binding, settings=settings, guard=guard, post_factory=_recording(replies))
         if _listening(slot.gateway_port):
             pytest.fail(f"something already listens on the slot's Gateway port {slot.gateway_port}")
-        if "@" in inputs.env["OPTIMUS_GATEWAY_TOOL_REDIS_URL"]:
-            pytest.fail("the slot's tool Redis URL holds a credential; this module takes only the slot's own local database")
+        if inputs.env["OPTIMUS_GATEWAY_TOOL_REDIS_URL"] != slot.launch_env()["OPTIMUS_REDIS_URL"]:  # not shown: it could hold a credential
+            pytest.fail("the slot's tool Redis URL is not exactly the slot's own local database")
         if _stored(inputs.env["OPTIMUS_GATEWAY_TOOL_REDIS_URL"]):
             pytest.fail(
                 "the slot's tool Redis database already holds dependency keys; this module needs one of its own, and removes nothing"
