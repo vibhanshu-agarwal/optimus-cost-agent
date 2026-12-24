@@ -168,7 +168,6 @@ Live plans (each listed in the backlog's live plan registry):
 | [Local-hook UTF-8 repair](superpowers/plans/2026-09-06-local-hook-utf8-repair.md) | Pre-commit hook decoding fix |
 | [Evidence collector](superpowers/plans/evidence-handoff-evidence-collector-implementation.md) | Evidence-handoff collector |
 | [Plan 12.18: Memory M5a-2, Gradle and uv, project impact, grounding and requalification](superpowers/plans/2026-12-11-plan-12-18-memory-m5a-2-dependency-intelligence-implementation.md) | #875; Gradle and uv dependency answers, C1 project impact through a closed Maven Central JAR route, approved native checks, overwrite grounding (#258) and one fresh gold that requalifies all of M5a (#869); scheduled by ADR-053, scope by ADR-061 |
-| [Plan 12.19 v3: Independent dependency audit and static checks](superpowers/plans/2026-12-23-plan-12-19-independent-dependency-audit-and-static-checks_v3.md) | Requires separate dependency audit and static results in the existing Guardrails aggregate (#918) |
 
 ## Current designs
 
