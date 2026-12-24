@@ -114,6 +114,28 @@ def test_root_management_governs_transitive_versions_and_scope_rules_apply() -> 
     assert result.complete
 
 
+def test_a_name_that_never_resolves_is_no_open_end_where_the_entry_is_never_in_the_graph() -> None:
+    """Netty's published POMs: a classifier of the build machine on optional and test entries. Maven leaves both out, whatever their name."""
+
+    def native(artifact: str, inner: str) -> str:
+        return (
+            f"<dependency><groupId>org.n</groupId><artifactId>{artifact}</artifactId><version>1</version>"
+            f"<classifier>${{os.detected}}</classifier>{inner}</dependency>"
+        )
+
+    never = [native("tls", "<optional>true</optional>"), *(native("tls", f"<scope>{scope}</scope>") for scope in ("test", "provided"))]
+    never.append(dep("org.n:${undefined}:1", optional=True))
+    for entry in never:
+        repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=entry))
+        result = walk(repo, "org.app:app:1")
+        assert (gavs(result), result.frontier) == ({"org.app:app:1", "org.a:a:1"}, ()), entry
+    for inner in ("", "<scope>runtime</scope>", "<optional>false</optional>"):  # it may be in the graph, and its name is not known
+        repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=native("tls", inner)))
+        assert [stop.reason for stop in walk(repo, "org.app:app:1").frontier] == ["unresolved_interpolation"]
+    own = Repo(pom("org.app:app:1", deps=native("tls", "<optional>true</optional>")))  # the project's own optional entry is in its graph
+    assert [stop.reason for stop in walk(own, "org.app:app:1").frontier] == ["unresolved_interpolation"]
+
+
 def test_direct_optional_is_kept_and_exclusions_propagate_down_the_path() -> None:
     repo = Repo(
         pom("org.app:app:1", deps=dep("org.o:o:1", optional=True) + dep("org.a:a:1", excl="org.gone:*")),

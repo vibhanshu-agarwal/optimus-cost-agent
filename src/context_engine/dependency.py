@@ -839,19 +839,24 @@ def _resolve_edge(
 ) -> tuple[Edge, tuple[Exclusion, ...]] | None:
     """The edge a declaration contributes to the runtime classpath and its exclusions, `None` when it contributes none, or `_Stop`."""
     properties = effective.properties
+    optional = interpolate(dependency.optional, properties) if dependency.optional else "false"
+    if optional == "true" and not is_root:
+        return None  # whatever its name: a published POM can hold a build machine's placeholder there
     group = interpolate(dependency.group, properties)
     artifact = interpolate(dependency.artifact, properties)
+    if optional not in ("true", "false"):
+        raise _Stop("unresolved_optional", f"{group}:{artifact}")
     kind = interpolate(dependency.type, properties)
-    classifier = interpolate(dependency.classifier, properties) if dependency.classifier else ""
+    declared_scope = interpolate(dependency.scope, properties) if dependency.scope else None
+    try:
+        classifier = interpolate(dependency.classifier, properties) if dependency.classifier else ""
+    except _Stop:
+        if declared_scope in ("test", "provided"):
+            return None  # no management entry matches an unresolved classifier, so nothing widens the scope it declares
+        raise
     key = (group, artifact, kind, classifier)
     local = effective.management.get(key)
     governor = None if is_root else governors.get(key)
-    optional = interpolate(dependency.optional, properties) if dependency.optional else "false"
-    if optional not in ("true", "false"):
-        raise _Stop("unresolved_optional", f"{group}:{artifact}")
-    if optional == "true" and not is_root:
-        return None
-    declared_scope = interpolate(dependency.scope, properties) if dependency.scope else None
     scope = (governor.scope if governor and governor.scope else None) or declared_scope or (local.scope if local else None) or "compile"
     root_managed = (local.scope if local else None) if is_root else (governor.managed_scope if governor else None)
     as_declared = root_managed or declared_scope or (local.scope if local else None) or "compile"
