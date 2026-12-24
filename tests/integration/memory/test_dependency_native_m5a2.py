@@ -862,7 +862,8 @@ def independent(session: Session, graph: NativeGraph, unprinted: list[list[str]]
     }  # target/ is ignored
     nodes = [[node.id, node.scope] for node in graph.nodes if node.id != graph.root]
     edges = [[edge.source, edge.target] for edge in graph.edges]
-    return {"root": graph.root, "files": files, "nodes": nodes, "edges": edges, "unprinted": unprinted}
+    # `requested`: the printed requests whose scope neither tree shows; the trees compared here leave none open
+    return {"root": graph.root, "files": files, "nodes": nodes, "edges": edges, "unprinted": unprinted, "requested": []}
 
 
 def test_the_estimate_agrees_with_real_maven(session: Session, product: Callable[[], DependencySession]) -> None:
