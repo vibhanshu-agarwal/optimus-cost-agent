@@ -174,7 +174,8 @@ def _cancelled_while_held(run: _Run, prompt: str, entered: threading.Event, rele
             return time.monotonic() - began
         finally:
             release.set()
-            await task
+            task.cancel()  # nothing to a finished turn; one that never answered must not hold the test
+            await asyncio.wait({task}, timeout=3)
 
     try:
         return asyncio.run(go())
@@ -200,7 +201,7 @@ def _hold_open(online: World) -> tuple[threading.Event, threading.Event, threadi
             if b'"action":"open"' in raw:  # the Gateway has opened it; its answer is late
                 entered.set()
                 assert release.wait(5)
-            if b'"action":"cancel"' in raw:
+            if b'"action":"cancel"' in raw and reply[0] == 200:
                 withdrawn.set()
             return reply
 

@@ -18,6 +18,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -47,6 +48,7 @@ from optimus.runtime.process_tree import kill_tree, popen
 from optimus.usage.savings_report import Post, gateway_post
 from optimus_gateway.dependency_cache import PREFIX
 from optimus_gateway.dependency_fetch import MAX_ATTEMPTS, MAX_DOCUMENT_BYTES, HttpsTransport, destination, fetch
+from optimus_security import gateway_identity
 from optimus_security.dependency_attestation import LaunchBinding
 from optimus_security.dependency_policy import MAVEN_ROUTE, PYPI_ROUTE
 from optimus_security.launch_manifest import read_manifest_hmac_key
@@ -74,7 +76,7 @@ ADVISED = (("zope.interface", "zope-interface", "5.0.0"), ("Products.PluggableAu
 @dataclass
 class Live:
     client: DependencyClient
-    replies: list[dict[str, Any]]  # every Gateway reply, and one `sends` row for each request this process sends itself
+    replies: list[dict[str, Any]]  # one `sends` row for each Gateway call, and one for each request this process sends itself
 
     def open_run(self) -> DependencyRun:
         return self.client.open_run(session_id="p1218-live", mode=ExecutionMode.AGENT)
@@ -109,12 +111,17 @@ def _room(replies: list[dict[str, Any]], needed: int) -> None:
 def _recording(replies: list[dict[str, Any]]) -> Callable[..., Post]:
     def factory(settings: OptimusGatewaySettings, **options: Any) -> Post:
         post = gateway_post(settings, **options)
+        if options.get("path") == gateway_identity.PATH:
+            return post  # the local attestation: it sends nothing out
 
         def recorded(body: bytes, **more: Any) -> tuple[int, Any]:
             _room(replies, CALL_SENDS)
-            replies.append({"sends": CALL_SENDS})  # what stands if the reply is lost
+            kept: dict[str, Any] = {"sends": CALL_SENDS}  # stands unless the reply says how many it really took
+            replies.append(kept)
             status, reply = post(body, **more)
-            replies[-1] = reply
+            sends = reply.get("sends") if isinstance(reply, dict) else None
+            if type(sends) is int and 0 <= sends <= CALL_SENDS:
+                kept["sends"] = sends
             return status, reply
 
         return recorded
@@ -167,6 +174,8 @@ def live(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactor
         client = DependencyClient(binding=binding, settings=settings, guard=guard, post_factory=_recording(replies))
         if _listening(slot.gateway_port):
             pytest.fail(f"something already listens on the slot's Gateway port {slot.gateway_port}")
+        if "@" in inputs.env["OPTIMUS_GATEWAY_TOOL_REDIS_URL"]:
+            pytest.fail("the slot's tool Redis URL holds a credential; this module takes only the slot's own local database")
         if _stored(inputs.env["OPTIMUS_GATEWAY_TOOL_REDIS_URL"]):
             pytest.fail(
                 "the slot's tool Redis database already holds dependency keys; this module needs one of its own, and removes nothing"
@@ -266,6 +275,7 @@ def test_a_publication_is_read_for_a_package_whose_display_name_is_not_its_norma
     summary = json.loads(base64.b64decode(reply["body_b64"]))
     assert summary["name"] == name and version in summary["versions"]
     shown = live.direct("GET", "pypi.org", f"/pypi/{name}/json")["info"]["name"]
+    assert isinstance(shown, str) and re.sub(r"[-_.]+", "-", shown).lower() == name, f"PyPI shows another project: {shown!r}"
     if shown == name:
         pytest.skip(f"inconclusive: PyPI now shows {name} under its normalized name, so no differing display name was read")
 
@@ -297,12 +307,14 @@ def test_a_python_advisory_answer_loses_nothing_that_osv_holds_under_the_display
     )
     assert isinstance(session, DependencySession), session
     result = session.advisories("uv:.,python=3.12.4,platform=linux", phase="explicit")
+    assert result.status == "ok", result.rows
     queries = [{"package": {"ecosystem": "PyPI", "name": display}, "version": version} for display, _, version in ADVISED]
     raw = live.direct("POST", "api.osv.dev", "/v1/querybatch", json.dumps({"queries": queries}).encode("ascii"))["results"]
     displayed = [_advisory_ids(slot) for slot in raw]
     answers = [next(row for row in result.rows if row.startswith(f"{name}=={version}:")) for _, name, version in ADVISED]
     for (display, _, _), answer, ids in zip(ADVISED, answers, displayed, strict=True):
-        assert (": matched " in answer) if ids else (": matched " in answer or ": no_match" in answer), (answer, display, sorted(ids))
-        assert all(found in answer for found in ids), f"found as {display} but missing here: {sorted(ids)} not all in {answer}"
+        said = re.fullmatch(r"\S+: (?:matched (?P<ids>\S+(?:, \S+)*)|no_match) \[basis: lock\]", answer)
+        assert said, f"not one complete answer: {answer}"  # "more pages not read" is not
+        assert ids <= set((said["ids"] or "").split(", ")), f"found as {display} but missing here: {sorted(ids)} not all in {answer}"
     if not displayed[1]:
         pytest.skip(f"inconclusive: OSV holds no advisory for {ADVISED[1][0]} {ADVISED[1][2]}, so two empty answers were compared")
