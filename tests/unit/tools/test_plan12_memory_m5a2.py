@@ -3839,6 +3839,7 @@ def test_two_authors_answers_settle_to_a_key_that_a_right_product_passes(tmp_pat
     loaded = dataclasses.replace(loaded, questions=questions)
     full, states = qualify._records(loaded)
     assert states == {"graph": "PASS", "path": "PASS"}  # the reference that the preflight puts in is the right one
+    loaded = dataclasses.replace(loaded, roots={ROOT: _pom(ROOT, (DEP_A, DEP_B))})
     right = {name: {key: value for key, value in form.items() if key not in qualify.QUESTION_KEYS} for name, form in full.items()}
     with pytest.MonkeyPatch.context() as patch:  # a right answer that the product does not print whole is no question
         patch.setattr(settling, "MAX_PATHS", len(right["path"]["paths"]["all_for_target"]) - 1)
@@ -3865,6 +3866,7 @@ def test_no_author_writes_whether_the_native_run_agrees(tmp_path: Path, monkeypa
     }
     loaded = dataclasses.replace(loaded, questions=questions)
     full, _states = qualify._records(loaded)
+    loaded = dataclasses.replace(loaded, roots={ROOT: _pom(ROOT, (DEP_A, DEP_B))})
     right = {name: {key: value for key, value in form.items() if key not in qualify.QUESTION_KEYS} for name, form in full.items()}
     assert right["native"].pop("actual_native_comparison") == ev2.NATIVE_SUPPORTED
     monkeypatch.setattr(qualify, "reached", lambda forms: {})
@@ -3875,6 +3877,8 @@ def test_no_author_writes_whether_the_native_run_agrees(tmp_path: Path, monkeypa
     short = {**right, "graph": {**right["graph"], "edges": right["graph"]["edges"][1:]}}
     dropped = "dropped: actual_native_comparison"
     assert settling.settle(loaded, short, short, {})[1]["questions"]["native"] == dropped
+    with_none = dataclasses.replace(loaded, roots={})  # only a verified workspace of the capture says what the run should have read
+    assert settling.settle(with_none, right, right, {})[1]["questions"]["native"] == dropped
     elsewhere = {**loaded.native[report], "files": {"pom.xml": "0" * 64}}  # the same graph, of another descriptor
     assert settling.settle(dataclasses.replace(loaded, native={report: elsewhere}), right, right, {})[1]["questions"]["native"] == dropped
     other = {**questions["native"], "inputs": {**inputs, "ask": {"inputs.native": "another"}}}

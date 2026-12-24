@@ -128,11 +128,9 @@ def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple
 def _ran(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[str, Any]) -> bool:
     """Whether an independent run was made on a captured graph question's workspace and every one bears its answer out."""
     reports = [one for one in loaded.native.values() if one["workspace"] == question["inputs"]]
-    root = question["inputs"]["corpus_root"]
-    captured = {row["url"]: row.get("body_sha256") for row in loaded.index["exchanges"]}
-    pom = sha256(loaded.roots[root]) if root in loaded.roots else str(captured.get(_pom_url(parse_coordinate(root))))
-    inputs = ev2.native_inputs({"pom.xml": pom.removeprefix("hex:")})  # of the verified workspace, not of what the report says it read
     try:
+        pom = sha256(loaded.roots[question["inputs"]["corpus_root"]])
+        inputs = ev2.native_inputs({"pom.xml": pom.removeprefix("hex:")})  # of the verified workspace, not of what the report says it read
         names, widened = answer["coordinates"], answer["runtime_scope_on_compile_edges"]
         edges = [  # an answer gives the declared scope and lists the edges that a runtime path narrows; the run has the latter
             SimpleNamespace(source=names[a], target=names[b], scope="runtime" if [a, b] in widened else scope)
@@ -303,20 +301,22 @@ def _always_empty(forms: Answers) -> list[str]:
     return sorted({where for where, _filled in found} - {where for where, filled in found if filled})
 
 
-def read_answers(path: Path, questions: Mapping[str, Any]) -> Answers:
-    """One author's record: an answer to every question, with no part of a question in it. What the author left open is for the review."""
+def read_answers(path: Path, questions: Mapping[str, Any]) -> tuple[Answers, list[str]]:
+    """One author's record: an answer to every question, with no part of a question in it. Beside them the questions the author left points open on."""
     try:
         record = strict_json(path.read_bytes())
     except ValueError as error:
         raise Refused(f"{path.name} is not strict JSON") from error
     if not isinstance(record, dict) or set(record) != {"answers", "open_points"}:
         raise Refused(f"{path.name} is not the answers beside the open points")
-    answers = record["answers"]
+    answers, points = record["answers"], record["open_points"]
+    if not isinstance(points, list) or not all(isinstance(one, dict) and str(one.get("question")) in questions for one in points):
+        raise Refused(f"{path.name}: the open points do not each name a question")
     if not isinstance(answers, dict) or set(answers) != set(questions):
         raise Refused(f"{path.name} does not answer exactly the questions")
     if bad := sorted(name for name, one in answers.items() if not isinstance(one, dict) or set(one) & qualify.QUESTION_KEYS):
         raise Refused(f"{path.name}: not an answer alone: {bad}")
-    return answers
+    return answers, sorted({str(one["question"]) for one in points})
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -324,6 +324,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in ("manifest", "contract", "kit", "a", "b"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--rulings", type=Path, help="the third author's {question: {field: A | B | neither | unclear}}")
+    parser.add_argument("--reviewed", help="who reviewed what the authors left open, and when")
     parser.add_argument("--choices", type=Path, required=True, help="where the open fields go, for the third author alone")
     parser.add_argument("--key", type=Path, required=True, help="where the settled key goes, once it is whole")
     args = parser.parse_args(argv)
@@ -335,7 +336,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     rulings = strict_json(args.rulings.read_bytes()) if args.rulings else {}
     if not all(isinstance(one, dict) and set(one.values()) <= RULINGS for one in rulings.values()):
         raise Refused("the rulings are not one closed choice for each field")
-    result, report = settle(loaded, read_answers(args.a, questions), read_answers(args.b, questions), rulings)
+    (a, open_a), (b, open_b) = read_answers(args.a, questions), read_answers(args.b, questions)
+    if (open_a or open_b) and not args.reviewed:
+        raise Refused(f"what the authors left open is not reviewed: {sorted({*open_a, *open_b})}")
+    result, report = settle(loaded, a, b, rulings)
+    report |= {"open_points": {"a": open_a, "b": open_b}, "reviewed": args.reviewed}
     if report["whole"]:
         report["gold_sha256"] = sha256(write_canonical(args.key, {"schema": qualify.GOLD_SCHEMA, "answers": result}))
     else:

@@ -534,14 +534,40 @@ def test_an_answer_file_holds_every_question_and_no_part_of_one(tmp_path: Path) 
         ('{"answers": {"q": {}}}', "open points"),
         ('{"answers": null, "open_points": []}', "exactly"),
         ('{"answers": {"x": {}}, "open_points": []}', "exactly"),
+        ('{"answers": {"q": {}}, "open_points": null}', "open points"),
+        ('{"answers": {"q": {}}, "open_points": ["q"]}', "open points"),
+        ('{"answers": {"q": {}}, "open_points": [{"question": "x"}]}', "open points"),
         ('{"answers": {"q": 1}, "open_points": []}', "answer alone"),
         ('{"answers": {"q": {"inputs": {}}}, "open_points": []}', "answer alone"),
     ):
         file.write_text(text, encoding="utf-8")
         with pytest.raises(ev2.Refused, match=reason):
             settle.read_answers(file, {"q": {}})
-    file.write_text('{"answers": {"q": {"coverage": "complete"}}, "open_points": [{}]}', encoding="utf-8")
-    assert settle.read_answers(file, {"q": {}}) == {"q": {"coverage": "complete"}}
+    file.write_text('{"answers": {"q": {"coverage": "complete"}}, "open_points": [{"question": "q"}]}', encoding="utf-8")
+    assert settle.read_answers(file, {"q": {}}) == ({"q": {"coverage": "complete"}}, ["q"])
+
+
+def test_what_an_author_left_open_holds_the_settling_until_it_is_reviewed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both authors can read a rule alike and both say that it is unclear: their agreement alone settles nothing."""
+    loaded = _loaded(tmp_path)
+    monkeypatch.setattr(ev2, "load", lambda *_args: loaded)
+    monkeypatch.setattr(qualify, "check_questions", lambda _loaded: None)
+    _settle(monkeypatch, loaded, {"graph": GRAPH, "path": PATH}, {"graph": GRAPH, "path": PATH})  # leaves its stand-ins for the scorer
+    args = ["--manifest", "m", "--contract", "c", "--kit", "k"]
+    for name, points in (("a", []), ("b", [{"question": "graph", "problem": "a value"}])):
+        (tmp_path / name).write_text(json.dumps({"answers": {"graph": GRAPH, "path": PATH}, "open_points": points}), encoding="utf-8")
+        args += [f"--{name}", str(tmp_path / name)]
+    args += ["--choices", str(tmp_path / "choices"), "--key", str(tmp_path / "key")]
+    with pytest.raises(ev2.Refused, match=r"not reviewed.*graph"):
+        settle.main(args)
+    assert not (tmp_path / "key").exists()
+    assert settle.main([*args, "--reviewed", "the third author, 24 December"]) == 0
+    told = capsys.readouterr().out
+    report = json.loads(told)
+    assert (report["open_points"], report["reviewed"]) == ({"a": [], "b": ["graph"]}, "the third author, 24 December")
+    assert (tmp_path / "key").exists() and "a value" not in told
 
 
 def test_the_timing_walks_the_graph_question_and_passes_only_warm_and_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
