@@ -2,7 +2,7 @@
  "codec": "git:0a2a977486829793531040befb8ce15514545162",
  "contract": {
   "path": "tests/fixtures/plan12_memory_m5a2/fresh-contract.json",
-  "sha256": "hex:718eb6b848370f5c3e0190affac9419770f73bf4c9cafd774a28e8f6260f0bb9"
+  "sha256": "hex:20649cc1c93a1d631822c055e87a33660960c0a8b193b7ded1ac631804b9d383"
  },
  "controls": {
   "fresh-brewery-jars": {
@@ -77,6 +77,10 @@
  "frontier_witness": {
   "path": "tests/fixtures/plan12_memory_m5a2/fresh-frontier-witness.json",
   "sha256": "hex:7414a14e2c4202a7fae8cdd14e1a2ef7267f35a9665b0633001349c698d4e4e7"
+ },
+ "gold": {
+  "kit_path": "round-178-p1218-fresh/key/gold.json",
+  "sha256": "hex:5959702c2674912c90f6159124adf0a0df56e1a9c18d9e669d8ce4aad64eae72"
  },
  "native_reports": {
   "graph": {

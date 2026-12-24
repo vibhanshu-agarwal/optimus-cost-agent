@@ -86,6 +86,7 @@
  "corpus_index_sha256": "hex:5f88799e9d1def0d4b3d804815ffb6b190c997122602bae1235248d2d58f5c9c",
  "cutoff_utc": "2026-12-24T01:16:38.555520+00:00",
  "evaluation_date_utc": "2026-12-24",
+ "gold_sha256": "hex:5959702c2674912c90f6159124adf0a0df56e1a9c18d9e669d8ce4aad64eae72",
  "limits": [
   "The support dates are made up and supplied with the questions, not read from Spring's pages: cases 1 and 2 and the support question show that dates are applied correctly, not that they are current.",
   "The graph workspace lost its Redis starter after the capture showed a fault of the product on it (Netty's optional and test entries, fixed in 4e95912 and 0fb1773). That the smaller workspace is whole was seen in an offline walk of it by the product, before the questions were sealed; the corpus still holds Netty's and Reactor's management BOMs, which Boot imports, but no library of theirs. No question shows that fix, or any project with Netty; the size of case 4 and the warm time are those of the smaller workspace.",
