@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -127,11 +128,11 @@ def audit_result(result: subprocess.CompletedProcess[str], expected: set[Pin]) -
     return findings
 
 
-def read_exceptions(path: Path, today: date) -> set[Finding]:
+def read_exceptions(path: Path) -> dict[Finding, date]:
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_object)
     if not isinstance(data, dict) or set(data) != {"exceptions"} or not isinstance(data["exceptions"], list):
         raise AuditError("invalid exception policy")
-    exceptions = set()
+    exceptions: dict[Finding, date] = {}
     for entry in data["exceptions"]:
         if (
             not isinstance(entry, dict)
@@ -153,10 +154,14 @@ def read_exceptions(path: Path, today: date) -> set[Finding]:
             expiry = date.fromisoformat(entry["expires"])
         except ValueError:
             raise AuditError("invalid exception expiry date") from None
-        if expiry <= today:
-            raise AuditError(f"expired exception for {pin[0]}=={pin[1]} {key[2]}")
-        exceptions.add(key)
+        exceptions[key] = expiry
     return exceptions
+
+
+def partition_exceptions(exceptions: dict[Finding, date], decision_date: date) -> tuple[set[Finding], set[Finding]]:
+    """Return active and stale exact keys for the validated decision date."""
+    expired = {key for key, expiry in exceptions.items() if expiry <= decision_date}
+    return exceptions.keys() - expired, expired
 
 
 def _validate_pypi_advisory(advisory: object) -> None:
@@ -303,8 +308,9 @@ def scan(pins: set[Pin], temp: Path) -> set[Finding]:
 
 def main() -> int:
     try:
+        scan_start_date = datetime.now(UTC).date()
         pins = read_lock(ROOT / "uv.lock")
-        exceptions = read_exceptions(ROOT / ".github" / "dependency-audit-exceptions.json", datetime.now(UTC).date())
+        exceptions = read_exceptions(ROOT / ".github" / "dependency-audit-exceptions.json")
         with tempfile.TemporaryDirectory(prefix="optimus-dependency-audit-") as temp:
             findings = scan(pins, Path(temp))
     except AuditError as error:
@@ -314,8 +320,17 @@ def main() -> int:
         print("Dependency audit failed: could not read, parse or complete the audit", file=sys.stderr)
         return 1
 
-    unexcepted = findings - exceptions
-    print(f"Dependency audit: {len(pins)} pins audited, {len(findings)} advisories, {len(findings & exceptions)} excepted")
+    decision_date = max(scan_start_date, datetime.now(UTC).date())
+    active, expired = partition_exceptions(exceptions, decision_date)
+    unexcepted = findings - active
+    print(f"Dependency audit: {len(pins)} pins audited, {len(findings)} advisories, {len(findings & active)} excepted")
+    for name, version, advisory in sorted(expired):
+        print(f"Expired exception: {name}=={version} {advisory}", file=sys.stderr)
+    if expired and os.environ.get("GITHUB_ACTIONS") == "true":
+        print(
+            f"::warning::Expired dependency-audit exceptions: {len(expired)}."
+            " See the audit log and .github/dependency-audit-exceptions.json."
+        )
     for name, version, advisory in sorted(unexcepted):
         print(f"Unexcepted advisory: {name}=={version} {advisory}", file=sys.stderr)
     return int(bool(unexcepted))
