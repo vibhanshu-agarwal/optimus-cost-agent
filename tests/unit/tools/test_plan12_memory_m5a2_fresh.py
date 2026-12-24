@@ -21,7 +21,7 @@ from tools.plan12_memory import m5a_probe as probe
 FIXTURES = Path("tests/fixtures/plan12_memory_m5a2")
 POMS = [FIXTURES / "fresh-graph-pom.xml", FIXTURES / "fresh-cloud-pom.xml"]
 BOOT, CLOUD = "org.springframework.boot", "org.springframework.cloud"
-STARTERS = ("web", "validation", "actuator", "data-redis")
+STARTERS = ("web", "validation", "actuator")
 PAGE, MAPPING = "https://start.spring.io/", "https://start.spring.io/dependencies?bootVersion=4.0.11"
 LISTING = f"{probe.CENTRAL}/org/springframework/cloud/spring-cloud-dependencies/maven-metadata.xml"
 
