@@ -29,7 +29,7 @@ from optimus.gateway.models import GatewayResponse, GatewayUsage
 
 READ_A = "OBSERVE: need the header\nREAD: a.py#bytes=0:5\n"
 PROSE = "Here is prose only."
-FINAL_PLAN = "READ a.py\nWRITE a.py\nupdated\n"
+FINAL_PLAN = "READ a.py\nWRITE b.py\nupdated\n"
 SOURCE = "0123456789abcdef"
 CONTINUE = {"outcome": {"outcome": "selected", "optionId": "loop-continue"}}
 STOP = {"outcome": {"outcome": "selected", "optionId": "loop-stop"}}
@@ -204,7 +204,7 @@ async def test_continue_leads_to_the_normal_plan_approval_and_approves_nothing_i
 
     response = (await prompt).response
     assert response["result"]["stopReason"] == "cancelled"
-    assert (tmp_path / "a.py").read_text(encoding="utf-8") == SOURCE  # Continue granted no WRITE
+    assert (tmp_path / "a.py").read_text(encoding="utf-8") == SOURCE and not (tmp_path / "b.py").exists()  # Continue granted no WRITE
 
 
 async def test_cancel_while_the_check_in_waits_cancels_the_turn(tmp_path):

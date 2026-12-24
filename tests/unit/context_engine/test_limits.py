@@ -194,11 +194,11 @@ PROPOSAL = {
     "history_input_tokens_by_tier": {"ultra-cheap": 131_072, "cheap": 131_072},
     "prompt_allowance_bytes": 16_384,
 }
-# Measured with `fixed_request_material()` after #721 added the TEST path example and bumped the planner versions
-# (46948 after #711 added quoted paths; 46838 after #512 added the ANSWER form and bumped both planner prompt versions; 46581 after #410 added the WRITE line-ending rule to #407's grammar; 46021 after #407 added the EDIT grammar; 45148 after #403 counted its
+# Measured with `fixed_request_material()` after #258 added the whole-file overwrite rule and its base_sha256 notice
+# (47070 after #721 added the TEST path example and bumped the planner versions; 46948 after #711 added quoted paths; 46838 after #512 added the ANSWER form and bumped both planner prompt versions; 46581 after #410 added the WRITE line-ending rule to #407's grammar; 46021 after #407 added the EDIT grammar; 45148 after #403 counted its
 # longest correction notice and Plan 12.3's full recovery note; 43795 after Task 11, 43819 before it); pinned
 # below so the D7 figures always come from the current measurement.
-FIXED = {"planning": 47_070, "chat": 17_126, "summarizer": 989}
+FIXED = {"planning": 47_274, "chat": 17_126, "summarizer": 989}
 
 
 def test_the_pinned_fixed_material_is_the_current_measurement() -> None:
@@ -238,7 +238,7 @@ def test_the_d7_absent_engine_history_bound_at_ratio_one() -> None:
     input less the planning material, before any further overhead; a share of the 512 KiB floor."""
     usable = 262_144 - PROPOSAL["implementer_output_reserve"]
     bound = usable - FIXED["planning"]
-    assert (usable, bound, round(100 * bound / 524_288, 2)) == (229_376, 182_306, 34.77)  # After #711 and before #721: 182_428 and 34.8
+    assert (usable, bound, round(100 * bound / 524_288, 2)) == (229_376, 182_102, 34.73)  # Before #258: 182_306 and 34.77
 
 
 def check(**changes: object) -> dict:

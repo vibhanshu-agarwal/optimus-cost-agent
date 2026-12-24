@@ -129,6 +129,24 @@ def test_the_designated_request_is_held_once_and_recorded(tmp_path: Path) -> Non
     assert [r["event"] for r in _rows(tmp_path / "record.ndjson")] == ["start", "held", "released", "exchange", "exchange"]
 
 
+def test_only_the_first_open_is_answered_late_and_a_run_called_off_is_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from optimus_gateway import dependency_routes
+
+    order: list[str] = []
+    actions = {name: lambda run, body, name=name: order.append(name) or {"done": name} for name in ("open", "cancel")}
+    monkeypatch.setattr(dependency_routes, "_ACTIONS", actions)
+    monkeypatch.setattr(entry.time, "sleep", lambda seconds: order.append(f"wait {seconds}"))
+    entry.hold_first_open(entry.Record(tmp_path / "record.ndjson"), 4)
+    assert [actions[name](SimpleNamespace(run_id=run), {})["done"] for name, run in (("open", "a"), ("cancel", "a"), ("open", "b"))] == [
+        "open",
+        "cancel",
+        "open",
+    ]
+    assert order == ["open", "wait 4", "cancel", "open"]  # the run is really open at the Gateway while its answer waits
+    rows = [(row["event"], row.get("run_id")) for row in _rows(tmp_path / "record.ndjson")]
+    assert rows == [("start", None), ("held", "a"), ("released", "a"), ("run_cancelled", "a")]
+
+
 def test_the_record_is_never_appended_to(tmp_path: Path) -> None:
     entry.Record(tmp_path / "record.ndjson")
     with pytest.raises(FileExistsError):

@@ -1,0 +1,13 @@
+{
+ "schema": "plan12-memory-m5a2.receipt.v1",
+ "name": "pilot",
+ "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+ "release": "none needed: a local run that uses no service, sends nothing and opens nothing",
+ "verdict": "PASS",
+ "evidence": [
+  {
+   "kit_path": "round-176-p1218-cp3-forms/rehearsal/run-24.json",
+   "sha256": "hex:40daf4cf00326e233e3c847311a50045d6aeb5805439db5fbb8399d52680b8f1"
+  }
+ ]
+}

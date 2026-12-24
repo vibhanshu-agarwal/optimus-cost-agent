@@ -26,7 +26,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from context_engine.dependency_evidence import (
+    CENTRAL_VALIDITY,
     OPERATIONS,
+    PROJECT_FILES,
     UNDATED_ROW_DAYS,
     Citation,
     OperationResult,
@@ -35,6 +37,8 @@ from context_engine.dependency_evidence import (
 )
 from context_engine.maven_model import CoordinateRejected, check_artifact, check_group, coordinate
 from context_engine.maven_workspace import WorkspaceUnavailable
+from context_engine.native_answers import NATIVE_INPUT
+from optimus_security.dependency_policy import reserved_for_pypi
 
 SECTION_MAX_BYTES: Final = 8 * 1024
 SECTION_MAX_TOKENS: Final = 2048
@@ -50,6 +54,7 @@ _INTENT = re.compile(
     r"cves?|vulnerabilit(?:y|ies)|advisor(?:y|ies)|classpath)\b"
 )
 # "artifacts" and "starters" also name CI outputs and other things: they count only beside a library or Spring word (Codex CP2 8)
+_DEPEND_ON = re.compile(r"(?i)\bdepends?\s+on\b")  # #865; never with an injection word anywhere in the prompt
 _AMBIGUOUS = re.compile(r"(?i)\b(?:artifacts?|starters?)\b")
 _LIBRARY_CONTEXT = re.compile(r"(?i)\b(?:spring|jars?|librar(?:y|ies)|upgrade|bump|versions?)\b")
 # The automatic section's frame. It is part of what the caps and the pack charge measure (Codex CP2 8).
@@ -60,14 +65,17 @@ _NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _GA = re.compile(rf"({_GROUP}):({_NAME})")
 _VERSION = re.compile(_NAME)
 _SELECTOR = re.compile(r"module=(\S{1,200})")
+PYPI_LOOKUP_SELECTOR: Final = "uv:."  # the one project whose lock admits a `lookup pypi:<name>`
 # How long a source observation backs a plan, from when it was observed (the Gateway's own ceilings; the snapshot's undated rule).
-_VALIDITY = {"OSV": timedelta(hours=6), "Initializr": timedelta(hours=24), "Central": timedelta(hours=24)}
+_VALIDITY = {"OSV": timedelta(hours=6), "Initializr": timedelta(hours=24), "Central": CENTRAL_VALIDITY}
 _SNAPSHOT_VALIDITY = timedelta(days=UNDATED_ROW_DAYS)
 
 
 def wants_dependencies(prompt: str) -> bool:
     """An explicit dependency question; a question about dependency injection alone is not one."""
     text = _INJECTION.sub(" ", prompt)
+    if _DEPEND_ON.search(text) is not None and _INJECTION.search(prompt) is None:
+        return True
     return _INTENT.search(text) is not None or (_AMBIGUOUS.search(text) is not None and _LIBRARY_CONTEXT.search(text) is not None)
 
 
@@ -183,18 +191,26 @@ class _Latch:
     blocks: dict[str, EvidenceBlock] = field(default_factory=dict)
 
 
+def _withdraw(session: Any) -> None:
+    session.run.stop()  # nothing queued leaves after this returns; the Gateway is told off this thread
+    threading.Thread(target=session.run.cancel, name="dependency-cancel", daemon=True).start()
+
+
 class DependencyTurn:
     """The dependency evidence of one indexed Chat or Agent turn. ``start`` opens a run on first need and returns a session, or the
-    fixed reason the surface is off."""
+    fixed reason the surface is off; it is given the turn's stop flag, which the open's own last checks read (#859)."""
 
-    def __init__(self, *, start: Callable[[], Any], policy_digest: str, now: Callable[[], datetime] = lambda: datetime.now(tz=UTC)) -> None:
+    def __init__(
+        self, *, start: Callable[[Callable[[], bool]], Any], policy_digest: str, now: Callable[[], datetime] = lambda: datetime.now(tz=UTC)
+    ) -> None:
         self._start = start
         self.policy_digest = policy_digest
         self._now = now
         self._session: Any = None
         self._off: str | None = None
         self._closed = False
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # the state below: held only briefly, never across an open
+        self._open_lock = threading.Lock()  # one open at a time; `cancel` never takes it
         self._auto: tuple[OperationResult, Any] | None = None
         self.section_block: EvidenceBlock | None = None
         self.section_tokens = 0
@@ -204,17 +220,29 @@ class DependencyTurn:
     # --- the run ----------------------------------------------------------------------------------------------------
 
     def _open(self) -> Any:
-        with self._lock:
-            if self._closed:
-                self._off = self._off or "dependency.turn_closed"
-                return None
-            if self._session is None and self._off is None:
-                opened = self._start()
-                if isinstance(opened, str):
+        with self._open_lock:
+            with self._lock:
+                if self._closed:
+                    self._off = self._off or "dependency.turn_closed"
+                    return None
+                if self._session is not None or self._off is not None:
+                    return self._session
+            opened = self._start(self._stop_requested)  # outside the state lock: a cancel meanwhile returns at once (#859)
+            with self._lock:
+                late = self._closed
+                if late:
+                    self._off = "dependency.turn_closed"
+                elif isinstance(opened, str):
                     self._off = opened
                 else:
                     self._session = opened
+            if late and not isinstance(opened, str):
+                _withdraw(opened)  # opened after the cancel returned: nothing more leaves, and the Gateway is told off-thread
             return self._session
+
+    def _stop_requested(self) -> bool:
+        with self._lock:
+            return self._closed
 
     @property
     def started(self) -> bool:
@@ -226,8 +254,7 @@ class DependencyTurn:
             self._closed = True
             session = self._session
         if session is not None:
-            session.run.stop()  # nothing queued leaves after this returns; the Gateway is told off this thread
-            threading.Thread(target=session.run.cancel, name="dependency-cancel", daemon=True).start()
+            _withdraw(session)
 
     # --- the automatic section --------------------------------------------------------------------------------------
 
@@ -291,25 +318,33 @@ class DependencyTurn:
             return f"Refused: {self._off or 'dependency.unavailable'}", None
         operation, kwargs, selector = parsed
         result: OperationResult = getattr(session, operation)(phase="explicit", **kwargs)
-        block = self._block(render(result, RESULT_MAX_BYTES), result, session, "explicit", selector)
+        if operation == "lookup" and reserved_for_pypi(kwargs["group"]):
+            selector = PYPI_LOOKUP_SELECTOR  # the root uv lock admitted it, so it is bound (Plan 12.18, Codex CP1 major 1)
+        block = self._block(render(result, RESULT_MAX_BYTES), result, session, "explicit", selector, kwargs.get("against"))
         return block.text, block
 
-    def _block(self, text: str, result: OperationResult, session: Any, phase: str, selector: str | None) -> EvidenceBlock:
+    def _block(
+        self, text: str, result: OperationResult, session: Any, phase: str, selector: str | None, against: str | None = None
+    ) -> EvidenceBlock:
         inputs: Mapping[str, str] = {}
         models: Mapping[str, str] = {}
         module = None
         profiles: tuple[str, ...] = ()
         # every block depends on the workspace names that decided what could be looked up (CP2 Fable review of 4a3a9bb, 2)
         inputs = dict(getattr(session, "name_reads", {}))
-        if result.operation != "lookup":
-            for path, value in getattr(session, "selection_reads", {}).get(selector, {}).items():
-                # two scans that disagree on a file bind a value no read can match (Codex CP2 second re-review 2)
-                inputs[path] = value if inputs.get(path, value) == value else "reason:conflicting_reads"
+        if result.operation != "lookup" or selector is not None:
+            for side in (selector,) if against is None else (selector, against):
+                for path, value in getattr(session, "selection_reads", {}).get(side, {}).items():
+                    # two scans that disagree on a file bind a value no read can match (Codex CP2 second re-review 2)
+                    inputs[path] = value if inputs.get(path, value) == value else "reason:conflicting_reads"
             estimate = session.estimate(selector, phase=phase)
             if hasattr(estimate, "models"):
                 models = {str(identity): sha for identity, sha in estimate.models.items()}
                 module = str(estimate.root)
                 profiles = tuple(sorted(getattr(estimate, "profiles", ())))
+        # what an answer read beyond its module's estimate (the impact report), under the same conflict rule
+        inputs = {**inputs, **{p: v if inputs.get(p, v) == v else "reason:conflicting_reads" for p, v in result.extra_inputs.items()}}
+        models = {**models, **result.extra_models}
         sources = tuple(_source(citation) for citation in result.citations)
         notice = result.rows[0] if result.operation == "advisories" and result.rows else None
         lines = set(text.splitlines())
@@ -318,7 +353,7 @@ class DependencyTurn:
             text=text,
             operation=result.operation,
             phase=phase,
-            selector=selector,
+            selector=selector if against is None else f"{selector} -> {against}",
             module=module,
             inputs=inputs,
             models=models,
@@ -423,6 +458,10 @@ class DependencyTurn:
         lines.extend(dict.fromkeys(block.notice for block in sent if block.notice))
         return tuple(lines)
 
+    def api_versions(self, path: str, names: Sequence[str]) -> tuple[set[str], dict[str, str]]:
+        """What the JARs this turn read say of the types a planned file would import (#258). Nothing is looked up."""
+        return (set(), {}) if self._session is None else self._session.api_versions(path, names)
+
     def why_facts(self) -> dict[str, Any]:
         """Body-free facts for `/why`: what was sent, in which dispatches, and what was left out and why."""
         return {
@@ -441,18 +480,27 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
     if not tokens or tokens[0].lower() not in OPERATIONS:
         return "unknown dependency operation; use one of " + ", ".join(OPERATIONS)
     operation, rest = tokens[0].lower(), tokens[1:]
-    selector = None
+    selectors: list[str] = []
     flags: set[str] = set()
     positional: list[str] = []
     for token in rest:
         if (match := _SELECTOR.fullmatch(token)) is not None:
-            selector = match.group(1)
+            selectors.append(match.group(1))
         elif token.lower() in {"prerelease", "unsupported"}:
             flags.add(token.lower())
         else:
             positional.append(token)
+    selector = selectors[0] if selectors else None
+    if operation == "diff" and not positional and not flags and len(selectors) == 2:  # two uv locks, or one for two targets
+        if not all(side.startswith("uv:") for side in selectors):
+            return "deps diff compares two modules only when both are uv: modules"
+        return operation, {"selector": selector, "against": selectors[1]}, selector
+    if len(selectors) > 1:
+        return f"deps {operation} takes one module"
     kwargs: dict[str, Any] = {}
     needs = {"why": 1, "diff": 2, "lookup": 1}.get(operation, 0)
+    if operation == "advice" and positional:  # the change whose impact is asked for
+        needs = 2
     if len(positional) != needs:
         return f"deps {operation} takes {needs} argument(s)"
     if needs:
@@ -465,7 +513,7 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
         except CoordinateRejected:
             return "the coordinate is outside the group:artifact grammar"
         kwargs["group"], kwargs["artifact"] = match.group(1), match.group(2)
-    if operation == "diff":
+    if needs == 2:
         if _VERSION.fullmatch(positional[1]) is None or len(positional[1]) > 48:
             return "the version is outside the coordinate grammar"
         try:  # the whole coordinate too, before any run opens (Codex Task 5 review 6)
@@ -487,10 +535,17 @@ def parse_operation(argument: str) -> tuple[str, dict[str, Any], str | None] | s
     return operation, kwargs, selector
 
 
-def verify_receipt(receipt: str, *, read: Callable[[str], bytes], policy_digest: str, now: datetime) -> str | None:
+def verify_receipt(
+    receipt: str,
+    *,
+    read: Callable[[str], bytes],
+    policy_digest: str,
+    now: Callable[[], datetime],
+    project: Callable[[str], str] | None = None,
+) -> str | None:
     """The offline approval check: None when every bound fact still holds, otherwise the stable reason fresh planning is needed.
     It never calls the Gateway: bound workspace files are read again through the file policy, and each source must be within its
-    validity limit."""
+    validity limit at the end, since the reads take time. ``project`` gives the current digest of an input that is no path (`PROJECT_FILES`, `NATIVE_INPUT`); without it, one never holds."""
     try:
         data = json.loads(receipt)
         if data.get("schema") != RECEIPT_SCHEMA or not isinstance(data.get("blocks"), dict) or not isinstance(data.get("dispatches"), list):
@@ -507,15 +562,19 @@ def verify_receipt(receipt: str, *, read: Callable[[str], bytes], policy_digest:
                 return "dependency.receipt_invalid"  # an entry edited after it was bound
             for path, expected in entry["inputs"].items():
                 try:
-                    current = hashlib.sha256(read(path)).hexdigest()
+                    if path.startswith((PROJECT_FILES, NATIVE_INPUT)):
+                        current = project(path) if project is not None else "reason:not_checked"
+                    else:
+                        current = hashlib.sha256(read(path)).hexdigest()
                 except WorkspaceUnavailable as error:
                     current = f"reason:{error.reason}"
                 if current != expected:
                     return "dependency.input_changed"
-            for source in entry["sources"]:
-                until = source.get("valid_until")
-                if until is not None and ((limit := _utc(until)) is None or now >= limit):
-                    return "dependency.evidence_expired"
+        moment = now()
+        for source in (source for digest in sorted(bound) for source in blocks[digest]["sources"]):
+            until = source.get("valid_until")
+            if until is not None and ((limit := _utc(until)) is None or moment >= limit):
+                return "dependency.evidence_expired"
     except ValueError, KeyError, TypeError, AttributeError:
         return "dependency.receipt_invalid"
     return None

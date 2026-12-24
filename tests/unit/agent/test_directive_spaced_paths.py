@@ -213,7 +213,7 @@ def test_every_planner_grammar_teaches_the_quoted_form():
     assert 'TEST pytest "New folder/test_a.py"' in prompts._DIRECTIVE_GRAMMAR
     assert 'TEST pytest "New folder/test_a.py"' in prompts._MULTI_TURN_DIRECTIVE_GRAMMAR
     assert all(
-        "p721" in version
+        "p258" in version  # after #721, which taught it
         for version in (
             prompts.MULTI_TURN_PLANNER_PROMPT_VERSION,
             prompts.AGENT_PLANNER_PROMPT_VERSION,
@@ -258,8 +258,8 @@ def _stored(tmp_path, plan_text: str, version: int):
 
 def test_a_new_record_is_at_least_version_three(tmp_path):
     _, _, store, _, planned = _plan(tmp_path)
-    # Plan 12.17 Task 4: new records are version 4, which keeps quoted paths
-    assert store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash).record_version == 4 > QUOTED_PATHS_RECORD_VERSION
+    # Plan 12.17 Task 4 and #258: new records are version 5, which keeps quoted paths
+    assert store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash).record_version == 5 > QUOTED_PATHS_RECORD_VERSION
 
 
 def test_a_legacy_record_whose_meaning_changed_asks_for_a_new_plan(tmp_path):
@@ -276,12 +276,23 @@ def test_a_legacy_record_whose_meaning_changed_asks_for_a_new_plan(tmp_path):
 
 
 def test_a_legacy_record_with_main_s_meaning_replays_unchanged(tmp_path):
-    runner, _, approval = _stored(tmp_path, LF.join(["WRITE example.py", "x = 1", ""]), 2)
+    runner, _, approval = _stored(tmp_path, LF.join(["Look first.", "READ example.py", ""]), 2)
 
     result = runner.run(_request(tmp_path, digest="a" * 64, approval=approval))
 
     assert result.status is AgentRunStatus.COMPLETED and result.plan_hash == approval.plan_hash
-    assert (tmp_path / "example.py").read_text(encoding="utf-8") == "x = 1" + LF
+    assert [call.summary for call in result.tool_calls] == ["read example.py"]
+
+
+def test_a_legacy_record_s_write_names_no_approved_state_so_it_asks_for_a_new_plan(tmp_path):
+    """#258: what the person approved to replace is not in an older record, so nothing is written over the file."""
+    runner, _, approval = _stored(tmp_path, LF.join(["WRITE example.py", "x = 1", ""]), 2)
+    before = (tmp_path / "example.py").read_bytes()
+
+    result = runner.run(_request(tmp_path, digest="a" * 64, approval=approval))
+
+    assert "WRITE_SOURCE_UNSEEN" in result.output_text and result.mutation_count == 0
+    assert (tmp_path / "example.py").read_bytes() == before
 
 
 # --- shown text ----------------------------------------------------------------------------------------------------------
@@ -437,14 +448,15 @@ async def _prompt(adapter, outbound, session_id, text: str, number: int, option:
 async def test_an_unquoted_reply_is_corrected_and_the_retry_applies_within_the_turn(tmp_path):
     """The orchestrator's condition (i): the notice is what stands between P9-a1's unquoted form and a failed turn."""
     target = _spaced_file(tmp_path)
-    gateway = _Replies(f"WRITE {SPACED}" + LF + "x = 1" + LF, f'WRITE "{SPACED}"' + LF + "x = 1" + LF)
+    show = "OBSERVE: the file" + LF + f'READ: "{SPACED}"#bytes=0:{target.stat().st_size}' + LF
+    gateway = _Replies(f"WRITE {SPACED}" + LF + "x = 1" + LF, show, f'WRITE "{SPACED}"' + LF + "x = 1" + LF)
     adapter, outbound, session_id = await _session(tmp_path, gateway)
 
     result = await _prompt(adapter, outbound, session_id, f"Change {SPACED}", 2)
 
     assert result["stopReason"] == "end_turn" and result["_meta"]["runStopReason"] is None, result
     assert target.read_text(encoding="utf-8") == "x = 1" + LF
-    assert len(gateway.calls) == 2 and PLANNING_PARSE_FEEDBACK["PLAN_PATH_UNQUOTED"] in gateway.calls[1]
+    assert len(gateway.calls) == 3 and PLANNING_PARSE_FEEDBACK["PLAN_PATH_UNQUOTED"] in gateway.calls[1]
 
 
 MARKDOWN_FOLDER_PATH = "New folder/[x](y).md"

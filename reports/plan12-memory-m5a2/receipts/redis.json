@@ -1,0 +1,44 @@
+{
+ "schema": "plan12-memory-m5a2.receipt.v1",
+ "name": "redis",
+ "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+ "release": "the operator, 2026-12-24: \"Release all four\"",
+ "verdict": "PASS",
+ "tree_before": "clean: the pinned launcher stops at a tree with any change that Git reports (ignored files are not), before it writes the run's context",
+ "runs": [
+  {
+   "run_id": "20261224T110016-23584-dd831d",
+   "label": "redis-3",
+   "head": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+   "exit": 0,
+   "passed": 19,
+   "skipped": []
+  }
+ ],
+ "evidence": [
+  {
+   "kit_path": "round-182-p1218-cp3/live/live-at.sh",
+   "sha256": "hex:ce8e9148288171ef6b308e39ff5a12f75a414ed8dc17d4c29cc9e62247aec3b9"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110016-23584-dd831d/nodes.jsonl",
+   "sha256": "hex:065dfee1474dcfcacc178ca31799e5abe26d4c100ecaee691ee65083722eec31"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110016-23584-dd831d/phases.jsonl",
+   "sha256": "hex:df3211c43f3de6d2f0fe34d013d213745b51548aaf15f91ae3d7e2daaf67fbd9"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110016-23584-dd831d/redis-3.context",
+   "sha256": "hex:a08e204c4ca7a95172f0a575056f6b19527e98ccff42667b7918489f344d8b51"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110016-23584-dd831d/redis-3.log",
+   "sha256": "hex:17b67e33c6d093acf1aba61ee941867cbe2bcdebd2737b3f7e2fd58f310bce20"
+  },
+  {
+   "kit_path": "round-182-p1218-cp3/live/20261224T110016-23584-dd831d/run.json",
+   "sha256": "hex:283597cbc67793f4dff2debb7caced1542634db8ee525dec2d012e9fc84c07e3"
+  }
+ ]
+}

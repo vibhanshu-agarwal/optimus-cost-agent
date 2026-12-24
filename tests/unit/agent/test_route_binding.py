@@ -207,7 +207,8 @@ def test_a_contributor_request_is_noticed_first_and_its_disclosure_verifies_at_t
 def test_each_new_planning_payload_is_a_new_request_with_its_own_notice(tmp_path, snapshot) -> None:
     (tmp_path / "ws").mkdir()
     (tmp_path / "ws" / "a.py").write_text("print('hi')\n", encoding="utf-8")
-    upstream = ScriptedUpstream(replies=["OBSERVE: need the greeting\nREAD: a.py#bytes=0:5\n", PLAN])
+    size = (tmp_path / "ws" / "a.py").stat().st_size
+    upstream = ScriptedUpstream(replies=[f"OBSERVE: need the greeting\nREAD: a.py#bytes=0:{size}\n", PLAN])
     notices = Notices()
 
     result, receipts, gateway, _, _ = _run(tmp_path, snapshot, CONTRIBUTOR, ExecutionMode.AGENT, upstream=upstream, notices=notices)

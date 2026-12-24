@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import hashlib
+import os
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -20,7 +21,10 @@ from optimus.agent.directives import (
     AgentDirectiveParseError,
     AgentDirectivePathError,
     AgentEditDirective,
+    AgentWriteDirective,
     bind_edit_base,
+    bind_recipes,
+    bind_write_base,
     parse_agent_plan,
     parse_index_tool_reply,
 )
@@ -37,6 +41,7 @@ from optimus.agent.index_turn import (
 )
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    NATIVE_CHECK_UNAVAILABLE,
     PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
     PLANNING_WRITE_GUARD_BLOCKED,
@@ -68,6 +73,7 @@ from optimus.agent.workspace_context import (
     WorkspaceReferenceStatus,
     assemble_workspace_context_for_prompt,
 )
+from optimus.context.dependency_native import NativeChecks, NativeUnavailable
 from optimus.gateway.attempts import (
     ROUTE_STOPPED_NO_RETRY,
     AttemptIntegrityError,
@@ -84,6 +90,7 @@ from optimus.gateway.attempts import (
 from optimus.gateway.client import CaptureIntent, GatewayClient, capturing
 from optimus.gateway.errors import GatewayFailureFacts
 from optimus.gateway.models import GatewayUsage
+from optimus.guardrails.native_recipe import parse_recipe
 from optimus.guardrails.pre_tool import PreToolGuard
 from optimus.guardrails.runtime_tree import has_runtime_component, resolve_target, target_reserved
 from optimus.redis.async_bridge import RedisLoopOwnerClosed
@@ -93,8 +100,8 @@ from optimus.runtime.process_tree import CommandStopped
 from optimus.runtime.state import AgentState, AwaitingApproval, RuntimeContext, StateTransition, TransitionValidator
 from optimus.skills.registry import SkillRegistry
 from optimus.telemetry.events import TelemetryEvent
-from optimus.tools.line_endings import write_line_endings_mixed_text
-from optimus.tools.mutation_tools import DEFAULT_TEST_DEADLINE_SECONDS, WriteFailed, WriteRefused, WriteSourceChanged
+from optimus.tools.line_endings import fit_body_to_file, write_line_endings_mixed_text
+from optimus.tools.mutation_tools import ABSENT, DEFAULT_TEST_DEADLINE_SECONDS, WriteFailed, WriteRefused, WriteSourceChanged, in_state
 from optimus.usage.accounting import UsageAccountingService
 from optimus.usage.turn_settlement import ReceiptConflictError, StageReceipt, publish_accounting_conflict
 
@@ -304,12 +311,12 @@ def _failure_terminal(exc: BaseException) -> str:
     # Only a typed guard denial proves an effectful producer never ran: MutationForbidden is raised
     # before any write or subprocess (the toolbox re-raises it as PermissionError, keeping it as the
     # cause). Any other failure after the lease may already have had an effect.
-    if isinstance(exc, WriteFailed):
+    if isinstance(exc, (WriteFailed, WriteSourceChanged)):
         # #691: its own account wins over its cause; a stale EDIT whose staging file could not be removed is an effect
         return "failed_no_effect" if exc.no_effect else "failed_effect_unknown"
     if isinstance(exc, (MutationForbidden, WriteRefused)) or isinstance(exc.__cause__, MutationForbidden):
         return "failed_no_effect"  # WriteRefused is raised before the write (#410)
-    if isinstance(exc, CommandStopped) and exc.outcome == "not_started":
+    if isinstance(exc, CommandStopped) and exc.outcome == "not_started" and not exc.left_files:
         return "failed_no_effect"  # #700: Popen failed, so no process ever existed
     return "failed_effect_unknown"
 
@@ -475,6 +482,7 @@ class AgentRunner:
         provider_attempt_observer: ProviderAttemptObserver | None = None,
         test_deadline_seconds: float = DEFAULT_TEST_DEADLINE_SECONDS,
         dependency_verifier: Callable[[str], str | None] | None = None,
+        native_checks: NativeChecks | None = None,
     ) -> None:
         self._gateway_client = gateway_client
         self._model = model
@@ -490,6 +498,7 @@ class AgentRunner:
         self._test_deadline_seconds = test_deadline_seconds
         # Plan 12.17 Task 4: the offline check of a stored plan's dependency receipt (no Gateway call); None refuses a bound plan
         self._dependency_verifier = dependency_verifier
+        self._native_checks = native_checks
         self._transition_validator = TransitionValidator()
 
     @property
@@ -611,6 +620,7 @@ class AgentRunner:
             shell_runner=self._shell_runner,
             client_mcp_service=client_mcp_service,
             mcp_permission_broker=mcp_permission_broker,
+            native_checks=self._native_checks,
         )
         tool_calls: list[AgentToolCall] = []
 
@@ -688,6 +698,7 @@ class AgentRunner:
                     workspace_context.prioritized_paths,
                 ),
                 initial_workspace_sha256s=dict(workspace_context.file_sha256s),
+                initial_workspace_whole_paths=workspace_context.whole_paths,
                 progress_observer=planning_progress_observer,
                 client_mcp_service=client_mcp_service,
                 mcp_permission_broker=mcp_permission_broker,
@@ -807,6 +818,7 @@ class AgentRunner:
         initial_workspace_file_sizes: dict[str, int] | None = None,
         required_file_sizes: dict[str, int] | None = None,
         initial_workspace_sha256s: dict[str, str] | None = None,
+        initial_workspace_whole_paths: frozenset[str] = frozenset(),
         progress_observer: PlanningProgressObserver | None = None,
         client_mcp_service: object | None = None,
         mcp_permission_broker: object | None = None,
@@ -892,6 +904,7 @@ class AgentRunner:
             initial_workspace_file_sizes=initial_workspace_file_sizes,
             required_file_sizes=required_file_sizes,
             initial_workspace_sha256s=initial_workspace_sha256s,
+            initial_workspace_whole_paths=initial_workspace_whole_paths,
             # Only an attached turn's planner renders history in its own section; every other
             # caller keeps its existing input (design spec 7; Fable CP3 review MINOR-8).
             conversation_envelope=request.conversation_envelope if request.selection_text is not None else "",
@@ -931,6 +944,7 @@ class AgentRunner:
             candidate_plan_text=planning_result.plan_text,
             operation_control=operation_control,
             edit_evidence_sha256s=planning_result.evidence_sha256s,
+            whole_file_sha256s=planning_result.whole_file_sha256s,
             dependencies=getattr(getattr(context_packer, "memory", None), "dependencies", None),
         )
 
@@ -953,6 +967,7 @@ class AgentRunner:
         candidate_plan_text: str | None = None,
         operation_control: TurnOperationControl | None = None,
         edit_evidence_sha256s: Mapping[str, str] | None = None,
+        whole_file_sha256s: Mapping[str, str] | None = None,
         dependencies: Any = None,
     ) -> AgentRunResult:
         if request.execution_mode is ExecutionMode.AGENT:
@@ -989,10 +1004,13 @@ class AgentRunner:
                     cost_complete=cost_complete,
                     unknown_cost_attempt_count=unknown_cost_attempt_count,
                 )
-            if isinstance(directives.write, AgentEditDirective):
+            if directives.write is not None:
                 # Bound before the plan is hashed, so approval, the stored record and replay all carry the base.
                 try:
-                    output_text = _bind_edit(output_text, directives.write, request.workspace_root, edit_evidence_sha256s or {})
+                    if isinstance(directives.write, AgentEditDirective):
+                        output_text = _bind_edit(output_text, directives.write, request.workspace_root, edit_evidence_sha256s or {})
+                    else:
+                        output_text = _bind_whole_file(output_text, directives.write, request.workspace_root, whole_file_sha256s or {})
                 except EditNotApplicable as failure:
                     _log_edit(request.run_id, directives.write.path, failure.code, base_sha256=None)
                     return self._edit_failure_result(
@@ -1002,6 +1020,40 @@ class AgentRunner:
                         tool_calls=tool_calls,
                         total_cost_usd=total_cost_usd,
                         plan_hash=None,
+                        cost_complete=cost_complete,
+                        unknown_cost_attempt_count=unknown_cost_attempt_count,
+                    )
+                if candidate_plan_text is not None:
+                    candidate_plan_text = output_text
+            if any(parse_recipe(command) is not None for command in directives.tests):
+                # Plan 12.18: what each native check runs on and with is bound the same way, after the WRITE it may follow
+                refusal = ""
+                try:
+                    output_text = self._bind_recipes(output_text, request.workspace_root, operation_control)
+                except CommandStopped:
+                    return self._cancelled_execution_result(
+                        request=request,
+                        plan_text=output_text,
+                        tool_calls=tool_calls,
+                        mutation_count=0,
+                        total_cost_usd=total_cost_usd,
+                        plan_hash=None,
+                        cost_complete=cost_complete,
+                        unknown_cost_attempt_count=unknown_cost_attempt_count,
+                    )
+                except AgentDirectiveParseError:
+                    refusal = "the plan's TEST recipe line could not be bound"
+                except NativeUnavailable as unavailable:
+                    refusal = str(unavailable)
+                if refusal:
+                    return self._build_result(
+                        request=request,
+                        status=AgentRunStatus.FAILED,
+                        final_state="FAILED",
+                        output_text=f"The plan asks for a native dependency check that cannot run here: {refusal}. Nothing was changed.",
+                        tool_calls=tuple(tool_calls),
+                        total_cost_usd=total_cost_usd,
+                        stop_reason=NATIVE_CHECK_UNAVAILABLE,
                         cost_complete=cost_complete,
                         unknown_cost_attempt_count=unknown_cost_attempt_count,
                     )
@@ -1137,6 +1189,7 @@ class AgentRunner:
             session_id=request.session_id,
             guard=self._guard,
             shell_runner=self._shell_runner,
+            native_checks=self._native_checks,
         )
 
         gate = _DirectiveGate(operation_control, run_id=request.run_id, phase="approved")
@@ -1503,7 +1556,7 @@ class AgentRunner:
     ) -> AgentRunResult:
 
         try:
-            parse_agent_plan(record.plan_text)
+            stored = parse_agent_plan(record.plan_text)
         except AgentDirectiveParseError as exc:
             # #590: a plan stored before a parse rule tightened; nothing of it runs, the person plans again.
             if "unsafe TEST directive" in str(exc):
@@ -1511,6 +1564,12 @@ class AgentRunner:
             return self._missing_plan_result(request)
         if record.record_version < QUOTED_PATHS_RECORD_VERSION and not _reads_as_main(record.plan_text):
             return self._missing_plan_result(request)  # #711: stored before quoted paths, and they change what it does
+        if (
+            record.record_version < DEPENDENCY_RECEIPT_RECORD_VERSION
+            and isinstance(stored.write, AgentWriteDirective)
+            and stored.write.base_sha256
+        ):
+            return self._missing_plan_result(request)  # #258: before the host bound WRITEs, that line was the model's own text
         context = self._transition(context, AgentState.PLANNING)
         context = self._transition(context, AgentState.PLAN_READY)
         gate = _DirectiveGate(operation_control, run_id=request.run_id, phase="approved")
@@ -1540,6 +1599,7 @@ class AgentRunner:
             session_id=request.session_id,
             guard=self._guard,
             shell_runner=self._shell_runner,
+            native_checks=self._native_checks,
         )
         if record.dependency_bound and (refused := self._dependency_refusal(record, request.approval)) is not None:
             # Plan 12.17 Task 4: the bound dependency inputs are checked again at mutation admission
@@ -1684,9 +1744,9 @@ class AgentRunner:
 
     def _dependency_refusal(self, record: AgentPlanRecord, approval: AgentApproval) -> str | None:
         """Plan 12.17 Task 4: None when the stored plan may be applied as far as dependency evidence goes, else the stable reason.
-        A record or approval of the dependency era must agree on version 4, an explicit flag and its receipt; a bound receipt must be
+        A record or approval of the dependency era must agree on the current version, an explicit flag and its receipt; a bound receipt must be
         the one the host held for the permission call and still verify offline. A genuine legacy record keeps its existing checks."""
-        record_era = record.record_version in {0, DEPENDENCY_RECEIPT_RECORD_VERSION} or any(
+        record_era = record.record_version in {0, 4, DEPENDENCY_RECEIPT_RECORD_VERSION} or any(
             value is not None for value in (record.dependency_bound, record.dependency_receipt)
         )
         approval_era = approval.record_version is not None or approval.dependency_receipt_id is not None
@@ -1711,6 +1771,17 @@ class AgentRunner:
             return "dependency.verifier_unavailable"
         return self._dependency_verifier(record.dependency_receipt)
 
+    def _bind_recipes(self, plan_text: str, workspace_root: Path, control: TurnOperationControl | None) -> str:
+        def check() -> None:  # it looks through whole caches
+            if control is not None and control.halt_requested():
+                raise CommandStopped("cancelled", "cancelled")
+
+        if self._native_checks is None:
+            raise NativeUnavailable("unavailable")
+        write = parse_agent_plan(plan_text).write
+        planned = {} if write is None else {Path(write.path).as_posix(): _bytes_after(write, workspace_root)}
+        return bind_recipes(plan_text, partial(self._native_checks.bind, planned=planned, check=check))
+
     def _dependency_evidence_result(
         self,
         request: AgentRunRequest,
@@ -1724,7 +1795,8 @@ class AgentRunner:
             status=AgentRunStatus.FAILED,
             final_state="FAILED",
             output_text=(
-                "The dependency evidence this plan was made on no longer holds "
+                "The dependency evidence this plan was made on "
+                f"{'could not be checked in time' if reason == 'dependency.check_timed_out' else 'no longer holds'} "
                 f"({reason}), so nothing was changed. Plan again to use current evidence."
             ),
             tool_calls=tool_calls,
@@ -1877,10 +1949,15 @@ class AgentRunner:
         target = workspace_root / relative_path
         if isinstance(directives.write, AgentEditDirective):
             return self._execute_edit_directive(directives.write, target=target, toolbox=toolbox, gate=gate)
-        content = directives.write.content
+        content, base = directives.write.content, directives.write.base_sha256
         calls: list[AgentToolCall] = []
         write_id = gate.operation_id("write", 0)
-        if target.exists():
+        if base is None:  # as for an EDIT: replay accepts only a bound WRITE and never binds one itself (#258)
+            gate.edit_failure = "WRITE_SOURCE_UNSEEN"
+            gate.complete(DirectiveKind.WRITE, write_id, "suppressed")
+            _log_edit(gate.run_id, relative_path, gate.edit_failure, base_sha256=None)
+            return calls
+        if base != ABSENT and target.exists():
             read_id = gate.operation_id("read-before-write", 0)
             gate.register([(DirectiveKind.READ, read_id)])
             try:
@@ -1902,8 +1979,17 @@ class AgentRunner:
             calls.append(read[1])
         try:
             started, write_call = _run_gated(
-                gate, DirectiveKind.WRITE, write_id, partial(toolbox.write_file, target, content, requested=relative_path), effectful=True
+                gate,
+                DirectiveKind.WRITE,
+                write_id,
+                partial(toolbox.write_file, target, content, requested=relative_path, expected_state=base),
+                effectful=True,
             )
+        except WriteSourceChanged:
+            # _run_gated settled the WRITE: failed_no_effect, unless folders it made had to stay around a file that arrived.
+            gate.edit_failure = "WRITE_TARGET_APPEARED" if base == ABSENT else "EDIT_SOURCE_CHANGED"
+            _log_edit(gate.run_id, relative_path, gate.edit_failure, base_sha256=base)
+            return calls
         except GuardDenied as denied:
             _guard_refused(gate, WRITE_GUARD_REFUSED, denied)
             return calls
@@ -1916,6 +2002,10 @@ class AgentRunner:
         except OSError as failed:
             # #689: a folder or the file could not be written. _run_gated settled the WRITE; its TESTs are suppressed and
             # the plan ends WRITE_DIRECTIVE_NOT_EXECUTED. The cause is logged by type and errno, never the path.
+            if base == ABSENT and isinstance(failed, WriteFailed) and failed.step == "replace" and os.path.lexists(target):
+                gate.edit_failure = "WRITE_TARGET_APPEARED"  # Windows: the rename would not go over a file that arrived (#258)
+                _log_edit(gate.run_id, relative_path, gate.edit_failure, base_sha256=base)
+                return calls
             gate.write_failed = True
             _log_write_failure(gate.run_id, failed)
             return calls
@@ -1980,7 +2070,9 @@ class AgentRunner:
             content = apply_edit_blocks(text, edit.blocks)
         except EditNotApplicable as failure:
             return not_applicable(failure.code)
-        write = partial(toolbox.write_file, target, content, requested=edit.path, newline="", expected_sha256=edit.base_sha256)
+        write = partial(
+            toolbox.write_file, target, content, requested=edit.path, newline="", expected_sha256=edit.base_sha256, expected_state=None
+        )
         try:
             started, write_call = _run_gated(gate, DirectiveKind.WRITE, write_id, write, effectful=True)
         except WriteSourceChanged:
@@ -2053,7 +2145,7 @@ class AgentRunner:
                     stop = CommandStopped("stop_unconfirmed", "failed while running: the command may still be running")
                 calls.append(
                     AgentToolCall(
-                        tool_name="test_runner",
+                        tool_name="test_runner" if parse_recipe(command) is None else "native_recipe",
                         summary=f"{'did not start' if stop.outcome == 'not_started' else 'ran'} {format_test_command(command)}: {stop}",
                         authorization_outcome="ALLOW",
                         status="failed",  # it did not run, or did not finish: never a completed card (#707)
@@ -2670,6 +2762,39 @@ def _bind_edit(plan_text: str, edit: AgentEditDirective, workspace_root: Path, e
         changed = exc.code == "PLANNING_READ_SOURCE_CHANGED"
         raise EditNotApplicable("EDIT_SOURCE_CHANGED" if changed else "EDIT_TARGET_MISSING") from exc
     return bind_edit_base(plan_text, base_sha256=evidence_sha256)
+
+
+def _bind_whole_file(plan_text: str, write: AgentWriteDirective, workspace_root: Path, whole_files: Mapping[str, str]) -> str:
+    """Bind the model's WRITE to what is at its path now (#258): nothing, or a file whose every byte the final planning turn showed."""
+    target = resolve_target(workspace_root / write.path)
+    if target is None:  # never read; what is there is not known
+        raise EditNotApplicable("WRITE_SOURCE_UNSEEN")
+    if in_state(target, ABSENT):
+        return bind_write_base(plan_text, base=ABSENT)
+    evidence_sha256 = whole_files.get(Path(write.path).as_posix())
+    if evidence_sha256 is None:
+        raise EditNotApplicable("WRITE_SOURCE_UNSEEN")
+    try:
+        current = in_state(target, evidence_sha256)
+    except OSError:
+        current = False
+    if not current:
+        raise EditNotApplicable("EDIT_SOURCE_CHANGED")
+    return bind_write_base(plan_text, base=evidence_sha256)
+
+
+def _bytes_after(write: AgentWriteDirective | AgentEditDirective, workspace_root: Path) -> bytes:
+    """The bytes a bound WRITE or EDIT will leave, by the functions that write them (Plan 12.18)."""
+    target = workspace_root / write.path
+    try:
+        existing = None if write.base_sha256 == ABSENT else target.read_bytes()
+        if existing is not None and hashlib.sha256(existing).hexdigest() != write.base_sha256:
+            raise NativeUnavailable("file_unreadable")
+        if isinstance(write, AgentEditDirective):
+            return apply_edit_blocks((existing or b"").decode("utf-8"), write.blocks).encode("utf-8")
+        return fit_body_to_file(write.content, existing).encode("utf-8")
+    except (OSError, ValueError, EditNotApplicable) as error:  # the WRITE or EDIT itself will be refused with its own reason
+        raise NativeUnavailable("file_unreadable") from error
 
 
 def _reads_as_main(plan_text: str) -> bool:

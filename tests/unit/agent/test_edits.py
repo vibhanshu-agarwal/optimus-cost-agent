@@ -116,6 +116,8 @@ _NEXT_STEPS = {
     "EDIT_OLD_NOT_FOUND": "Send your request again to get a new plan.",
     "EDIT_OLD_NOT_UNIQUE": "Send your request again and say which place to change.",
     "EDIT_BLOCKS_OVERLAP": "Send your request again to get a new plan.",
+    "WRITE_SOURCE_UNSEEN": "Send your request again, naming the file, or ask for a change to one part of it.",
+    "WRITE_TARGET_APPEARED": "Send your request again so the file is read as it is now.",
 }
 _REASONS = {
     "EDIT_TARGET_MISSING": "no file could be found at that path",
@@ -125,6 +127,8 @@ _REASONS = {
     "EDIT_OLD_NOT_FOUND": "the lines it replaces are not in the file exactly as planned",
     "EDIT_OLD_NOT_UNIQUE": "the lines it replaces appear in the file more than once",
     "EDIT_BLOCKS_OVERLAP": "two parts of the planned change replace the same lines",
+    "WRITE_SOURCE_UNSEEN": "the plan replaces the whole file, and the file had not been read in full when the plan was made",
+    "WRITE_TARGET_APPEARED": "the plan was to create it, and something is now at that path",
 }
 
 

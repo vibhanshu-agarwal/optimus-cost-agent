@@ -3,6 +3,8 @@ stop is bounded. Real child processes: a timeout and a cancellation leave no sur
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 import threading
 import time
@@ -76,6 +78,53 @@ def test_a_command_that_cannot_be_contained_is_refused(monkeypatch, tmp_path):
         run_bounded([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"], deadline=time.monotonic() + 60, cancelled=_never)
     assert stopped.value.outcome == "containment_failed"
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(("left", "stop", "outcome"), [(60, True, "cancelled"), (-1, False, "timed_out")])
+def test_a_command_already_stopped_is_never_launched(monkeypatch, left, stop, outcome):
+    monkeypatch.setattr(process_tree, "popen", lambda *_args, **_kwargs: pytest.fail("launched"))
+    with pytest.raises(CommandStopped, match="before it started") as stopped:
+        run_bounded([sys.executable, "-c", "pass"], deadline=time.monotonic() + left, cancelled=lambda: stop)
+    assert stopped.value.outcome == outcome
+
+
+def test_a_deadline_that_passes_while_the_cancellation_is_read_is_seen(monkeypatch):
+    monkeypatch.setattr(process_tree, "popen", lambda *_args, **_kwargs: pytest.fail("launched"))
+    with pytest.raises(CommandStopped, match="timed out before it started"):
+        run_bounded([sys.executable, "-c", "pass"], deadline=time.monotonic() + 0.05, cancelled=lambda: time.sleep(0.2) is not None)
+
+
+@pytest.mark.parametrize("then", ["; import time; time.sleep(60)", ""])
+def test_a_command_that_fills_its_output_file_is_stopped(tmp_path, monkeypatch, then):
+    monkeypatch.setattr(process_tree, "MAX_OUTPUT_FILE_BYTES", 1000)
+    monkeypatch.setattr(process_tree, "_POLL_SECONDS", 0.2 if then else 40)  # the second one ends before any poll
+    code = f"print('x' * 2000, flush=True){then}"
+    with open(tmp_path / "log", "xb") as log, pytest.raises(CommandStopped) as stopped:
+        run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 50, cancelled=_never, output=log)
+    assert stopped.value.outcome == "output_limit"
+
+
+def test_what_is_written_while_the_tree_is_ended_counts_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(process_tree, "MAX_OUTPUT_FILE_BYTES", 1000)
+    real_kill = process_tree.kill_tree
+    with open(tmp_path / "log", "xb") as log, pytest.raises(CommandStopped) as stopped:
+
+        def kill(process):  # stands for a helper that still writes when the root has ended
+            log.write(b"x" * 2000)
+            log.flush()
+            real_kill(process)
+
+        monkeypatch.setattr(process_tree, "kill_tree", kill)
+        run_bounded([sys.executable, "-c", "pass"], deadline=time.monotonic() + 50, cancelled=_never, output=log, end_tree=True)
+    assert stopped.value.outcome == "output_limit"
+
+
+def test_output_can_go_to_a_file_and_not_to_memory(tmp_path):
+    code = "import sys; print('out', flush=True); print('err', file=sys.stderr)"
+    with open(tmp_path / "log", "xb") as log:
+        result = run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never, output=log)
+    assert (result.returncode, result.stdout, result.stderr) == (0, None, None)
+    assert (tmp_path / "log").read_text().split() == ["out", "err"]
 
 
 def test_a_descendant_that_outlives_its_root_makes_the_stop_unconfirmed(monkeypatch):
@@ -164,3 +213,23 @@ def test_output_that_is_not_valid_text_does_not_fail_the_run():
     code = "import sys; sys.stdout.buffer.write(bytes([0x81, 0xFF])); sys.stderr.buffer.write(bytes([0x81]))"
     result = run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never)
     assert result.returncode == 0 and isinstance(result.stdout, str)
+
+
+def test_a_command_runs_in_the_folder_and_with_exactly_the_environment_it_is_given(tmp_path):
+    code = "import json, os, sys; sys.stdout.write(json.dumps([os.getcwd(), dict(os.environ)]))"
+    env = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if sys.platform == "win32" else {}
+    result = run_bounded(
+        [sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never, cwd=tmp_path, env={**env, "GIVEN": "yes"}
+    )
+    folder, seen = json.loads(result.stdout)
+    assert os.path.samefile(folder, tmp_path)
+    assert seen["GIVEN"] == "yes"
+    assert "PATH" not in seen
+
+
+def test_without_them_a_command_inherits_both_as_before(monkeypatch):
+    monkeypatch.setenv("INHERITED", "yes")
+    code = "import json, os, sys; sys.stdout.write(json.dumps([os.getcwd(), os.environ.get('INHERITED')]))"
+    result = run_bounded([sys.executable, "-c", code], deadline=time.monotonic() + 60, cancelled=_never)
+    folder, inherited = json.loads(result.stdout)
+    assert (os.path.samefile(folder, os.getcwd()), inherited) == (True, "yes")

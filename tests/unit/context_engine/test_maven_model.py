@@ -75,6 +75,26 @@ def test_plain_namespace_utf8_bom_and_ranges_survive_projection() -> None:
     assert model.declares_repositories
 
 
+def test_repositories_flags_split_top_level_profile_and_plugin_declarations() -> None:
+    plugins = project_pom(pom("<artifactId>a</artifactId><pluginRepositories><pluginRepository/></pluginRepositories>"))
+    assert not plugins.declares_repositories  # plugin repositories resolve plugins only
+    profiled = project_pom(
+        pom(
+            "<artifactId>a</artifactId><profiles>"
+            "<profile><id>r</id><repositories><repository/></repositories></profile>"
+            "<profile><id>p</id><pluginRepositories><pluginRepository/></pluginRepositories></profile>"
+            "<profile><id>off</id><activation><activeByDefault>false</activeByDefault></activation></profile>"
+            "</profiles>"
+        )
+    )
+    assert not profiled.declares_repositories
+    assert [(p.id, p.declares_repositories, p.activation) for p in profiled.profiles] == [
+        ("r", True, "none"),
+        ("p", False, "none"),
+        ("off", False, "none"),  # activeByDefault false is no activation at all
+    ]
+
+
 @pytest.mark.parametrize(
     ("data", "reason"),
     [

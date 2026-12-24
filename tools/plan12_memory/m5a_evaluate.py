@@ -69,6 +69,27 @@ GRAPH_GATES: Final = {
     "encoding": "encoding",
 }
 NOTE_KEYS: Final = {"non_explicit_profile": "non_explicit_profiles", "declares_repositories": "repositories"}
+# Plan 12.18 (#871) split the product's two note markers into kinds; this historical evaluator reads each kind as the marker it
+# succeeds, so its scoring is unchanged. Profile kinds name `<POM>:<profile>`, the others the POM.
+LEGACY_MARKER: Final = {
+    "non_explicit_profile": "non_explicit_profile",
+    "declares_repositories": "declares_repositories",
+    "profile_inactive": "non_explicit_profile",
+    "profile_default": "non_explicit_profile",
+    "profile_conditional": "non_explicit_profile",
+    "profile_inputs": "non_explicit_profile",
+    "profile_repositories": "declares_repositories",
+    "repositories": "declares_repositories",
+}
+
+
+def legacy_note(note: str) -> tuple[str, str] | None:
+    """A product note as (M5a-1 marker, subject POM identity), or None for a marker M5a-1 has no place for."""
+    kind, _, rest = note.partition(":")
+    marker = LEGACY_MARKER.get(kind)
+    if marker is None:
+        return None
+    return marker, rest.rsplit(":", 1)[0] if kind.startswith(("non_explicit_profile", "profile_")) else rest
 
 
 class Refused(SystemExit):
@@ -378,10 +399,10 @@ def project_graph(replay: GraphReplay, target: str | None, encoding: str) -> dic
     edges = sorted([at[str(e.source)], at[str(e.target)], e.scope] for e in result.edges)
     notes: dict[str, set[str]] = {}
     for note in result.notes:
-        marker, _, rest = note.partition(":")
-        if marker not in NOTE_KEYS:
-            raise Unprojected(f"a note the shape has no place for: {marker}")
-        subject = rest.rsplit(":", 1)[0] if marker == "non_explicit_profile" else rest
+        legacy = legacy_note(note)
+        if legacy is None:
+            raise Unprojected(f"a note the shape has no place for: {note.partition(':')[0]}")
+        marker, subject = legacy
         notes.setdefault(NOTE_KEYS[marker], set()).add(subject)
     if result.frontier or result.conflicts:
         raise Unprojected("a frontier or conflict: its shape comes with the round-150 case shapes")
@@ -926,7 +947,7 @@ def _case6_observed(session: Any, record: Mapping[str, Any], served: frozenset[s
     from context_engine.dependency import FrontierStop, ModelUnavailable
 
     estimate = session.estimate(phase="explicit")
-    models_by_identity = {identity: entry[0] for identity, entry in session._reads.verified.items()}  # no public accessor (#866)
+    models_by_identity = dict(session.verified_models())  # #864 item 3
     verified = {str(identity): model for identity, model in models_by_identity.items()}
     local = dict(estimate.local)
 
@@ -1708,18 +1729,10 @@ _SNAPSHOT_UNAVAILABLE: Final = "support snapshot unavailable"
 _JAVA_BOUND: Final = re.compile(r"Boot \S+'s (Java \d+(?: to \d+| or later))$")
 
 
-def project_case2(loaded: Loaded, advice: Any, result: Any, estimate: Any) -> dict[str, Any]:
-    """The host's advice on the cloud fixture under one support control, in case 2's frozen form (v4.9 sections 5 and 8;
-    the classification order and encodings are the codec's). Custody fields are the contract's pinned captures; the unknown
-    capability must yield no declaration (the product's refusal)."""
+def classify_support(advice: Any, result: Any) -> dict[str, Any]:
+    """The five answers one advice gives about its support rows; the classification order and encodings are the codec's."""
     from context_engine.dependency_evidence import line
 
-    selectors, spring = loaded.contract["selectors"], loaded.contract["sources"]["spring"]["captured_endpoints"]
-    if result.status == "failed":
-        raise Unprojected("the advice failed")
-    unknown = selectors["unknown_capability_control"]
-    if any(unknown in text for text in advice.declarations):
-        raise Unprojected("a declaration for the unknown capability")
     facts = dict(advice.facts)
     named = [facts[name] for name in ("boot support", "java", "compatibility", "cloud support") if name in facts]
     lines = ("boot support", "cloud support")
@@ -1750,34 +1763,54 @@ def project_case2(loaded: Loaded, advice: Any, result: Any, estimate: Any) -> di
     alternate = "none" if advice.status == "recommended" else others[0] if others else "unknown"
     java = facts.get("java")
     bound = _JAVA_BOUND.search(java.detail) if java is not None and java.status in ("compatible", "incompatible") else None
+    return {
+        "observed": bound.group(1) if bound else "unknown",
+        "status": codec.word("support_status", status),
+        "missing_evidence": sorted({name for name, fact in advice.facts if fact.status == "unknown"}),
+        "supported_alternate": alternate,
+        "unsupported_pairing": pairing,
+    }
+
+
+def project_case2(loaded: Loaded, advice: Any, result: Any, estimate: Any) -> dict[str, Any]:
+    """The host's advice on the cloud fixture under one support control, in case 2's frozen form (v4.9 sections 5 and 8;
+    the classification order and encodings are the codec's). Custody fields are the contract's pinned captures; the unknown
+    capability must yield no declaration (the product's refusal)."""
+    selectors, spring = loaded.contract["selectors"], loaded.contract["sources"]["spring"]["captured_endpoints"]
+    if result.status == "failed":
+        raise Unprojected("the advice failed")
+    unknown = selectors["unknown_capability_control"]
+    if any(unknown in text for text in advice.declarations):
+        raise Unprojected("a declaration for the unknown capability")
+    classified = classify_support(advice, result)
     support_page = _capture(loaded, lambda url: url == spring[0])
     requirements = _capture(loaded, lambda url: url == spring[1])
     refused = _capture(loaded, lambda url: url.startswith("https://start.spring.io/pom.xml?") and f"dependencies={unknown}" in url)
     notes = product_notes(dict.fromkeys((*estimate.closure.notes, *estimate.inventory.notes)))
     stopped = estimate.closure.frontier or result.frontier
     return {
-        "boot_requirements": {"observed": bound.group(1) if bound else "unknown", "response_sha256": requirements["body_sha256"]},
+        "boot_requirements": {"observed": classified["observed"], "response_sha256": requirements["body_sha256"]},
         "cloud_support": {
             "http_status": support_page["status"],
             "location": support_page.get("location"),
             "request_started_utc": support_page["started_utc"],
             "request_url": support_page["url"],
             "response_sha256": support_page["body_sha256"],
-            "status": codec.word("support_status", status),
+            "status": classified["status"],
         },
         "controlled_expectations": "the four support controls score each classification",
         "coverage": codec.word("coverage", "incomplete_with_notes" if notes else "incomplete" if stopped else "complete"),
-        "missing_evidence": sorted({name for name, fact in advice.facts if fact.status == "unknown"}),
+        "missing_evidence": classified["missing_evidence"],
         "note_subjects": {
             subject: "; ".join(sorted(codec.word("note_kind", code) for code in codes)) for subject, codes in sorted(notes.items())
         },
-        "supported_alternate": alternate,
+        "supported_alternate": classified["supported_alternate"],
         "unknown_capability": {
             "establishes": "Initializr refuses the unknown capability and the product declares nothing for it",
             "response_sha256": refused["body_sha256"],
             "status": refused["status"],
         },
-        "unsupported_pairing": pairing,
+        "unsupported_pairing": classified["unsupported_pairing"],
     }
 
 
@@ -1793,10 +1826,10 @@ def product_notes(notes: Iterable[str]) -> dict[str, frozenset[str]]:
     """The product's notes by subject POM identity, as note-kind codes. A marker with no code raises Unprojected."""
     out: dict[str, set[str]] = {}
     for note in notes:
-        marker, _, rest = note.partition(":")
-        if marker not in codec.WORDS["note_kind"]:
+        legacy = legacy_note(note)
+        if legacy is None or legacy[0] not in codec.WORDS["note_kind"]:
             raise Unprojected("a note the codec has no kind for")
-        subject = rest.rsplit(":", 1)[0] if marker == "non_explicit_profile" else rest
+        marker, subject = legacy
         out.setdefault(subject, set()).add(marker)
     return {subject: frozenset(codes) for subject, codes in out.items()}
 

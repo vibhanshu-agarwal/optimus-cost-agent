@@ -181,7 +181,7 @@ def test_quota_ids_are_the_places_fuse_puts_first():
     assert quota_ids({**channels, "structure": [_hit("s")]}) == ()
 
 
-def _delivered_m2a_pack_module():
+def _delivered_m2a_pack_module(monkeypatch):
     """PR #562's merge (delivered M2a) context_pack.py, loaded beside today's package: the byte oracle for the default pack."""
     import importlib.util
     import subprocess
@@ -203,15 +203,15 @@ def _delivered_m2a_pack_module():
     spec = importlib.util.spec_from_loader("context_engine._m2a_context_pack", loader=None)
     module = importlib.util.module_from_spec(spec)
     module.__package__ = "context_engine"
-    sys.modules[spec.name] = module
+    monkeypatch.setitem(sys.modules, spec.name, module)  # gone after the test: no later test finds this stand-in
     exec(compile(source, "m2a_context_pack.py", "exec"), module.__dict__)  # noqa: S102 - this repository's own delivered source
     return module
 
 
 @pytest.mark.parametrize("budget", [40, 90, 150, 400, 10_000])
 @pytest.mark.parametrize("required", [(), ("a.py",)])
-def test_the_default_pack_equals_delivered_m2a_byte_for_byte(budget, required):
-    m2a = _delivered_m2a_pack_module()
+def test_the_default_pack_equals_delivered_m2a_byte_for_byte(budget, required, monkeypatch):
+    m2a = _delivered_m2a_pack_module(monkeypatch)
     close = [_ranked("1", "first", (1, 2), 0.012), _ranked("2", "second", (4, 5), 0.011), _ranked("3", "third", (7, 8), 0.010)]
     for ranked in (RANKED, close, list(reversed(RANKED))):
         now = assemble_pack(required=required, ranked=ranked, read=_read, estimate=_estimate, budget_tokens=budget)

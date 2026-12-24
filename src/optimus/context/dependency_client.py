@@ -27,6 +27,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, Final, Literal
 
+from packaging.version import InvalidVersion, Version
+
 from context_engine.dependency import ClosureSession, ModelUnavailable
 from context_engine.maven_model import (
     Coordinate,
@@ -37,6 +39,7 @@ from context_engine.maven_model import (
     check_group,
     check_version,
     coordinate,
+    is_release,
     project_pom,
 )
 from optimus.config.gateway import OptimusGatewaySettings
@@ -51,7 +54,17 @@ from optimus_security.dependency_attestation import (
     build_request,
     format_utc,
 )
-from optimus_security.dependency_policy import MAVEN_ROUTE, DependencyPolicy, PolicyOff, is_closed_route, parse_policy
+from optimus_security.dependency_policy import (
+    MAVEN_ROUTE,
+    DependencyPolicy,
+    PolicyOff,
+    check_pypi_name,
+    is_closed_route,
+    parse_policy,
+    pypi_group,
+    reserved_for_pypi,
+)
+from optimus_security.dependency_policy import CoordinateRejected as NameRejected
 
 AUTOMATIC_SECONDS = 5.0
 EXPLICIT_SECONDS = 30.0
@@ -64,11 +77,19 @@ MAX_REPLY_BYTES = 4 * 1024 * 1024  # a spring reply carries two documents of up 
 MAX_SELECTOR_DEPTH = 8
 Origin = Literal["listed", "verified_central", "direct"]
 _IDENTITY_ACTIONS = frozenset({"model", "publication", "osv_batch", "osv_query"})
+_PYPI_ACTIONS = frozenset({"osv_batch_pypi", "pypi_publication"})  # admitted by `_admit_pypi`; never by a direct grant
+OSV_HOST = "api.osv.dev"
+PYPI_HOST = "pypi.org"
+_OSV_BATCH_MAX = 24
 BOOT_GROUP = "org.springframework.boot"  # the implicit group of Initializr's boot_version
 _AWAITED = "dependency.awaiting_verified_model"
 _RETRY: Final = frozenset({_AWAITED})  # every awaited import of a view is admitted in the same wave as the first
 Phase = Literal["automatic", "explicit"]
 _RULE = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def _pep503(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 class DependencyStop(Exception):
@@ -157,10 +178,14 @@ class DependencyClient:
         nonce = gateway_identity.new_nonce()
         identity_post = self._post_factory(self._settings, timeout=gateway_identity.READ_SECONDS, path=gateway_identity.PATH)
         setup_deadline = min(run_deadline, started + AUTOMATIC_SECONDS)  # attestation and open together (Codex CP2 4th re-review 2)
-        if stop_requested is not None and stop_requested():  # the last check before the attestation's transport (Codex re-review 1)
-            raise DependencyStop("dependency.cancelled")
+
+        def claim() -> None:  # before the attestation's transport (Codex re-review 1) and again before its first byte
+            if stop_requested is not None and stop_requested():
+                raise DependencyStop("dependency.cancelled")
+
+        claim()
         try:
-            status, reply = identity_post(build_request(nonce), deadline=setup_deadline)
+            status, reply = identity_post(build_request(nonce), deadline=setup_deadline, claim=claim)
         except ReportTransportError as exc:
             raise DependencyStop(f"dependency.transport:{exc}") from None
         if status != 200:
@@ -172,8 +197,7 @@ class DependencyClient:
             raise DependencyStop(
                 f"dependency.{reason}_mismatch" if reason in {"identity", "policy"} else "dependency.attestation_unsupported"
             ) from None
-        if stop_requested is not None and stop_requested():
-            raise DependencyStop("dependency.cancelled")
+        claim()
         run = DependencyRun(
             self,
             binding,
@@ -225,6 +249,14 @@ class DependencyRun:
     def cancelled(self) -> bool:
         return self._cancelled
 
+    def clock(self) -> float:
+        """The monotonic clock this run's deadlines are measured on."""
+        return self._client.clock()
+
+    def now_ms(self) -> int:
+        """The host's wall clock now: when a reply this run reads was observed."""
+        return self._client._wall_ms()
+
     def _wall(self, deadline: float) -> str:
         wall, mono = self._anchor
         return format_utc(wall + int((deadline - mono) * 1000))
@@ -255,8 +287,10 @@ class DependencyRun:
         origin: Origin | None = None,
         grant: str | None = None,
         ready: Callable[[], None] | None = None,
+        until: float | None = None,
     ) -> dict[str, Any]:
-        """One dependency action (not ``open``) under ``phase``'s allowance. Raises `DependencyStop` to refuse or discard.
+        """One dependency action (not ``open``) under ``phase``'s allowance, and by ``until`` on `clock` if that is sooner.
+        Raises `DependencyStop` to refuse or discard.
         ``ready`` is the host's last check, run after any wait for a request slot and just before transport; it raises
         `DependencyStop` to send nothing (Codex CP2 third re-review 1).
 
@@ -271,6 +305,8 @@ class DependencyRun:
         - ``direct``: a one-use ``grant`` from `grant_direct` for exactly this action and selector, issued by the strict
           `/deps` command when the policy allows direct coordinates.
 
+        ``archive`` takes neither: only a release whose POM this run received verified is asked for (`archive_admissible`).
+
         OSV identities must each be listed or resolved in this run's closure (or carry a direct grant); `osv_admissible`
         filters a batch before it is formed. A registered workspace identity is never looked up by ``listed`` or
         ``verified_central`` (a pinned public root is not a workspace module), and no root or workspace module enters an
@@ -282,6 +318,8 @@ class DependencyRun:
         so a caller that changes its mapping while the request waits for a slot cannot change what is sent."""
         if action in {"open", "cancel"}:
             raise DependencyStop("dependency.action_reserved")
+        if not is_closed_route((route, action)):  # an action belongs to one route; both sides dispatch by action (Fable B1)
+            raise DependencyStop("dependency.route_mismatch")
         if not _within_depth(dict(fields), MAX_SELECTOR_DEPTH):  # PR #872 Linux CI: never left to the C stack
             raise DependencyStop("dependency.selector_malformed")
         try:
@@ -290,7 +328,8 @@ class DependencyRun:
             raise DependencyStop("dependency.selector_malformed") from None
         self._admit(action, fields, origin, grant)
         with self._window(phase) as deadline:
-            return self._remember(action, fields, self._send(route, action, fields, deadline, ready=ready))
+            by = deadline if until is None else min(deadline, until)
+            return self._remember(action, fields, self._send(route, action, fields, by, ready=ready))
 
     @contextmanager
     def charged(self, phase: Phase) -> Iterator[Callable[[], None]]:
@@ -345,10 +384,17 @@ class DependencyRun:
         with self._lock:
             self._provenance.register(roots, local)
 
+    def register_local_names(self, names: tuple[str, ...]) -> None:
+        """Register Gradle project names (Plan 12.18 Task 2): each is a local-only artifact name in every group."""
+        with self._lock:
+            self._provenance.register_names(names)
+
     def grant_direct(self, action: str, fields: Mapping[str, Any]) -> str:
         """A one-use grant for the strict `/deps` command's one parsed action and selector (Task 5 issues it)."""
         if not self._binding.policy.allow_direct_coordinate:
             raise DependencyStop("dependency.direct_disabled")
+        if reserved_for_pypi(str(fields.get("group", ""))):
+            raise DependencyStop("dependency.direct_disabled")  # no direct grant names a Python name; the listed path runs
         token = secrets.token_hex(16)
         with self._lock:
             self._grants[token] = (action, _selector(action, fields))
@@ -369,6 +415,72 @@ class DependencyRun:
                 return "verified_central"
         return "listed" if self._binding.policy.publicly_listed(fields["group"]) else None
 
+    def register_pypi(self, local: Iterable[str], public: Iterable[tuple[str, str]]) -> None:
+        """Python names this run read as local (workspace, path, git, URL, another index, a project name, a uv source) and
+        the (name, version) pairs a lock this run read records from public PyPI (Plan 12.18 Task 3)."""
+        with self._lock:
+            self._provenance.register_pypi(local, public)
+
+    def pypi_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+        """The Python identities of a prospective OSV batch this run may send."""
+        return [item for item in identities if self._pypi_known(item)]
+
+    def _pypi_known(self, item: object) -> bool:
+        """Sendable only when all hold (Fable B2, M1, m2, m3): a normalized name and canonical public version; OSV is an
+        allowed host; `pypi.<name>` is listed and not denied; a lock this run read records exactly this pair from public
+        PyPI; and no local name of any ecosystem is this name. Lock provenance is workspace content: necessary, never
+        sufficient, so the operator's listing is what admits the send."""
+        if not isinstance(item, dict) or set(item) != {"name", "version"}:
+            return False
+        try:
+            name = check_pypi_name(item["name"])
+        except NameRejected:
+            return False
+        if not canonical_pypi_version(item["version"]) or len(item["version"]) > 48:
+            return False
+        policy = self._binding.policy
+        if OSV_HOST not in policy.hosts or not policy.publicly_listed(pypi_group(name)):
+            return False
+        with self._lock:
+            return self._provenance.pypi_public(name, item["version"])
+
+    def _admit_pypi(self, action: str, fields: Mapping[str, Any], origin: Origin | None, grant: str | None) -> None:
+        if grant is not None or origin == "direct":
+            raise DependencyStop("dependency.origin_unknown")  # no grant names a Python identity
+        if action == "pypi_publication":  # each action by its own rule and fields, as the Gateway does (Fable CP1 minor 4)
+            if set(fields) != {"name"} or not self._pypi_name_known(fields["name"]):
+                raise DependencyStop("dependency.origin_unknown")
+            return
+        items = fields.get("identities") if set(fields) == {"identities"} else None
+        if not isinstance(items, list) or not 1 <= len(items) <= _OSV_BATCH_MAX or not all(self._pypi_known(item) for item in items):
+            raise DependencyStop("dependency.origin_unknown")
+
+    def pypi_name_admissible(self, name: str) -> bool:
+        """Whether this run may ask PyPI for ``name``'s publication list."""
+        return self._pypi_name_known(name)
+
+    def _pypi_name_known(self, value: object) -> bool:
+        """As `_pypi_known`, for a name: PyPI is an allowed host, `pypi.<name>` is listed, a lock this run read records the
+        name from public PyPI at some version, and no local name of any ecosystem is this name (Fable B2)."""
+        try:
+            name = check_pypi_name(value)
+        except NameRejected:
+            return False
+        policy = self._binding.policy
+        if PYPI_HOST not in policy.hosts or not policy.publicly_listed(pypi_group(name)):
+            return False
+        with self._lock:
+            return self._provenance.pypi_public_name(name)
+
+    def archive_admissible(self, fields: Mapping[str, Any]) -> bool:
+        """Whether this run may ask Central for a release's JAR (Plan 12.18 Task 5): it received that release's POM verified
+        from the same host, so the request names nothing new there, and the release is no local module's."""
+        if not self._selector_ok("archive", fields) or not is_release(fields["version"]):
+            return False
+        target = coordinate(fields["group"], fields["artifact"], fields["version"])
+        with self._lock:
+            return self._provenance.published(target)
+
     def osv_admissible(self, identities: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
         """The identities of a prospective OSV batch this run may send: well-formed, not private, and listed or resolved."""
         return [item for item in identities if self._osv_known(item)]
@@ -377,8 +489,20 @@ class DependencyRun:
         if action == "spring":
             self._admit_spring(fields, origin, grant)
             return
-        if action not in _IDENTITY_ACTIONS:
+        if action in _PYPI_ACTIONS:
+            self._admit_pypi(action, fields, origin, grant)
             return
+        if action == "archive":  # no origin or grant is taken: the run's own verified POM is the only one
+            if (
+                grant is not None
+                or origin is not None
+                or set(fields) != {"group", "artifact", "version"}
+                or not self.archive_admissible(fields)
+            ):
+                raise DependencyStop("dependency.origin_unknown")
+            return
+        if action not in _IDENTITY_ACTIONS:
+            raise DependencyStop("dependency.action_unclassified")  # an action no rule admits is never sent (Fable B1)
         if grant is not None or origin == "direct":
             self._spend_grant(action, fields, grant)  # refuses unless this grant names exactly this action and selector
             if action in {"osv_batch", "osv_query"} or self._selector_ok(action, fields):
@@ -440,11 +564,11 @@ class DependencyRun:
         try:
             group = check_group(fields.get("group"))  # type: ignore[arg-type]
             check_artifact(fields.get("artifact"))  # type: ignore[arg-type]
-            if action == "model":
+            if action in {"model", "archive"}:
                 coordinate(group, fields["artifact"], fields.get("version"))  # type: ignore[arg-type]
         except CoordinateRejected, TypeError:
             return False
-        return not self._binding.policy.private_denies(group)
+        return not reserved_for_pypi(group) and not self._binding.policy.private_denies(group)  # `pypi.*` is never Maven (M2)
 
     def _osv_known(self, item: object) -> bool:
         if not isinstance(item, dict) or set(item) != {"group", "artifact", "version"}:
@@ -454,7 +578,7 @@ class DependencyRun:
         except CoordinateRejected, TypeError:
             return False
         policy = self._binding.policy
-        if policy.private_denies(identity.group):
+        if reserved_for_pypi(identity.group) or policy.private_denies(identity.group):
             return False
         with self._lock:
             if self._provenance.workspace(identity):
@@ -480,7 +604,7 @@ class DependencyRun:
             identity = coordinate(item["group"], item["artifact"], item["version"])
         except CoordinateRejected, TypeError:
             return False
-        return not self._binding.policy.private_denies(identity.group)
+        return not reserved_for_pypi(identity.group) and not self._binding.policy.private_denies(identity.group)
 
     def _remember(self, action: str, fields: Mapping[str, Any], reply: dict[str, Any]) -> dict[str, Any]:
         if action == "model" and reply.get("status") == "verified" and isinstance(reply.get("body_b64"), str):
@@ -555,20 +679,21 @@ class DependencyRun:
                 PROOF_HEADER: self._binding.sign(incarnation=self._incarnation, route=route, raw_body=raw),
             }
             post = self._post(route)  # it may wait for the run's lock: done before the last checks (Codex CP2 4th re-review 1)
-            # The last checks, after every wait: nothing between them and the transport can block.
-            if ready is not None:
-                ready()
-            if not after_cancel:
+
+            def claim() -> None:
+                """The last checks, after every wait: the transport runs them once the connection is set up, right before the
+                first byte, so a file that changed while it connected stops the send (Codex CP1 re-review, 1). It then checks
+                the deadline itself, so the time they take counts."""
+                if ready is not None:
+                    ready()
+                self._claim()
+
+            if not after_cancel:  # a run out of time or already stopped opens no connection
                 if deadline - self._client._monotonic() <= 0:
                     raise DependencyStop("dependency.deadline")
-                # The transport-start claim, under the lock `stop` takes (the command's stop is read under its own lock):
-                # a cancel that has returned is seen here; a request that claimed first may leave, its reply then discarded
-                # (Codex Task 5 second re-review 1).
-                with self._lock:
-                    if self._cancelled or self._stop_requested():
-                        raise DependencyStop("dependency.cancelled")
+                self._claim()
             try:
-                status, reply = post(raw, headers=headers, deadline=deadline)
+                status, reply = post(raw, headers=headers, deadline=deadline, claim=None if after_cancel else claim)
             except ReportTransportError as exc:
                 raise DependencyStop(f"dependency.transport:{exc}") from None
         finally:
@@ -582,6 +707,14 @@ class DependencyRun:
         if not isinstance(reply, dict) or reply.get("run_id") != self.run_id or reply.get("action") != action:
             raise DependencyStop("dependency.reply_malformed")
         return reply
+
+    def _claim(self) -> None:
+        """The transport-start claim, under the lock `stop` takes (the command's stop is read under its own lock): a cancel
+        that has returned is seen here; a request that claimed first may leave, its reply then discarded (Codex Task 5 second
+        re-review 1)."""
+        with self._lock:
+            if self._cancelled or self._stop_requested():
+                raise DependencyStop("dependency.cancelled")
 
     def _post(self, route: str) -> Post:
         with self._lock:
@@ -610,6 +743,15 @@ def _within_depth(value: object, limit: int) -> bool:
     return True
 
 
+def canonical_pypi_version(value: object) -> bool:
+    """A canonical PEP 440 public version, `str(Version(v)) == v` with no local segment: the Gateway's grammar too."""
+    try:
+        version = Version(value) if isinstance(value, str) else None
+    except InvalidVersion:
+        return False
+    return version is not None and version.local is None and str(version) == value
+
+
 def _selector(action: str, fields: Mapping[str, Any]) -> str:
     """The canonical selector a direct grant names: every field of the action, the cache switch included, so a grant
     for a cache peek never authorizes a fetch."""
@@ -629,6 +771,9 @@ class _Provenance:
     def __init__(self) -> None:
         self._roots: tuple[Coordinate, ...] = ()
         self._local: dict[Coordinate, PomModel] = {}
+        self._local_names: frozenset[str] = frozenset()  # Gradle project names: their group is unknown, so local in every group
+        self._pypi_local: frozenset[str] = frozenset()  # normalized Python names that are local or from a non-public source
+        self._pypi_public: frozenset[tuple[str, str]] = frozenset()  # (name, version) a lock this run read has from PyPI
         self._verified: dict[Coordinate, PomModel] = {}
         self._session = ClosureSession(self._read, retry=_RETRY)
         self._public = ClosureSession(self._read_verified, retry=_RETRY)  # local bytes are invisible here, so they name nothing
@@ -655,6 +800,24 @@ class _Provenance:
         self._local.update(local)
         self._session = ClosureSession(self._read, retry=_RETRY)  # local descriptors changed what earlier reads would have returned
         self._stale = True
+
+    def register_names(self, names: tuple[str, ...]) -> None:
+        self._local_names |= frozenset(names)
+
+    def register_pypi(self, local: Iterable[str], public: Iterable[tuple[str, str]]) -> None:
+        self._pypi_local |= frozenset(local)
+        self._pypi_public |= frozenset(public)
+
+    def pypi_public_name(self, name: str) -> bool:
+        return any(self.pypi_public(name, version) for public, version in self._pypi_public if public == name)
+
+    def pypi_public(self, name: str, version: str) -> bool:
+        """Recorded from public PyPI and local in no ecosystem: a Maven, Gradle or Python local name with the same
+        normalized name blocks it (Fable m7)."""
+        if (name, version) not in self._pypi_public or name in self._pypi_local:
+            return False
+        others = {*self._local_names, *(identity.artifact for identity in self._local)}
+        return all(_pep503(other) != name for other in others)
 
     def add(self, identity: Coordinate, model: PomModel) -> None:
         if identity not in self._verified:
@@ -693,8 +856,8 @@ class _Provenance:
         return identity in self._local
 
     def local_artifact(self, group: str, artifact: str) -> bool:
-        """Whether a local workspace module has this group and artifact, at any version."""
-        return any(identity.group == group and identity.artifact == artifact for identity in self._local)
+        """Whether a local workspace module has this group and artifact, at any version, or a Gradle project this name."""
+        return artifact in self._local_names or any(identity.group == group and identity.artifact == artifact for identity in self._local)
 
     def private_artifact(self, group: str, artifact: str) -> bool:
         """A local module's group and artifact that no verified public bytes name: private at every version. When public
@@ -711,6 +874,10 @@ class _Provenance:
     def verified_version(self, group: str, version: str) -> bool:
         """Whether this run received a verified model in ``group`` at exactly ``version``."""
         return any(identity.group == group and identity.version == version for identity in self._verified)
+
+    def published(self, identity: Coordinate) -> bool:
+        """This run received the identity's own model verified (so its name is public), and it is no local module."""
+        return identity in self._verified and not self.local(identity)
 
     def awaited(self, identity: Coordinate) -> bool:
         self._refresh()

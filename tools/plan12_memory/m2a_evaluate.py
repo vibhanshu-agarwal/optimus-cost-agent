@@ -383,7 +383,8 @@ def run_schedule(resolved: Mapping[str, Any], partition: tuple[int, int], work: 
         )
         for round_ in resolved["rounds"]
     ]
-    replies.append(f"READ {paths[0]}\nWRITE {paths[0]}\nchange\n")
+    # a new file: the rounds read ranges, and only a file the final turn shows whole may be replaced (#258)
+    replies.append(f"READ {paths[0]}\nWRITE {paths[0]}.planned\nchange\n")
     gateway = _ScriptedGateway(replies)
     observation, read = (kib * 1024 for kib in partition)
     request = AgentRunRequest(

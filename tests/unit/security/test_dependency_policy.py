@@ -153,6 +153,8 @@ def test_the_policy_module_imports_only_the_standard_library() -> None:
     ("route", "closed"),
     [
         ((dp.MAVEN_ROUTE, "model"), True),
+        ((dp.MAVEN_ROUTE, "archive"), True),
+        ((dp.ADVISORY_ROUTE, "archive"), False),
         ((dp.ADVISORY_ROUTE, "osv_batch"), True),
         ((dp.MAVEN_ROUTE, "osv_batch"), False),
         (("/v1/tools/package/lookup", "model"), False),

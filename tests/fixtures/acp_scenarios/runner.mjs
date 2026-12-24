@@ -184,6 +184,8 @@ async function promptStep(handle, step, stepIndex) {
     const chosen = answer.startsWith("kind:") ? request.raw.options.find((option) => option.kind === answer.slice(5))?.optionId : answer;
     return chosen === undefined ? undefined : { outcome: "selected", optionId: chosen };
   };
+  const heldCount = () => fixtureRows().filter((row) => row.event === "held").length;
+  const heldBefore = heldCount(); // before the turn starts, or its own hold could be counted as an earlier one
   const started = Date.now();
   turn = runtime.startTurn({ handle, text: fill(step.prompt), mode: "prompt", requestId: `${step.id}-${started}`, onPermissionRequest });
   let ended = false;
@@ -199,8 +201,6 @@ async function promptStep(handle, step, stepIndex) {
     else await cancelTurn();
   })();
   // "in_dependency_read": cancel once the fixture Gateway holds the scenario's designated dependency request
-  const heldCount = () => fixtureRows().filter((row) => row.event === "held").length;
-  const heldBefore = heldCount();
   const readCanceller = step.cancel !== "in_dependency_read" ? null : (async () => {
     while (!ended && heldCount() === heldBefore) await sleep(50);
     if (heldCount() === heldBefore) cancelError = "the turn ended before the fixture Gateway held its request";

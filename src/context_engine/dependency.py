@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 from context_engine.maven_model import (
     Coordinate,
@@ -36,6 +36,8 @@ MAX_PARENT_DEPTH = 24
 _EXPRESSION = re.compile(r"\$\{([^${}]+)\}")
 _RUNTIME_SCOPES = ("compile", "runtime")
 _DYNAMIC = ("LATEST", "RELEASE")
+# A note names how an unselected profile would turn on (`Profile.activation`); every kind still marks the walk incomplete
+_ACTIVATION_KIND = {"none": "inactive", "default": "default", "conditional": "conditional"}
 
 Key = tuple[str, str, str, str]  # group, artifact, type, classifier
 
@@ -176,6 +178,95 @@ def interpolate(value: str, properties: Mapping[str, str]) -> str:
     raise _Stop("unresolved_interpolation", value)
 
 
+def candidate_change(
+    chain: Sequence[tuple[Coordinate, PomModel]], inventory: Inventory | FrontierStop, target: Coordinate
+) -> tuple[dict[Coordinate, PomModel], str] | str:
+    """The workspace descriptors to replace so the module builds with ``target``'s version, and what that changes; or why a
+    workspace change cannot do it. ``chain`` is the module and its local parents, nearest first: the version is changed where it is
+    declared, as a person would edit it. A parent and a BOM are found by the resolved inventory; what no descriptor versions is
+    managed in the module (Plan 12.18 Task 5)."""
+    key, version = target.key, target.version
+    known = inventory if isinstance(inventory, Inventory) else None
+    properties = known.properties if known else {}
+
+    def names_target(entry: Dependency) -> bool:
+        try:
+            return (interpolate(entry.group, properties), interpolate(entry.artifact, properties)) == key
+        except _Stop:
+            return False
+
+    def kind(entry: Dependency) -> tuple[str, str]:
+        try:
+            return interpolate(entry.type, properties), interpolate(entry.classifier or "", properties)
+        except _Stop:
+            return entry.type, entry.classifier or ""
+
+    def bom(entry: Dependency) -> bool:
+        return entry.scope == "import" and entry.type == "pom" and names_target(entry)
+
+    for identity, model in chain:
+        if model.parent is not None and (model.parent.group, model.parent.artifact) == key:
+            if model.parent.version != version and any(name.key == key for name, _ in chain):
+                return "change_names_a_workspace_parent"
+            if model.version is None and model.parent.version != version:
+                return "change_alters_the_project_version"  # and with it whatever names ${project.version}: another project's estimate
+            changed = replace(model, parent=replace(model.parent, version=version))
+            return {identity: changed}, f"parent {target} in {identity}"
+    if known and any(parent.key == key for parent in known.parents):
+        return "change_declared_by_a_published_parent"
+    for identity, model in chain:
+        if any(bom(entry) for entry in model.dependency_management):
+            management = tuple(replace(entry, version=version) if bom(entry) else entry for entry in model.dependency_management)
+            return {identity: replace(model, dependency_management=management)}, f"import {target} in {identity}"
+    root, own_model = chain[0]
+    if known and any(imported.key == key for imported in known.boms):  # imported by a published parent or BOM: the first import wins
+        change = Dependency(*key, version, "pom", None, "import", None, (), False)
+        return {
+            root: replace(own_model, dependency_management=(change, *own_model.dependency_management))
+        }, f"import {target} first in {root}"
+    direct = [d for d in known.declarations if (d.group, d.artifact) == key] if known else []
+    versioned = {(d.type, d.classifier) for d in direct if d.declared_version is not None}
+    changed_models: dict[Coordinate, PomModel] = {}
+    declared_in: list[Coordinate] = []
+    left = set(versioned)
+    for identity, model in chain if versioned else ():  # the module and a parent may each version a type of it; the nearest wins
+        own = [entry for entry in model.dependencies if names_target(entry) and entry.version is not None and kind(entry) in left]
+        if own:
+            entries = tuple(replace(entry, version=version) if entry in own else entry for entry in model.dependencies)
+            changed_models[identity] = replace(model, dependencies=entries)
+            declared_in.append(identity)
+            left -= {kind(entry) for entry in own}
+    if left:
+        return "change_declared_by_a_published_parent"
+    # what management still has to move: each declaration without a version, and the JAR unless the module versions that itself
+    unmanaged = ({(d.type, d.classifier) for d in direct} | {("jar", "")}) - versioned
+    managed_in: list[Coordinate] = []
+    if unmanaged:
+        seen = set(versioned)
+        for identity, model in chain:  # an entry the project already has keeps its exclusions and scope; the nearest one wins
+            if mine := {kind(entry) for entry in model.dependency_management if names_target(entry)} - seen:
+                management = tuple(
+                    replace(entry, version=version) if names_target(entry) and kind(entry) in mine else entry
+                    for entry in model.dependency_management
+                )
+                changed_models[identity] = replace(changed_models.get(identity, model), dependency_management=management)
+                managed_in.append(identity)
+                seen |= mine
+        unmanaged -= seen
+    if unmanaged:  # last entry wins in a model
+        added = tuple(
+            Dependency(*key, version, type_, classifier or None, None, None, (), False) for type_, classifier in sorted(unmanaged)
+        )
+        module = changed_models.get(root, own_model)
+        changed_models[root] = replace(module, dependency_management=(*module.dependency_management, *added))
+        managed_in = [root, *(identity for identity in managed_in if identity != root)]
+    places = " and ".join(map(str, managed_in))
+    if not declared_in:
+        return changed_models, f"manage {target.group}:{target.artifact} at {version} in {places}"
+    also = f" and manage it {'there' if managed_in == declared_in else f'in {places}'}" if managed_in else ""
+    return changed_models, f"declare {target} in {' and '.join(map(str, declared_in))}{also}"
+
+
 def _last_wins(entries: list[Dependency]) -> dict[Key, Dependency]:
     """Within one model a repeated key keeps its last declaration, as Maven does."""
     found: dict[Key, Dependency] = {}
@@ -222,10 +313,16 @@ class _Walker:
             for profile in model.profiles:
                 if profile.id in profiles:
                     properties.update(profile.properties)
-                else:  # the contract's note rule: every profile outside the explicitly selected build, even one that changes no edge
-                    notes.append(f"non_explicit_profile:{model_identity}:{profile.id}")
+                    continue
+                # the contract's note rule: every profile outside the explicitly selected build, even one that changes no edge
+                place = f"{model_identity}:{profile.id}"
+                notes.append(f"profile_{_ACTIVATION_KIND[profile.activation]}:{place}")
+                if profile.properties or profile.dependencies or profile.dependency_management:
+                    notes.append(f"profile_inputs:{place}")
+                if profile.declares_repositories:
+                    notes.append(f"profile_repositories:{place}")
             if model.declares_repositories:
-                notes.append(f"declares_repositories:{model_identity}")
+                notes.append(f"repositories:{model_identity}")
         child = chain[0][1]
         properties.update(
             {
@@ -616,10 +713,12 @@ def _walk_root(walker: _Walker, root: Coordinate, active_profiles: frozenset[str
             if not (governor and governor.version):
                 wanted.setdefault(target.key, {}).setdefault(target.version, []).append(target_path)
             queue.append((target, edge.scope, excluded | frozenset(exclusions), target_path))
-    conflicts = _conflicts(wanted)
+    conflicts = _conflicts(wanted, root, list(edges))
     stopped = {conflict.key for conflict in conflicts}
     kept_nodes, kept_edges = _prune_below(root, nodes, list(edges.values()), stopped)
-    for identity, path in skipped.items():  # skipped online, yet not an accepted conflict: its precedence is unknown
+    # skipped online, yet not a reported conflict: its precedence is unknown. Every disagreement left in the kept graph is
+    # stated here, since its version dequeued last saw both requests and was skipped.
+    for identity, path in skipped.items():
         if identity in kept_nodes and identity.key not in stopped:
             frontier.append(FrontierStop("uncertain_precedence", str(identity), _names(path)))
     for conflict in conflicts:
@@ -634,25 +733,99 @@ def _names(path: tuple[Coordinate, ...]) -> tuple[str, ...]:
     return tuple(str(identity) for identity in path)
 
 
+# shortcut: each round settles one key of a suppressing group at the cost of several passes over the graph; keys past the bound
+# are stated as uncertain_precedence, not reported. Raise it if a real project shows such groups.
+_MAX_CONFLICT_ROUNDS = 16
+_Requests = dict[str, list[tuple[Coordinate, ...]]]  # a requested version -> the paths of its requests
+
+
 def _conflicts(
     wanted: Mapping[tuple[str, str], Mapping[str, list[tuple[Coordinate, ...]]]],
+    root: Coordinate,
+    edges: list[tuple[Coordinate, Coordinate]],
 ) -> tuple[Conflict, ...]:
-    """Unmanaged version disagreements, shallowest first; a request reached only through an earlier conflict does not count."""
+    """Unmanaged version disagreements. A request counts when its requester is reachable from the root over the walk's edges
+    without crossing a reported conflict's key, whatever path first reached it (#866). A conflict is reported only if it still holds once every reported conflict's subtree is cut, its
+    own key included (Fable CP1 Major 1), and one that a cut suppressed counts again when that cut goes (Codex CP1 major 2).
+
+    Cutting more keys only ever removes requests, so the set is found between two bounds: ``low``, the keys that hold
+    whatever else is cut, and ``high``, the keys some cut allows. Where they differ, keys suppress each other, and the
+    shallowest is taken first. Each requester is listed with its shortest path over the kept edges, ties broken by the walk's
+    own order."""
     candidates = sorted(
         (key for key, versions in wanted.items() if len(versions) > 1),
         key=lambda key: (min(len(path) for paths in wanted[key].values() for path in paths), key),
     )
-    accepted: dict[tuple[str, str], Conflict] = {}
-    for key in candidates:
-        live = {
-            version: [path for path in paths if not any(step.key in accepted for step in path[:-1])]
-            for version, paths in wanted[key].items()
-        }
-        live = {version: paths for version, paths in live.items() if paths}
-        if len(live) > 1:
-            versions = tuple(sorted(live))
-            accepted[key] = Conflict(key, versions, tuple(_names(path) for version in versions for path in live[version]))
-    return tuple(accepted[key] for key in sorted(accepted))
+    outgoing: dict[Coordinate, list[Coordinate]] = {}
+    for source, target in edges:
+        outgoing.setdefault(source, []).append(target)
+
+    def disagreeing(cut: set[tuple[str, str]], *, own: bool) -> dict[tuple[str, str], _Requests]:
+        """Each key still requested at two versions with ``cut`` cut and, with ``own``, the key itself cut too."""
+        witness = _witnesses(root, outgoing, cut)
+        found = {}
+        for key in candidates:
+            live = _live(wanted[key], root, witness, cut)
+            if own and len(live) > 1 and key not in cut:
+                live = _live(wanted[key], root, _witnesses(root, outgoing, cut | {key}), cut | {key})
+            if len(live) > 1:
+                found[key] = live
+        return found
+
+    taken: set[tuple[str, str]] = set()
+    low: set[tuple[str, str]] = set()
+    for _ in range(_MAX_CONFLICT_ROUNDS):
+        low = set(taken)
+        while True:
+            high = taken | set(disagreeing(low, own=True))
+            raised = taken | set(disagreeing(high, own=True))
+            if raised == low:
+                break
+            low = raised  # only ever grows, within the candidates
+        between = [key for key in candidates if key in high and key not in low]
+        if not between:
+            break
+        taken.add(between[0])
+    reported = low & set(disagreeing(low, own=True))  # a taken key that the other cuts emptied is not a conflict
+    final = disagreeing(reported, own=False)
+    return tuple(
+        Conflict(key, versions, tuple(_names(path) for version in versions for path in final[key][version]))
+        for key in sorted(reported)
+        for versions in [tuple(sorted(final[key]))]
+    )
+
+
+def _live(
+    requests: Mapping[str, list[tuple[Coordinate, ...]]],
+    root: Coordinate,
+    witness: Mapping[Coordinate, tuple[Coordinate, ...]],
+    blocked: set[tuple[str, str]],
+) -> _Requests:
+    """Each requested version whose requester is reached and not blocked, with its sorted shortest paths."""
+    live: _Requests = {}
+    for version, paths in requests.items():
+        requesters = dict.fromkeys(path[-2] for path in paths)
+        found = {(*witness[r], paths[0][-1]) for r in requesters if r in witness and (r == root or r.key not in blocked)}
+        if found:
+            live[version] = sorted(found, key=lambda path: (len(path), _names(path)))
+    return live
+
+
+def _witnesses(
+    root: Coordinate, outgoing: Mapping[Coordinate, list[Coordinate]], blocked: set[tuple[str, str]]
+) -> dict[Coordinate, tuple[Coordinate, ...]]:
+    """The shortest path from the root to each node, breadth first in edge order, never expanding a node of a blocked key."""
+    found: dict[Coordinate, tuple[Coordinate, ...]] = {root: (root,)}
+    pending = deque([root])
+    while pending:
+        node = pending.popleft()
+        if node != root and node.key in blocked:
+            continue
+        for target in outgoing.get(node, []):
+            if target not in found:
+                found[target] = (*found[node], target)
+                pending.append(target)
+    return found
 
 
 def _resolve_edge(
@@ -668,17 +841,22 @@ def _resolve_edge(
     properties = effective.properties
     group = interpolate(dependency.group, properties)
     artifact = interpolate(dependency.artifact, properties)
+    optional = interpolate(dependency.optional, properties) if dependency.optional else "false"
+    if optional == "true" and not is_root:
+        return None  # whatever its classifier: a published POM can hold a build machine's placeholder there
+    if optional not in ("true", "false"):
+        raise _Stop("unresolved_optional", f"{group}:{artifact}")
     kind = interpolate(dependency.type, properties)
-    classifier = interpolate(dependency.classifier, properties) if dependency.classifier else ""
+    declared_scope = interpolate(dependency.scope, properties) if dependency.scope else None
+    try:
+        classifier = interpolate(dependency.classifier, properties) if dependency.classifier else ""
+    except _Stop:
+        if declared_scope in ("test", "provided") and not dependency.has_system_path:
+            return None  # nothing the root says can match an unresolved classifier: the scope it declares stands
+        raise
     key = (group, artifact, kind, classifier)
     local = effective.management.get(key)
     governor = None if is_root else governors.get(key)
-    optional = interpolate(dependency.optional, properties) if dependency.optional else "false"
-    if optional not in ("true", "false"):
-        raise _Stop("unresolved_optional", f"{group}:{artifact}")
-    if optional == "true" and not is_root:
-        return None
-    declared_scope = interpolate(dependency.scope, properties) if dependency.scope else None
     scope = (governor.scope if governor and governor.scope else None) or declared_scope or (local.scope if local else None) or "compile"
     root_managed = (local.scope if local else None) if is_root else (governor.managed_scope if governor else None)
     as_declared = root_managed or declared_scope or (local.scope if local else None) or "compile"

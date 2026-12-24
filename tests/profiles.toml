@@ -704,19 +704,19 @@ paths = [
   "tests/unit/acp/test_stage_c_launch.py",
   "tests/unit/acp/test_test_composition.py",
   "tests/unit/acp/test_trusted_paths.py",
+  "tests/unit/agent/test_dependency_grounding.py",
   "tests/unit/agent/test_runner.py",
   "tests/unit/agent/test_workspace_context.py",
   "tests/unit/agent/test_write_new_folders.py",
-  "tests/unit/tools/test_acp_memory_slot.py",
-  "tests/unit/tools/test_atomic_write.py",
-  "tests/unit/evidence/test_private_files.py",
-  "tests/unit/guardrails/test_ci_parity.py",
+  "tests/unit/context/test_dependency_native.py",
+  "tests/unit/context/test_dependency_service.py",
   "tests/unit/context/test_memory_backups.py",
   "tests/unit/context/test_memory_import.py",
-  "tests/unit/context/test_memory_workspace.py",
   "tests/unit/context/test_memory_recovery.py",
-  "tests/unit/context/test_dependency_service.py",
+  "tests/unit/context/test_memory_workspace.py",
+  "tests/unit/evidence/test_private_files.py",
   "tests/unit/file_lock/test_file_lock.py",
+  "tests/unit/guardrails/test_ci_parity.py",
   "tests/unit/guardrails/test_file_policy.py",
   "tests/unit/guardrails/test_local_secret_scan_encoding.py",
   "tests/unit/guardrails/test_runtime_tree.py",
@@ -730,8 +730,11 @@ paths = [
   "tests/unit/security/test_dependency_launch.py",
   "tests/unit/security/test_sanitization.py",
   "tests/unit/support/test_concurrency_diagnostics.py",
+  "tests/unit/tools/test_acp_memory_slot.py",
+  "tests/unit/tools/test_atomic_write.py",
   "tests/unit/tools/test_bounded_command.py",
   "tests/unit/tools/test_evidence_gather_plan117_v5.py",
+  "tests/unit/tools/test_mutation_tools.py",
   "tests/unit/tools/test_plan117_current_client_collector.py",
   "tests/unit/tools/test_plan117_custody_relay.py",
   "tests/unit/tools/test_plan12_stage_c_launch_rehearsal.py",
@@ -1270,3 +1273,16 @@ nodes = [
 why = "Current source and test-inventory controls: exact node rules keep unrelated tests in their existing tiers (#898)."
 
 # #898: test_plan12_memory_m1_evaluate.py scans sealed fixture golds, not current source.
+
+[[rules]]
+tier = "gates"
+nodes = [
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_case_1_vocabularies_are_the_products_own_statuses_plus_absent",
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_note_kinds_are_exactly_the_products_and_all_mark_the_answer_incomplete",
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_every_basis_a_product_renderer_emits_lies_in_its_frozen_cell",
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_no_successor_module_reaches_a_waiver_or_m5a1s_scorer",
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_every_code_the_gradle_scanner_emits_has_one_class",
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_the_uv_word_sets_are_the_codes_the_projection_emits",
+  "tests/unit/tools/test_plan12_memory_m5a2.py::test_depsdev_names_only_the_task_1_cohort_at_the_versions_our_evidence_holds",
+]
+why = "Plan 12.18: these hold the evaluator's word sets and closures against the current product source."

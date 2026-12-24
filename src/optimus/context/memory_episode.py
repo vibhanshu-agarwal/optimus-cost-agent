@@ -69,6 +69,8 @@ def capture(
     if plan_tests:
         found = memory_learning._by_ordinal(plan_tests, tool_calls) or {}
         for ordinal, argv in enumerate(plan_tests[:MAX_TESTS]):
+            if argv[0] == "recipe":  # a native check (Plan 12.18): its result is a dependency report, not a test's
+                continue
             call = found.get(ordinal)
             result = "not run" if call is None else (memory_learning.verdict(call) or "not eligible")
             tests.append((_target(argv), result))

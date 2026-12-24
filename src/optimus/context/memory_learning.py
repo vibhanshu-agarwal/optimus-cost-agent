@@ -104,8 +104,9 @@ def settle(
         return ()
     ran_on = {getattr(call, "execution_branch", None) for call in calls.values()}
     branch = next(iter(ran_on)) if len(ran_on) == 1 else ""  # several samples, or one switch: no branch is vouched for
-    verdicts = [verdict(calls[n]) if n in calls else None for n in range(len(plan_tests))]
-    links = [check_link(keyed, project, argv) for argv in plan_tests]
+    tests = [n for n, argv in enumerate(plan_tests) if argv[0] != "recipe"]  # a native check (Plan 12.18) is no test: no say either way
+    verdicts = [verdict(calls[n]) if n in calls else None for n in tests]
+    links = [check_link(keyed, project, plan_tests[n]) for n in tests]
     out: list[Outcome] = []
     for item, version in sorted(set(cited)):
         entry = served.get(item)

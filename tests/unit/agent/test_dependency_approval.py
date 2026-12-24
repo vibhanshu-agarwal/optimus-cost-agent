@@ -5,6 +5,7 @@ check. O1: the host's notices follow a Chat answer whatever it says."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from decimal import Decimal
@@ -27,7 +28,7 @@ from tests.unit.context import test_memory_tools_and_turns as mt
 from tests.unit.context.test_dependency_service import APP, World, controls, dep, pom, world
 from tests.unit.context.test_dependency_turn import CONTEXT, service
 
-PLAN = "WRITE pkg/a.py\nVALUE = 2\n"
+PLAN = "WRITE pkg/b.py\nVALUE = 2\n"  # a new file: an overwrite after a DEPS turn needs the file read again (#258)
 TASK = "Bump org.x:a and set VALUE"  # names no dependency intent: only DEPS lines bind
 
 
@@ -40,7 +41,16 @@ def root(tmp_path: Path) -> Path:
 
 
 class _Planned:
-    def __init__(self, world: World, root: Path, replies: list[str], *, task: str = TASK, mode: ExecutionMode = ExecutionMode.AGENT):
+    def __init__(
+        self,
+        world: World,
+        root: Path,
+        replies: list[str],
+        *,
+        task: str = TASK,
+        mode: ExecutionMode = ExecutionMode.AGENT,
+        native: Any = None,
+    ):
         self.world, self.root = world, root
         self.service = service(world, root)
         self.turn = mt._session(root, mt._Storage()).turn()
@@ -48,7 +58,9 @@ class _Planned:
         self.turn.dependencies.prepare(task)  # the host's automatic phase, before planning
         self.gateway = mt._Gateway(replies)
         self.store = InMemoryAgentStateStore()
-        self.runner = AgentRunner(gateway_client=self.gateway, model="m", state_store=self.store, dependency_verifier=self.service.verify)
+        self.runner = AgentRunner(
+            gateway_client=self.gateway, model="m", state_store=self.store, dependency_verifier=self.service.verify, native_checks=native
+        )
         self.request = AgentRunRequest(
             run_id="run-1", session_id="s", task=task, execution_mode=mode, workspace_root=root, context_digest=CONTEXT
         )
@@ -73,7 +85,8 @@ class _Planned:
         return self.runner.run(self.request.model_copy(update=update))
 
     def written(self) -> bool:
-        return (self.root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+        new = self.root / "pkg" / "b.py"
+        return new.is_file() and new.read_text(encoding="utf-8") == "VALUE = 2\n"
 
 
 @pytest.fixture
@@ -81,7 +94,7 @@ def online() -> Iterator[World]:
     yield from world(controls())
 
 
-def test_a_bound_plan_is_stored_as_version_4_with_its_receipt_and_final_digest(online: World, root: Path) -> None:
+def test_a_bound_plan_is_stored_as_version_5_with_its_receipt_and_final_digest(online: World, root: Path) -> None:
     planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
     assert planned.result.status is AgentRunStatus.AWAITING_APPROVAL
     record = planned.record()
@@ -138,10 +151,10 @@ def test_a_lookup_plan_is_refused_when_a_workspace_name_file_changes(online: Wor
     assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
 
 
-def test_a_plan_with_no_dependency_evidence_is_version_4_unbound_and_applies(online: World, root: Path) -> None:
+def test_a_plan_with_no_dependency_evidence_is_version_5_unbound_and_applies(online: World, root: Path) -> None:
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
     record = planned.record()
-    assert (record.record_version, record.dependency_bound, record.dependency_receipt) == (4, False, NO_DEPENDENCY_RECEIPT)
+    assert (record.record_version, record.dependency_bound, record.dependency_receipt) == (5, False, NO_DEPENDENCY_RECEIPT)
     assert planned.result.dependency_receipt_id is None and planned.result.context_digest == CONTEXT
     assert online.sent() == []
     assert planned.apply().status is AgentRunStatus.COMPLETED and planned.written()
@@ -166,6 +179,7 @@ def test_a_receipt_that_could_not_be_produced_stops_application(online: World, r
     [
         ({"record_version": 0}, "dependency.record_version"),
         ({"record_version": 3}, "dependency.record_version"),
+        ({"record_version": 4}, "dependency.record_version"),
         ({"dependency_bound": None}, "dependency.flag_missing"),
         ({"dependency_receipt": None}, "dependency.receipt_missing"),
         ({"dependency_receipt": NO_DEPENDENCY_RECEIPT}, "dependency.receipt_missing"),
@@ -185,6 +199,7 @@ def test_a_damaged_stored_record_stops_application(online: World, root: Path, ch
         ({"dependency_receipt_id": "0" * 64}, "dependency.receipt_mismatch"),
         ({"dependency_receipt_id": None}, "dependency.receipt_mismatch"),
         ({"record_version": 3}, "dependency.record_version"),
+        ({"record_version": 4}, "dependency.record_version"),
     ],
 )
 def test_an_approval_that_does_not_carry_the_held_binding_stops(online: World, root: Path, approval: dict[str, Any], reason: str) -> None:
@@ -214,11 +229,24 @@ def test_the_bound_inputs_are_checked_again_at_mutation_admission(online: World,
 
 def test_a_legacy_plan_still_applies(online: World, root: Path) -> None:
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
-    legacy = planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None})
+    text = "READ pkg/a.py\n"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    legacy = planned.record().model_copy(
+        update={"plan_text": text, "plan_hash": digest, "record_version": 3, "dependency_bound": None, "dependency_receipt": None}
+    )
     planned.store.save_plan(legacy)
     mapping = _record_to_mapping(legacy)
     assert "dependency_bound" not in mapping and _record_from_mapping(mapping).record_version == 3
-    assert planned.apply(record_version=None).status is AgentRunStatus.COMPLETED and planned.written()
+    assert planned.apply(record_version=None, plan_hash=digest).status is AgentRunStatus.COMPLETED
+
+
+def test_a_legacy_record_never_applies_a_bound_write(online: World, root: Path) -> None:
+    """Codex Task 6 review 2: before record version 5 a base on a WRITE line was the model's own text, so it never counts."""
+    planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
+    assert " base_sha256=absent\n" in planned.record().plan_text
+    planned.store.save_plan(planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None}))
+    result = planned.apply(record_version=None)
+    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and not (root / "pkg" / "b.py").exists()
 
 
 @pytest.mark.parametrize(
@@ -248,9 +276,9 @@ def test_a_dependency_era_mapping_with_a_missing_or_malformed_version_or_flag_re
 def test_a_stored_record_whose_plan_text_is_not_the_approved_text_never_applies(online: World, root: Path) -> None:
     """Codex CP2 4: the approved hash names the text that executes, not only the key the record is stored under."""
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
-    planned.store.save_plan(planned.record().model_copy(update={"plan_text": "WRITE pkg/a.py\nVALUE = 3\n"}))
+    planned.store.save_plan(planned.record().model_copy(update={"plan_text": planned.record().plan_text.replace("VALUE = 2", "VALUE = 3")}))
     result = planned.apply()
-    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED" and not (root / "pkg" / "b.py").exists()
 
 
 @pytest.mark.parametrize("strip", [True, False], ids=["stripped", "intact"])
@@ -282,7 +310,8 @@ def test_the_golden_harness_carries_the_plan_era_so_a_stripped_record_never_read
         release_gate=False,
     )
     AgentGoldenTaskHarness(runner=_Stripping(), workspace_root=root).run(task)  # type: ignore[arg-type]
-    assert ((root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n") is not strip
+    new = root / "pkg" / "b.py"
+    assert (new.is_file() and new.read_text(encoding="utf-8") == "VALUE = 2\n") is not strip
 
 
 def test_chat_shows_the_host_notices_whatever_the_answer_says(online: World, root: Path) -> None:
@@ -334,3 +363,37 @@ def test_a_bound_plan_leaves_a_trace_row_with_its_expiry_and_its_evidence_limit(
             "evidence_valid_until": receipt_valid_until(record.dependency_receipt),
         }
     ]
+
+
+def test_a_check_that_runs_out_of_time_is_not_called_a_change(online: World, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
+    monkeypatch.setattr("optimus.context.dependency_service.VERIFY_SECONDS", 0.0)
+    result = planned.apply()
+    assert "could not be checked in time (dependency.check_timed_out), so nothing was changed" in result.output_text
+    assert result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
+
+
+def test_a_legacy_edit_is_still_checked_by_its_own_base(online: World, root: Path) -> None:
+    """Codex Task 6 review 2, minor: the version gate for a based WRITE leaves a legacy EDIT to the EDIT checks."""
+    read = "OBSERVE: the file\nREAD: pkg/a.py#bytes=0:10\n"
+    edit = "EDIT pkg/a.py\n<<<<<<< OLD\nVALUE = 1\n======= NEW\nVALUE = 2\n>>>>>>> END\n"
+    planned = _Planned(online, root, [read, edit], task="Set VALUE in pkg/a.py")
+    assert " base_sha256=" in planned.record().plan_text
+    planned.store.save_plan(planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None}))
+    assert planned.apply(record_version=None).status is AgentRunStatus.COMPLETED
+    assert (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+
+
+def test_a_plan_that_only_asks_for_a_native_check_is_offered_with_its_binding(online: World, root: Path) -> None:
+    """Plan 12.18 Task 7: after a DEPS answer the model may propose the recipe alone; the host binds it before the person sees it."""
+    planned = _Planned(online, root, ["DEPS: why org.x:a", "TEST recipe maven-tree module=.\n"], native=_Bound())
+    assert planned.result.status is AgentRunStatus.AWAITING_APPROVAL, planned.result.output_text
+    line, facts = planned.result.output_text.splitlines()[-2:]
+    assert line == f"TEST recipe maven-tree module=. binding={'e' * 64}" and facts == "Native check: Maven, offline"
+    assert "TEST recipe maven-tree module=<folder or .>" in planned.gateway.inputs[0]
+
+
+class _Bound:
+    def bind(self, recipe: Any, *, planned: Any, check: Any) -> tuple[str, str]:
+        assert planned == {}
+        return "e" * 64, "Maven, offline"

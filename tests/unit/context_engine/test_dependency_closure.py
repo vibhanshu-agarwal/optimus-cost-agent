@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import random
+from collections import deque
+from collections.abc import Callable
+
 import pytest
 
 from context_engine.dependency import ModelUnavailable, walk_maven_closure
@@ -110,6 +114,34 @@ def test_root_management_governs_transitive_versions_and_scope_rules_apply() -> 
     assert result.complete
 
 
+def test_a_name_that_never_resolves_is_no_open_end_where_the_entry_is_never_in_the_graph() -> None:
+    """Netty's published POMs: a classifier of the build machine on optional and test entries. Maven leaves both out, whatever their name."""
+
+    def native(artifact: str, inner: str) -> str:
+        return (
+            f"<dependency><groupId>org.n</groupId><artifactId>{artifact}</artifactId><version>1</version>"
+            f"<classifier>${{os.detected}}</classifier>{inner}</dependency>"
+        )
+
+    never = [native("tls", "<optional>true</optional>"), *(native("tls", f"<scope>{scope}</scope>") for scope in ("test", "provided"))]
+    for entry in never:
+        repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=entry))
+        result = walk(repo, "org.app:app:1")
+        assert (gavs(result), result.frontier) == ({"org.app:app:1", "org.a:a:1"}, ()), entry
+    for inner in ("", "<scope>runtime</scope>", "<optional>false</optional>"):  # it may be in the graph, and its name is not known
+        repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=native("tls", inner)))
+        assert [stop.reason for stop in walk(repo, "org.app:app:1").frontier] == ["unresolved_interpolation"]
+    tested = pom("org.a:a:1", managed=native("tls", "<scope>test</scope>"), deps=native("tls", ""))  # the scope is not on the entry itself
+    assert [stop.reason for stop in walk(Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), tested), "org.app:app:1").frontier]
+    assert walk(Repo(pom("org.app:app:1", deps=native("tls", "<scope>test</scope>"))), "org.app:app:1").frontier == ()
+    # Maven refuses a model that holds one of these, whatever the entry's scope
+    for entry in (dep("org.n:${undefined}:1", optional=True), native("tls", "<scope>test</scope><systemPath>/tls.jar</systemPath>")):
+        repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=entry))
+        assert [stop.reason for stop in walk(repo, "org.app:app:1").frontier] == ["unresolved_interpolation"]
+    own = Repo(pom("org.app:app:1", deps=native("tls", "<optional>true</optional>")))  # the project's own optional entry is in its graph
+    assert [stop.reason for stop in walk(own, "org.app:app:1").frontier] == ["unresolved_interpolation"]
+
+
 def test_direct_optional_is_kept_and_exclusions_propagate_down_the_path() -> None:
     repo = Repo(
         pom("org.app:app:1", deps=dep("org.o:o:1", optional=True) + dep("org.a:a:1", excl="org.gone:*")),
@@ -175,6 +207,56 @@ def test_an_identity_skipped_online_that_is_no_accepted_conflict_stops_as_uncert
     assert [conflict.key for conflict in result.conflicts] == [("org.c", "c")]
     assert ("uncertain_precedence", "org.k:k:1") in {(stop.reason, stop.subject) for stop in result.frontier}
     assert not result.complete
+
+
+def _kept_through_another_parent(*, second: bool) -> Repo:
+    """#866: p is first reached below the accepted conflict on c, and kept through x -> y (and a longer m -> n -> o route)."""
+    extra = dep("org.s:s:1") if second else ""
+    return Repo(
+        pom(
+            "org.app:app:1",
+            deps=dep("org.b:b:1") + dep("org.a:a:1") + dep("org.x:x:1") + dep("org.r:r:1") + dep("org.m:m:1") + extra,
+        ),
+        pom("org.b:b:1", deps=dep("org.c:c:1")),
+        pom("org.a:a:1", deps=dep("org.d:d:1")),
+        pom("org.d:d:1", deps=dep("org.c:c:2")),  # c:2 is requested after c:1 expanded
+        pom("org.c:c:1", deps=dep("org.p:p:1")),  # p is first reached below c:1
+        pom("org.c:c:2"),
+        pom("org.x:x:1", deps=dep("org.y:y:1")),
+        pom("org.y:y:1", deps=dep("org.p:p:1")),  # p is also kept through x -> y
+        pom("org.m:m:1", deps=dep("org.n:n:1")),
+        pom("org.n:n:1", deps=dep("org.o:o:1")),
+        pom("org.o:o:1", deps=dep("org.p:p:1")),  # and through a longer route
+        pom("org.p:p:1", deps=dep("org.k:k:1")),
+        pom("org.r:r:1", deps=dep("org.k:k:2")),
+        pom("org.s:s:1", deps=dep("org.k:k:1")),
+        pom("org.k:k:1"),
+        pom("org.k:k:2"),
+    )
+
+
+def test_a_requester_first_reached_below_a_conflict_but_kept_through_another_parent_still_asks() -> None:
+    """#866 / #864 item 1: liveness is reachability over the walk's edges without crossing an earlier accepted conflict, not
+    the requester's first path; the witness is the shortest such path, and the conflict's last hops are the graph's edges."""
+    result = walk(_kept_through_another_parent(second=True), "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.c", "c"), ("org.k", "k")]
+    k = result.conflicts[1]
+    assert k.paths == (
+        ("org.app:app:1", "org.s:s:1", "org.k:k:1"),
+        ("org.app:app:1", "org.x:x:1", "org.y:y:1", "org.p:p:1", "org.k:k:1"),
+        ("org.app:app:1", "org.r:r:1", "org.k:k:2"),
+    )
+    into_k = {(str(e.source), str(e.target)) for e in result.edges if e.target.key == ("org.k", "k")}
+    assert {(path[-2], path[-1]) for path in k.paths} == into_k
+    assert walk(_kept_through_another_parent(second=True), "org.app:app:1").conflicts == result.conflicts  # deterministic
+
+
+def test_without_a_second_requester_the_kept_requester_alone_makes_the_conflict() -> None:
+    """#866: before the fix k was no conflict and one version stopped as uncertain_precedence."""
+    result = walk(_kept_through_another_parent(second=False), "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.c", "c"), ("org.k", "k")]
+    reasons = {(stop.reason, stop.subject) for stop in result.frontier}
+    assert ("unmanaged_conflict", "org.k:k:1") in reasons and not any(r == "uncertain_precedence" for r, _ in reasons)
 
 
 def test_a_governor_for_another_classifier_resolves_nothing() -> None:
@@ -264,6 +346,28 @@ def test_each_identity_expands_once_at_its_nearest_path_with_that_paths_exclusio
     assert len([edge for edge in result.edges if str(edge.target) == "org.x:x:1"]) == 2  # both justified incoming edges stay
 
 
+def test_scope_exclusions_and_children_follow_the_nearest_occurrence_only() -> None:
+    """#870 option A (operator, 2026-12-11): Maven's nearest-wins, which offline Maven 3.9.6 matched on M5a case 4. A farther
+    compile occurrence neither widens the nearest runtime occurrence's edges nor restores what its `*:*` exclusion removed."""
+    repo = Repo(
+        pom(
+            "org.app:app:1",
+            deps=dep("org.h:h:1", scope="runtime") + dep("org.w:w:1", excl="*:*") + dep("org.g:g:1") + dep("org.v:v:1"),
+        ),
+        pom("org.g:g:1", deps=dep("org.h:h:1")),  # a farther compile occurrence of h
+        pom("org.v:v:1", deps=dep("org.w:w:1")),  # a farther occurrence of w without the exclusion
+        pom("org.h:h:1", deps=dep("org.c:c:1")),
+        pom("org.w:w:1", deps=dep("org.s:s:1")),
+        pom("org.c:c:1"),
+        pom("org.s:s:1"),
+    )
+    result = walk(repo, "org.app:app:1")
+    from_h = [edge for edge in result.edges if str(edge.source) == "org.h:h:1"]
+    assert [(str(edge.target), edge.scope) for edge in from_h] == [("org.c:c:1", "runtime")]  # expanded once, at runtime
+    assert not any(str(edge.source) == "org.w:w:1" for edge in result.edges) and "org.s:s:1" not in gavs(result)
+    assert {str(edge.source) for edge in result.edges if str(edge.target) == "org.w:w:1"} == {"org.app:app:1", "org.v:v:1"}
+
+
 def test_last_declaration_wins_within_one_model() -> None:
     repo = Repo(pom("org.app:app:1", deps=dep("org.c:c:1") + dep("org.c:c:2")), pom("org.c:c:2"))
     assert gavs(walk(repo, "org.app:app:1")) == {"org.app:app:1", "org.c:c:2"}
@@ -329,18 +433,34 @@ def test_parent_and_import_cycles_and_identity_mismatch_stop() -> None:
     assert [stop.reason for stop in walk(liar, "org.asked:a:1").frontier] == ["identity_mismatch"]
 
 
-def test_non_explicit_profiles_and_declared_repositories_mark_the_result_incomplete() -> None:
+def test_each_unselected_profile_and_declared_repository_is_a_note_of_its_kind() -> None:
     profile = (
         "<profiles><profile><id>os</id><activation><os><family>unix</family></os></activation><dependencies>"
         + dep("org.n:n:1")
         + "</dependencies></profile></profiles>"
     )
     repo = Repo(pom("org.app:app:1", extra=profile), pom("org.r:r:1", extra="<repositories/>"))
-    assert walk(repo, "org.app:app:1").notes == ("non_explicit_profile:org.app:app:1:os",)
-    assert walk(repo, "org.r:r:1").notes == ("declares_repositories:org.r:r:1",)
+    app = walk(repo, "org.app:app:1")
+    assert app.notes == ("profile_conditional:org.app:app:1:os", "profile_inputs:org.app:app:1:os")
+    assert not app.complete
+    assert walk(repo, "org.r:r:1").notes == ("repositories:org.r:r:1",)
     # the case contract's note rule (Task 6 rehearsal): a profile that is never activated and changes nothing is still noted
     inert = Repo(pom("org.i:i:1", extra="<profiles><profile><id>release</id></profile></profiles>"))
-    assert walk(inert, "org.i:i:1").notes == ("non_explicit_profile:org.i:i:1:release",)
+    assert walk(inert, "org.i:i:1").notes == ("profile_inactive:org.i:i:1:release",)
+    assert not walk(inert, "org.i:i:1").complete  # every kind still marks the answer incomplete until Task 7's native check
+
+
+def test_repositories_inside_a_profile_are_noted_and_plugin_repositories_are_not() -> None:
+    # #871: the Spring Cloud BOMs declare their repositories only inside a profile; the ee4j parents inside default ones
+    cloud = "<profiles><profile><id>spring</id><repositories><repository><id>s</id><url>https://repo.spring.io/milestone</url></repository></repositories></profile></profiles>"
+    default = "<profiles><profile><id>staging</id><activation><activeByDefault>true</activeByDefault></activation><repositories/></profile></profiles>"
+    plugins_only = "<pluginRepositories><pluginRepository><id>p</id><url>https://p.example</url></pluginRepository></pluginRepositories>"
+    repo = Repo(pom("org.c:c:1", extra=cloud), pom("org.e:e:1", extra=default), pom("org.p:p:1", extra=plugins_only))
+    assert walk(repo, "org.c:c:1").notes == ("profile_inactive:org.c:c:1:spring", "profile_repositories:org.c:c:1:spring")
+    assert walk(repo, "org.e:e:1").notes == ("profile_default:org.e:e:1:staging", "profile_repositories:org.e:e:1:staging")
+    # Maven's POM reference: pluginRepositories are where Maven finds plugins, never project dependencies
+    assert walk(repo, "org.p:p:1").notes == ()
+    assert walk(repo, "org.p:p:1").complete
 
 
 def test_every_identity_read_comes_from_a_root_parent_import_or_edge() -> None:
@@ -413,3 +533,136 @@ def test_root_management_comes_first_in_declared_scope_on_root_and_transitive_ed
     )
     scopes = _scopes(walk(repo, "org.app:app:1"))
     assert scopes["app->x"] == ("compile", "runtime") and scopes["a->x"] == ("compile", "runtime")
+
+
+def _requester_under_a_later_conflict() -> Repo:
+    """Fable CP1 Major 1: q is accepted first (a tie with w, broken by key), through w:1; w is accepted next, so w:1 is never
+    expanded. A root declaration would govern q, so q:1 comes in through a."""
+    return Repo(
+        pom("org.app:app:1", deps=dep("org.a:a:1") + dep("org.c:c:1") + dep("org.d:d:1")),
+        pom("org.a:a:1", deps=dep("org.q:q:1")),
+        pom("org.c:c:1", deps=dep("org.w:w:1")),
+        pom("org.w:w:1", deps=dep("org.q:q:2")),
+        pom("org.d:d:1", deps=dep("org.f:f:1")),
+        pom("org.f:f:1", deps=dep("org.g:g:1")),
+        pom("org.g:g:1", deps=dep("org.w:w:2")),
+        pom("org.q:q:1"),
+        pom("org.q:q:2"),
+        pom("org.w:w:2"),
+    )
+
+
+def _requester_of_its_own_key() -> Repo:
+    """Fable CP1 Major 1: q:1 asks for q:2, so accepting q would block its own requester."""
+    return Repo(
+        pom("org.app:app:1", deps=dep("org.a:a:1")),
+        pom("org.a:a:1", deps=dep("org.q:q:1")),
+        pom("org.q:q:1", deps=dep("org.q:q:2")),
+        pom("org.q:q:2"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("repo", "keys"),
+    [(_requester_under_a_later_conflict, [("org.w", "w")]), (_requester_of_its_own_key, [])],
+    ids=["later_conflict", "own_key"],
+)
+def test_every_accepted_conflict_holds_in_the_kept_graph(repo: Callable[[], Repo], keys: list[tuple[str, str]]) -> None:
+    """A conflict is kept only if two of its versions are still requested over kept edges once every accepted conflict's
+    subtree is pruned; each listed path runs over kept edges only (the case 6 C4 check)."""
+    result = walk(repo(), "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == keys
+    kept = {(str(e.source), str(e.target)) for e in result.edges}
+    for conflict in result.conflicts:
+        assert len(conflict.versions) > 1
+        for path in conflict.paths:
+            assert all(hop in kept for hop in zip(path, path[1:], strict=False)), path
+
+
+def test_a_conflict_suppressed_by_a_cut_that_later_goes_is_reconsidered() -> None:
+    """Codex CP1 review major 2: a's second request is below b:1. b looks conflicted, so a's is cut; then c's conflict cuts
+    b's second request, b is expanded again, and a's conflict is back in the kept graph."""
+    repo = Repo(
+        pom("org.app:app:1", deps="".join(dep(f"org.p:{name}:1") for name in ("pa", "pb", "pc", "pe"))),
+        pom("org.p:pa:1", deps=dep("org.a:a:1")),
+        pom("org.p:pb:1", deps=dep("org.b:b:1")),
+        pom("org.b:b:1", deps=dep("org.a:a:2")),
+        pom("org.p:pc:1", deps=dep("org.p:pd:1")),
+        pom("org.p:pd:1", deps=dep("org.c:c:1")),
+        pom("org.c:c:1", deps=dep("org.b:b:2")),
+        pom("org.p:pe:1", deps=dep("org.p:pf:1")),
+        pom("org.p:pf:1", deps=dep("org.p:pg:1")),
+        pom("org.p:pg:1", deps=dep("org.c:c:2")),
+        *(pom(f"org.{name}:{name}:{version}") for name, version in (("a", 1), ("a", 2), ("b", 2), ("c", 2))),
+    )
+    result = walk(repo, "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.a", "a"), ("org.c", "c")]
+
+
+def _requested(result, root: str) -> dict[tuple[str, str], set[str]]:  # type: ignore[no-untyped-def]
+    """Each key's versions requested in the kept graph from a requester the walk may expand."""
+    cut = {conflict.key for conflict in result.conflicts}
+    reached, pending, found = {root}, deque([root]), {}
+    while pending:
+        node = pending.popleft()
+        for edge in result.edges:
+            if str(edge.source) == node and (node == root or edge.source.key not in cut):
+                found.setdefault(edge.target.key, set()).add(edge.target.version)
+                if str(edge.target) not in reached:
+                    reached.add(str(edge.target))
+                    pending.append(str(edge.target))
+    return found
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_no_disagreement_in_the_kept_graph_is_silent(seed: int) -> None:
+    """Codex CP1 review major 2, as a property over random graphs: every reported conflict holds once every reported conflict
+    is cut, and a disagreement still visible there that no consistent cut can report is stated as uncertain precedence."""
+    rng = random.Random(seed)
+    keys = [f"org.k{i}:k{i}" for i in range(7)]
+    models = [pom("org.app:app:1", deps="".join(dep(f"org.r{i}:r{i}:1") for i in range(4)))]
+    models += [pom(f"org.r{i}:r{i}:1", deps=dep(f"{rng.choice(keys)}:{rng.randint(1, 2)}")) for i in range(4)]
+    for key in keys:
+        for version in (1, 2):
+            below = rng.sample(keys, rng.randint(0, 2))
+            models.append(pom(f"{key}:{version}", deps="".join(dep(f"{k}:{rng.randint(1, 2)}") for k in below)))
+    result = walk(Repo(*models), "org.app:app:1")
+    requested = _requested(result, "org.app:app:1")
+    for conflict in result.conflicts:
+        assert len(requested.get(conflict.key, ())) > 1, conflict.key
+    stated = {stop.subject.rsplit(":", 1)[0] for stop in result.frontier if stop.reason == "uncertain_precedence"}
+    silent = {key for key, versions in requested.items() if len(versions) > 1} - {conflict.key for conflict in result.conflicts}
+    assert {":".join(key) for key in silent} <= stated
+
+
+def test_a_key_that_holds_up_its_own_disagreement_does_not_suppress_another() -> None:
+    """k's second request is below k:1, so k can never be cut and reported; j's, also below k:1, is then kept and must be."""
+    repo = Repo(
+        pom("org.app:app:1", deps=dep("org.p:pa:1") + dep("org.p:pb:1")),
+        pom("org.p:pa:1", deps=dep("org.k:k:1")),
+        pom("org.k:k:1", deps=dep("org.k:k:2") + dep("org.j:j:1")),
+        pom("org.p:pb:1", deps=dep("org.p:pc:1")),
+        pom("org.p:pc:1", deps=dep("org.p:pd:1")),
+        pom("org.p:pd:1", deps=dep("org.j:j:2")),
+        *(pom(gav) for gav in ("org.k:k:2", "org.j:j:1", "org.j:j:2")),
+    )
+    result = walk(repo, "org.app:app:1")
+    assert [conflict.key for conflict in result.conflicts] == [("org.j", "j")]
+    assert ("uncertain_precedence", "org.k:k:2") in {(stop.reason, stop.subject) for stop in result.frontier}
+
+
+def test_the_conflict_pass_is_bounded_and_states_what_it_left() -> None:
+    """Fable on the CP1 fixes, 5: pairs of keys that suppress each other are settled one at a time, each round a pass over the
+    graph. Past the bound the rest are stated as uncertain, never dropped."""
+    pairs = 20
+    models = [pom("org.app:app:1", deps="".join(dep(f"org.a:a{i}:1") + dep(f"org.b:b{i}:1") for i in range(pairs)))]
+    for i in range(pairs):  # x's second request is below y:1, and y's is below x:1
+        asks = {f"org.a:a{i}:1": f"org.x:x{i}:1", f"org.x:x{i}:1": f"org.p:p{i}:1", f"org.p:p{i}:1": f"org.y:y{i}:2"}
+        asks |= {f"org.b:b{i}:1": f"org.y:y{i}:1", f"org.y:y{i}:1": f"org.q:q{i}:1", f"org.q:q{i}:1": f"org.x:x{i}:2"}
+        models += [pom(gav, deps=dep(asked)) for gav, asked in asks.items()]
+        models += [pom(f"org.x:x{i}:2"), pom(f"org.y:y{i}:2")]
+    result = walk(Repo(*models), "org.app:app:1")
+    settled = {conflict.key[1][1:] for conflict in result.conflicts}
+    assert 0 < len(result.conflicts) == len(settled) < pairs
+    stated = {stop.subject.split(":")[1][1:] for stop in result.frontier if stop.reason == "uncertain_precedence"}
+    assert settled | stated == {str(i) for i in range(pairs)}

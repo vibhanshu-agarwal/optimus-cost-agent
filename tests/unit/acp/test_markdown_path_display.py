@@ -202,14 +202,15 @@ async def test_a_fenced_plan_keeps_its_hash_and_its_applied_content(tmp_path):
     body = f"intro{chr(10)}{FENCE3}{chr(10)}{LBR}x{RBR}{LPAR}//evil.example/x{RPAR}{chr(10)}{FENCE4}{chr(10)}"
     (tmp_path / "a.md").write_text("old\n")
     plan = f"WRITE a.md{chr(10)}{body}"
+    bound = plan.replace("WRITE a.md", f"WRITE a.md base_sha256={hashlib.sha256((tmp_path / 'a.md').read_bytes()).hexdigest()}", 1)  # #258
 
     result, outbound, _runner, _records = await _drive(tmp_path, _SamePlan(plan))
 
     [request] = [
         r for r in outbound.requests if r["method"] == "session/request_permission" and not r["params"]["_meta"].get("loopCheckIn")
     ]
-    assert request["params"]["options"][0]["metadata"]["planHash"] == hashlib.sha256(plan.encode("utf-8")).hexdigest()
-    assert _fenced(request["params"]["toolCall"]["content"][0]["content"]["text"]) == plan
+    assert request["params"]["options"][0]["metadata"]["planHash"] == hashlib.sha256(bound.encode("utf-8")).hexdigest()
+    assert _fenced(request["params"]["toolCall"]["content"][0]["content"]["text"]) == bound
     assert (tmp_path / "a.md").read_text(encoding="utf-8") == body
     assert "_meta" in result
 

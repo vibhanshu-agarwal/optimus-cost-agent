@@ -25,6 +25,7 @@ POM_NAMESPACE = "http://maven.apache.org/POM/4.0.0"
 # The positive grammar (plan, Disclosure): dot-delimited group of identifier components; artifact and version share a token form.
 _GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_TIMESTAMPED = re.compile(r"-[0-9]{8}\.[0-9]{6}-[0-9]+\Z")
 MAX_GROUP_BYTES, MAX_ARTIFACT_BYTES, MAX_VERSION_BYTES, MAX_COORDINATE_BYTES = 120, 64, 48, 200
 # A raw identity field may still hold `${...}` expressions; it may not hold whitespace, controls, paths or ranges.
 _RAW_IDENTITY = re.compile(r"[A-Za-z0-9._${}-]+")
@@ -80,6 +81,12 @@ def check_version(value: str) -> str:
     if ".." in value:
         raise CoordinateRejected("version outside the coordinate grammar")
     return value
+
+
+def is_release(version: str) -> bool:
+    """Whether a version names one fixed published artifact: not a snapshot (plain or timestamped) and not a moving name."""
+    upper = version.upper()
+    return not upper.endswith("SNAPSHOT") and upper not in ("LATEST", "RELEASE") and not _TIMESTAMPED.search(version)
 
 
 def coordinate(group: str, artifact: str, version: str) -> Coordinate:
@@ -142,6 +149,7 @@ class Profile:
     dependency_management: tuple[Dependency, ...]
     dependencies: tuple[Dependency, ...]
     modules: tuple[str, ...]
+    declares_repositories: bool = False  # the profile's own <repositories>; pluginRepositories resolve plugins only
 
 
 @dataclass(frozen=True)
@@ -156,8 +164,10 @@ class PomModel:
     dependencies: tuple[Dependency, ...]
     modules: tuple[str, ...]
     profiles: tuple[Profile, ...]
-    declares_repositories: bool
+    declares_repositories: bool  # top-level <repositories>; pluginRepositories resolve plugins, never project dependencies
     relocated: bool  # distributionManagement/relocation: the artifact moved, so it is no complete leaf
+    description: str | None = None  # untrusted prose; only the release-note reader matches it (Plan 12.18 Task 8)
+    description_unusable: bool = False  # there is one, but it cannot be read as plain text: never the same as none
 
 
 def _decode_check(data: bytes) -> bytes:
@@ -318,6 +328,7 @@ def _profile(reader: _Reader, element: object) -> Profile:
         dependency_management=_managed(reader, element),
         dependencies=_dependencies(reader, element),
         modules=_modules(reader, element),
+        declares_repositories=reader.single(element, "repositories") is not None,
     )
 
 
@@ -347,7 +358,8 @@ def project_pom(data: bytes) -> PomModel:
             version=reader.identity(parent_element, "version", required=True),  # type: ignore[arg-type]
             relative_path=reader.text(parent_element, "relativePath"),
         )
-    repositories = reader.single(root, "repositories") is not None or reader.single(root, "pluginRepositories") is not None
+    repositories = reader.single(root, "repositories") is not None
+    description, unusable = _description(reader, root)
     return PomModel(
         group=reader.identity(root, "groupId", required=False),
         artifact=reader.identity(root, "artifactId", required=True),  # type: ignore[arg-type]
@@ -361,7 +373,20 @@ def project_pom(data: bytes) -> PomModel:
         profiles=tuple(_profile(reader, item) for item in reader.items(root, "profiles", "profile")),
         declares_repositories=repositories,
         relocated=_relocated(reader, root),
+        description=description,
+        description_unusable=unusable,
     )
+
+
+def _description(reader: _Reader, root: object) -> tuple[str | None, bool]:
+    """The one plain `<description>`, and whether there is one that cannot be read: it never rejects a POM that otherwise reads."""
+    found = [child for name, child in reader.children(root) if name == "description"]
+    if not found:
+        return None, False
+    value = (getattr(found[0], "text", None) or "").strip()
+    if len(found) > 1 or len(found[0]) or len(value) > MAX_TEXT_CHARS:  # type: ignore[arg-type]
+        return None, True
+    return value or None, False
 
 
 def _relocated(reader: _Reader, root: object) -> bool:

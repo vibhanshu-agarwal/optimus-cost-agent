@@ -130,6 +130,7 @@ from optimus.acp.shapes import (
 from optimus.agent.edits import EDIT_FAILURE_HEAD, edit_failure_path
 from optimus.agent.models import (
     GUARD_REFUSAL_TEXTS,
+    NATIVE_CHECK_UNAVAILABLE,
     PLAN_STORE_UNAVAILABLE,
     PLANNING_ANSWERED,
     TEST_STOP_REASONS,
@@ -1254,6 +1255,8 @@ class AcpDuplexAdapter:
             reservation.cancel()
         for turn in list(self._active_turns.values()):
             turn.turn_control.request_session_cancel()
+            if turn.dependencies is not None:
+                turn.dependencies.cancel()
             if turn.permission_handle is not None:
                 turn.permission_handle.cancel()
             elif turn.pending_permission_request_id is not None:
@@ -1939,6 +1942,8 @@ class AcpDuplexAdapter:
         if turn is None:
             return
         turn.turn_control.request_session_cancel()
+        if turn.dependencies is not None:
+            turn.dependencies.cancel()  # no lookup starts after the person's cancel, and an open still in flight is withdrawn (#859)
         if turn.permission_handle is not None:
             turn.permission_handle.cancel()
         elif turn.pending_permission_request_id is not None:
@@ -2685,7 +2690,9 @@ class AcpDuplexAdapter:
                         planning_fields["context_digest"] = memory_serving.bind_digest(admitted.digest, block)
                 if turn.dependencies is not None:
                     # Plan 12.17 Task 4: the automatic phase, for an explicit dependency question only (bounded by its own deadline)
-                    await asyncio.to_thread(turn.dependencies.prepare, admitted.current_prompt)
+                    preparing = asyncio.create_task(asyncio.to_thread(turn.dependencies.prepare, admitted.current_prompt))
+                    while not preparing.done() and not turn.turn_control.halt_requested():  # a cancelled turn does not wait for it (#859)
+                        await asyncio.wait({preparing}, timeout=0.1)
             if self._max_planning_turns is not None:
                 planning_fields["max_planning_turns"] = self._max_planning_turns
             planning_request = AgentRunRequest(**planning_fields)
@@ -2771,7 +2778,8 @@ class AcpDuplexAdapter:
             if planning_result.status is not AgentRunStatus.AWAITING_APPROVAL:
                 turn_control.record_outcome(Settlement(_conversation_outcome(planning_result).value))
             if attached_turn is not None and attached_turn.memory is not None:
-                await self._emit_grounding(turn, attached_turn.memory, planning_result.output_text)
+                awaits = planning_result.status is AgentRunStatus.AWAITING_APPROVAL
+                await self._emit_grounding(turn, attached_turn.memory, planning_result.output_text, plan=awaits)
             if turn.served_memory is not None:
                 await self._emit_citation_check(turn, planning_result.output_text)
                 if planning_result.status is AgentRunStatus.AWAITING_APPROVAL and planning_result.plan_hash:
@@ -3025,6 +3033,8 @@ class AcpDuplexAdapter:
                 # Plan 12.8: the turn's terminal state closes its coverage epoch once every worker has settled.
                 session.cost_settlement.finalize_turn(turn.run_id)
                 self._report_context_faults(turn)
+                if turn.dependencies is not None:
+                    turn.dependencies.cancel()  # a request task cancelled before planning skips planning's own (#859)
                 self._capture_why(session, turn)
                 # Recompute after any cancellation so settlement telemetry is exact even for a turn that
                 # ends without a commit (Plan 12.2 Task 2). After transport teardown this is a no-op.
@@ -3507,10 +3517,10 @@ class AcpDuplexAdapter:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(backlog.remove, [notice.event_id])
 
-    async def _emit_grounding(self, turn: AcpPromptTurn, memory: Any, text: str) -> None:
+    async def _emit_grounding(self, turn: AcpPromptTurn, memory: Any, text: str, *, plan: bool = False) -> None:
         """A card naming what the reply cited that the inspected scope does not hold. It reports; it decides nothing, and it never fails a turn."""
         try:
-            note = (await asyncio.to_thread(memory.ground, text)).note()
+            note = (await asyncio.to_thread(memory.ground, text, plan=plan)).note()
             if note is None or turn.turn_control.transport_abandoned():
                 return
             await self._outbound.notify(
@@ -4736,7 +4746,7 @@ _WRITE_NOT_EXECUTED_MESSAGE = (
 
 # Stops whose plan's work was not done: they end as end_turn, not refusal (#559, #565).
 _UNAPPLIED_PLAN_STOP_REASONS = frozenset(
-    {"EDIT_NOT_APPLICABLE", "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS}
+    {"EDIT_NOT_APPLICABLE", NATIVE_CHECK_UNAVAILABLE, "UNSAFE_TEST_DIRECTIVE", "WRITE_DIRECTIVE_NOT_EXECUTED", *GUARD_REFUSAL_TEXTS}
 )
 
 
@@ -4807,7 +4817,7 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
     if result.stop_reason == "EDIT_NOT_APPLICABLE":
         # why the change was not made, that the plan made no changes, the next step and the code (#574)
         return _shown_edit_failure(result.output_text, shown)
-    if result.stop_reason == "UNSAFE_TEST_DIRECTIVE" or result.stop_reason in GUARD_REFUSAL_TEXTS:
+    if result.stop_reason in ("UNSAFE_TEST_DIRECTIVE", NATIVE_CHECK_UNAVAILABLE) or result.stop_reason in GUARD_REFUSAL_TEXTS:
         return result.output_text  # what was rejected and that nothing ran (#565); a guard refusal's fixed text (#589)
     if result.stop_reason == "WRITE_DIRECTIVE_NOT_EXECUTED":
         # its TESTs are always suppressed, so an indeterminate effect is the WRITE's own
