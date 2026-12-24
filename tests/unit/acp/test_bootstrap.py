@@ -791,6 +791,9 @@ class _LifetimeRuntime:
     def telemetry_adapter(self):
         return object()
 
+    def native_report_store(self):
+        return object()
+
     def run_sync(self, operation, *, timeout=None):
         import asyncio
 

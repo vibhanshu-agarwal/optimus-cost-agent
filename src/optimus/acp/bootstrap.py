@@ -40,6 +40,8 @@ if TYPE_CHECKING:
     from optimus.acp.stage_c import StageCLaunch
     from optimus.acp.test_composition import TestComposition
     from optimus.usage.durable_capture import DurableCapture
+    from optimus_security.memory_index_config import MemoryIndexConfig
+    from optimus_security.memory_store_config import MemoryStoreConfig
 
 
 @frozen_exception
@@ -243,8 +245,8 @@ def build_configured_server(
     stage_c: StageCLaunch | None = None,
     auto_composition: AutoComposition | None = None,
     durable_capture: DurableCapture | None = None,
-    memory_index: tuple[Path, Path] | None = None,
-    memory_store: Path | None = None,
+    memory_index: tuple[Path, Path, MemoryIndexConfig] | None = None,
+    memory_store: tuple[Path, MemoryStoreConfig] | None = None,
     memory_notice: str | None = None,
     memory_store_notice: str | None = None,
     borrowed_gateway_check: Callable[[], bool] | None = None,
@@ -391,23 +393,24 @@ def build_configured_server(
         if memory_store is not None and stage_c is None:
             from optimus.context.memory_extraction import extractor_factory
 
-            memory_extractor_factory = extractor_factory(config_root=memory_store, settings=settings)
+            config_root, store_config = memory_store
+            memory_extractor_factory = extractor_factory(
+                config_root=config_root, settings=settings, strength_ranking=store_config.strength_ranking_enabled
+            )
         # Plan 12.10: (index root, config root) when this launch's approved index and its Redis are ready; otherwise today's context.
         memory_factory = None
         if memory_index is not None and stage_c is None:
             from optimus.acp.memory_setup import shipped_defaults
             from optimus.context.memory_session import session_factory
-            from optimus_security import memory_index_config
 
-            _literal, memory_config, _refused = memory_index_config.read(memory_index[0])
-            if memory_config is not None:
-                memory_factory = session_factory(
-                    memory_root=memory_index[0],
-                    config_root=memory_index[1],
-                    settings=settings,
-                    config=memory_config,
-                    artifact_directory=shipped_defaults()["embedding"]["artifact_directory"],
-                )
+            index_root, config_root, memory_config = memory_index
+            memory_factory = session_factory(
+                memory_root=index_root,
+                config_root=config_root,
+                settings=settings,
+                config=memory_config,
+                artifact_directory=shipped_defaults()["embedding"]["artifact_directory"],
+            )
         # Seam 2, checkpoint B: the server takes custody of the Redis runtime and closes
         # it as the last stage of its own teardown.
         return AcpStreamServer(

@@ -678,7 +678,7 @@ def test_an_approved_index_is_checked_or_started_and_never_stops_a_launch(monkey
     monkeypatch.setattr(acp_main, "run_preflight", lambda environ, **k: None)
     monkeypatch.setattr(acp_main, "gateway_memory_index", lambda *a, **k: (tmp_path, "literal"))
 
-    def ensure(_root, *, start, log):
+    def ensure(_root, *, approved_literal, start, log):
         calls.append(start)
         return SimpleNamespace(state="unavailable", detail="the container is stopped")
 

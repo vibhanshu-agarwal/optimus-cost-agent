@@ -14,6 +14,15 @@
   "posix_only_caller": "The launch sits inside a test that skips on Windows; it is not reachable in the Windows default selection."
  },
  "sites": {
+  "tests/unit/agent/test_fifo_guarded_read.py::test_fifo_read_does_not_wait_and_preserves_write_boundary#1": {
+   "mechanism": "python:inline_script",
+   "disposition": "posix_only_caller",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_every_default_launch_site_is_mapped_to_a_proof",
+   "basis": "The test skips on Windows; on POSIX the bounded child exercises the guarded runner with its workspace rooted in tmp_path.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
   "tests/integration/acp/test_process_signals.py::launch#1": {
    "mechanism": "indirect",
    "disposition": "tripwire_at_site",
@@ -1218,6 +1227,24 @@
    "disposition": "census",
    "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
    "basis": "Plan 12.17 K1: imports the Gateway entrypoint module only (main is never called) and prints whether the fixture transport module was loaded; it serves nothing, writes nothing and never asks for the real known folders.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
+  "tests/unit/tools/test_acp_refusal.py::test_lock_helper_releases_on_stdin_close#1": {
+   "mechanism": "python:script_file",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "The isolated helper imports only stdlib and optimus_file_lock, takes its lock path from tmp_path, and cannot open the host approvals store.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
+  "tests/unit/tools/test_acp_refusal.py::test_lock_helper_deadline_releases_without_parent_cooperation#1": {
+   "mechanism": "python:script_file",
+   "disposition": "census",
+   "proof": "tests/unit/tools/test_run_context_child_sites.py::test_the_census_hook_refuses_and_attributes_a_real_adapter_request",
+   "basis": "The isolated helper imports only stdlib and optimus_file_lock, takes its lock path from tmp_path, and cannot open the host approvals store.",
    "keyring": {
     "verdict": "fail_backend_in_child_env"
    }

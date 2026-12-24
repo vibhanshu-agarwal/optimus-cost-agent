@@ -1,6 +1,22 @@
 {
   "surfaces": [
     {
+      "key": "optimus.agent.tools:AgentToolbox.read_file:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: opens an allowed workspace file read-only and returns its content for the functional agent read; this site does not persist or export diagnostic bodies.",
+      "sanitizer": "functional workspace read; no diagnostic persistence at this site",
+      "test_node": "tests/unit/agent/test_tools.py::test_toolbox_reads_workspace_file_and_records_tool_call",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "optimus.acp.__main__:main:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection: startup exports only the fixed AttachmentLimitsError message. Numeric inputs and the original cause stay out of stderr. Registry errors use refusal_text, and cleanup diagnostics report the presence of notes without their contents.",
+      "sanitizer": "fixed typed exception message and bounded registry projection",
+      "test_node": "tests/unit/acp/test_configuration_changed_during_launch.py::test_context_attachment_numeric_refusal_keeps_startup_cleanup_and_omits_the_value",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "context_engine.dependency_impact:ProjectFiles.digest:json_serialization",
       "policy": "safe-by-construction",
       "rationale": "AST overmatch: serializes workspace-relative paths and content digests only to digest them for the approval receipt; the text is never stored, returned or logged.",

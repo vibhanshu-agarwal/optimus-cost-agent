@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from optimus.acp import __main__ as acp_main
 from optimus.acp import launch_approval_cli, local_infra, memory_setup
 from optimus.acp.operator_paths import OperatorPathConfigurationError, resolve_authorized_operator_paths
 from optimus.acp.trusted_paths import TrustedOperatorRoots
@@ -302,12 +303,15 @@ def test_a_workspace_that_cannot_be_resolved_is_not_blamed_on_the_configuration_
     roots = TrustedOperatorRoots(default_config_root=tmp_path / "config", approval_runtime_root=tmp_path / "runtime")
     _unreachable(monkeypatch, tmp_path / "workspace")
 
-    with pytest.raises(OSError, match="synthrefused"):
+    with pytest.raises(OperatorPathConfigurationError, match="WORKSPACE_ROOT_UNAVAILABLE") as refused:
         resolve_authorized_operator_paths(
             workspace_root=tmp_path / "workspace",
             snapshot_values={"OPTIMUS_CONFIG_ROOT": str(tmp_path / "config")} if override else {},
             trusted_roots=roots,
         )
+
+    assert "synthrefused" not in str(refused.value)
+    assert isinstance(refused.value.__cause__, OSError)
 
 
 @pytest.mark.parametrize("override", [True, False])
@@ -337,3 +341,72 @@ def test_each_configuration_directory_lookup_is_translated_and_none_is_added(mon
     for failing in range(1, seen + 1):
         with pytest.raises(OperatorPathConfigurationError, match="cannot be opened"):
             run(failing)
+
+
+@pytest.mark.parametrize(
+    ("main", "args"),
+    [(acp_main.main, []), (acp_main.main, ["--setup"]), (launch_approval_cli.main, ["run-gateway"])],
+)
+def test_workspace_resolution_failure_is_a_value_free_cli_refusal(monkeypatch, tmp_path, capsys, main, args) -> None:
+    workspace = tmp_path / "synth-workspace"
+    _unreachable(monkeypatch, workspace)
+
+    assert main(["--workspace-root", str(workspace), *args]) == 2
+
+    err = capsys.readouterr().err
+    assert "WORKSPACE_ROOT_UNAVAILABLE" in err
+    assert "configuration directory" not in err and "synth" not in err and "Traceback" not in err
+
+
+@pytest.mark.parametrize("command", ["optimus-agent", "run-gateway", "gateway"])
+def test_launch_refuses_unreadable_packaged_registry(monkeypatch, tmp_path, capsys, started, command) -> None:  # noqa: F811
+    package_file = binding.packaged_defaults()
+    _fail_reads_of(monkeypatch, package_file)
+
+    if command == "gateway":
+        assert gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", _manifest(None)]) == 2
+        assert started == []
+    else:
+        assert _unreadable_launch(monkeypatch, tmp_path, command, _text(A).encode()) == 2
+
+    err = capsys.readouterr().err
+    assert "PACKAGED_REGISTRY_READ_FAILED" in err and "cannot read the installed model registry" in err
+    assert str(package_file.parent) not in err and "synth" not in err and "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("filename", "flags", "code"),
+    [
+        ("auto_overlay.yaml", ["--auto-composition"], "PACKAGED_REGISTRY_READ_FAILED"),
+        ("test_profile_attached.yaml", ["--plan12-test-profile", "attached"], "PACKAGED_REGISTRY_READ_FAILED"),
+    ],
+)
+def test_gateway_refuses_unreadable_packaged_overlay(monkeypatch, capsys, started, filename, flags, code) -> None:  # noqa: F811
+    package_file = binding.packaged_defaults().with_name(filename)
+    _fail_reads_of(monkeypatch, package_file)
+
+    assert gateway_main.main(["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", _manifest(None), *flags]) == 2
+
+    err = capsys.readouterr().err
+    assert started == [] and code in err
+    assert str(package_file.parent) not in err and "synth" not in err and "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("argument", "reason"),
+    [
+        ("--accounting-root", "ACCOUNTING_ROOT_UNAVAILABLE"),
+        ("--memory-index-root", "MEMORY_INDEX_ROOT_UNAVAILABLE"),
+        ("--memory-store-root", "MEMORY_STORE_ROOT_UNAVAILABLE"),
+    ],
+)
+def test_relative_gateway_directory_cannot_be_resolved_after_cwd_disappears(monkeypatch, capsys, started, argument, reason) -> None:  # noqa: F811
+    relative_root = Path("synth-relative-root")
+    _unreachable(monkeypatch, relative_root)
+    argv = ["--bind-host", "127.0.0.1", "--port", "8765", "--manifest", _manifest(None), argument, str(relative_root)]
+
+    assert gateway_main.main(argv) == 2
+
+    err = capsys.readouterr().err
+    assert started == [] and reason in err
+    assert "synth" not in err and "Traceback" not in err

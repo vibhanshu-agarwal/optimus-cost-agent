@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from redis.exceptions import ResponseError
 
 from optimus.runtime.modes import ExecutionMode
 
@@ -102,6 +103,14 @@ class PlanRecordUnreadable(KeyError):
     """A stored plan that no longer decodes (#726). A ``KeyError``: every reader treats it as a plan that is not there."""
 
     error_type: str = "unrecognized"
+
+
+class LatestPlanPointerUnreadable(ValueError):
+    """The verifier cannot trust the latest-plan pointer for a completed run."""
+
+    def __init__(self, error_type: str) -> None:
+        super().__init__("PLAN_POINTER_UNREADABLE: The latest-plan pointer could not verify a stored plan for this run.")
+        self.error_type = error_type
 
 
 def store_error_class(exc: BaseException) -> str:
@@ -474,12 +483,16 @@ class RedisAgentStateStore:
         async_store = self._async_store
         if async_store is not None:
             return self.submit(lambda: async_store.latest_plan_for_run(run_id=run_id))
-        raw = self._required_sync_client.hgetall(_latest_plan_key(run_id=run_id))
-        if not raw:
-            return None
-        latest = _decode_mapping(raw)
-        plan_hash = latest.get("plan_hash")
-        if not plan_hash:
+        failure = None
+        plan_hash = None
+        try:
+            plan_hash = _decode_latest_pointer(self._required_sync_client.hgetall(_latest_plan_key(run_id=run_id)), run_id=run_id)
+        except (UnicodeDecodeError, ResponseError) as exc:
+            _log_store_failure(run_id, "latest_pointer", exc)
+            failure = LatestPlanPointerUnreadable(store_error_class(exc))
+        if failure is not None:
+            raise failure
+        if plan_hash is None:
             return None
         try:
             return self.load_plan(run_id=run_id, plan_hash=plan_hash)
@@ -542,12 +555,16 @@ class AsyncRedisAgentStateStore:
         return _stored_record(stored, run_id=run_id)
 
     async def latest_plan_for_run(self, *, run_id: str) -> AgentPlanRecord | None:
-        raw = await self._client.hgetall(_latest_plan_key(run_id=run_id))
-        if not raw:
-            return None
-        latest = _decode_mapping(raw)
-        plan_hash = latest.get("plan_hash")
-        if not plan_hash:
+        failure = None
+        plan_hash = None
+        try:
+            plan_hash = _decode_latest_pointer(await self._client.hgetall(_latest_plan_key(run_id=run_id)), run_id=run_id)
+        except (UnicodeDecodeError, ResponseError) as exc:
+            _log_store_failure(run_id, "latest_pointer", exc)
+            failure = LatestPlanPointerUnreadable(store_error_class(exc))
+        if failure is not None:
+            raise failure
+        if plan_hash is None:
             return None
         try:
             return await self.load_plan(run_id=run_id, plan_hash=plan_hash)
@@ -612,6 +629,18 @@ def _record_to_mapping(record: AgentPlanRecord) -> dict[FieldT, EncodableT]:
         else:
             mapping[key] = str(value)
     return mapping
+
+
+def _decode_latest_pointer(raw: Mapping[bytes | str, bytes | str], *, run_id: str) -> str | None:
+    if not raw:
+        return None
+    plan_hash = _decode_mapping(raw).get("plan_hash")
+    if not plan_hash:
+        del raw
+        failure = LatestPlanPointerUnreadable("missing_plan_hash")
+        _log_store_failure(run_id, "latest_pointer", failure)
+        raise failure
+    return plan_hash
 
 
 def _decode_mapping(raw: Mapping[bytes | str, bytes | str]) -> dict[str, str]:

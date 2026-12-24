@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import errno
+import os
+import stat
 import subprocess
 import time
 from collections.abc import Callable, Mapping
@@ -119,7 +122,17 @@ class AgentToolbox:
         if result.verdict is not PreToolVerdict.ALLOW or resolved is None:
             raise GuardDenied(result.reason)
         target = resolved
-        return target.read_text(encoding="utf-8", newline=newline), AgentToolCall(
+        # A file can become a FIFO after the runner's path check. Open without waiting and inspect
+        # the opened object, rather than trusting a separate stat of the path.
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL, "the target is not a regular file")
+            with os.fdopen(fd, "r", encoding="utf-8", newline=newline, closefd=False) as handle:
+                text = handle.read()
+        finally:
+            os.close(fd)
+        return text, AgentToolCall(
             tool_name="file_reader",
             summary=f"read {target.relative_to(self._workspace_root).as_posix()}",
             authorization_outcome=result.verdict.value,

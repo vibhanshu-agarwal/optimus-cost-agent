@@ -137,10 +137,18 @@ def use_operator_override(path: Path | None) -> None:
     _operator_override = path
 
 
+def load_launch_registry(defaults: Path, *overlays: Path, operator: Path | None = None) -> RegistrySnapshot:
+    """Translate I/O failures from the installation files. The public loader keeps its caller-file contract."""
+    try:
+        return load_registry(defaults, *overlays, operator=operator)
+    except OSError as exc:
+        raise BindingError("PACKAGED_REGISTRY_READ_FAILED", "cannot read the installed model registry") from exc
+
+
 def compose_trusted_snapshot(defaults: Path, override: Path | None = None) -> RegistrySnapshot:
     """Load the registry a launch may trust: the defaults, then the operator override if any. Fixture policies never
     activate."""
-    snapshot = load_registry(defaults, operator=override)
+    snapshot = load_launch_registry(defaults, operator=override)
     if snapshot.policy.fixture:
         raise BindingError("FIXTURE_POLICY", "a fixture registry cannot be trusted at launch")
     return snapshot
@@ -158,7 +166,7 @@ def refusal_text(exc: Exception) -> str:
     """What a launch may show for a refused registry: its code alone, since a detail can quote the file. A file that could
     not be read as text has only its name in the detail, so that is shown too (#726)."""
     code = getattr(exc, "code", type(exc).__name__)
-    return str(exc) if code in ("OVERRIDE_READ_FAILED", "OVERRIDE_NOT_UTF8") else code
+    return str(exc) if code in ("OVERRIDE_READ_FAILED", "OVERRIDE_NOT_UTF8", "PACKAGED_REGISTRY_READ_FAILED") else code
 
 
 def approval_literal(snapshot: RegistrySnapshot) -> str:
@@ -177,7 +185,7 @@ def auto_snapshot() -> RegistrySnapshot | None:
     ordinary composition."""
     if not ENFORCEMENT_ACTIVE:
         return None
-    snapshot = load_registry(packaged_defaults(), Path(__file__).with_name(AUTO_OVERLAY_FILENAME), operator=_operator_override)
+    snapshot = load_launch_registry(packaged_defaults(), Path(__file__).with_name(AUTO_OVERLAY_FILENAME), operator=_operator_override)
     if snapshot.policy.fixture:
         raise BindingError("FIXTURE_POLICY", "a fixture registry cannot be trusted at launch")
     return snapshot
