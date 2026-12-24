@@ -383,6 +383,7 @@ ESTABLISHING_EXECUTION_GIT_PATHS = (
     "src/optimus/telemetry/subjects.py",
     "src/optimus/tools/__init__.py",
     "src/optimus/tools/line_endings.py",
+    "src/optimus/tools/regular_file.py",
     "src/optimus/tools/mutation_tools.py",
     "src/optimus/tools/policy.py",
     "src/optimus/tools/registry.py",

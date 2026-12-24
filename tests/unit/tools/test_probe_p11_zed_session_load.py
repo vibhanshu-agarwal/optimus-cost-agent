@@ -3937,6 +3937,7 @@ def test_establishing_applicability_rejects_dirty_execution_surface(tmp_path: Pa
 _RETENTION_IMPORT_PATH = "src/optimus/acp/session_retention.py"
 _URL_POLICY_IMPORT_PATH = "src/optimus_security/url_schemes.py"
 _REQUEST_CORRELATION_IMPORT_PATH = "src/optimus/acp/request_correlation.py"
+_REGULAR_FILE_IMPORT_PATH = "src/optimus/tools/regular_file.py"
 
 
 def _assert_current_import_closure_and_unlisted_refusal(monkeypatch: pytest.MonkeyPatch, omitted: str) -> None:
@@ -3948,6 +3949,7 @@ def _assert_current_import_closure_and_unlisted_refusal(monkeypatch: pytest.Monk
         _RETENTION_IMPORT_PATH,
         _URL_POLICY_IMPORT_PATH,
         _REQUEST_CORRELATION_IMPORT_PATH,
+        _REGULAR_FILE_IMPORT_PATH,
     }
     monkeypatch.setattr(probe, "_tracked_py_paths", lambda *_args: tracked)
     monkeypatch.setattr(probe, "git_cat_file_blob", lambda _root, _commit, path: (REPO_ROOT / path).read_bytes())
@@ -3960,6 +3962,7 @@ def _assert_current_import_closure_and_unlisted_refusal(monkeypatch: pytest.Monk
 
 def test_current_retention_import_closure_and_unlisted_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     _assert_current_import_closure_and_unlisted_refusal(monkeypatch, _RETENTION_IMPORT_PATH)
+    _assert_current_import_closure_and_unlisted_refusal(monkeypatch, _REGULAR_FILE_IMPORT_PATH)
 
 
 def test_current_url_policy_import_closure_and_unlisted_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -4349,6 +4352,12 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
     if not correlation_committed:
         expected -= {_REQUEST_CORRELATION_IMPORT_PATH}
     assert (_REQUEST_CORRELATION_IMPORT_PATH in closure) is correlation_committed
+    # #920 adds the regular-file reader through the planning range executor.
+    head_loop_tools = probe.git_cat_file_blob(REPO_ROOT, "HEAD", "src/optimus/loops/tools.py")
+    regular_file_committed = b"from optimus.tools.regular_file import" in head_loop_tools
+    if not regular_file_committed:
+        expected -= {_REGULAR_FILE_IMPORT_PATH}
+    assert (_REGULAR_FILE_IMPORT_PATH in closure) is regular_file_committed
     assert closure == expected
     assert (seam3_path in closure) is seam3_committed
     assert (seam2_paths <= closure) is seam2_committed
@@ -4421,6 +4430,7 @@ def test_establishing_import_closure_equals_explicit_module_path_subset() -> Non
         + (3 if dependency_committed else 0)
         + (2 if service_committed else 0)
         + deps_command_committed
+        + regular_file_committed
         + release_notes_committed
         + (2 if native_committed else 0)
     )

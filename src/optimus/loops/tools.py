@@ -10,6 +10,7 @@ from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolRes
 from optimus.guardrails.runtime_tree import resolve_target
 from optimus.runtime.modes import ExecutionMode, GenerationScope
 from optimus.tools.line_endings import line_ending_style
+from optimus.tools.regular_file import read_regular_file_bytes
 
 if TYPE_CHECKING:
     from optimus.agent.planning_loop import PlanningReadEvidence, PlanningReadRequest
@@ -109,7 +110,9 @@ class GuardedLoopToolExecutor:
         if not target.is_file():
             raise PlanningReadError("PLANNING_READ_FILE_NOT_FOUND", f"file not found: {request.path}")
 
-        file_bytes = target.read_bytes()
+        file_bytes = read_regular_file_bytes(target)
+        if file_bytes is None:
+            raise PlanningReadError("PLANNING_READ_FILE_NOT_FOUND", f"file not found: {request.path}")
         source_sha256 = hashlib.sha256(file_bytes).hexdigest()
         range_bytes = file_bytes[request.start_byte : request.end_byte]
         try:

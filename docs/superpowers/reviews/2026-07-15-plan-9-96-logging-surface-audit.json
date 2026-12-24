@@ -1,6 +1,14 @@
 {
   "surfaces": [
     {
+      "key": "optimus.tools.regular_file:read_regular_file_bytes:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Opens an already selected workspace file read-only and returns its bytes for functional planning reads and hash verification; this site does not persist or export diagnostic bodies.",
+      "sanitizer": "functional workspace read; no diagnostic persistence at this site",
+      "test_node": "tests/unit/loops/test_tools.py::test_read_file_range_returns_exact_bytes_and_source_hash",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.agent.tools:AgentToolbox.read_file:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: opens an allowed workspace file read-only and returns its content for the functional agent read; this site does not persist or export diagnostic bodies.",
