@@ -8,7 +8,8 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
   "timeoutMs": acpx's request timeout for the run (default 180000; a step that waits out a run deadline needs more),
   optional "fixture" (needs "dependency_fixture"): {"controls": [control name...], "unmatched": the exact number of
   dependency requests the fixture Gateway must refuse unmatched, optional "hold": a URL substring and "hold_seconds": how
-  long the fixture Gateway holds the first such request (for an in_dependency_read cancel)}, and steps: [{"id", one of
+  long the fixture Gateway holds the first such request, optional "hold_open_seconds": how long it keeps back its answer to the
+  first run opened (both for an in_dependency_read cancel)}, and steps: [{"id", one of
   "prompt" | "set_mode" |
   "set_config": {"key", "value"}, and for a prompt:
     "answers": [optionId | "kind:<option kind>"...]  the turn's permission requests, in order; none means it must ask
@@ -16,7 +17,7 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
     "capture": {name: regex}  (optional) the first group of the regex's first match in this turn's text, for later
                steps: a later prompt or expected text may say {{name}} (an id the agent made up, such as an episode id),
     "cancel": "on_permission" | "in_model_call" | "in_dependency_read"  (optional; in_model_call needs exactly one
-               delayed reply in the turn; in_dependency_read cancels once the fixture Gateway holds the request "hold" names),
+               delayed reply in the turn; in_dependency_read cancels once the fixture Gateway holds a request),
     "answer_after_run_deadline": seconds  (optional, needs answers and "dependency_fixture"): the permission is answered
                that long after the signed deadline of the turn's dependency run, read from Optimus's debug trace, and only
                if that is still inside the stored plan's and its evidence's lifetimes; otherwise nothing is answered and
@@ -204,20 +205,23 @@ def _fixture_problem(fixture: Any, needs: list[str]) -> str | None:
         return 'a scenario that needs "dependency_fixture" must say its "fixture"' if "dependency_fixture" in needs else None
     if "dependency_fixture" not in needs:
         return 'fixture needs "dependency_fixture"'
+    opening = fixture.get("hold_open_seconds", 1) if isinstance(fixture, dict) else None
     hold, seconds = fixture.get("hold"), fixture.get("hold_seconds") if isinstance(fixture, dict) else None
     if not (
         isinstance(fixture, dict)
-        and set(fixture) <= {"controls", "unmatched", "hold", "hold_seconds"}
+        and set(fixture) <= {"controls", "unmatched", "hold", "hold_seconds", "hold_open_seconds"}
         and {"controls", "unmatched"} <= set(fixture)
         and isinstance(fixture["controls"], list)
         and all(isinstance(c, str) and CONTROL_NAME.fullmatch(c) for c in fixture["controls"])
         and len(set(fixture["controls"])) == len(fixture["controls"])
         and type(fixture["unmatched"]) is int
         and fixture["unmatched"] >= 0
+        and type(opening) in (int, float)
+        and 0 < opening < 5  # the host waits five seconds for an open, so a longer hold is a deadline and not a cancel
         and (hold is None) == (seconds is None)
         and (hold is None or (isinstance(hold, str) and hold and type(seconds) in (int, float) and 0 < seconds <= 600))
     ):
-        return "fixture is {controls: [name...], unmatched: n, and optionally hold (a URL substring) with hold_seconds (0-600]}"
+        return "fixture is {controls: [name...], unmatched: n, and optionally hold (a URL substring) with hold_seconds (0-600], and hold_open_seconds (0-5)}"
     return None
 
 
@@ -272,7 +276,7 @@ def _prompt_problems(
     problems = []
     if step.get("cancel", CANCELS[0]) not in CANCELS or ("cancel" in step and "answers" in step):
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
-    if step.get("cancel") == "in_dependency_read" and (fixture is None or "hold" not in fixture):
+    if step.get("cancel") == "in_dependency_read" and (fixture is None or not {"hold", "hold_open_seconds"} & set(fixture)):
         problems.append("an in_dependency_read cancel needs the scenario's fixture to hold a request")
     if "answer_after_run_deadline" in step:
         after = step["answer_after_run_deadline"]

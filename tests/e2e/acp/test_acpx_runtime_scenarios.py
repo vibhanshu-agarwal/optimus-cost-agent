@@ -237,6 +237,8 @@ def _fixture_inputs(slot: Slot, scenario: dict[str, Any]) -> list[str]:
         argv += ["--control", checked(record["controls"][name])]
     if "hold" in fixture:
         argv += ["--hold", fixture["hold"], "--hold-seconds", str(fixture["hold_seconds"])]
+    if "hold_open_seconds" in fixture:
+        argv += ["--hold-open-seconds", str(fixture["hold_open_seconds"])]
     return argv
 
 
@@ -623,11 +625,15 @@ def _assert_cancel_on_wire(run: dict[str, Any], step: dict[str, Any]) -> None:
         assert turn[answers[0]]["result"]["outcome"] == {"outcome": "cancelled"}
     elif step["cancel"] == "in_dependency_read":
         assert asked == [], "cancelled in a dependency read: no permission was asked"
-        held = [row for row in run["fixture"] if row.get("event") == "held"]
         cancel_from, _ = _wire_span(turn[cancels[0]])
-        assert len(held) == 1 and datetime.fromtimestamp(held[0]["at_ms"] / 1000, UTC) < cancel_from, (
-            "the fixture Gateway held the request before the cancel went out"
-        )
+        opened, closed = _wire_span(prompt)[0], _wire_span(reply)[1]
+        at = {id(row): datetime.fromtimestamp(row["at_ms"] / 1000, UTC) for row in run["fixture"]}
+        held = [row for row in run["fixture"] if row.get("event") == "held" and opened <= at[id(row)] < closed]
+        assert len(held) == 1 and at[id(held[0])] < cancel_from, "the fixture Gateway held the request before the cancel went out"
+        if held[0].get("action") == "open":  # Plan 12.18 Task 11 (#859): the turn did not wait, and the late run was called off
+            mine = {row["event"]: at[id(row)] for row in run["fixture"] if row.get("run_id") == held[0]["run_id"]}
+            assert closed <= mine["released"], "the turn ended while its open was still in flight"
+            assert "run_cancelled" in mine, "the run that opened after the cancel was not withdrawn at the Gateway"
     else:
         assert asked == [], "cancelled in the model call: no permission was asked"
         held = [row for row in _turn_calls(run, step) if row.get("held")]

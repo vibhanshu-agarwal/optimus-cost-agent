@@ -216,6 +216,9 @@ def _on_fixture(scenario: dict) -> dict:
 
 def test_a_fixture_scenario_with_a_late_answer_and_a_read_cancel_is_sound() -> None:
     assert scenario_problems("x", _on_fixture(SOUND)) == []
+    opening = _on_fixture(SOUND)
+    opening["fixture"] = {"controls": [], "unmatched": 0, "hold_open_seconds": 4}
+    assert scenario_problems("x", opening) == []
 
 
 @pytest.mark.parametrize(
@@ -234,6 +237,8 @@ def test_a_fixture_scenario_with_a_late_answer_and_a_read_cancel_is_sound() -> N
             "in_dependency_read cancel needs",
             id="read-cancel-without-hold",
         ),
+        pytest.param(lambda s: s["fixture"].update(hold_open_seconds=5), "fixture is {controls", id="open-held-past-its-deadline"),
+        pytest.param(lambda s: s["fixture"].update(hold_open_seconds=None), "fixture is {controls", id="open-hold-not-a-number"),
         pytest.param(lambda s: s["steps"][0].update(answer_after_run_deadline=61), "answer_after_run_deadline is", id="late-too-long"),
         pytest.param(lambda s: s["steps"][0].update(answer_after_run_deadline=True), "answer_after_run_deadline is", id="late-bool"),
         pytest.param(
