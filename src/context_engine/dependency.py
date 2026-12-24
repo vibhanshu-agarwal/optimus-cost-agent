@@ -852,7 +852,7 @@ def _resolve_edge(
         classifier = interpolate(dependency.classifier, properties) if dependency.classifier else ""
     except _Stop:
         if declared_scope in ("test", "provided"):
-            return None  # no management entry matches an unresolved classifier, so nothing widens the scope it declares
+            return None  # nothing the root says can match an unresolved classifier: the scope it declares stands
         raise
     key = (group, artifact, kind, classifier)
     local = effective.management.get(key)

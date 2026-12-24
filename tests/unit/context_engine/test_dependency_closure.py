@@ -132,6 +132,9 @@ def test_a_name_that_never_resolves_is_no_open_end_where_the_entry_is_never_in_t
     for inner in ("", "<scope>runtime</scope>", "<optional>false</optional>"):  # it may be in the graph, and its name is not known
         repo = Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), pom("org.a:a:1", deps=native("tls", inner)))
         assert [stop.reason for stop in walk(repo, "org.app:app:1").frontier] == ["unresolved_interpolation"]
+    tested = pom("org.a:a:1", managed=native("tls", "<scope>test</scope>"), deps=native("tls", ""))  # the scope is not on the entry itself
+    assert [stop.reason for stop in walk(Repo(pom("org.app:app:1", deps=dep("org.a:a:1")), tested), "org.app:app:1").frontier]
+    assert walk(Repo(pom("org.app:app:1", deps=native("tls", "<scope>test</scope>"))), "org.app:app:1").frontier == ()
     own = Repo(pom("org.app:app:1", deps=native("tls", "<optional>true</optional>")))  # the project's own optional entry is in its graph
     assert [stop.reason for stop in walk(own, "org.app:app:1").frontier] == ["unresolved_interpolation"]
 
