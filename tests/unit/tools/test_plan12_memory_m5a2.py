@@ -3472,7 +3472,7 @@ def test_a_captured_note_a_day_older_than_the_clock_is_not_scored(tmp_path: Path
 # --- the held-out questions (Tasks 10 to 12) ---------------------------------------------------------------------------------------
 
 
-LIMITS = ["the support dates are supplied and not checked"]
+LIMITS = [qualify.DATES_LIMIT, "another sentence"]
 
 
 def _held_out(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, dict[str, Any], dict[str, Any]]:
@@ -3778,9 +3778,10 @@ def test_nothing_is_spent_while_one_condition_of_the_opening_is_open(tmp_path: P
     ]
     loaded = _load(repo, kit)
     qualify.check_opening(loaded, good)
-    unsaid = dataclasses.replace(loaded, contract={key: value for key, value in loaded.contract.items() if key != "limits"})
-    with pytest.raises(ev2.Refused, match="the same limits"):
-        qualify.check_opening(unsaid, {key: value for key, value in good.items() if key != "limits"})
+    for told in (None, ["unrelated"], [qualify.DATES_LIMIT[:-1]]):  # said alike in both, and not what the operator asked for
+        contract = {**loaded.contract, "limits": told} if told else {k: v for k, v in loaded.contract.items() if k != "limits"}
+        with pytest.raises(ev2.Refused, match="supplied dates"):
+            qualify.check_opening(dataclasses.replace(loaded, contract=contract), {**good, "limits": told})
     passed = receipt("suite", verdict="PASS", judged={}, evidence=_suite_run(kit, False))
     qualify.check_opening(loaded, {**good, **passed})
     for change, reason in cases:
@@ -3874,6 +3875,8 @@ def test_no_author_writes_whether_the_native_run_agrees(tmp_path: Path, monkeypa
     short = {**right, "graph": {**right["graph"], "edges": right["graph"]["edges"][1:]}}
     dropped = "dropped: actual_native_comparison"
     assert settling.settle(loaded, short, short, {})[1]["questions"]["native"] == dropped
+    elsewhere = {**loaded.native[report], "files": {"pom.xml": "0" * 64}}  # the same graph, of another descriptor
+    assert settling.settle(dataclasses.replace(loaded, native={report: elsewhere}), right, right, {})[1]["questions"]["native"] == dropped
     other = {**questions["native"], "inputs": {**inputs, "ask": {"inputs.native": "another"}}}
     for change in ({"questions": {**questions, "native": other}}, {"native": {}}):
         assert settling.settle(dataclasses.replace(loaded, **change), right, right, {})[1]["questions"]["native"] == dropped

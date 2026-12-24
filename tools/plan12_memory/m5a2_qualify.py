@@ -36,6 +36,10 @@ QUESTION_KEYS: Final = frozenset({"mirrors", "inputs", "conventions_sha256"})
 ROSTER: Final[Mapping[str, int]] = {**dict.fromkeys(ev2.PILOT_KINDS, 1), "2": 2, "4": 2, "impact": 2}
 CANDIDATE: Final = ("src", "tools", "tests", "uv.lock", "pyproject.toml")  # the plan's set and what the runs before the opening execute
 RECEIPTS: Final = ("acpx", "gateway", "native", "pilot", "redis", "reviews", "suite", "timing")
+DATES_LIMIT: Final = (  # the operator accepted supplied dates on this condition
+    "The support dates are made up and supplied with the questions, not read from Spring's pages: cases 1 and 2 and the support question"
+    " show that dates are applied correctly, not that they are current."
+)
 NATIVE_EVIDENCE: Final = ("plain", "repository", "settings", "tool", "verbose")  # what the offline Maven run ran with and printed
 RUNTIME_FLOOR: Final = 24
 WARM_SECONDS: Final = 5
@@ -273,7 +277,9 @@ def check_opening(loaded: ev2.Verified, cp3: Any) -> None:
         raise Refused("cp3.json is of another candidate, or no key is pinned")
     if changed := ev2._changed_files(loaded.repository, CANDIDATE):
         raise Refused(f"the checkout is not its candidate: {changed}")
-    if not loaded.contract.get("limits") or cp3.get("limits") != loaded.contract["limits"]:
+    if DATES_LIMIT not in (said := loaded.contract.get("limits") or []):
+        raise Refused("the contract does not say that the key rests on supplied dates")
+    if cp3.get("limits") != said:
         raise Refused("the contract and cp3.json do not state the same limits of this key")
     custodian = cp3.get("custodian") or {}
     if (custodian.get("gold_sha256"), custodian.get("verdict")) != (gold, "valid"):

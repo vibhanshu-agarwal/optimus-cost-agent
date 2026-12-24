@@ -128,6 +128,10 @@ def _paths(edges: Sequence[Sequence[Any]], here: int, target: int, walked: tuple
 def _ran(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[str, Any]) -> bool:
     """Whether an independent run was made on a captured graph question's workspace and every one bears its answer out."""
     reports = [one for one in loaded.native.values() if one["workspace"] == question["inputs"]]
+    root = question["inputs"]["corpus_root"]
+    captured = {row["url"]: row.get("body_sha256") for row in loaded.index["exchanges"]}
+    pom = sha256(loaded.roots[root]) if root in loaded.roots else str(captured.get(_pom_url(parse_coordinate(root))))
+    inputs = ev2.native_inputs({"pom.xml": pom.removeprefix("hex:")})  # of the verified workspace, not of what the report says it read
     try:
         names, widened = answer["coordinates"], answer["runtime_scope_on_compile_edges"]
         edges = [  # an answer gives the declared scope and lists the edges that a runtime path narrows; the run has the latter
@@ -135,7 +139,7 @@ def _ran(loaded: ev2.Verified, question: Mapping[str, Any], answer: Mapping[str,
             for a, b, scope in answer["edges"]
         ]
         graph = SimpleNamespace(nodes=names, edges=edges)
-        return bool(reports) and all(ev2.native_agrees(one, ev2.native_inputs(one["files"]), graph) for one in reports)
+        return bool(reports) and all(ev2.native_agrees(one, inputs, graph) for one in reports)
     except IndexError, KeyError, TypeError, ValueError:
         return False
 
@@ -300,11 +304,14 @@ def _always_empty(forms: Answers) -> list[str]:
 
 
 def read_answers(path: Path, questions: Mapping[str, Any]) -> Answers:
-    """One author's record: an answer to every question, with no part of a question in it."""
+    """One author's record: an answer to every question, with no part of a question in it. What the author left open is for the review."""
     try:
-        answers = strict_json(path.read_bytes())
+        record = strict_json(path.read_bytes())
     except ValueError as error:
         raise Refused(f"{path.name} is not strict JSON") from error
+    if not isinstance(record, dict) or set(record) != {"answers", "open_points"}:
+        raise Refused(f"{path.name} is not the answers beside the open points")
+    answers = record["answers"]
     if not isinstance(answers, dict) or set(answers) != set(questions):
         raise Refused(f"{path.name} does not answer exactly the questions")
     if bad := sorted(name for name, one in answers.items() if not isinstance(one, dict) or set(one) & qualify.QUESTION_KEYS):

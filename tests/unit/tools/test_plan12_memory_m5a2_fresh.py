@@ -269,7 +269,7 @@ def _loaded(tmp: Path) -> ev2.Verified:
             )
     report = {
         "workspace": {"corpus_root": ROOT},
-        "files": {"pom.xml": ev2.sha256(poms[ROOT])},
+        "files": {"pom.xml": ev2.sha256(poms[ROOT]).removeprefix("hex:")},
         "root": ROOT,
         "nodes": [[DEP_A, "compile"], [DEP_B, "runtime"]],
         "edges": [[ROOT, DEP_A], [ROOT, DEP_B]],
@@ -530,14 +530,17 @@ def test_an_answer_file_holds_every_question_and_no_part_of_one(tmp_path: Path) 
     file = tmp_path / "a.json"
     for text, reason in (
         ("{", "strict JSON"),
-        ('{"x": {}}', "exactly"),
-        ('{"q": 1}', "answer alone"),
-        ('{"q": {"inputs": {}}}', "answer alone"),
+        ('{"q": {}}', "open points"),
+        ('{"answers": {"q": {}}}', "open points"),
+        ('{"answers": null, "open_points": []}', "exactly"),
+        ('{"answers": {"x": {}}, "open_points": []}', "exactly"),
+        ('{"answers": {"q": 1}, "open_points": []}', "answer alone"),
+        ('{"answers": {"q": {"inputs": {}}}, "open_points": []}', "answer alone"),
     ):
         file.write_text(text, encoding="utf-8")
         with pytest.raises(ev2.Refused, match=reason):
             settle.read_answers(file, {"q": {}})
-    file.write_text('{"q": {"coverage": "complete"}}', encoding="utf-8")
+    file.write_text('{"answers": {"q": {"coverage": "complete"}}, "open_points": [{}]}', encoding="utf-8")
     assert settle.read_answers(file, {"q": {}}) == {"q": {"coverage": "complete"}}
 
 
