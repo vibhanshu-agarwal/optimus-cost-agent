@@ -1,0 +1,111 @@
+{
+  "schema": "plan12-memory-m5a2.closure.v1",
+  "issue": 875,
+  "plan": "Plan 12.18 v5 (memory M5a-2: Gradle and uv, project impact, grounding, native checks and the requalification of M5a), docs/superpowers/plans/archive/2026-12-11-plan-12-18-memory-m5a-2-dependency-intelligence-implementation.md",
+  "plan_sha256": "hex:11cb3eaf928313eee4d82929358b0d14e671baf6f2b5ef01d213abbfb635644d",
+  "state": "Merged by PR #933 (git:2b224ef36d2753156bb2e16c687ab29870e80c06, 2026-12-24) on the operator's \"Merge it\"; PR and actual-merge CI green. This closure archives the plan unchanged. M5a-2 is delivered and M5a is QUALIFIED, 17 of 17, within the limits below.",
+  "source": {
+    "merge_commit": "git:2b224ef36d2753156bb2e16c687ab29870e80c06",
+    "pr_head": "git:6ba40b61484f8d21c57bcfbeb28dce10b6e6d693",
+    "qualification_head": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+    "opened_from": "git:3ffc441",
+    "windows_suite_head": "git:8f43a19777f91be85d2c0897b1bdcdcccefc70db",
+    "after_the_opening": "tests and records only: dd5277a (#930), 6ba40b6 (a live Redis test that still expected a plan from before #258) and a merge of main (dea524c: CI, docs and two CI tests). No product source changed; the qualification is of 8f43a19, not of the merge."
+  },
+  "qualification": {
+    "outcome": "QUALIFIED",
+    "questions": "17 of 17",
+    "run_started_utc": "2026-12-24T14:42:33Z",
+    "release": "the operator, 2026-12-24: \"Open the key\"",
+    "candidate": "hex:1fc656fff4f501e86e5b77e2972502265a29045518d1303a350dfe8ffc88047a",
+    "gold": "spent: opened once; there is no second opening",
+    "closes": "#869",
+    "known_before_the_opening": "The implementer knew that three lists are empty in every held-out answer; issue #875 has said so publicly since 2026-12-24 03:10 UTC. The product changes made after that do not touch how those lists are filled."
+  },
+  "records": {
+    "cp1.json": "hex:15d9644f0cc59cb4c81641e3fc8eb8900e8fe91108d4f64086d570f29ba22cf7",
+    "pilot.json": "hex:6fc646646d8e71b36049dc9f43dff429e82be1b78c664495dc99ebe0bdb38be2",
+    "cp2.json": "hex:98ad0b16eafb536949d4516b587bbd817c8fb687208362172efe83c2ae9c3c0f",
+    "cp3.json": "hex:0f4a6faae2d941aa928312bb9c26ff1fe933108134fbccde10cee62b35674002",
+    "qualification.json": "hex:ddde439adc938ede39c0245a039cdcd1368860a6f0d54b606528479f25040168"
+  },
+  "checkpoints": {
+    "CP1": "Fable 5.2 ACCEPT at git:773417d, Codex ACCEPT at git:8b80c22 (2026-12-13)",
+    "CP2": "Codex ACCEPT at git:45ac955 (2026-12-23)",
+    "CP3": "Fable 5.2 ACCEPT WITH CHANGES (none to the candidate); Codex ACCEPT WITH CHANGES, then ACCEPT",
+    "publication": "Codex's delta review: ACCEPT WITH CHANGES, then ACCEPT after one finding was disputed and withdrawn; 6ba40b6 ACCEPT; merge approved by the operator"
+  },
+  "tests": {
+    "windows_full_suite": "FAIL on 8f43a19: exit 1; 23,047 passed, 1 failed, 109 skipped (receipts/suite.json). The failure is a leak between two tests (#930), fixed in dd5277a; the full suite was not rerun on Windows after it.",
+    "pr_ci": {
+      "head": "git:6ba40b61484f8d21c57bcfbeb28dce10b6e6d693",
+      "guardrails_run": 51613558353,
+      "conclusion": "success",
+      "live_redis": "28 passed, 126 skipped (editor client and Gateway tests)"
+    }
+  },
+  "actual_merge_ci": {
+    "guardrails_run": 51653306888,
+    "work_status_run": 51653306894,
+    "conclusion": "success"
+  },
+  "decisions": [
+    "ADR-061",
+    "the operator, 2026-12-11, on #870: nearest-wins; option C is #876",
+    "the operator, 2026-12-22: \"Use the 4.0.0 POM\" (case 3)",
+    "the operator, 2026-12-23: \"Codex runs them\" (case 8) and \"Accept supplied dates\" (cases 1 and 2)"
+  ],
+  "limitations": [
+    "The support dates are made up and supplied with the questions, not read from Spring's pages: cases 1 and 2 and the support question show that dates are applied correctly, not that they are current.",
+    "The graph workspace lost its Redis starter after the capture showed a fault of the product on it (Netty's optional and test entries, fixed in 4e95912 and 0fb1773). That the smaller workspace is whole was seen in an offline walk of it by the product, before the questions were sealed; the corpus still holds Netty's and Reactor's management BOMs, which Boot imports, but no library of theirs. No question shows that fix, or any project with Netty; the size of case 4 and the warm time are those of the smaller workspace.",
+    "The run's `requested` rows are not printed by Maven: its runner read them from the POMs by the rule the product follows too. The run's nodes, edges and unprinted requests are what Maven printed, on JDK 21 and Windows.",
+    "Case 1 asks only for a combination that should be recommended.",
+    "The synthetic questions show the mechanism on other inputs than the practice set's, not a rule that the practice set never reached. The outage, the unchanged target behind a profile, the two readers of case 8, the conflict workspace and the operations are close to it.",
+    "The operations question shows which kinds of statement and basis occur, nothing about a single row.",
+    "A misreading that both authors share is found only where a pinned file or the independent Maven run contradicts it.",
+    "Whether the Maven run agrees is filled in while settling, from the run and the settled graph; no author answered it.",
+    "The one opening is guarded by a record beside the key: a copy of the folder without that record is not.",
+    "Case 3's source is the description in the starter's own published 4.0.0 POM (operator: \"Use the 4.0.0 POM\"), not a release note: there is no release-note route.",
+    "Three lists are empty in every held-out answer: case 5's frontier, case 6's missing required bodies without management, and the support question's missing evidence. Nothing here shows that the product fills them rightly.",
+    "Four questions (advice, advice-b, advice-c and operations) were answered a second time, in full and by two fresh authors, after the wording of the authors' brief was cleared up; no question or rule changed.",
+    "The product's own code changed after the capture was planned: 4e95912 and 0fb1773 (a fault that the capture found), c2486b1 and 33c2492 (a cancelled turn stops its dependency run) and 8f43a19 (the clean-up after a native check). None came from a held-out question."
+  ],
+  "unrun": [
+    "Zed",
+    "keyring writes",
+    "Linux on 8f43a19, the qualified commit (the 58 changed unit test files ran in WSL on dea524c: 5,113 passed, 28 skipped)",
+    "the paid case: no live model evidence; zero paid calls and USD",
+    "the full suite on Windows after dd5277a"
+  ],
+  "paid_calls": "none",
+  "closed_with_the_plan": {
+    "#869": "requalified",
+    "#258": "overwrite grounding; residuals #903, #906, #907 and #921",
+    "#864": "items 1 and 3; items 2 and 4 had landed in Plan 12.17",
+    "#865": "\"depend on\" counts as a dependency question; seen in the released editor run",
+    "#866": "a requester kept through another parent stays listed",
+    "#867": "case 1's facts scored apart, no waiver",
+    "#868": "notes scored as explicit entries, no waiver",
+    "#870": "nearest-wins applied",
+    "#871": "two product faults fixed; real Maven 3.9.6 does activate a dependency POM's own profile (tests/integration/memory/test_dependency_native_m5a2.py, held=False), which the estimate marks as incomplete"
+  },
+  "follow_ups": {
+    "#235": "whether to adopt deps.dev (reports/plan12-memory-m5a2/depsdev-evaluation.md recommends not now)",
+    "#894": "the session exports that ADR-056 and ADR-061 still owe",
+    "#859": "a DEPS: read already in flight holds a cancelled turn until it ends, at most 30 s",
+    "#876": "list the paths Maven did not pick",
+    "#878": "PyPI pages over 1 MiB; nested uv locks",
+    "#903": "a refused overwrite ends the run",
+    "#906": "a parent folder swapped for a link during approval",
+    "#907": "pom aggregator under another descriptor name",
+    "#914": "known limits of the native checks",
+    "#916": "closed list of uv inputs",
+    "#921": "grounding card and a static import",
+    "#925": "the project's own management and a dependency's test or provided entry",
+    "#932": "small points from the CP3 reviews; the README does not describe dependency answers yet"
+  },
+  "handover": {
+    "issue": 235,
+    "scope": "M5a is complete; ADR-053 puts M5b next, then M7, then M3 part 3"
+  }
+}
