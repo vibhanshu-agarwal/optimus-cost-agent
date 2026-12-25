@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tools.plan12_memory import m5b_score, m5b_tokens
+from tools.plan12_memory import m5b_measure, m5b_probe, m5b_resolver, m5b_score, m5b_tokens
 
 # --- the independent enumeration of code occurrences ------------------------------------------------------------------
 
@@ -385,3 +386,403 @@ def test_a_missing_or_invalid_arm_decides_before_a_miss(
     languages: dict[str, str], latency: bool | None, controls: bool, audited: bool, expected: str
 ) -> None:
     assert m5b_score.verdict(languages, latency_passed=latency, controls_passed=controls, audited=audited) == expected
+
+
+# --- the resolver -----------------------------------------------------------------------------------------------------
+
+
+def _refs(sources: dict[str, str | bytes], selector: str, **options: Any) -> m5b_resolver.Answer:
+    data = {path: text if isinstance(text, bytes) else text.encode() for path, text in sources.items()}
+    return m5b_resolver.refs(selector, listing=lambda: tuple(sources), read=options.pop("read", data.get), **options)
+
+
+def _rows(answer: m5b_resolver.Answer) -> list[tuple[str, int, str, str]]:
+    return [(site.path, site.line, site.status, site.basis) for site in sorted(answer.sites)]
+
+
+def _only(answer: m5b_resolver.Answer, path: str, line: int) -> m5b_score.Site:
+    (site,) = [site for site in answer.sites if (site.path, site.line) == (path, line)]
+    return site
+
+
+_LIB = "class Base:\n    def go(self): pass\ndef run(): pass\n"
+
+
+def test_python_imports_aliases_and_qualified_modules_bind_by_one_owner() -> None:
+    sources = {
+        "src/pkg/__init__.py": "from .lib import run\n",
+        "src/pkg/lib.py": _LIB,
+        "src/other/lib.py": "def run(): pass\n",
+        "src/pkg/a.py": "from pkg.lib import run as start\nstart()\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from . import lib\n",
+        "src/pkg/b.py": "import pkg.lib\nfrom pkg import lib, run\npkg.lib.run()\nlib.run()\nrun()\ndef f(run): run()\nf(run=1)\n",
+        "src/other/c.py": "from other.lib import run\nrun()\n",
+    }
+    answer = _refs(sources, "src/pkg/lib.py::run")
+    assert _rows(answer) == [
+        ("src/pkg/__init__.py", 1, "resolved", "import"),
+        ("src/pkg/a.py", 1, "resolved", "import"),
+        ("src/pkg/a.py", 2, "resolved", "import"),
+        ("src/pkg/b.py", 2, "resolved", "import"),
+        ("src/pkg/b.py", 3, "resolved", "lexical"),
+        ("src/pkg/b.py", 4, "resolved", "lexical"),
+        ("src/pkg/b.py", 5, "resolved", "import"),
+    ]
+    assert [site.statement for site in sorted(answer.sites)] == [True, True, False, True, False, False, False]
+    assert ("src/other/c.py", 2, 0) in answer.elsewhere and ("src/pkg/b.py", 6, 12) in answer.elsewhere
+    assert answer.complete
+
+
+def test_python_own_class_and_declared_receivers_need_the_class_to_declare_the_name() -> None:
+    use = (
+        "from lib import Base\n"
+        "class Own:\n    def go(self): self.go()\n    @classmethod\n    def make(cls): cls.go\n    @staticmethod\n    def no(self): self.go()\n"
+        "class Child(Base):\n    def other(self): self.go()\n"
+        "def f(x: Base, y: 'Base | None', z, w: Base):\n    x.go(); y.go()\n    z.go()\n    w = 1; w.go()\n"
+        "    v = Base(); v.go()\n"
+        "def g(x: Base, y: Base):\n    if isinstance(x, int): pass\n    x.go()\n    make().go()\n    super().go()\n    Base.go(y)\n"
+    )
+    sources = {"lib.py": _LIB, "use.py": use}
+    base = _refs(sources, "lib.py::Base.go")
+    found = {(site.line, site.column): (site.status, site.basis) for site in base.sites}
+    assert found[11, 6] == found[11, 14] == found[14, 18] == ("resolved", "declared-type")
+    assert found[20, 9] == ("resolved", "lexical")
+    assert found[9, 26] == ("ambiguous", "own-class")  # inherited: the class does not declare it
+    assert found[12, 6][0] == found[13, 13][0] == found[17, 6][0] == "ambiguous"  # not written, rebound, narrowed
+    assert found[18, 11][0] == found[19, 12][0] == "unresolved"
+    own = _refs(sources, "use.py::Own.go")
+    assert [(site.line, site.status) for site in sorted(own.sites) if site.status != "unresolved" and site.basis == "own-class"] == [
+        (3, "resolved"),
+        (5, "resolved"),
+    ]
+    assert (9, 26) not in {(site.line, site.column) for site in own.sites if site.status == "resolved"}
+
+
+def test_python_an_unread_or_same_name_supertype_makes_a_member_ambiguous() -> None:
+    sources = {
+        "a.py": "import enum\nclass A(enum.Enum):\n    def go(self): self.go()\nclass Top(object):\n    def go(self): self.go()\nclass Low(Top):\n    def go(self): self.go()\n"
+    }
+    lost = _only(_refs(sources, "a.py::A.go"), "a.py", 3)
+    assert (lost.status, lost.lost_to) == ("ambiguous", "enum.Enum") and "enum.Enum" in lost.detail
+    assert _only(_refs(sources, "a.py::Top.go"), "a.py", 5).status == "resolved"
+    low = _refs(sources, "a.py::Low.go")
+    assert (_only(low, "a.py", 7).status, _only(low, "a.py", 7).lost_to) == ("ambiguous", "")
+    assert "overrides a.py::Top.go" in low.text
+
+
+def test_python_a_name_bound_twice_is_not_resolved() -> None:
+    sources = {
+        "m.py": "try:\n    from lib import run\nexcept ImportError:\n    run = None\nrun()\n",
+        "n.py": "from lib import *\nrun()\n",
+        "o.py": "from lib import run\ndef f():\n    global run\n    run = 1\nrun()\n",
+        "lib.py": _LIB,
+    }
+    answer = _refs(sources, "lib.py::run")
+    assert {(site.path, site.line): site.status for site in answer.sites if not site.statement} | {} == {
+        ("m.py", 5): "ambiguous",
+        ("m.py", 4): "ambiguous",
+        ("n.py", 2): "ambiguous",
+        ("o.py", 3): "ambiguous",
+        ("o.py", 4): "ambiguous",
+        ("o.py", 5): "ambiguous",
+    }
+
+
+def test_a_file_that_does_not_parse_is_counted_and_warnings_stay_quiet() -> None:
+    import warnings
+
+    deep = "x = " + "(" * 5000 + "run" + ")" * 5000 + "\n"
+    sources = {
+        "lib.py": _LIB,
+        "bad.py": "run( = 1\n",
+        "deep.py": deep,
+        "nul.py": b"run\x00",
+        "latin.py": b"run = '\xff'\n",
+        "esc.py": "from lib import run\ns = '\\d'\n",
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        answer = _refs(sources, "lib.py::run")
+    assert sorted(answer.failed) == ["bad.py", "deep.py", "nul.py"] and answer.unread == ["latin.py"]
+    assert not answer.complete and "3 could not be parsed" in answer.text
+    assert _only(answer, "esc.py", 1).status == "resolved"
+
+
+_FOO = "package p;\npublic class Foo extends Base {\n  public void bar(int x) { bar(1); this.bar(2); }\n}\n"
+_BAR = "package p;\npublic class Base { public void bar(String s) {} }\n"
+
+
+def test_named_control_an_inherited_overload_is_never_claimed_for_the_subclass() -> None:
+    use = 'package q;\nimport p.Foo;\nclass Use {\n  void f(Foo x) {\n    x.bar("s");\n  }\n}\n'
+    sources = {"p/Foo.java": _FOO, "p/Base.java": _BAR, "q/Use.java": use}
+    for selector in ("p/Foo.java::Foo.bar", "p/Base.java::Base.bar"):
+        assert _only(_refs(sources, selector), "q/Use.java", 5).status == "ambiguous"
+    alone = _refs({**sources, "p/Foo.java": _FOO.replace(" extends Base", "")}, "p/Foo.java::Foo.bar")
+    assert _only(alone, "q/Use.java", 5) == m5b_score.Site("q/Use.java", 5, 6, "resolved", "declared-type")
+
+
+def test_named_control_an_inherited_member_type_may_hide_an_explicit_import() -> None:
+    use = "package q;\nimport java.util.AbstractMap;\nimport p.Entry;\nabstract class Use extends AbstractMap<String, String> {\n  Entry e;\n}\nclass Free { Entry e; }\n"
+    answer = _refs({"p/Entry.java": "package p;\npublic class Entry {}\n", "q/Use.java": use}, "p/Entry.java::Entry")
+    hidden = _only(answer, "q/Use.java", 5)
+    assert (hidden.status, hidden.lost_to) == ("ambiguous", "AbstractMap") and "AbstractMap" in hidden.detail
+    assert _only(answer, "q/Use.java", 7).status == "resolved" and _only(answer, "q/Use.java", 3).statement
+
+
+def test_java_receivers_statics_and_scopes() -> None:
+    util = "package p;\npublic class Util {\n  public static int twice(int... x) { return 1; }\n  public Util next;\n  public int one(int a) { return one(1); }\n}\n"
+    use = (
+        "package q;\n"
+        "import static p.Util.twice;\n"
+        "import p.Util;\n"
+        "class Use {\n"
+        "  private final Util field = new Util();\n"
+        "  int f(Util x, String Util) {\n"
+        "    twice(); twice(1, 2);\n"
+        "    p.Util.twice(3);\n"
+        "    this.field.one(1); field.one(1); x.next.one(1); x.one();\n"
+        "    var v = new Util(); v.one(2);\n"
+        "    return Util.twice(4);\n"
+        "  }\n"
+        "  Object g() { return new Object() { int h() { return Util.twice(1); } }; }\n"
+        "  java.util.function.IntUnaryOperator m = Util::twice;\n"
+        "  <Util> void t(Util u) { u.one(1); }\n"
+        "  void one() { one(); missing().one(1); super.one(); }\n"
+        "}\n"
+    )
+    sources = {"src/p/Util.java": util, "src/q/Use.java": use}
+    twice = _refs(sources, "src/p/Util.java::Util.twice")
+    assert [(site.line, site.status, site.basis) for site in sorted(twice.sites)] == [
+        (2, "resolved", "import"),
+        (7, "resolved", "import"),
+        (7, "resolved", "import"),
+        (8, "resolved", "lexical"),
+        (11, "unresolved", "declared-type"),  # `Util` is a library String there
+        (13, "resolved", "lexical"),
+        (14, "resolved", "lexical"),
+    ]
+    one = _refs(sources, "src/p/Util.java::Util.one")
+    assert [(site.line, site.status) for site in sorted(one.sites) if site.status == "resolved"] == [
+        (5, "resolved"),
+        (9, "resolved"),
+        (9, "resolved"),
+        (9, "resolved"),
+        (10, "resolved"),
+    ]
+    assert [site.status for site in sorted(one.sites) if site.line == 9][-1] == "unresolved"  # no declaration takes no arguments
+    assert "resolved" not in {site.status for site in one.sites if site.line in (15, 16)}
+    kinds = _refs(sources, "src/p/Util.java::Util")
+    assert {site.line for site in kinds.sites if site.path.endswith("Use.java") and site.status == "resolved"} == {
+        2,
+        3,
+        5,
+        6,
+        8,
+        10,
+        13,
+        14,
+    }
+
+
+def test_java_wildcards_and_duplicate_types_are_not_guessed() -> None:
+    sources = {
+        "a/p/Foo.java": "package p;\npublic class Foo {}\n",
+        "b/q/Use.java": "package q;\nimport p.*;\nclass Use { Foo f; }\n",
+        "b/r/Use.java": "package r;\nimport p.Foo;\nclass Use { Foo f; }\n",
+    }
+    assert _only(_refs(sources, "a/p/Foo.java::Foo"), "b/q/Use.java", 3).status == "ambiguous"
+    twice = _refs({**sources, "c/p/Foo.java": sources["a/p/Foo.java"]}, "a/p/Foo.java::Foo")
+    assert "resolved" not in {site.status for site in twice.sites}
+
+
+def test_a_reply_is_clipped_by_whole_rows_and_the_mask_turns_rows_ambiguous() -> None:
+    sources = {"lib.py": _LIB, "use.py": "from lib import run\n" + "run()\n" * 900}
+    answer = _refs(sources, "lib.py::run")
+    assert len(answer.sites) == 901 and len(answer.text.encode()) <= 8 * 1024
+    shown = m5b_score.refs_lines(answer.text)
+    assert 100 < len(shown) < 900 and shown[0] == ("use.py", 2) and "more lines left out" in answer.text
+    assert "901 resolved" in answer.text
+    masked = answer.render(frozenset({"import"}))
+    assert m5b_score.refs_lines(masked) == [] and "901 ambiguous" in masked and "basis not precise enough" in masked
+
+
+def test_a_limit_keeps_what_was_proven_and_says_what_was_not_visited() -> None:
+    sources = {"lib.py": _LIB, "a.py": "from lib import run\n", "b.py": "from lib import run\n"}
+    ticks = iter([0.0, 0.0, 0.0, 0.0] + [9.0] * 50)
+    late = _refs(sources, "lib.py::run", clock=lambda: next(ticks))
+    assert not late.complete and late.stopped == "the time limit" and late.unvisited and "stopped by the time limit" in late.text
+    big = _refs(sources, "lib.py::run", budget=60)
+    assert big.stopped == "the size limit"
+    assert _refs(sources, "lib.py::run", cancelled=lambda: True).stopped == "the turn was cancelled"
+    assert "No declaration" in _refs(sources, "lib.py::nothing").text
+
+
+def test_python_every_way_a_method_sets_an_attribute_counts_as_a_binding() -> None:
+    source = (
+        "class A:\n    def go(self): pass\n"
+        "class B:\n"
+        "    def __init__(self, a: A):\n        self.one, self.two = a, 1\n        self.three = A()\n        self.four = A()\n"
+        "    def use(self):\n        self.one.go()\n        self.three.go()\n        self.four.go()\n        self.five.go()\n"
+        "    def reset(self):\n        for self.four in []: pass\n"
+        "class C:\n    def go(self): pass\n    def f(self): self.go()\n    def g(self): del self.go\n"
+    )
+    answer = _refs({"a.py": source}, "a.py::A.go")
+    assert {site.line: site.status for site in answer.sites} == {9: "ambiguous", 10: "resolved", 11: "ambiguous", 12: "ambiguous"}
+    assert _only(_refs({"a.py": source}, "a.py::C.go"), "a.py", 17).status == "ambiguous"
+
+
+def test_python_a_file_without_an_attribute_of_the_name_is_not_parsed_for_a_member() -> None:
+    sources = {"a.py": "class A:\n    def go(self): pass\n", "b.py": "go = (\n"}
+    sources |= {"d.py": "import a\n(a.A.  # why\n go)\n", "e.py": "import a\na.A . \\\n  go\n"}
+    answer = _refs(sources, "a.py::A.go")
+    assert answer.failed == [] and answer.read == 4
+    assert [(site.path, site.line, site.status) for site in sorted(answer.sites)] == [("d.py", 3, "resolved"), ("e.py", 3, "resolved")]
+
+
+def test_java_an_inherited_field_is_a_receiver_and_a_full_name_keeps_the_doubt_about_its_scope() -> None:
+    sources = {
+        "p/Fs.java": "package p;\npublic class Fs { public void go() {} }\n",
+        "p/Base.java": "package p;\npublic class Base { protected Fs fs; }\n",
+        "q/One.java": "package q;\nclass One extends p.Base { void f() { fs.go(); } }\n",
+        "q/Two.java": "package q;\nclass Two extends Thread { p.Fs a; void f() { a.go(); fs.go(); } }\nclass Three { p.Fs a; }\n",
+    }
+    go = _refs(sources, "p/Fs.java::Fs.go")
+    assert _only(go, "q/One.java", 2).status == "resolved"
+    assert "resolved" not in {site.status for site in go.sites if site.path == "q/Two.java"}
+    kind = _refs(sources, "p/Fs.java::Fs")
+    assert _only(kind, "q/Two.java", 2) == m5b_score.Site(
+        "q/Two.java", 2, 29, "ambiguous", "lexical", "supertype Thread was not read", lost_to="Thread"
+    )
+    assert _only(kind, "q/Two.java", 3).status == "resolved"
+
+
+def test_java_a_member_type_is_inherited_only_from_supertypes_that_were_all_read() -> None:
+    sources = {
+        "p/Policy.java": "package p;\npublic interface Policy { class Action {} }\n",
+        "q/One.java": "package q;\nclass One implements p.Policy {\n  Action a;\n}\n",
+        "q/Two.java": "package q;\nclass Two extends Thread implements p.Policy {\n  Action a;\n}\nclass Three extends Thread {\n  Action b;\n}\n",
+    }
+    answer = _refs(sources, "p/Policy.java::Policy.Action")
+    assert _only(answer, "q/One.java", 3).status == "resolved"
+    assert [(_only(answer, "q/Two.java", line).status, _only(answer, "q/Two.java", line).detail) for line in (3, 6)] == [
+        ("ambiguous", "supertype Thread was not read"),
+        ("ambiguous", "supertype Thread was not read"),
+    ]
+
+
+# --- the measurements -------------------------------------------------------------------------------------------------
+
+
+def _written(root: Path, files: dict[str, str]) -> Path:
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8", newline="\n")
+    return root
+
+
+def test_both_tools_see_only_what_the_file_policy_admits(tmp_path: Path) -> None:
+    files = {"lib.py": "def run(): pass\n", "use.py": "from lib import run\nrun()\n", ".gitignore": "secret.py\n"}
+    view = m5b_measure.View(_written(tmp_path, {**files, "secret.py": "from lib import run\nrun()\n"}))
+    answer = view.refs("lib.py::run")
+    assert {site.path for site in answer.sites} == {"use.py"} and answer.listed == 2
+    assert "secret.py" not in view.search("run") and "use.py:2: run()" in view.search("run")
+
+
+def test_only_the_row_cap_is_lifted_for_the_second_search_arm(tmp_path: Path) -> None:
+    view = m5b_measure.View(
+        _written(tmp_path, {"use.py": "run()  # " + "x" * 90 + "\n" + "run()\n" * 40 + "run()  # " + "y" * 200 + "\n" * 1})
+    )
+    capped, lifted = view.search("run"), view.search_uncapped("run")
+    assert len(m5b_score.search_lines(capped)) == 20 and "the result limit" in capped
+    assert len(m5b_score.search_lines(lifted)) == 42 and "stopped by" not in lifted
+    assert view.search("run") == capped  # the shipped cap is back
+
+
+def test_the_named_controls_pass_and_a_careless_resolver_fails_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    good = m5b_measure.controls(tmp_path / "good")
+    assert {name for name, row in good.items() if not row["passed"]} == set() and len(good) == 6
+    from tools.plan12_memory import m5b_resolve_java
+
+    monkeypatch.setattr(m5b_resolve_java.JavaBinder, "guarded", lambda _self, found, *_rest: found)
+    bad = {name for name, row in m5b_measure.controls(tmp_path / "bad").items() if not row["passed"]}
+    assert bad == {"java: an inherited overload may own the call", "java: an inherited member type may hide an explicit import"}
+
+
+def test_a_language_report_scores_masks_and_lists_every_disagreement(tmp_path: Path) -> None:
+    files = {
+        "lib.py": "class Old:\n    def go(self): pass\nclass New:\n    def go(self): pass\n",
+        "use.py": "from lib import New, Old\ndef f(x: New, y: Old):\n    x.go()\n    y.go()\n" + "    x.go()\n" * 120,
+    }
+    root = _written(tmp_path, files)
+    lines = {"lib.py::New.go": [3, *range(5, 125)], "lib.py::Old.go": [4]}
+    rows: list[Any] = [[line, 6, [target], "receiver"] for target, at in lines.items() for line in at]
+    rows[1][2] = ["lib.py::Old.go"]  # line 5: the oracle disagrees with REFS
+    declared = {name: {"name": "go", "kind": "method", "line": line} for name, line in (("lib.py::Old.go", 2), ("lib.py::New.go", 4))}
+    tokens = {path: m5b_tokens.tokens_of(path, text.encode()) for path, text in files.items()}
+    definitions = [[2, 8, ["lib.py::Old.go"], "definition"], [4, 8, ["lib.py::New.go"], "definition"]]
+    truth = m5b_score.Truth(declared, {"use.py": rows, "lib.py": definitions}, tokens)
+    report = m5b_measure.score(root, truth, sorted(declared))
+    assert report["precision"]["declared-type"]["right"] == 121 and report["precision"]["declared-type"]["wrong"] == 1
+    assert report["masked"] == ["import", "lexical", "own-class"] and report["state"] == "INCONCLUSIVE"  # a frame of two
+    assert [(row["target"], row["line"], row["status"]) for row in report["audit"]["disagreements"]] == [
+        ("lib.py::New.go", 5, "resolved"),
+        ("lib.py::Old.go", 5, "elsewhere"),
+    ]
+    assert len(report["audit"]["agreements"]) == 121 and len(report["false_resolved"]) == 1
+    assert report["duplicate_names"]["targets"] == 2
+    assert m5b_score.search_fails(report["targets"]["lib.py::Old.go"]["search"]) and report["benefit"]["gained"] == 0
+
+
+def test_a_timed_query_runs_twice_in_its_process_and_says_what_it_covered(tmp_path: Path) -> None:
+    root = _written(tmp_path, {"lib.py": "def run(): pass\n", "use.py": "from lib import run\nrun()\n"})
+    cold, repeat = m5b_measure.timed(root, "lib.py::run")
+    assert (cold["kind"], repeat["kind"]) == ("cold", "repeat") and cold["complete"] and cold["files"] == cold["read"] == 2
+    assert 0 <= cold["scan_seconds"] <= cold["end_to_end_seconds"] and cold["bytes"] > 0
+    assert cold["peak_rss"] is None or cold["peak_rss"] > 1024 * 1024
+
+
+def test_the_environment_without_a_jvm_has_none_on_its_path(tmp_path: Path) -> None:
+    import shutil
+
+    found = m5b_measure.environments(tmp_path)
+    assert shutil.which("java", path=found["without"]["PATH"]) is None and "JAVA_HOME" not in found["without"]
+    assert found["with"]["JAVA_HOME"] == str(tmp_path) and found["with"]["PATH"].startswith(str(tmp_path))
+
+
+def _attempt(selected: list[dict[str, Any]]) -> dict[str, Any]:
+    language = {"state": "PASS", "audit_selection": {"agreements": selected, "disagreements": []}}
+    return {
+        "outcome": "measured",
+        "languages": {"python": language, "java": {**language, "audit_selection": {"agreements": [], "disagreements": []}}},
+        "latency": {"optimus": {"passed": True}},
+        "controls": {"passed": True},
+    }
+
+
+def test_the_verdict_waits_for_a_hand_check_of_every_selected_row() -> None:
+    row = {"target": "a.py::f", "path": "b.py", "line": 3, "column": 4}
+    attempt = _attempt([row])
+    sound = {"sound": True, "why": "read"}
+    checked = {"python": {**sound, "rows": {"a.py::f b.py:3:4": "right"}}, "java": {**sound, "rows": {}}}
+    assert m5b_probe.settle(attempt, None)["verdict"] == "INCONCLUSIVE"
+    assert m5b_probe.settle(attempt, {**checked, "python": {**sound, "rows": {}}}) == {
+        "verdict": "INCONCLUSIVE",
+        "unaudited": ["python a.py::f b.py:3:4"],
+    }
+    assert m5b_probe.settle(attempt, checked)["verdict"] == "CLEAR GAIN"
+    assert m5b_probe.settle(attempt, {**checked, "java": {**checked["java"], "sound": False}})["verdict"] == "INCONCLUSIVE"
+    assert m5b_probe.settle({**attempt, "latency": {"optimus": {"passed": False}}}, checked)["verdict"] == "NO CLEAR GAIN"
+    assert m5b_probe.settle({"outcome": "failed"}, checked)["verdict"] == "INCONCLUSIVE"
+
+
+def test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    manifest, output = tmp_path / "manifest.json", tmp_path / "probe.json"
+    manifest.write_text((m5b_probe.REPORTS / "manifest.json").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(m5b_probe, "registered_files", lambda: {"tools/plan12_memory/m5b_score.py": "hex:other"})
+    arguments = ["--phase", "probe", "--manifest", str(manifest), "--output", str(output), "--scratch", str(tmp_path)]
+    for count in (1, 2):
+        assert m5b_probe.main(arguments) == 1
+        report = json.loads(output.read_text(encoding="utf-8"))
+        assert report["verdict"] == "INCONCLUSIVE" and len(report["attempts"]) == count
+        assert report["attempts"][-1]["outcome"] == "failed" and "registered_files" in report["attempts"][-1]["error"]
