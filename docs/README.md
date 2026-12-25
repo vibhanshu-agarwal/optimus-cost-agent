@@ -113,6 +113,7 @@ relevant records before proposing a change in their area.
 | [ADR-064: Expired dependency-audit exceptions give no credit](decisions/ADR-064-expired-dependency-audit-exceptions.md) | Defines UTC expiry and records the decision to continue the full audit with zero credit for stale records (#919) |
 | [ADR-065: Independent dependency audit and static results](decisions/ADR-065-independent-dependency-audit-and-static-results.md) | Records the operator-approved concurrent install and the required independent audit and static results (#918) |
 | [ADR-066: Memory M5b scope, implementer and the conditional skip to M7](decisions/ADR-066-memory-m5b-scope-and-conditional-skip.md) | Approves Plan 12.21 (#937) with Claude as implementer; if the probe validly shows no clear gain, M5b closes after it and M7 is next, once the operator has read the verdict; answers ADR-053 open item 2. The probe was inconclusive, and the operator closed M5b on 2026-12-25: `reports/plan12-memory-m5b/probe.json` |
+| [ADR-067: Memory M7's first plan](decisions/ADR-067-memory-m7-first-plan-scope.md) | Approves Plan 12.22 (#940) with Claude as implementer: leaves out the reranker the operator had confirmed, writes the Q&A answer keys at the start of the map plan, and keeps pack detail and size as separate decisions |
 | [ACP launch-audit append and recovery](decisions/2026-12-05-acp-launch-audit-recovery.md) | Records the operator’s choice for undoing a verified incomplete write and the offline procedure when a torn tail survives (#849) |
 | [Memory Store timed waits that expire before the request clock](decisions/2026-11-25-memory-store-timed-wait-classification.md) | Clarifies ADR-042 and records the operator's approved early `MEMORY_TIMEOUT` classification at five #614 boundaries |
 | [Ordering/lifecycle/signals and queue decision](decisions/2026-10-27-ordering-lifecycle-signals-queue-contract.md) | Exact operator authority, accepted proposals, alternatives and scoped ADR-027 supersession |
@@ -169,6 +170,7 @@ Live plans (each listed in the backlog's live plan registry):
 | [P11-FU-6 v2: bounded early POST rejection](superpowers/plans/2026-09-05-p11-fu6-bounded-early-post-rejection_v2.md) | Gateway early-rejection correction |
 | [Local-hook UTF-8 repair](superpowers/plans/2026-09-06-local-hook-utf8-repair.md) | Pre-commit hook decoding fix |
 | [Evidence collector](superpowers/plans/evidence-handoff-evidence-collector-implementation.md) | Evidence-handoff collector |
+| [Plan 12.22: Memory M7, probe and search](superpowers/plans/2026-12-25-plan-12-22-memory-m7-probe-and-search-implementation.md) | #940; a synthetic graph probe and a scored test of better everyday search, then delivery only if released; scheduled by ADR-053, scope by ADR-067 |
 
 ## Current designs
 
