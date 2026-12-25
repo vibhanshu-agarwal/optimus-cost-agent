@@ -780,6 +780,7 @@ def test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept(tmp_path: Path, m
     manifest, output = tmp_path / "manifest.json", tmp_path / "probe.json"
     manifest.write_text((m5b_probe.REPORTS / "manifest.json").read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setattr(m5b_probe, "registered_files", lambda: {"tools/plan12_memory/m5b_score.py": "hex:other"})
+    monkeypatch.setattr(m5b_probe, "toolchain", dict)  # the real one runs the JDK, which CI does not have
     arguments = ["--phase", "probe", "--manifest", str(manifest), "--output", str(output), "--scratch", str(tmp_path)]
     for count in (1, 2):
         assert m5b_probe.main(arguments) == 1
