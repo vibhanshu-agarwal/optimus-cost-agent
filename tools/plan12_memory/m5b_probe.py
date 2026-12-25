@@ -11,13 +11,15 @@ import argparse
 import hashlib
 import json
 import multiprocessing
+import os
 import platform
 import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -270,10 +272,26 @@ def check_controls(manifest: Mapping[str, Any], scratch: Path) -> dict[str, Any]
     }
 
 
+@contextmanager
+def workers() -> Iterator[ProcessPoolExecutor]:
+    """Two processes with hash seed 0. mypy infers one class of `_pytest/capture.py` in one of two ways depending on that seed, and seed 0
+    gives the registered output."""
+    before = os.environ.get("PYTHONHASHSEED")
+    os.environ["PYTHONHASHSEED"] = "0"
+    try:
+        with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as pool:
+            yield pool
+    finally:
+        if before is None:
+            del os.environ["PYTHONHASHSEED"]
+        else:
+            os.environ["PYTHONHASHSEED"] = before
+
+
 def attempt(manifest: Mapping[str, Any], scratch: Path) -> dict[str, Any]:
     if changed := changed_pins(manifest):
         raise RuntimeError(f"not what was registered: {', '.join(changed)}")
-    with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as pool:
+    with workers() as pool:
         scored = {name: pool.submit(score_language, name, manifest, scratch) for name in ("python", "java")}
         languages = {name: job.result() for name, job in scored.items()}
     checked = check_controls(manifest, scratch / "controls")
@@ -311,7 +329,7 @@ def _commit() -> dict[str, str]:
             ["git", *arguments], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, check=True
         ).stdout.strip()
 
-    return {"head": git("rev-parse", "HEAD"), "status": git("status", "--short")}
+    return {"head": "git:" + git("rev-parse", "HEAD"), "status": git("status", "--short")}
 
 
 def _save(output: Path, attempts: Sequence[Mapping[str, Any]], audit: Mapping[str, Any] | None) -> dict[str, Any]:

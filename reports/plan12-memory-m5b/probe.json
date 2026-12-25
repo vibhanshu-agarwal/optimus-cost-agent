@@ -1,0 +1,56 @@
+{
+ "attempts": [
+  {
+   "attempt": 1,
+   "code": {
+    "M5bJavaOracle.java": "hex:0864474c95f5447473d4e900374d5773fb26817b09eba92e192b9728f0bc055b",
+    "m5b_java_oracle.py": "hex:c6c4bd49208471a099ebf5875c097c06316624f2a26ca00742360f3de1f8a2cd",
+    "m5b_measure.py": "hex:3e5fa1112d3b739fb542ded76e0304cf9222204d22d4596c89d1c63519625d36",
+    "m5b_probe.py": "hex:3cf734460c9d469cb8413af3e4912dfbec8b9e43827331923a7a75a29236c947",
+    "m5b_python_oracle.py": "hex:1d9f41b23293cd37ae97fdd9e7f409ddf3a1c74a69c4e04ecbb84e6ab42d32ee",
+    "m5b_resolve_java.py": "hex:87af5a882e4f3c50ba33a717df134cd42f9127b3ff1c609a2bdd100966073cd0",
+    "m5b_resolve_python.py": "hex:83d077654e001b6026389216e9cf8c447870bc11691a6abca6a8e23843570c94",
+    "m5b_resolver.py": "hex:3495fe24e33f64c2c8e6c036c2eada7830e5b0a936b827158090578c7d997acb",
+    "m5b_score.py": "hex:a2eb7ab7c62759011e4da6cb4268552a6873ff3c7fe0f9185976bd86bbf7ab6f",
+    "m5b_tokens.py": "hex:a2d220ac2eede9e92e37e47e767008c61ad46f2b9e801d4daf745ff87ad7b9fa"
+   },
+   "commit": {
+    "head": "git:4017cb7d83d33c1e9708b04ef55fe6df3bcb60c5",
+    "status": ""
+   },
+   "error": "RuntimeError: python: the oracle's output is not the registered one",
+   "finished": "2026-12-25T08:14:34+00:00",
+   "manifest": "hex:050d42260f0db3420fc892e83bd6182ebbed6869d99e921d20f1beef1e729702",
+   "outcome": "failed",
+   "started": "2026-12-25T08:10:56+00:00"
+  },
+  {
+   "attempt": 2,
+   "code": {
+    "M5bJavaOracle.java": "hex:0864474c95f5447473d4e900374d5773fb26817b09eba92e192b9728f0bc055b",
+    "m5b_java_oracle.py": "hex:c6c4bd49208471a099ebf5875c097c06316624f2a26ca00742360f3de1f8a2cd",
+    "m5b_measure.py": "hex:3e5fa1112d3b739fb542ded76e0304cf9222204d22d4596c89d1c63519625d36",
+    "m5b_probe.py": "hex:306eb2fa642e8fd8fedc98625d035f2852834e78c900087ed1bee88b588c5443",
+    "m5b_python_oracle.py": "hex:1d9f41b23293cd37ae97fdd9e7f409ddf3a1c74a69c4e04ecbb84e6ab42d32ee",
+    "m5b_resolve_java.py": "hex:87af5a882e4f3c50ba33a717df134cd42f9127b3ff1c609a2bdd100966073cd0",
+    "m5b_resolve_python.py": "hex:83d077654e001b6026389216e9cf8c447870bc11691a6abca6a8e23843570c94",
+    "m5b_resolver.py": "hex:3495fe24e33f64c2c8e6c036c2eada7830e5b0a936b827158090578c7d997acb",
+    "m5b_score.py": "hex:a2eb7ab7c62759011e4da6cb4268552a6873ff3c7fe0f9185976bd86bbf7ab6f",
+    "m5b_tokens.py": "hex:a2d220ac2eede9e92e37e47e767008c61ad46f2b9e801d4daf745ff87ad7b9fa"
+   },
+   "commit": {
+    "head": "git:4017cb7d83d33c1e9708b04ef55fe6df3bcb60c5",
+    "status": "A  reports/plan12-memory-m5b/probe.json\nM  tests/unit/tools/test_plan12_memory_m5b_probe.py\nM  tools/plan12_memory/m5b_probe.py"
+   },
+   "manifest": "hex:050d42260f0db3420fc892e83bd6182ebbed6869d99e921d20f1beef1e729702",
+   "note": "Stopped by the implementer within a minute, before any result: a commit hook had refused, so the code was not committed.",
+   "outcome": "started",
+   "started": "2026-12-25T08:16:46+00:00"
+  }
+ ],
+ "audit": null,
+ "model_task_completion": "UNRUN, USD 0",
+ "plan": "12.21 CP1",
+ "unaudited": [],
+ "verdict": "INCONCLUSIVE"
+}

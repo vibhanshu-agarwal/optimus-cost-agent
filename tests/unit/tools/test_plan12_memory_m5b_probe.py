@@ -786,3 +786,16 @@ def test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept(tmp_path: Path, m
         report = json.loads(output.read_text(encoding="utf-8"))
         assert report["verdict"] == "INCONCLUSIVE" and len(report["attempts"]) == count
         assert report["attempts"][-1]["outcome"] == "failed" and "registered_files" in report["attempts"][-1]["error"]
+
+
+def test_every_scoring_process_has_the_same_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    monkeypatch.setenv("PYTHONHASHSEED", "7")
+    seen = set()
+    for _ in range(2):
+        with m5b_probe.workers() as pool:
+            seen.add(pool.submit(hash, "m5b").result())
+    assert len(seen) == 1 and os.environ["PYTHONHASHSEED"] == "7"
+    with m5b_probe.workers() as pool:
+        assert pool.submit(os.getenv, "PYTHONHASHSEED").result() == "0"
