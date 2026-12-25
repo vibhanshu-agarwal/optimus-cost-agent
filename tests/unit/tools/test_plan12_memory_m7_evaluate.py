@@ -714,6 +714,16 @@ def test_the_baseline_measures_depth_and_proves_the_shipped_text(root: Path, lan
     assert set(report["rows"]["haiku"]["B"]) == {"java-0", "java-1", "optimus-0", "optimus-1"}
 
 
+def test_every_setup_and_the_shipped_text_work_from_one_answer(root: Path, lane: Lane) -> None:
+    """Keyword scores move while Redis clears replaced entries, so asking twice could compare two different rankings."""
+    bench = Bench(root, lane)
+    found = bench.index.finds["lexical"]
+    bench.index.before = lambda fields: found.append(found.pop(0)) if fields["mode"] == "lexical" else None
+    assert m7_evaluate.baseline(bench, _questions())["text_differs"] == []
+    for by_setup in m7_evaluate._ask(bench, _questions(), {"B": Setup(), "again": Setup()}).values():
+        assert by_setup["B"] == by_setup["again"]
+
+
 def test_evidence_the_index_does_not_hold_is_named(root: Path, lane: Lane) -> None:
     gone = Case("java", "j", "j", TASK, "git:0", {"R1": ("symbol:src/shop/cart.py::gone",), "R2": ("path:docs/shop.md",)})
     assert m7_evaluate.baseline(Bench(root, lane), [gone])["not_indexed"] == ["j/R1"]
@@ -825,6 +835,18 @@ def test_the_key_check_reads_the_pinned_tree_and_knows_the_earlier_changes(tmp_p
     manifest["keys"]["confirm"] = bundle("confirm", 3, 4)
     manifest["used"] = [f"hex:{4:040x}"]  # the merge of a commit that an earlier set names
     assert m7_evaluate.check_set(manifest, "confirm", tmp_path) == [f"confirm-4: change {4:040x} was used before"]
+
+
+def test_code_versions_are_visited_oldest_first_and_the_pinned_tree_last(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    m1_scale._git(tmp_path, "init", "-q")
+    versions = []
+    for year in (2001, 2003, 2002):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"{year}-01-01T00:00:00Z")
+        m1_scale._git(tmp_path, "commit", "-q", "--allow-empty", "-m", str(year))
+        versions.append("git:" + m7_evaluate._git_out(tmp_path, "rev-parse", "HEAD"))
+    asked = [replace(_case(), snapshot=snapshot) for snapshot in ("", versions[1], versions[0], versions[2], versions[0])]
+    order = [case.snapshot for case in m7_evaluate._oldest_first(asked, tmp_path)]
+    assert order == [versions[0], versions[0], versions[2], versions[1], ""]
 
 
 def test_both_repositories_are_timed_on_twenty_prompts_their_own_first() -> None:

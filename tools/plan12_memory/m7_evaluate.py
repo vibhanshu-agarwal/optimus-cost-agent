@@ -32,7 +32,7 @@ from unittest.mock import patch
 from context_engine.code_index import parse_file, path_id
 from context_engine.retrieval import Ranked
 from optimus.context.context_budget import BudgetPolicy, legacy_budget
-from optimus.context.memory_session import MemorySession
+from optimus.context.memory_session import MemorySession, MemoryTurn
 from optimus.context.memory_workspace import FastembedEmbedder, GatewayIndexStorage
 from optimus.context.project_registry import ProjectRegistration
 from optimus.context.shipped_policy import attachment_limits
@@ -44,7 +44,7 @@ from tools.plan12_memory.m1_evaluate import CachedEmbedder, materialize, meets, 
 from tools.plan12_memory.m1_scale import _note
 from tools.plan12_memory.m2b_evaluate import RESUME_SECONDS
 from tools.plan12_memory.m7_probe import digest
-from tools.plan12_memory.m7_search import FUSED_DEPTH, Lane, Prepared, Profile, Setup, explicit, prepare
+from tools.plan12_memory.m7_search import FUSED_DEPTH, Lane, OneAnswer, Prepared, Profile, Setup, explicit, prepare
 
 MODEL: Final = "anthropic/claude-haiku-5.5"
 EXTRA_TOKENS: Final = 8192
@@ -385,6 +385,13 @@ def _ready(tree: Tree, profile: Profile, lane: Lane, *, timed: bool = False) -> 
     return session
 
 
+def _turn(session: MemorySession, held: dict[Any, Any]) -> MemoryTurn:
+    """A turn that reuses the answers already in `held`, so that everything asked of one question is compared on one ranking."""
+    turn = session.turn()
+    turn._retriever = OneAnswer(turn._retriever, held)  # type: ignore[assignment, arg-type]
+    return turn
+
+
 def _row(case: Case, prepared: Prepared, tree: Tree) -> dict[str, Any]:
     result = seen(case, prepared)
     return {
@@ -413,9 +420,10 @@ def _ask(bench: Bench, cases: Sequence[Case], setups: Mapping[str, Setup]) -> Ro
     for tree, group in _by_tree(bench, cases):
         session = _ready(tree, bench.profiles["legacy"], bench.lane)
         for case in group:
+            held: dict[Any, Any] = {}
             for key, profile in bench.profiles.items():
                 for name, setup in setups.items():
-                    rows[key][name][case.case_id] = _row(case, prepare(session.turn(), case.task, profile, setup, bench.lane), tree)
+                    rows[key][name][case.case_id] = _row(case, prepare(_turn(session, held), case.task, profile, setup, bench.lane), tree)
     return rows
 
 
@@ -455,9 +463,10 @@ def baseline(bench: Bench, cases: Sequence[Case]) -> dict[str, Any]:
         session = _ready(tree, bench.profiles["legacy"], bench.lane)
         for case in group:
             absent += not_indexed(case, tree)
+            held: dict[Any, Any] = {}
             for key, profile in bench.profiles.items():
-                prepared = prepare(session.turn(), case.task, profile, Setup(), bench.lane)
-                plain = session.turn().assemble(
+                prepared = prepare(_turn(session, held), case.task, profile, Setup(), bench.lane)
+                plain = _turn(session, held).assemble(
                     run_id="m7",
                     task=case.task,
                     selection_text=case.task,
@@ -719,6 +728,14 @@ def questions(manifest: Mapping[str, Any], name: str, repository: Path) -> list[
     return cases
 
 
+def _oldest_first(cases: Sequence[Case], repository: Path) -> list[Case]:
+    """Neighbouring versions share most of their files, so the index moves less from one to the next. The pinned tree comes last."""
+    versions = {case.snapshot.removeprefix("git:") for case in cases if case.snapshot}
+    newest_first = _git_out(repository, "rev-list", "--no-walk", *versions).split() if versions else []
+    place = {f"git:{version}": -number for number, version in enumerate(newest_first)}
+    return sorted(cases, key=lambda case: place[case.snapshot] if case.snapshot else 1)
+
+
 def may_confirm(manifest: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]], repository: Path) -> None:
     """The sealed questions open once, on the operator's release of exactly those bytes, for the code and settings that were frozen."""
     frozen = manifest.get("frozen")
@@ -923,7 +940,7 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
     if phase == "confirm":
         may_confirm(manifest, report["attempts"], repository)
     m1_scale._require_psutil()
-    spent = [*questions(manifest, "spent", repository), *questions(manifest, "development", repository)]
+    spent = _oldest_first([*questions(manifest, "spent", repository), *questions(manifest, "development", repository)], repository)
     attempt: dict[str, Any] = {
         "phase": phase,
         "state": "opened",

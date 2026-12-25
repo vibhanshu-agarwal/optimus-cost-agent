@@ -1,70 +1,80 @@
 {
- "schema": "plan12-memory-m7.manifest.v1",
- "plan": "12.22",
+ "embedding_cache": "tmp/plan12-m7/embedding-cache.sqlite starts as the union of Plans 12.10's and 12.14's caches, which agree byte for byte on all 40,170 vectors they share. Timed sessions do not use it.",
  "issue": 940,
- "plan_sha256": "hex:5704eb90e2598bac425ed3b810206baa2340ca6502387621a9fdaad62dc925d0",
- "note": "What the search evaluation runs on. The tool adds the lookup counts after the baseline and the frozen setup after screening. The sealed questions run only once `release.confirm` lists their recorded digests, on the operator's word.",
- "model": "anthropic/claude-haiku-5.5 for its budget and price only: no model is called",
- "report": "reports/plan12-memory-m7/search.json",
- "work_dir": "tmp/plan12-m7",
- "sources": {
-  "optimus": {
-   "repository": ".",
-   "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1"
-  },
-  "java": {
-   "repository": "tmp/plan12-m7/hadoop",
-   "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b",
-   "module": "hadoop-common-project/hadoop-common"
-  }
- },
  "keys": {
-  "spent": [
+  "confirm": [
    {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/optimus-confirmation-2.json",
     "repo": "optimus",
-    "path": "tests/fixtures/plan12_memory_m1/localization.json",
-    "sha256": "hex:4254408ded16fb4fdc8f0902b1735689f57ffe571a92b8eee377e1f033ed9688"
+    "sha256": "hex:c936efdf056780d8f3a495564c3e521f7eee785e33a62aa79f4df8b2226fcea9"
    },
    {
-    "repo": "optimus",
-    "path": "tests/fixtures/plan12_memory_m1_fresh/localization.json",
-    "sha256": "hex:caf1aefa78796438b073f5dae7acff96c691ce978ed7f5ca472f6e21b46e82a0"
-   },
-   {
-    "repo": "optimus",
-    "path": "tests/fixtures/plan12_memory_m1_fresh2/localization.json",
-    "sha256": "hex:eaaabf131ae9c17e499ebd71a4237d7a0d9d8589781b2c6bf15c7129d0a6b2b0"
-   },
-   {
-    "repo": "optimus",
-    "path": "tests/fixtures/plan12_memory_m2b_fresh/localization.json",
-    "sha256": "hex:49137b24683cbb68a0945f77a5db14ef5581898dd66d309f7c1f25071bf6ed37"
-   },
-   {
-    "repo": "optimus",
-    "path": "tests/fixtures/plan12_memory_m2c_fresh/localization.json",
-    "sha256": "hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b"
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/java-confirmation-2.json",
+    "repo": "java",
+    "sha256": "hex:a40a532eac48701fecb9344971549bbf4a4b36d80272b7a4ea2ac5a234d4d471"
    }
   ],
   "development": [
    {
-    "repo": "java",
     "path": "tests/fixtures/plan12_memory_m7/java-development.json",
+    "repo": "java",
     "sha256": "hex:20e5a4e4a2528eec23b33c8ff9b6b9e6e840b719b2687693ca2d61b468ef29a1"
    }
   ],
-  "confirm": []
+  "spent": [
+   {
+    "path": "tests/fixtures/plan12_memory_m1/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:4254408ded16fb4fdc8f0902b1735689f57ffe571a92b8eee377e1f033ed9688"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m1_fresh/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:caf1aefa78796438b073f5dae7acff96c691ce978ed7f5ca472f6e21b46e82a0"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m1_fresh2/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:eaaabf131ae9c17e499ebd71a4237d7a0d9d8589781b2c6bf15c7129d0a6b2b0"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m2b_fresh/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:49137b24683cbb68a0945f77a5db14ef5581898dd66d309f7c1f25071bf6ed37"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m2c_fresh/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b"
+   }
+  ]
+ },
+ "model": "anthropic/claude-haiku-5.5 for its budget and price only: no model is called",
+ "note": "What the search evaluation runs on. The tool adds the lookup counts after the baseline and the frozen setup after screening. The sealed questions run only once `release.confirm` lists their recorded digests, on the operator's word.",
+ "plan": "12.22",
+ "plan_sha256": "hex:5704eb90e2598bac425ed3b810206baa2340ca6502387621a9fdaad62dc925d0",
+ "report": "reports/plan12-memory-m7/search.json",
+ "schema": "plan12-memory-m7.manifest.v1",
+ "sources": {
+  "java": {
+   "module": "hadoop-common-project/hadoop-common",
+   "repository": "tmp/plan12-m7/hadoop",
+   "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b"
+  },
+  "optimus": {
+   "repository": ".",
+   "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1"
+  }
  },
  "stack": {
+  "artifact_cache": "../optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
   "container": "p1222-index-test-redis",
-  "volume": "p1222-index-test-data",
-  "port": 6402,
+  "embedding_threads": 2,
   "gateway_port": 8782,
   "maxmemory_mb": 4096,
-  "embedding_threads": 2,
-  "artifact_cache": "../optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots"
+  "port": 6402,
+  "volume": "p1222-index-test-data"
  },
- "embedding_cache": "tmp/plan12-m7/embedding-cache.sqlite starts as the union of Plans 12.10's and 12.14's caches, which agree byte for byte on all 40,170 vectors they share. Timed sessions do not use it.",
  "used": [
   "hex:0582c902643f9f7d725f06ef57b996f93a807045",
   "hex:0b9e9822135ef744c8e21e9887723b933f4bf36b",
@@ -153,5 +163,6 @@
   "hex:f5437df8f29eec7eac6f4f3ecbc15a4551811e90",
   "hex:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
   "hex:fcc72ce8e77b262226c1909ff8f7784e7ce4ab09"
- ]
+ ],
+ "work_dir": "tmp/plan12-m7"
 }

@@ -110,6 +110,26 @@ class Lane:
             raise Cut("unavailable") from None
 
 
+class OneAnswer:
+    """The shipped retriever, put to the store once per question. Keyword scores move for some seconds after a pass, while Redis clears the
+    entries it replaced, so setups that each asked again could be compared on different rankings."""
+
+    def __init__(self, inner: Retriever, held: dict[tuple[str, tuple[str, ...], tuple[str, ...]], Retrieval]) -> None:
+        self._inner, self._held = inner, held
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def retrieve(self, text: str, *, named_paths: Sequence[str] = (), named_symbols: Sequence[str] = ()) -> Retrieval:
+        asked = text, tuple(named_paths), tuple(named_symbols)
+        if asked not in self._held:
+            answer = self._inner.retrieve(text, named_paths=named_paths, named_symbols=named_symbols)
+            if answer.state != "ok":
+                return answer
+            self._held[asked] = answer
+        return self._held[asked]
+
+
 class Augmented:
     """One turn's retriever. The packer may call it again after a repair, so its lookups, its wait and its answers belong to the turn."""
 
