@@ -99,7 +99,7 @@ relevant records before proposing a change in their area.
 | [ADR-050: Memory M6 before M5a, M7 and M3 part 3](decisions/ADR-050-memory-m6-before-m5a-m7-and-m3-part-3.md) | Supersedes ADR-031's delivery-order sentence: M6 follows M2 and precedes M5a, M7, M3 part 3 and M5b (their relative order settled by ADR-053); M6's episode archive is plaintext task history with no memory item references (Plan 12.16, #738) |
 | [ADR-051: Approvals signing key](decisions/ADR-051-approvals-signing-key-rule-repair-and-rotation.md) | One validity rule for the approvals signing key, `rotate-key` as its repair, and rotation taking effect at the next locked operation (Accepted) |
 | [ADR-052: Parallel CI jobs and documentary route](decisions/ADR-052-parallel-ci-jobs-and-documentary-route.md) | Accepted successor to ADR-020's Linux CI execution rule: parallel product and tool jobs, undisplaced main evidence, a documentary PR route (#785) |
-| [ADR-053: Memory slice order after M6](decisions/ADR-053-memory-slice-order-after-m6.md) | M5a, M5b, M7, then M3 part 3 (encryption, #491) last; completes ADR-050 open item 1 and settles the order it left open |
+| [ADR-053: Memory slice order after M6](decisions/ADR-053-memory-slice-order-after-m6.md) | M5a, M5b, M7, then M3 part 3 (encryption, #491) last; completes ADR-050 open item 1 and settles the order it left open; its open item 2 (the M5b skip) is answered by ADR-066 |
 | [ADR-054: Tool tests in three CI shards](decisions/ADR-054-tool-tests-in-three-ci-shards.md) | Amends only ADR-052's job count and 12-minute full-PR target: one product job plus three tool shards (#785) |
 | [ADR-055: Product tests in two CI shards](decisions/ADR-055-product-tests-in-two-ci-shards.md) | Two product shards by path hash with combined coverage; supersedes only ADR-054's whole product job (#785) |
 | [ADR-056: Memory M5a split and dependency policy](decisions/ADR-056-memory-m5a-split-and-dependency-policy.md) | Splits M5a into Plan 12.17 (M5a-1, Maven and Spring, #836) and M5a-2 (Gradle, uv, C1, #258), numbered Plan 12.18 (#875) by ADR-061; sets the platform-baseline and read-only dependency-tool policy, with C3 and C4 confirmed by the operator |
@@ -112,6 +112,7 @@ relevant records before proposing a change in their area.
 | [ADR-063: Diagnostic host after an early local Gateway exit](decisions/ADR-063-diagnostic-host-after-early-gateway-exit.md) | Applies ADR-036's diagnostic host when the owned local Gateway exits before readiness and no compatible listener is available (#726) |
 | [ADR-064: Expired dependency-audit exceptions give no credit](decisions/ADR-064-expired-dependency-audit-exceptions.md) | Defines UTC expiry and records the decision to continue the full audit with zero credit for stale records (#919) |
 | [ADR-065: Independent dependency audit and static results](decisions/ADR-065-independent-dependency-audit-and-static-results.md) | Records the operator-approved concurrent install and the required independent audit and static results (#918) |
+| [ADR-066: Memory M5b scope, implementer and the conditional skip to M7](decisions/ADR-066-memory-m5b-scope-and-conditional-skip.md) | Approves Plan 12.21 (#937) with Claude as implementer; if the probe validly shows no clear gain, M5b closes after it and M7 is next, once the operator has read the verdict; answers ADR-053 open item 2 |
 | [ACP launch-audit append and recovery](decisions/2026-12-05-acp-launch-audit-recovery.md) | Records the operator’s choice for undoing a verified incomplete write and the offline procedure when a torn tail survives (#849) |
 | [Memory Store timed waits that expire before the request clock](decisions/2026-11-25-memory-store-timed-wait-classification.md) | Clarifies ADR-042 and records the operator's approved early `MEMORY_TIMEOUT` classification at five #614 boundaries |
 | [Ordering/lifecycle/signals and queue decision](decisions/2026-10-27-ordering-lifecycle-signals-queue-contract.md) | Exact operator authority, accepted proposals, alternatives and scoped ADR-027 supersession |
@@ -168,6 +169,7 @@ Live plans (each listed in the backlog's live plan registry):
 | [P11-FU-6 v2: bounded early POST rejection](superpowers/plans/2026-09-05-p11-fu6-bounded-early-post-rejection_v2.md) | Gateway early-rejection correction |
 | [Local-hook UTF-8 repair](superpowers/plans/2026-09-06-local-hook-utf8-repair.md) | Pre-commit hook decoding fix |
 | [Evidence collector](superpowers/plans/evidence-handoff-evidence-collector-implementation.md) | Evidence-handoff collector |
+| [Plan 12.21: Memory M5b, resolved code references](superpowers/plans/2026-12-25-plan-12-21-memory-m5b-resolved-references-implementation.md) | #937; a read-only `REFS` lookup for Python and Java uses of a symbol: a scored probe first, then the product query only if released; scheduled by ADR-053, scope by ADR-066 |
 
 ## Current designs
 
