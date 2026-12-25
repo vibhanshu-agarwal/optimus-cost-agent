@@ -100,11 +100,11 @@ def load_cases(path: Path, repo: str) -> list[Case]:
             Case(
                 repo,
                 raw["id"],
-                raw["change"],
+                raw["change"].removeprefix("hex:"),
                 raw["question"],
                 "",  # always the pinned tree
                 {f"R{number}": tuple(any_of) for number, any_of in enumerate(raw["evidence"], start=1)},
-                raw["files"],
+                {path: blob.removeprefix("hex:") for path, blob in raw["files"].items()},
             )
             for raw in payload["cases"]
         ]
@@ -757,6 +757,7 @@ def check_set(manifest: Mapping[str, Any], name: str, repository: Path) -> list[
     """For whoever holds the keys: is this set sound, on the trees it will be scored on? It needs no index and no service."""
     earlier = ("spent",) if name == "development" else ("spent", "development")
     spent = {case.cluster for each in earlier for case in questions(manifest, each, repository)}
+    spent |= {change.removeprefix("hex:") for change in manifest.get("used", ())}  # the merges of what the earlier sets name by commit
     cases = questions(manifest, name, repository)
     wrong = []
     for repo in sorted({case.repo for case in cases}):

@@ -1,0 +1,231 @@
+{
+ "schema": "plan12-memory-m7.keys.v1",
+ "snapshot": "hex:9d50c6884666e794e45102260a4017bb31802e1b",
+ "sampling": {
+  "order": "List first-parent commits touching the module's production Java sources. Sample one per committer quarter from 2023 Q1 through 2025 Q4, the 12 quarters ending with the latest production Java change. Visit quarters from oldest to newest. Within each quarter, walk backward along the first-parent chain and take the first eligible change in a distinct behavior cluster with at least two necessary evidence items at the snapshot. The candidate count covers the commits examined from the 145 listed.",
+  "candidates": 15,
+  "passed_over": {
+   "Only one qualifying evidence location": 1,
+   "Runtime behavior outside the module": 1,
+   "Documentation only": 1
+  }
+ },
+ "cases": [
+  {
+   "id": "java-d-01",
+   "change": "hex:e3cb9573e1114adcfa8471d94b282783297d9e8c",
+   "parent": "hex:67e02a92e0b9c4da3dcdd01f231a98f243f12d06",
+   "question": "While walking a directory tree to list its files, what happens if a child directory is deleted just before the walk descends into it? What happens if the starting directory is already missing?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/FileSystem.java::FileSystem.listFiles"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/FileSystem.java::FileSystem.listLocatedStatus"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/fs/FileSystem.java": "hex:930abf0b5d172e12e9f3f266468eb97b1c4cbb24"
+   }
+  },
+  {
+   "id": "java-d-02",
+   "change": "hex:427366b73bfe925fc2c6bc552a235f84cf10aa75",
+   "parent": "hex:02027c8dccc6cea62c56414fc4534b3fe8e35329",
+   "question": "For a remote procedure call that sends its response during normal handling, how does the server decide whether to count it as successful, and what interval goes into its end-to-end timing?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/ipc/Server.java::Server.RpcCall.run"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/ipc/Server.java::Server.updateMetrics"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/ipc/Server.java": "hex:8025f53c2e1c1531c9a42145cba105102627d377"
+   }
+  },
+  {
+   "id": "java-d-03",
+   "change": "hex:27cb55182168b00dcbc3613af3475a2327997d0a",
+   "parent": "hex:42b8e6faa71c6247b7295dc82658e5db18feb8cd",
+   "question": "When storing a read-ahead block on disk, what triggers removal of an older block? Does the timer include time spent waiting for exclusive access, and when is a removal counted?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/impl/prefetch/SingleFilePerBlockCache.java::SingleFilePerBlockCache.addToLinkedListAndEvictIfRequired"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/impl/prefetch/SingleFilePerBlockCache.java::SingleFilePerBlockCache.deleteBlockFileAndEvictCache"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/fs/impl/prefetch/SingleFilePerBlockCache.java": "hex:ecf7e38f4f7cc81a45a0a1b449f5dbfe18db32ce"
+   }
+  },
+  {
+   "id": "java-d-04",
+   "change": "hex:62cc673d00ed64437fc787f85c8091f8357461da",
+   "parent": "hex:3caabb295779d25d157aa145848814b76a17cd41",
+   "question": "If a password comparison is requested for a stored credential name that does not exist, what will a script see in the output and exit status?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/security/alias/CredentialShell.java::CredentialShell.CheckCommand.execute"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/tools/CommandShell.java::CommandShell.run"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/security/alias/CredentialShell.java": "hex:45b5af36bbbf1abde748131cebc2a1c8de32340f",
+    "src/main/java/org/apache/hadoop/tools/CommandShell.java": "hex:25f79a63a233c2aad40d428a12f1c759a18d46bf"
+   }
+  },
+  {
+   "id": "java-d-05",
+   "change": "hex:b419c3a306d5b74c5a6d5873f5a7487838434a71",
+   "parent": "hex:66b0edf7d65e99ef6647dbb953fe65dc626ac328",
+   "question": "A text field accepts a list of assignments. Which separators and spacing are allowed, and which malformed entries cause the whole input to be rejected?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/util/StringUtils.java::StringUtils.getTrimmedStrings"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/util/StringUtils.java::StringUtils.getTrimmedStringsSplitByEquals"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/util/StringUtils.java::StringUtils.getTrimmedStringCollectionSplitByEquals"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/util/StringUtils.java": "hex:8d5c5519367da120d99c8f5b2fef089ec62f2096"
+   }
+  },
+  {
+   "id": "java-d-06",
+   "change": "hex:b8a390122fd7a1c2d5baebeb60d7509bc22a1790",
+   "parent": "hex:30aaad808acad193733293a6d39d1cb47e9a8e0b",
+   "question": "When a library uses the compatibility layer to remove a group of files, what comes back for individual failures, and how is an I/O exception delivered to the caller?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/io/wrappedio/WrappedIO.java::WrappedIO.bulkDelete_delete"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/util/functional/CallableRaisingIOE.java::CallableRaisingIOE.unchecked"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/io/wrappedio/WrappedIO.java": "hex:439f905355d4d4d47afed1307298aeedcbb77278",
+    "src/main/java/org/apache/hadoop/util/functional/CallableRaisingIOE.java": "hex:7b61c0e1866b85410a0c93e69a670851c2732167"
+   }
+  },
+  {
+   "id": "java-d-07",
+   "change": "hex:35e88705f70c55dda9f258a475eab3988a5addb0",
+   "parent": "hex:8d60333447c665b047063fd1c705dc74a1c7b10b",
+   "question": "A server thread is waiting for a new connection on a Unix socket. Why can ordinary shutdown wait for that thread, and how can the socket be released without waiting?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/net/unix/DomainSocket.java::DomainSocket.accept"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/net/unix/DomainSocket.java::DomainSocket.close"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/net/unix/DomainSocket.java": "hex:3edd349efba910fffc08227894314ae050c5dece"
+   }
+  },
+  {
+   "id": "java-d-08",
+   "change": "hex:36849dd7d444e263de0810a9b4989bc47f9c4d2e",
+   "parent": "hex:f1180b97126b89e82d540032dc308fd42191c1e1",
+   "question": "Which concurrent garbage collection activity is left out of the JVM’s collection counts and times, and how are the remaining per-collector measurements labeled?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/metrics2/source/JvmMetrics.java::JvmMetrics.getGcUsage"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/metrics2/source/JvmMetrics.java::JvmMetrics.getGcInfo"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/metrics2/source/JvmMetrics.java": "hex:89b7829cfb0e988940b4336ac3151b44bd2ed250"
+   }
+  },
+  {
+   "id": "java-d-09",
+   "change": "hex:c7d292ecd1078f72e234ae1e84e70d7ee280ad92",
+   "parent": "hex:10bd4ccfbfc9662e7ff389485c8b879247a54a00",
+   "question": "What permissions are applied to the temporary directory used to unpack a job archive? What happens if the filesystem offers neither of the permission models the launcher supports?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/util/RunJar.java::RunJar.createWorkDirectory"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/util/RunJar.java::RunJar.directoryPermissions"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/util/RunJar.java::RunJar.userOnly"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/util/RunJar.java": "hex:881dd2defc86f07478b75d632c9f2b454bb99a1b"
+   }
+  },
+  {
+   "id": "java-d-10",
+   "change": "hex:e6cf6e6d10bb2e8e4963e9e78d9c3ade3f0bf161",
+   "parent": "hex:0e81a54b1c858ca552629e819ad507fb306dbe63",
+   "question": "If a local scratch directory disappears while a process is running, what does the next write allocation do before checking free space? When it verifies that the destination is writable, which part of the requested path does it check?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/LocalDirAllocator.java::LocalDirAllocator.AllocatorPerContext.getLocalPathForWrite"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/LocalDirAllocator.java::LocalDirAllocator.AllocatorPerContext.createPath"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/fs/LocalDirAllocator.java": "hex:6808bdc59530a66f3806aba51a0af591224cf173"
+   }
+  },
+  {
+   "id": "java-d-11",
+   "change": "hex:e4532f224d496c766de2fa393f567e082d1288da",
+   "parent": "hex:150d61ffa7878aa4e184a7ad76bb7399ded4b57e",
+   "question": "When code asks which user it is running as, what makes the identity attached to the current execution usable? If it cannot be used, where does the fallback come from and when is it initialized?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/security/UserGroupInformation.java::UserGroupInformation.getCurrentUser"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/security/UserGroupInformation.java::UserGroupInformation.getLoginUser"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/security/UserGroupInformation.java": "hex:89943dc180ca19a5b8298903093d192333aa703f"
+   }
+  },
+  {
+   "id": "java-d-12",
+   "change": "hex:89102d624342e1860992b9927c15fd411cc067fc",
+   "parent": "hex:b527366956dc85f61b3e2a8bdddeb2c0e9fd2820",
+   "question": "When code enumerates filesystem statistics whose values are computed on demand, which thread performs the computation? How are those values evaluated and copied when saving a snapshot?",
+   "evidence": [
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/statistics/impl/EvaluatingStatisticsMap.java::EvaluatingStatisticsMap.entrySet"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/statistics/impl/EvaluatingStatisticsMap.java::EvaluatingStatisticsMap.forEach"
+    ],
+    [
+     "symbol:src/main/java/org/apache/hadoop/fs/statistics/impl/IOStatisticsBinding.java::IOStatisticsBinding.copyMap"
+    ]
+   ],
+   "files": {
+    "src/main/java/org/apache/hadoop/fs/statistics/impl/EvaluatingStatisticsMap.java": "hex:fc1ab9e2bdd2c68d75da1482c5f026fc5bb6f94c",
+    "src/main/java/org/apache/hadoop/fs/statistics/impl/IOStatisticsBinding.java": "hex:882648abd2059cad9751515437e551a3541d682a"
+   }
+  }
+ ]
+}

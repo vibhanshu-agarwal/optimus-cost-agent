@@ -638,6 +638,14 @@ def test_a_deliberately_bad_key_is_refused(tmp_path: Path, bad: dict[str, Any], 
     assert said in check_keys(cases, root, spent={f"{2:040x}"}, sealed=True)
 
 
+def test_a_tracked_key_marks_its_ids_as_hashes(tmp_path: Path) -> None:
+    raw = {"id": "a", "change": "hex:" + "1" * 40, "question": "q", "evidence": [["path:x.py"]], "files": {"x.py": "hex:" + "2" * 40}}
+    path = tmp_path / "keys.json"
+    path.write_text(json.dumps({"schema": m7_evaluate.KEYS_SCHEMA, "cases": [raw]}), encoding="utf-8")
+    [case] = m7_evaluate.load_cases(path, "java")
+    assert (case.cluster, dict(case.files)) == ("1" * 40, {"x.py": "2" * 40})
+
+
 def test_a_key_written_against_other_bytes_is_refused(tmp_path: Path) -> None:
     cases, root = _keys(tmp_path, _key(1, files={"shop/tax.py": "0" * 40}))
     assert check_keys(cases, root, spent=set(), sealed=True) == ["K1: shop/tax.py is not the file the key was written against"]
@@ -814,6 +822,9 @@ def test_the_key_check_reads_the_pinned_tree_and_knows_the_earlier_changes(tmp_p
         "1 of 2 questions in optimus",
         f"confirm-2: change {2:040x} was used before",
     ]
+    manifest["keys"]["confirm"] = bundle("confirm", 3, 4)
+    manifest["used"] = [f"hex:{4:040x}"]  # the merge of a commit that an earlier set names
+    assert m7_evaluate.check_set(manifest, "confirm", tmp_path) == [f"confirm-4: change {4:040x} was used before"]
 
 
 def test_both_repositories_are_timed_on_twenty_prompts_their_own_first() -> None:
