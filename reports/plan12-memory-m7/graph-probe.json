@@ -1,0 +1,2307 @@
+{
+ "plan": "12.22",
+ "task": 2,
+ "attempts": [
+  {
+   "started_at": "2026-12-25T18:46:24+00:00",
+   "verdict": "PASS",
+   "failures": [],
+   "unsound": [],
+   "fixtures": {
+    "java.json": "hex:dae35f156dc2310d9fad6c960f804bb60dc7eac10fe83c1664241113c20e5bc8",
+    "python.json": "hex:645dd07ffd1eea894c1f0ac6e3ec0890c14f24146be71df661158ddc670116d4"
+   },
+   "fixtures_checked_by": "Fable 5.2, reading only, on 2026-12-26, before the probe had run on either file",
+   "code": {
+    "tools/plan12_memory/m7_probe.py": "hex:85511ec14cb6a09d93e6e914231225a58dfc8763275f3de25487a3585808f811",
+    "src/context_engine/code_index.py": "hex:69f885090db27d2fcc3664e7884a37f5337a77b1a09db22d2229f82eea86321e",
+    "src/context_engine/context_pack.py": "hex:1732cc5474e2b8cb93319acfce88e9b9c421f6e14eae7aff411ffd50256c3d79",
+    "src/context_engine/retrieval.py": "hex:94408be551d7bac0e6eead1c0d0a5203f1793baf61d43df2395ae30ed72c8fde"
+   },
+   "python": "3.14.4",
+   "platform": "Windows-11-10.0.26300-SP0",
+   "network_calls": 0,
+   "limits": {
+    "snapshot files": {
+     "stopped": "files",
+     "given": 0
+    },
+    "snapshot bytes": {
+     "stopped": "bytes",
+     "given": 0
+    },
+    "snapshot time": {
+     "stopped": "time",
+     "given": 0
+    },
+    "walk nodes": {
+     "stopped": "nodes",
+     "given": 31
+    },
+    "walk edges": {
+     "stopped": "edges",
+     "given": 11
+    },
+    "walk time": {
+     "stopped": "time",
+     "given": 4
+    }
+   },
+   "languages": {
+    "java": {
+     "edges": [
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "docs/checkout.md",
+       3
+      ],
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       "docs/checkout.md",
+       4
+      ],
+      [
+       "import",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       6
+      ],
+      [
+       "import",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       3
+      ],
+      [
+       "import",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       3
+      ],
+      [
+       "import",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       3
+      ],
+      [
+       "member",
+       "module:com.acme.app",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.audit",
+       "audit/src/main/java/com/acme/audit/AuditLog.java",
+       "audit/src/main/java/com/acme/audit/AuditLog.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.pricing",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.pricing",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.text",
+       "shared-a/src/main/java/com/acme/text/Slug.java",
+       "shared-a/src/main/java/com/acme/text/Slug.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.text",
+       "shared-b/src/main/java/com/acme/text/Slug.java",
+       "shared-b/src/main/java/com/acme/text/Slug.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.web",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       1
+      ]
+     ],
+     "walks": [
+      {
+       "seed": "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       "reached": [
+        [
+         "app/src/main/java/com/acme/app/CheckoutService.java",
+         1
+        ],
+        [
+         "module:com.acme.web",
+         1
+        ],
+        [
+         "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+         2
+        ],
+        [
+         "pricing/src/main/java/com/acme/pricing/Rounding.java",
+         2
+        ],
+        [
+         "docs/checkout.md",
+         2
+        ],
+        [
+         "module:com.acme.app",
+         2
+        ]
+       ],
+       "inspected": 9
+      },
+      {
+       "seed": "audit/src/main/java/com/acme/audit/AuditLog.java",
+       "reached": [
+        [
+         "module:com.acme.audit",
+         1
+        ]
+       ],
+       "inspected": 2
+      }
+     ],
+     "cases": [
+      {
+       "id": "member-coupon",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ],
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 2091
+       },
+       "g1": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ],
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+          "DiscountPolicy"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+          "DiscountPolicy.memberDiscount"
+         ]
+        ],
+        "linked": [
+         [
+          "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+          "DiscountPolicy.memberDiscount"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 2407
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300,
+         1400,
+         1500,
+         1800,
+         1900,
+         2000
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1700,
+         1800,
+         1900,
+         2000,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "member-coupon-tight",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ]
+        ],
+        "over_budget": 1,
+        "tokens": 1176
+       },
+       "g1": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 1176
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300,
+         1400,
+         1500,
+         1800,
+         1900,
+         2000
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1700,
+         1800,
+         1900,
+         2000,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "rounding-users",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding.toCents"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 649
+       },
+       "g1": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.Totals"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding.toCents"
+         ]
+        ],
+        "linked": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 2631
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1000,
+         1200,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "audit-line",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog"
+         ],
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog.write"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 506
+       },
+       "g1": {
+        "shown": [
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog"
+         ],
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog.write"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 506
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": []
+       }
+      }
+     ],
+     "controls": [
+      {
+       "name": "new importer",
+       "earlier_facts": "changed",
+       "edges": 15,
+       "failures": []
+      },
+      {
+       "name": "renamed importer",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "deleted target",
+       "earlier_facts": "changed",
+       "edges": 10,
+       "failures": []
+      },
+      {
+       "name": "same-size edit",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "second owner",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "malformed importer",
+       "earlier_facts": "changed",
+       "edges": 11,
+       "failures": []
+      },
+      {
+       "name": "malformed possible owner",
+       "earlier_facts": "changed",
+       "edges": 12,
+       "failures": []
+      },
+      {
+       "name": "moved package",
+       "earlier_facts": "changed",
+       "edges": 12,
+       "failures": []
+      },
+      {
+       "name": "ignored target",
+       "earlier_facts": "changed",
+       "edges": 10,
+       "failures": []
+      },
+      {
+       "name": "binary document",
+       "earlier_facts": "changed",
+       "edges": 11,
+       "failures": []
+      },
+      {
+       "name": "folder alias",
+       "earlier_facts": "given",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "new secret file",
+       "earlier_facts": "given",
+       "edges": 13,
+       "failures": []
+      }
+     ],
+     "repeats": 30,
+     "snapshot_ms_max": 97.385,
+     "walk_ms_max": 0.045,
+     "failures": []
+    },
+    "python": {
+     "edges": [
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "src/shop/cart.py",
+       "docs/checkout.md",
+       3
+      ],
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "src/shop/pricing/tax.py",
+       "docs/checkout.md",
+       3
+      ],
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "src/shop/store.py",
+       "docs/checkout.md",
+       7
+      ],
+      [
+       "import",
+       "scripts/report.py",
+       "scripts/helpers.py",
+       "scripts/report.py",
+       1
+      ],
+      [
+       "import",
+       "scripts/report.py",
+       "src/shop/store.py",
+       "scripts/report.py",
+       2
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/pricing/__init__.py",
+       "src/shop/cart.py",
+       3
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/pricing/rules.py",
+       "src/shop/cart.py",
+       3
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/pricing/tax.py",
+       "src/shop/cart.py",
+       4
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/store.py",
+       "src/shop/cart.py",
+       18
+      ],
+      [
+       "import",
+       "src/shop/pricing/__init__.py",
+       "src/shop/pricing/rules.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ],
+      [
+       "import",
+       "src/shop/pricing/tax.py",
+       "src/shop/limits.py",
+       "src/shop/pricing/tax.py",
+       1
+      ],
+      [
+       "import",
+       "src/shop/store.py",
+       "src/shop/cart.py",
+       "src/shop/store.py",
+       3
+      ],
+      [
+       "member",
+       "module:plugins/common",
+       "plugins/common/text.py",
+       "plugins/common/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/common",
+       "src/common/text.py",
+       "src/common/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop",
+       "src/shop/cart.py",
+       "src/shop/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop",
+       "src/shop/limits.py",
+       "src/shop/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop",
+       "src/shop/store.py",
+       "src/shop/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop/pricing",
+       "src/shop/pricing/__init__.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop/pricing",
+       "src/shop/pricing/rules.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop/pricing",
+       "src/shop/pricing/tax.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ]
+     ],
+     "walks": [
+      {
+       "seed": "src/shop/cart.py",
+       "reached": [
+        [
+         "src/shop/pricing/__init__.py",
+         1
+        ],
+        [
+         "src/shop/pricing/rules.py",
+         1
+        ],
+        [
+         "src/shop/pricing/tax.py",
+         1
+        ],
+        [
+         "src/shop/store.py",
+         1
+        ],
+        [
+         "docs/checkout.md",
+         1
+        ],
+        [
+         "module:src/shop",
+         1
+        ],
+        [
+         "module:src/shop/pricing",
+         2
+        ],
+        [
+         "src/shop/limits.py",
+         2
+        ],
+        [
+         "scripts/report.py",
+         2
+        ]
+       ],
+       "inspected": 28
+      },
+      {
+       "seed": "src/shop/limits.py",
+       "reached": [
+        [
+         "src/shop/pricing/tax.py",
+         1
+        ],
+        [
+         "module:src/shop",
+         1
+        ],
+        [
+         "src/shop/cart.py",
+         2
+        ],
+        [
+         "docs/checkout.md",
+         2
+        ],
+        [
+         "module:src/shop/pricing",
+         2
+        ],
+        [
+         "src/shop/store.py",
+         2
+        ]
+       ],
+       "inspected": 9
+      }
+     ],
+     "cases": [
+      {
+       "id": "member-coupon",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 1157
+       },
+       "g1": {
+        "shown": [
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ],
+         [
+          "src/shop/pricing/rules.py",
+          "member_discount"
+         ]
+        ],
+        "linked": [
+         [
+          "src/shop/pricing/rules.py",
+          "member_discount"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 1329
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1300,
+         1400,
+         1500,
+         1600,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "member-coupon-tight",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ]
+        ],
+        "over_budget": 1,
+        "tokens": 771
+       },
+       "g1": {
+        "shown": [
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 771
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1300,
+         1400,
+         1500,
+         1600,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "rate-users",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "src/shop/limits.py",
+          "max_rate"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 420
+       },
+       "g1": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "src/shop/limits.py",
+          "max_rate"
+         ],
+         [
+          "src/shop/pricing/tax.py",
+          "add_tax"
+         ]
+        ],
+        "linked": [
+         [
+          "src/shop/pricing/tax.py",
+          "add_tax"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 614
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300,
+         1400,
+         1500,
+         1600,
+         1700,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "report-banner",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 409
+       },
+       "g1": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 409
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": []
+       }
+      }
+     ],
+     "controls": [
+      {
+       "name": "new importer",
+       "earlier_facts": "changed",
+       "edges": 22,
+       "failures": []
+      },
+      {
+       "name": "renamed importer",
+       "earlier_facts": "changed",
+       "edges": 20,
+       "failures": []
+      },
+      {
+       "name": "deleted target",
+       "earlier_facts": "changed",
+       "edges": 16,
+       "failures": []
+      },
+      {
+       "name": "same-size edit",
+       "earlier_facts": "changed",
+       "edges": 20,
+       "failures": []
+      },
+      {
+       "name": "second owner",
+       "earlier_facts": "changed",
+       "edges": 15,
+       "failures": []
+      },
+      {
+       "name": "malformed importer",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "shadowed submodule",
+       "earlier_facts": "changed",
+       "edges": 19,
+       "failures": []
+      },
+      {
+       "name": "ignored target",
+       "earlier_facts": "changed",
+       "edges": 17,
+       "failures": []
+      },
+      {
+       "name": "binary document",
+       "earlier_facts": "changed",
+       "edges": 17,
+       "failures": []
+      },
+      {
+       "name": "folder alias",
+       "earlier_facts": "given",
+       "edges": 20,
+       "failures": []
+      },
+      {
+       "name": "new secret file",
+       "earlier_facts": "given",
+       "edges": 20,
+       "failures": []
+      }
+     ],
+     "repeats": 30,
+     "snapshot_ms_max": 78.675,
+     "walk_ms_max": 0.076,
+     "failures": []
+    }
+   }
+  },
+  {
+   "started_at": "2026-12-25T18:48:00+00:00",
+   "verdict": "PASS",
+   "failures": [],
+   "unsound": [],
+   "fixtures": {
+    "java.json": "hex:dae35f156dc2310d9fad6c960f804bb60dc7eac10fe83c1664241113c20e5bc8",
+    "python.json": "hex:645dd07ffd1eea894c1f0ac6e3ec0890c14f24146be71df661158ddc670116d4"
+   },
+   "fixtures_checked_by": "Fable 5.2, reading only, on 2026-12-26, before the probe had run on either file",
+   "code": {
+    "tools/plan12_memory/m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
+    "src/context_engine/code_index.py": "hex:69f885090db27d2fcc3664e7884a37f5337a77b1a09db22d2229f82eea86321e",
+    "src/context_engine/context_pack.py": "hex:1732cc5474e2b8cb93319acfce88e9b9c421f6e14eae7aff411ffd50256c3d79",
+    "src/context_engine/retrieval.py": "hex:94408be551d7bac0e6eead1c0d0a5203f1793baf61d43df2395ae30ed72c8fde"
+   },
+   "python": "3.14.4",
+   "platform": "Windows-11-10.0.26300-SP0",
+   "network_calls": 0,
+   "limits": {
+    "snapshot files": {
+     "stopped": "files",
+     "given": 0
+    },
+    "snapshot bytes": {
+     "stopped": "bytes",
+     "given": 0
+    },
+    "snapshot time": {
+     "stopped": "time",
+     "given": 0
+    },
+    "walk nodes": {
+     "stopped": "nodes",
+     "given": 31
+    },
+    "walk edges": {
+     "stopped": "edges",
+     "given": 11
+    },
+    "walk time": {
+     "stopped": "time",
+     "given": 4
+    }
+   },
+   "languages": {
+    "java": {
+     "edges": [
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "docs/checkout.md",
+       3
+      ],
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       "docs/checkout.md",
+       4
+      ],
+      [
+       "import",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       6
+      ],
+      [
+       "import",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       3
+      ],
+      [
+       "import",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       3
+      ],
+      [
+       "import",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       3
+      ],
+      [
+       "member",
+       "module:com.acme.app",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       "app/src/main/java/com/acme/app/CheckoutService.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.audit",
+       "audit/src/main/java/com/acme/audit/AuditLog.java",
+       "audit/src/main/java/com/acme/audit/AuditLog.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.pricing",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.pricing",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       "pricing/src/main/java/com/acme/pricing/Rounding.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.text",
+       "shared-a/src/main/java/com/acme/text/Slug.java",
+       "shared-a/src/main/java/com/acme/text/Slug.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.text",
+       "shared-b/src/main/java/com/acme/text/Slug.java",
+       "shared-b/src/main/java/com/acme/text/Slug.java",
+       1
+      ],
+      [
+       "member",
+       "module:com.acme.web",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       1
+      ]
+     ],
+     "walks": [
+      {
+       "seed": "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+       "reached": [
+        [
+         "app/src/main/java/com/acme/app/CheckoutService.java",
+         1
+        ],
+        [
+         "module:com.acme.web",
+         1
+        ],
+        [
+         "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+         2
+        ],
+        [
+         "pricing/src/main/java/com/acme/pricing/Rounding.java",
+         2
+        ],
+        [
+         "docs/checkout.md",
+         2
+        ],
+        [
+         "module:com.acme.app",
+         2
+        ]
+       ],
+       "inspected": 9
+      },
+      {
+       "seed": "audit/src/main/java/com/acme/audit/AuditLog.java",
+       "reached": [
+        [
+         "module:com.acme.audit",
+         1
+        ]
+       ],
+       "inspected": 2
+      }
+     ],
+     "cases": [
+      {
+       "id": "member-coupon",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ],
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 2091
+       },
+       "g1": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ],
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+          "DiscountPolicy"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+          "DiscountPolicy.memberDiscount"
+         ]
+        ],
+        "linked": [
+         [
+          "pricing/src/main/java/com/acme/pricing/DiscountPolicy.java",
+          "DiscountPolicy.memberDiscount"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 2407
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300,
+         1400,
+         1500,
+         1800,
+         1900,
+         2000
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1700,
+         1800,
+         1900,
+         2000,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "member-coupon-tight",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ]
+        ],
+        "over_budget": 1,
+        "tokens": 1176
+       },
+       "g1": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 1176
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300,
+         1400,
+         1500,
+         1800,
+         1900,
+         2000
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1700,
+         1800,
+         1900,
+         2000,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "rounding-users",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding.toCents"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 649
+       },
+       "g1": {
+        "shown": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.Totals"
+         ],
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint"
+         ],
+         [
+          "app/src/main/java/com/acme/web/CheckoutEndpoint.java",
+          "CheckoutEndpoint.handle"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding"
+         ],
+         [
+          "pricing/src/main/java/com/acme/pricing/Rounding.java",
+          "Rounding.toCents"
+         ]
+        ],
+        "linked": [
+         [
+          "app/src/main/java/com/acme/app/CheckoutService.java",
+          "CheckoutService.checkoutTotal"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 2631
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1000,
+         1200,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "audit-line",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog"
+         ],
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog.write"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 506
+       },
+       "g1": {
+        "shown": [
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog"
+         ],
+         [
+          "audit/src/main/java/com/acme/audit/AuditLog.java",
+          "AuditLog.write"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 506
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": []
+       }
+      }
+     ],
+     "controls": [
+      {
+       "name": "new importer",
+       "earlier_facts": "changed",
+       "edges": 15,
+       "failures": []
+      },
+      {
+       "name": "renamed importer",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "deleted target",
+       "earlier_facts": "changed",
+       "edges": 10,
+       "failures": []
+      },
+      {
+       "name": "same-size edit",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "second owner",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "malformed importer",
+       "earlier_facts": "changed",
+       "edges": 11,
+       "failures": []
+      },
+      {
+       "name": "malformed possible owner",
+       "earlier_facts": "changed",
+       "edges": 12,
+       "failures": []
+      },
+      {
+       "name": "moved package",
+       "earlier_facts": "changed",
+       "edges": 12,
+       "failures": []
+      },
+      {
+       "name": "ignored target",
+       "earlier_facts": "changed",
+       "edges": 10,
+       "failures": []
+      },
+      {
+       "name": "binary document",
+       "earlier_facts": "changed",
+       "edges": 11,
+       "failures": []
+      },
+      {
+       "name": "folder alias",
+       "earlier_facts": "given",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "new secret file",
+       "earlier_facts": "given",
+       "edges": 13,
+       "failures": []
+      }
+     ],
+     "repeats": 30,
+     "snapshot_ms_max": 95.204,
+     "walk_ms_max": 0.059,
+     "failures": []
+    },
+    "python": {
+     "edges": [
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "src/shop/cart.py",
+       "docs/checkout.md",
+       3
+      ],
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "src/shop/pricing/tax.py",
+       "docs/checkout.md",
+       3
+      ],
+      [
+       "doc-path",
+       "docs/checkout.md",
+       "src/shop/store.py",
+       "docs/checkout.md",
+       7
+      ],
+      [
+       "import",
+       "scripts/report.py",
+       "scripts/helpers.py",
+       "scripts/report.py",
+       1
+      ],
+      [
+       "import",
+       "scripts/report.py",
+       "src/shop/store.py",
+       "scripts/report.py",
+       2
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/pricing/__init__.py",
+       "src/shop/cart.py",
+       3
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/pricing/rules.py",
+       "src/shop/cart.py",
+       3
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/pricing/tax.py",
+       "src/shop/cart.py",
+       4
+      ],
+      [
+       "import",
+       "src/shop/cart.py",
+       "src/shop/store.py",
+       "src/shop/cart.py",
+       18
+      ],
+      [
+       "import",
+       "src/shop/pricing/__init__.py",
+       "src/shop/pricing/rules.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ],
+      [
+       "import",
+       "src/shop/pricing/tax.py",
+       "src/shop/limits.py",
+       "src/shop/pricing/tax.py",
+       1
+      ],
+      [
+       "import",
+       "src/shop/store.py",
+       "src/shop/cart.py",
+       "src/shop/store.py",
+       3
+      ],
+      [
+       "member",
+       "module:plugins/common",
+       "plugins/common/text.py",
+       "plugins/common/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/common",
+       "src/common/text.py",
+       "src/common/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop",
+       "src/shop/cart.py",
+       "src/shop/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop",
+       "src/shop/limits.py",
+       "src/shop/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop",
+       "src/shop/store.py",
+       "src/shop/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop/pricing",
+       "src/shop/pricing/__init__.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop/pricing",
+       "src/shop/pricing/rules.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ],
+      [
+       "member",
+       "module:src/shop/pricing",
+       "src/shop/pricing/tax.py",
+       "src/shop/pricing/__init__.py",
+       1
+      ]
+     ],
+     "walks": [
+      {
+       "seed": "src/shop/cart.py",
+       "reached": [
+        [
+         "src/shop/pricing/__init__.py",
+         1
+        ],
+        [
+         "src/shop/pricing/rules.py",
+         1
+        ],
+        [
+         "src/shop/pricing/tax.py",
+         1
+        ],
+        [
+         "src/shop/store.py",
+         1
+        ],
+        [
+         "docs/checkout.md",
+         1
+        ],
+        [
+         "module:src/shop",
+         1
+        ],
+        [
+         "module:src/shop/pricing",
+         2
+        ],
+        [
+         "src/shop/limits.py",
+         2
+        ],
+        [
+         "scripts/report.py",
+         2
+        ]
+       ],
+       "inspected": 28
+      },
+      {
+       "seed": "src/shop/limits.py",
+       "reached": [
+        [
+         "src/shop/pricing/tax.py",
+         1
+        ],
+        [
+         "module:src/shop",
+         1
+        ],
+        [
+         "src/shop/cart.py",
+         2
+        ],
+        [
+         "docs/checkout.md",
+         2
+        ],
+        [
+         "module:src/shop/pricing",
+         2
+        ],
+        [
+         "src/shop/store.py",
+         2
+        ]
+       ],
+       "inspected": 9
+      }
+     ],
+     "cases": [
+      {
+       "id": "member-coupon",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 1157
+       },
+       "g1": {
+        "shown": [
+         [
+          "docs/checkout.md",
+          "Checkout"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ],
+         [
+          "src/shop/pricing/rules.py",
+          "member_discount"
+         ]
+        ],
+        "linked": [
+         [
+          "src/shop/pricing/rules.py",
+          "member_discount"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 1329
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1300,
+         1400,
+         1500,
+         1600,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "member-coupon-tight",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ]
+        ],
+        "over_budget": 1,
+        "tokens": 771
+       },
+       "g1": {
+        "shown": [
+         [
+          "scripts/report.py",
+          "report"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart"
+         ],
+         [
+          "src/shop/cart.py",
+          "Cart.checkout_total"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 771
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200,
+         300,
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         1300,
+         1400,
+         1500,
+         1600,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "rate-users",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "src/shop/limits.py",
+          "max_rate"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 420
+       },
+       "g1": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "src/shop/limits.py",
+          "max_rate"
+         ],
+         [
+          "src/shop/pricing/tax.py",
+          "add_tax"
+         ]
+        ],
+        "linked": [
+         [
+          "src/shop/pricing/tax.py",
+          "add_tax"
+         ]
+        ],
+        "displaced": [],
+        "tokens": 614
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": [
+         400,
+         500,
+         600,
+         700,
+         800,
+         900,
+         1000,
+         1100,
+         1200,
+         1300,
+         1400,
+         1500,
+         1600,
+         1700,
+         1800,
+         1900,
+         2000,
+         2100,
+         2200,
+         2300,
+         2400,
+         2500,
+         2600,
+         2700,
+         2800,
+         2900,
+         3000
+        ]
+       }
+      },
+      {
+       "id": "report-banner",
+       "stopped": null,
+       "g0": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ]
+        ],
+        "over_budget": 0,
+        "tokens": 409
+       },
+       "g1": {
+        "shown": [
+         [
+          "scripts/helpers.py",
+          "banner"
+         ],
+         [
+          "scripts/report.py",
+          "report"
+         ]
+        ],
+        "linked": [],
+        "displaced": [],
+        "tokens": 409
+       },
+       "sweep": {
+        "g0_over_budget_at": [
+         200
+        ],
+        "displaced_at": [],
+        "required_lost_at": [],
+        "linked_at": []
+       }
+      }
+     ],
+     "controls": [
+      {
+       "name": "new importer",
+       "earlier_facts": "changed",
+       "edges": 22,
+       "failures": []
+      },
+      {
+       "name": "renamed importer",
+       "earlier_facts": "changed",
+       "edges": 20,
+       "failures": []
+      },
+      {
+       "name": "deleted target",
+       "earlier_facts": "changed",
+       "edges": 16,
+       "failures": []
+      },
+      {
+       "name": "same-size edit",
+       "earlier_facts": "changed",
+       "edges": 20,
+       "failures": []
+      },
+      {
+       "name": "second owner",
+       "earlier_facts": "changed",
+       "edges": 15,
+       "failures": []
+      },
+      {
+       "name": "malformed importer",
+       "earlier_facts": "changed",
+       "edges": 13,
+       "failures": []
+      },
+      {
+       "name": "shadowed submodule",
+       "earlier_facts": "changed",
+       "edges": 19,
+       "failures": []
+      },
+      {
+       "name": "ignored target",
+       "earlier_facts": "changed",
+       "edges": 17,
+       "failures": []
+      },
+      {
+       "name": "binary document",
+       "earlier_facts": "changed",
+       "edges": 17,
+       "failures": []
+      },
+      {
+       "name": "folder alias",
+       "earlier_facts": "given",
+       "edges": 20,
+       "failures": []
+      },
+      {
+       "name": "new secret file",
+       "earlier_facts": "given",
+       "edges": 20,
+       "failures": []
+      }
+     ],
+     "repeats": 30,
+     "snapshot_ms_max": 93.248,
+     "walk_ms_max": 0.055,
+     "failures": []
+    }
+   }
+  }
+ ],
+ "verdict": "PASS"
+}
