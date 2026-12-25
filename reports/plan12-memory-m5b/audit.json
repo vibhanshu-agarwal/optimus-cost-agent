@@ -1,6 +1,20 @@
 {
  "information_only": {
   "about": "Runs after attempt 3 on the registered targets. They answer 'does the verdict hang on this choice' and are not gate results.",
+  "readings": [
+   {
+    "about": "Which bases were masked, and why",
+    "text": "Java's import and declared-type bases and Python's declared-type basis were masked for having fewer than 100 scored sites, not for a wrong row. With no basis masked, Java passes gate (c) at 21.5% and still misses gate (b) at 58.98%; Python misses gate (c) at 8.5%. The verdict does not hang on the mask."
+   },
+   {
+    "about": "Known limitation: empty files",
+    "text": "FilePolicy.read refuses a 0-byte file as excluded.empty, and the resolver counts every refused file as unread. _pytest/_py/__init__.py is 0 bytes, so all 200 Python answers say other uses may exist. The warning is wrong there, because an empty file holds no use. It makes 2 sites ambiguous and moves no gate. A product would meet it in most Python projects."
+   },
+   {
+    "about": "What gate (d) counts as a complete scan",
+    "text": "A timed run is complete when no limit stopped it; a refused file does not count against it. The Optimus timing runs had 0 unread, 0 unparsed and 0 unlisted paths, so the stricter reading also gives 76 of 80."
+   }
+  ],
   "runs": [
    {
     "change": "the oracle's other output (another hash seed)",
