@@ -13,6 +13,26 @@
    {
     "about": "What gate (d) counts as a complete scan",
     "text": "A timed run is complete when no limit stopped it; a refused file does not count against it. The Optimus timing runs had 0 unread, 0 unparsed and 0 unlisted paths, so the stricter reading also gives 76 of 80."
+   },
+   {
+    "about": "One Java use is counted twice",
+    "text": "The Java oracle writes two rows for the type in an anonymous class creation. 12 places in the corpus have two rows, and one is a sampled use: AbstractFormatCache at time/FastDateFormat.java:104. Java has 1,023 distinct sampled uses, not 1,024. Recall is 55.9% either way. The registered files are left as they are."
+   },
+   {
+    "about": "The runs that count sites lost to an unread supertype",
+    "text": "These runs turn every site the resolver marked as lost to an unread supertype into a resolved one, then score as registered. The label is slightly too wide. The resolver also calls a supertype unread when it read the type but its own binding is in doubt, as with ToStringStyle inside ToStringStyle.java (9 sites with that reason text). At ToStringStyle.java:386 the readable type declares the name too. So at least one of the 354 Java sites is not lost only to an unread type. The script is not in the repository, so these figures cannot be reproduced from it. No gate uses them."
+   },
+   {
+    "about": "Small resolver flaws, left as scored",
+    "text": "One Python use (_pytest/assertion/__init__.py:233) gets a false circular-import reason and stays unresolved. The resolver also lists an ambiguous row where every candidate is another declaration and one is in doubt, such as Streams.of at tuple/ImmutablePair.java:85. That costs reply bytes and no score. Neither moves a gate. Correct both if this work is reopened."
+   },
+   {
+    "about": "Part of the Python oracle is the implementer's own scope walk",
+    "text": "mypy records no expression for a name in a type position, so the oracle binds those names by walking mypy's symbol tables. 410 of the 838 sampled Python uses are of this form. A mistake shared with the resolver could hide a wrong row there. The hand check and the Fable review found none, and it cannot turn a miss into a pass."
+   },
+   {
+    "about": "Two hand edits in the attempts ledger",
+    "text": "Attempt 1's commit id was given its git: prefix by hand, because the secret scan refuses a bare id. Attempt 2's note was written by hand, because the run was stopped. No other field of either attempt was edited."
    }
   ],
   "runs": [
