@@ -274,7 +274,7 @@ def check_controls(manifest: Mapping[str, Any], scratch: Path) -> dict[str, Any]
 
 @contextmanager
 def workers() -> Iterator[ProcessPoolExecutor]:
-    """Two processes with hash seed 0. mypy infers one class of `_pytest/capture.py` in one of two ways depending on that seed, and seed 0
+    """Two processes that run this module, `m5b_probe`, with hash seed 0. mypy infers one class of `_pytest/capture.py` in one of two ways depending on that seed, and seed 0
     gives the registered output."""
     before = os.environ.get("PYTHONHASHSEED")
     os.environ["PYTHONHASHSEED"] = "0"

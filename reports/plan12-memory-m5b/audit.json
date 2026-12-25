@@ -1,0 +1,99 @@
+{
+ "information_only": {
+  "about": "Runs after attempt 3 on the registered targets. They answer 'does the verdict hang on this choice' and are not gate results.",
+  "runs": [
+   {
+    "change": "the oracle's other output (another hash seed)",
+    "false_resolved": 0,
+    "gained": 14,
+    "gates": {
+     "a": true,
+     "b": true,
+     "c": false
+    },
+    "language": "python",
+    "use_recall": 0.7616
+   },
+   {
+    "change": "sites lost only to an unread supertype counted as resolved",
+    "false_resolved": 0,
+    "gained": 17,
+    "gates": {
+     "a": true,
+     "b": true,
+     "c": false
+    },
+    "language": "python",
+    "use_recall": 0.7936
+   },
+   {
+    "change": "sites lost only to an unread supertype counted as resolved",
+    "false_resolved": 0,
+    "gained": 43,
+    "gates": {
+     "a": true,
+     "b": true,
+     "c": true
+    },
+    "language": "java",
+    "use_recall": 0.8535
+   }
+  ]
+ },
+ "java": {
+  "attempt": 3,
+  "by": "Claude Opus 5.6, implementer, by hand",
+  "rows": {
+   "org/apache/commons/lang3/ArrayUtils.java::ArrayUtils.max0 org/apache/commons/lang3/ArrayUtils.java:2475:21": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/ArrayUtils.java::ArrayUtils.max0 org/apache/commons/lang3/ArrayUtils.java:8172:18": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/ArrayUtils.java::ArrayUtils.max0 org/apache/commons/lang3/ArrayUtils.java:8298:18": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/ArrayUtils.java::ArrayUtils.max0 org/apache/commons/lang3/ArrayUtils.java:8361:18": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/ArrayUtils.java::ArrayUtils.max0 org/apache/commons/lang3/ArrayUtils.java:8678:18": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/ArrayUtils.java::ArrayUtils.removeAll org/apache/commons/lang3/ArrayUtils.java:5553:21": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/CharSequenceUtils.java::CharSequenceUtils.toCharArray org/apache/commons/lang3/StringUtils.java:1109:49": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/builder/IDKey.java::IDKey org/apache/commons/lang3/builder/HashCodeBuilder.java:121:41": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/builder/ReflectionToStringBuilder.java::ReflectionToStringBuilder.setUpToClass org/apache/commons/lang3/builder/ReflectionToStringBuilder.java:585:13": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/function/Suppliers.java::Suppliers org/apache/commons/lang3/ObjectUtils.java:1367:29": "right: the file's own import binds the name to that declaration",
+   "org/apache/commons/lang3/math/NumberUtils.java::NumberUtils.createBigDecimal org/apache/commons/lang3/math/NumberUtils.java:1730:12": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/reflect/TypeLiteral.java::TypeLiteral org/apache/commons/lang3/reflect/TypeLiteral.java:107:14": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/reflect/TypeLiteral.java::TypeLiteral org/apache/commons/lang3/reflect/TypeLiteral.java:107:38": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/stream/Streams.java::Streams.of org/apache/commons/lang3/ObjectUtils.java:682:23": "right: ObjectUtils imports lang3.stream.Streams, not the older lang3.Streams of its own package",
+   "org/apache/commons/lang3/stream/Streams.java::Streams.of org/apache/commons/lang3/stream/Streams.java:627:15": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "org/apache/commons/lang3/text/StrLookup.java::StrLookup org/apache/commons/lang3/text/StrSubstitutor.java:290:13": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/text/StrLookup.java::StrLookup org/apache/commons/lang3/text/StrSubstitutor.java:330:32": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/text/StrLookup.java::StrLookup org/apache/commons/lang3/text/StrSubstitutor.java:868:14": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/text/StrMatcher.java::StrMatcher org/apache/commons/lang3/text/StrSubstitutor.java:162:52": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "org/apache/commons/lang3/time/DateUtils.java::DateUtils.truncate org/apache/commons/lang3/time/DateUtils.java:1709:39": "right: the enclosing class declares the member, and no readable supertype declares it"
+  },
+  "sound": true,
+  "why": "Each drawn use was read in its file, with the import, package or enclosing class that binds it, and with same-named classes looked for (lang3.Streams against the imported lang3.stream.Streams). All 20 bind to the declaration the oracle named. No disagreement existed."
+ },
+ "python": {
+  "attempt": 3,
+  "by": "Claude Opus 5.6, implementer, by hand",
+  "rows": {
+   "_pytest/_code/code.py::ReprExceptionInfo _pytest/reports.py:681:49": "right: the file's own import binds the name to that declaration",
+   "_pytest/_code/code.py::getfslineno _pytest/mark/structures.py:64:18": "right: the file's own import binds the name to that declaration",
+   "_pytest/_code/source.py::Source.getstatementrange _pytest/_code/source.py:98:26": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "_pytest/_py/path.py::LocalPath._ensuresyspath _pytest/_py/path.py:1117:17": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "_pytest/assertion/compare_text.py::_diff_text _pytest/raises.py:506:16": "right: the file's own import binds the name to that declaration",
+   "_pytest/capture.py::FDCaptureBase _pytest/capture.py:581:16": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/junitxml.py::LogXML _pytest/junitxml.py:426:32": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/junitxml.py::LogXML _pytest/junitxml.py:85:54": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/junitxml.py::_NodeReporter.write_captured_output _pytest/junitxml.py:249:17": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "_pytest/main.py::Session _pytest/runner.py:44:29": "right: the file's own import binds the name to that declaration",
+   "_pytest/mark/expression.py::TokenType _pytest/mark/expression.py:185:19": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/mark/expression.py::TokenType _pytest/mark/expression.py:192:16": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/mark/expression.py::TokenType _pytest/mark/expression.py:208:14": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/pytester.py::HookRecorder.getfailures _pytest/pytester.py:415:20": "right: the enclosing class declares the member, and no readable supertype declares it",
+   "_pytest/raises.py::backquote _pytest/raises.py:333:26": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/raises.py::backquote _pytest/raises.py:334:28": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/runner.py::SetupState _pytest/main.py:47:27": "right: the file's own import binds the name to that declaration",
+   "_pytest/stash.py::StashKey _pytest/stash.py:79:31": "right: the name's own file or package holds the one declaration in scope, or a type named there owns the member",
+   "_pytest/stash.py::StashKey _pytest/threadexception.py:34:4": "right: the file's own import binds the name to that declaration",
+   "_pytest/warning_types.py::PytestRemovedIn10Warning _pytest/deprecated.py:50:4": "right: the file's own import binds the name to that declaration"
+  },
+  "sound": true,
+  "why": "Each drawn use was read in its file, with the import, class or definition that binds it. All 20 bind to the declaration the oracle named. No disagreement existed. The oracle has one known instability: mypy types `SysCaptureBase` in _pytest/capture.py one of two ways, by hash seed; the registered output is the one of seed 0."
+ }
+}
