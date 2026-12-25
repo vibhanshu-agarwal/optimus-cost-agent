@@ -8905,6 +8905,38 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m7_evaluate:Stack.peak_mib:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): AST overmatch: this reads the store's memory statistics; nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_screening_measures_every_change_alone_and_one_combination",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:_save:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): the evaluation's report and manifest: question ids, counts, timings and digests, with no question or source text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_clean_baseline_sets_the_lookup_counts_and_keeps_every_attempt",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:_save:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): the evaluation's report and manifest: question ids, counts, timings and digests, with no question or source text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_clean_baseline_sets_the_lookup_counts_and_keeps_every_attempt",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): verdicts and counts, or what is wrong with an answer key, for the person running the tool.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_clean_baseline_sets_the_lookup_counts_and_keeps_every_attempt",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m7_probe:_lay_out:text_file_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.22 probe): a made-up project's fixed text, in the probe's own scratch folder.",
