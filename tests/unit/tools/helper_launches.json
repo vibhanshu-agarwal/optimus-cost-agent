@@ -736,6 +736,47 @@
     "git"
    ]
   },
+  "tools/plan12_memory/m5b_java_oracle.py::extract": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "java"
+   ],
+   "reached_by": [
+    "tests/unit/tools/test_plan12_memory_m5b_probe.py"
+   ]
+  },
+  "tools/plan12_memory/m5b_probe.py::_measure": {
+   "launches": 1,
+   "verdict": "closure_clear",
+   "entries": [
+    "tools.plan12_memory.m5b_measure"
+   ]
+  },
+  "tools/plan12_memory/m5b_probe.py::git": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
+  "tools/plan12_memory/m5b_probe.py::toolchain": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "java"
+   ]
+  },
+  "tools/plan12_memory/m5b_probe.py::workers": {
+   "launches": 1,
+   "verdict": "closure_clear",
+   "entries": [
+    "tools.plan12_memory.m5b_probe"
+   ],
+   "reached_by": [
+    "tests/unit/tools/test_plan12_memory_m5b_probe.py"
+   ]
+  },
   "tools/plan12_memory/m6_evaluate.py::_git": {
    "launches": 1,
    "verdict": "non_python",

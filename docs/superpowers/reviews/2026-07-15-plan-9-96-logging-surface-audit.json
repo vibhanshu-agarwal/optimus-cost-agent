@@ -8791,6 +8791,118 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/redis/test_runtime.py::test_native_reports_are_whole_text_values_that_expire",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_java_oracle:extract:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the list of source paths the compiler reads, in the caller's scratch folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_javac_binds_overloads_inherited_calls_and_labels",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_measure:controls:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the fixed source texts of the named controls, in the caller's scratch folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_named_controls_pass_and_a_careless_resolver_fails_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_measure:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): one query's counts and timings, or the named controls' results, for the parent process.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_named_controls_pass_and_a_careless_resolver_fails_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_measure:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): one query's counts and timings, or the named controls' results, for the parent process.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_named_controls_pass_and_a_careless_resolver_fails_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:_save:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the probe's report: selectors, positions, counts and timings over public corpora and this repository.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_verdict_waits_for_a_hand_check_of_every_selected_row",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:_save:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the probe's report: selectors, positions, counts and timings over public corpora and this repository.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_verdict_waits_for_a_hand_check_of_every_selected_row",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:canonical:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): canonical bytes for a digest; nothing is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:check_controls:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the registered selectors the controls ask, in the caller's scratch folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_named_controls_pass_and_a_careless_resolver_fails_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:check_controls:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the registered selectors the controls ask, in the caller's scratch folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_named_controls_pass_and_a_careless_resolver_fails_them",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the manifest: selectors, digests, seed and tool versions.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): a digest, a verdict or a fixed message for the person running the tool.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:main:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): the manifest: selectors, digests, seed and tool versions.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:probe:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): an attempt's outcome for the person running the tool.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_a_changed_pin_stops_the_probe_and_the_attempt_is_kept",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m5b_probe:time_tree:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.21 probe): why a timed child failed, cut to 500 characters, in the report; the child reads only the named corpus.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_verdict_waits_for_a_hand_check_of_every_selected_row",
+      "evidence_tier": "unit"
     }
   ]
 }
