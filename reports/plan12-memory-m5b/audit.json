@@ -12,7 +12,7 @@
    },
    {
     "about": "What gate (d) counts as a complete scan",
-    "text": "A timed run is complete when no limit stopped it; a refused file does not count against it. The 76 Optimus runs that met the limit had 0 unread, 0 unparsed and 0 unvisited files, so the stricter reading gives the same result. The timing records do not keep the count of folders that could not be listed. A separate listing of the same tree after the probe gave 0."
+    "text": "A timed run is complete when no limit stopped it; a refused file does not count against it. The 76 Optimus runs that met the limit had 0 unread, 0 unparsed and 0 unvisited files, so counting refused files against a run gives the same result. The timing records do not keep the count of folders that could not be listed. A separate listing of the same tree after the probe gave 0, which does not prove that none was skipped during a timed run."
    },
    {
     "about": "One Java use is counted twice",
@@ -44,7 +44,7 @@
    },
    {
     "about": "Two SEARCH lines scored more kindly than the plan says",
-    "text": "The plan leaves a target's own definition lines out of SEARCH scoring. The registered rules and scorer count such a line as a hit when it also has a bound use. This touches Fraction.java:35 and _pytest/_code/code.py:599. By the Codex review's count, both benefit figures stay the same without them."
+    "text": "The plan leaves a target's own definition lines out of SEARCH scoring. The registered scorer checks for a hit first, so it counts such a line when it also has a bound use. The registered rules list both conditions without an order. This touches Fraction.java:35 and _pytest/_code/code.py:599. By the Codex review's count, both benefit figures stay the same without them."
    }
   ],
   "runs": [
@@ -123,7 +123,7 @@
     "place": "_pytest/_code/code.py:504",
     "refs": "resolved, basis lexical, scored right and in fact wrong",
     "target": "_pytest/_code/code.py::ExceptionInfo.type",
-    "truth": "builtins.type, by mypy's own recorded type and its lookup rule"
+    "truth": "builtins.type, by mypy's lookup rule and the source; mypy kept no type at this place"
    },
    {
     "oracle": "the property ExceptionInfo.type",
@@ -177,6 +177,6 @@
    "_pytest/warning_types.py::PytestRemovedIn10Warning _pytest/deprecated.py:50:4": "right: the file's own import binds the name to that declaration"
   },
   "sound": false,
-  "why": "Each drawn use was read in its file, with the import, class or definition that binds it. All 20 bind to the declaration the oracle named. No disagreement existed. The oracle has one known instability: mypy types `SysCaptureBase` in _pytest/capture.py one of two ways, by hash seed; the registered output is the one of seed 0. The Codex review then found a defect the draw had missed, so this oracle is not sound. mypy lets a name in a class body reach the class's own attribute only in statements after that attribute's definition. The oracle's scope walk for names in type positions leaves that rule out, and the resolver makes the same mistake, so the two agreed on wrong rows. Compared with the types mypy itself recorded, the walk is wrong at 33 places: `type` in ExceptionInfo (5), `str` in LineMatcher (27) and `list` in WarningsRecorder (1), each of which means the builtin. Only ExceptionInfo.type is in the sample."
+  "why": "Each drawn use was read in its file, with the import, class or definition that binds it. All 20 bind to the declaration the oracle named. No disagreement existed. The oracle has one known instability: mypy types `SysCaptureBase` in _pytest/capture.py one of two ways, by hash seed; the registered output is the one of seed 0. The Codex review then found a defect the draw had missed, so this oracle is not sound. mypy lets a name in a class body reach the class's own method or property only in statements after its definition (it allows some forward references to nested types and aliases). The oracle's scope walk for names in type positions leaves that rule out, and the resolver makes the same mistake, so the two agreed on wrong rows. The walk is wrong at 33 places. The types mypy itself recorded show 32 of them; it kept no type for _pytest/_code/code.py:504, where its lookup rule and the source show the last one: `type` in ExceptionInfo (5), `str` in LineMatcher (27) and `list` in WarningsRecorder (1), each of which means the builtin. Only ExceptionInfo.type is in the sample."
  }
 }
