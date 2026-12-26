@@ -109,22 +109,31 @@ def test_unusable_modules_get_attributable_reasons() -> None:
         "pom.xml": pom(
             "com.acme:parent:1",
             packaging="pom",
-            modules="<module>ok</module><module>secret</module><module>latin</module><module>../outside</module><module>gone</module><module>ci</module>",
+            modules=(
+                "<module>ok</module><module>secret</module><module>latin</module><module>../outside</module>"
+                "<module>gone</module><module>ci/reactor.xml</module><module>unneeded/../dup/reactor.xml</module>"
+            ),
         ),
         "ok/pom.xml": pom(":ok:", parent="com.acme:parent:1"),
         "secret/pom.xml": pom(":secret:", parent="com.acme:parent:1"),
         "latin/pom.xml": b'<?xml version="1.0" encoding="ISO-8859-1"?><project><artifactId>caf\xe9</artifactId></project>',
-        "ci/pom.xml": pom("com.acme:ci:${revision}"),
+        "ci/reactor.xml": pom("com.acme:ci:${revision}"),
+        "dup/reactor.xml": pom("com.acme:ok:1"),
     }
-    selection = select_module(Files(files, refused={"secret/pom.xml": "denied"}))
+    reader = Files(files, refused={"secret/pom.xml": "denied"})
+    selection = select_module(reader)
     assert selection.status == "selected" and selection.module is not None and selection.module.selector == "ok"
     assert dict(selection.stops) == {
         "secret/pom.xml": "denied",
         "latin/pom.xml": "pom_unsupported_encoding",
         "../outside": "denied_path",
         "gone/pom.xml": "missing",
-        "ci/pom.xml": "unresolved_identity",
+        "ci/reactor.xml": "unresolved_identity",
+        "dup/reactor.xml": "duplicate_identity",
     }
+    assert reader.read == ["pom.xml", "ok/pom.xml", "secret/pom.xml", "latin/pom.xml", "gone/pom.xml", "ci/reactor.xml", "dup/reactor.xml"]
+    assert selection.options == ("ok",)
+    assert selection.reactor_directories == ("", "ci", "dup", "gone", "latin", "ok", "secret")
 
 
 def test_an_unreadable_root_and_an_aggregator_without_modules() -> None:
