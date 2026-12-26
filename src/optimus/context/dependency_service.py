@@ -1559,15 +1559,19 @@ class DependencySession:
         here: set[str] = set()
         elsewhere: dict[str, str] = {}
         for name in names:
+            package, _, simple_name = name.rpartition(".")
+            exact_type = (package, simple_name)
             for key, by_version in sorted(read.items()):
                 used = next(iter(selected.get(key, ()))) if len(selected.get(key, ())) == 1 else None
                 facts = by_version.get(used) if used is not None else None
                 if facts is None:
                     continue
                 if (held := named_type(name, facts.classes)) is not None:
-                    if ".".join(held) == name:
+                    if held == exact_type:
                         here.add(name)
-                elif not part_read(facts) and (others := sorted(v for v, f in by_version.items() if named_type(name, f.classes))):
+                elif not part_read(facts) and (
+                    others := sorted(version for version, archive in by_version.items() if named_type(name, archive.classes) == exact_type)
+                ):
                     elsewhere[name] = f"{':'.join(key)} {used}, the estimated version, does not have it; {', '.join(others)} does"
         return here, {name: where for name, where in elsewhere.items() if name not in here}
 
