@@ -10,9 +10,9 @@ budget L, and when V fits L the pack keeps the exact legacy selection and only a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from optimus_model_policy.registry import CACHE_WRITE_INPUT_MULTIPLIER
 
@@ -28,6 +28,11 @@ class BudgetPolicy:
     ceiling: int  # the pack's budget_tokens: legacy's whole budget, or C
     target: int | None  # T; None under legacy
     legacy: int | None = None  # Plan 12.15: L, the floor and anchor a model-aware pack keeps; None under legacy (its ceiling is L)
+    extra_signatures: int = 0  # Plan 12.22 v2: tokens of one-line entries added to the finished pack; no entry sets it, so 0 is what ships
+
+    def record(self) -> dict[str, Any]:
+        """The manifest's row. One without added entries stays exactly the row it was."""
+        return {name: value for name, value in asdict(self).items() if value or name != "extra_signatures"}
 
 
 def _share(usable_input: int) -> int:

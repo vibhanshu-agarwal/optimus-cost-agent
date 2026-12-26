@@ -689,12 +689,17 @@ class MemorySession:
         return self._foreground()
 
 
-def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None, int | None]:
+def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> tuple[int, int | None, int | None, int]:
     """The pack's budget, soft target and legacy floor (Plans 12.14, 12.15): the route's own, computed once before preparation; without
-    one, M1's legacy budget."""
+    one, M1's legacy budget. Last, the one-line entries added to the finished pack (Plan 12.22 v2): a model-aware ceiling already
+    bounds them, and a legacy budget grows by no more than the share of the input leaves."""
+    share = int(usable_input_tokens * PACK_SHARE)
     if pack_budget is None:
-        return min(int(usable_input_tokens * PACK_SHARE), PACK_MAX_TOKENS), None, None
-    return pack_budget.ceiling, pack_budget.target, pack_budget.legacy
+        return min(share, PACK_MAX_TOKENS), None, None, 0
+    extra = pack_budget.extra_signatures
+    if pack_budget.target is None:
+        extra = max(min(extra, share - pack_budget.ceiling), 0)
+    return pack_budget.ceiling, pack_budget.target, pack_budget.legacy, extra
 
 
 class MemoryTurn:
@@ -753,7 +758,7 @@ class MemoryTurn:
         self._legacy = None  # every return below is this preparation's own; none may retry with an earlier one's legacy pack
         policy = self._session.policy
         policy.forget_ignore_files()
-        budget, target, legacy = pack_limits(pack_budget, usable_input_tokens)
+        budget, target, legacy, extra = pack_limits(pack_budget, usable_input_tokens)
         if self.dependencies is not None:
             # Plan 12.17 Task 4: the automatic dependency section is rendered once, within the smaller of its own caps and this
             # allowance, and charged once here; the whole-request guard then sees it in every request it fits.
@@ -771,7 +776,7 @@ class MemoryTurn:
             diagnostics = rank_ambiguity(diagnostics, task, self._session.hints_for(self._scope), listed)  # the same listing (#701)
             selected = self._select(diagnostics)  # in main's one foreground scope, through the editor's buffers (Codex shape 1, F8)
         first, answered = self._prepare(
-            selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path
+            selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, extra, chosen, overview_path
         )
         if task == selection_text or first.blocking_stop_reason is None or not answered:
             return first  # #555 I1: a turn that succeeds on main is main's; without the index, today's selection already did #555
@@ -792,7 +797,19 @@ class MemoryTurn:
             # the prompt alone as the query, the kept files as named paths: a fresh thread naming them (Codex delta round, 97fd0f2);
             # an index that does not answer still gives today's selection the whole text, so it does #555 itself
             second, answered = self._attempt(
-                run_id, task, selection_text, (*own, *kept), model_id, estimate, budget, target, legacy, chosen, overview_path, query=task
+                run_id,
+                task,
+                selection_text,
+                (*own, *kept),
+                model_id,
+                estimate,
+                budget,
+                target,
+                legacy,
+                extra,
+                chosen,
+                overview_path,
+                query=task,
             )
             if not answered:
                 return second  # the index stopped answering: today's selection did #555 itself over the same text
@@ -801,7 +818,7 @@ class MemoryTurn:
         if self._cancelled():
             return first
         # a fresh thread's turn: the prompt's own references, and the prompt alone as the query (Codex shape 1, F4)
-        final, _answered = self._attempt(run_id, task, task, own, model_id, estimate, budget, target, legacy, chosen, overview_path)
+        final, _answered = self._attempt(run_id, task, task, own, model_id, estimate, budget, target, legacy, extra, chosen, overview_path)
         left_out = (*dropped, *(HistoryOmission(path, "not_attached", resolved=True) for path in history))
         return final if final.blocking_stop_reason is not None else self._with_omissions(final, left_out)  # known before the pack
 
@@ -833,6 +850,7 @@ class MemoryTurn:
         budget: int,
         target: int | None,
         legacy: int | None,
+        extra: int,
         chosen: BudgetPolicy,
         overview_path: str | None,
         query: str | None = None,
@@ -841,7 +859,20 @@ class MemoryTurn:
         with self._session.foreground():
             selected = self._select(diagnostics)
         return self._prepare(
-            selected, run_id, task, selection_text, diagnostics, model_id, estimate, budget, target, legacy, chosen, overview_path, query
+            selected,
+            run_id,
+            task,
+            selection_text,
+            diagnostics,
+            model_id,
+            estimate,
+            budget,
+            target,
+            legacy,
+            extra,
+            chosen,
+            overview_path,
+            query,
         )
 
     def _select(self, diagnostics: tuple[WorkspaceReferenceDiagnostic, ...]) -> WorkspaceContextResult | tuple[str, ...]:
@@ -865,6 +896,7 @@ class MemoryTurn:
         budget: int,
         target: int | None,
         legacy: int | None,
+        extra: int,
         chosen: BudgetPolicy,
         overview_path: str | None,
         query: str | None = None,
@@ -875,7 +907,7 @@ class MemoryTurn:
         policy = self._session.policy
         required = selected
         retrieval, pack = self._retrieve(
-            selection_text if query is None else query, required, estimate, budget, task, target, overview_path, legacy
+            selection_text if query is None else query, required, estimate, budget, task, target, overview_path, legacy, extra
         )
         if retrieval.state != "ok" or pack is None:
             return self._today(task=selection_text, retrieval=retrieval, prompt=task, policy=chosen), False
@@ -979,6 +1011,7 @@ class MemoryTurn:
         target: int | None = None,
         overview_path: str | None = None,
         legacy: int | None = None,
+        extra: int = 0,
     ) -> tuple[Retrieval, Pack | None]:
         query = text[:_QUERY_CHARS]
         symbols = named_symbols(task)
@@ -997,6 +1030,7 @@ class MemoryTurn:
                     target_tokens=target,
                     overview_path=overview_path,
                     legacy_tokens=legacy,
+                    extra_signature_tokens=extra,
                 )
             # The wait below is outside: the worker gives way to a busy turn, so it could not do this repair while one was waiting for it.
             if not pack.stale_paths or attempt == _RECONCILE_ATTEMPTS or self._cancelled():
@@ -1017,7 +1051,7 @@ class MemoryTurn:
             "retrieval": {"state": retrieval.state, "channels": dict(retrieval.channels)},
         }
         if policy is not None:  # no pack was built, but the turn's budget policy is still its own (Codex CP2 A3)
-            self.manifest["config"] = {"budget_policy_version": POLICY_VERSION, "budget_policy": asdict(policy)}
+            self.manifest["config"] = {"budget_policy_version": POLICY_VERSION, "budget_policy": policy.record()}
         self._session.write_manifest(self._run_id, self.manifest)
         return (
             WorkspaceContextResult(**{**vars(result), "text": f"{result.text}\n{line}" if result.text else line})
@@ -1099,7 +1133,7 @@ class MemoryTurn:
                 "pack_share": PACK_SHARE,
                 "pack_max_tokens": PACK_MAX_TOKENS,
                 "budget_policy_version": POLICY_VERSION,
-                "budget_policy": asdict(policy),
+                "budget_policy": policy.record(),
             },
             "retrieval": {
                 "state": retrieval.state,
