@@ -3,7 +3,7 @@
 Every question is asked of the real session over a real index of its own tree, through the real route, and scored on the pack the product
 would send: today's (B), and the same with more one-line entries (E). `screen` compares them on the known questions and freezes E on a clear
 gain, and `confirm` opens the sealed questions once, after everything that needs none of them. `memory` measures peak memory alone and opens
-nothing. No model call is possible: only this machine may be connected to, and the Gateway's upstream is an unroutable local address. Reports
+nothing. `delivery` sends the known questions through the product as it ships and compares that with what was frozen. No model call is possible: only this machine may be connected to, and the Gateway's upstream is an unroutable local address. Reports
 carry counts, digests and question ids, never source text or a sealed question.
 """
 
@@ -20,13 +20,14 @@ import re
 import socket
 import statistics
 import subprocess
+import sys
 import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol
@@ -47,12 +48,14 @@ from tools.plan12_memory.contracts import GoldenCase
 from tools.plan12_memory.m1_evaluate import CachedEmbedder, materialize, meets, parse_evidence
 from tools.plan12_memory.m1_scale import _note
 from tools.plan12_memory.m2b_evaluate import RESUME_SECONDS
+from tools.plan12_memory.m7_delivery import Product, differences, moved_by_upgrade, opened, other_turns, side
 from tools.plan12_memory.m7_probe import digest
-from tools.plan12_memory.m7_search import FUSED_DEPTH, Held, Prepared, Profile, dropped, explicit, prepare
+from tools.plan12_memory.m7_search import FUSED_DEPTH, Held, Prepared, Profile, chat_request, dropped, explicit, prepare
 
 PLAN: Final = "2026-12-25-plan-12-22-memory-m7-probe-and-search-implementation_v2.md"
 MODEL: Final = "anthropic/claude-haiku-5.5"
 SETUPS: Final = {"B": 0, "E": 8192}  # what ships, and the tokens of one-line entries added to it
+FROZEN: Final = BudgetPolicy("model-aware", 32_768, 19_660, 16_384, SETUPS["E"])  # E on Haiku 5.5 as measured, whatever ships now
 REPOSITORIES: Final = ("java", "optimus")
 PROFILES: Final = ("haiku", "legacy")
 CASES: Final = {"screen": {"java": 12, "optimus": 87}, "confirm": {"java": 30, "optimus": 30}}
@@ -355,9 +358,14 @@ class Bench(Protocol):
     def peak_mib(self, work: Callable[[], object]) -> float: ...
 
 
+class Shipping(Bench, Protocol):
+    product: Product
+
+
 Rows = dict[str, dict[str, dict[str, dict[str, Any]]]]  # by profile, setup and question
 PASSES: Final = 3
 COLD_STARTS: Final = 5
+OTHER_PROMPTS: Final = 5  # of the timing prompts, in each repository, for every kind of turn the questions do not cover
 
 
 def _ready(tree: Tree, profile: Profile, *, timed: bool = False) -> MemorySession:
@@ -394,9 +402,14 @@ def _by_tree(bench: Bench, cases: Sequence[Case]) -> Iterator[tuple[Tree, list[C
         yield bench.tree(repo, snapshot or None), group
 
 
-def _ask(bench: Bench, cases: Sequence[Case], ready: Mapping[str, MemorySession] | None = None) -> tuple[Rows, list[str]]:
+Ship = Callable[[Case, Tree, MemorySession, Held, Prepared], Prepared]
+
+
+def _ask(
+    bench: Bench, cases: Sequence[Case], ready: Mapping[str, MemorySession] | None = None, ship: Ship | None = None
+) -> tuple[Rows, list[str]]:
     """Every question with both packs, on one ranking each, and the requirements no search could meet. `ready` holds sessions on the pinned
-    trees that are past their first turn."""
+    trees that are past their first turn. With `ship`, Haiku's larger result is what that sent, not what was prepared."""
     rows: Rows = {profile: {name: {} for name in SETUPS} for profile in bench.profiles}
     absent: list[str] = []
     for tree, group in _by_tree(bench, cases):
@@ -406,6 +419,8 @@ def _ask(bench: Bench, cases: Sequence[Case], ready: Mapping[str, MemorySession]
             held: Held = {}
             for key, profile in bench.profiles.items():
                 both = {name: prepare(session.turn(), case.task, profile, extra, held) for name, extra in SETUPS.items()}
+                if ship is not None and key == "haiku":
+                    both["E"] = ship(case, tree, session, held, both["E"])
                 for name, prepared in both.items():
                     rows[key][name][case.case_id] = _row(case, prepared, tree)
                 if not both["E"].retried:  # the smaller pack that is sent then may show less, and is scored on what it shows
@@ -547,8 +562,8 @@ def memory(bench: Bench, prompts: Mapping[str, Sequence[str]]) -> dict[str, Any]
     highest: dict[str, float] = {}
     for repo in REPOSITORIES:
         _peaks(bench, _ready(bench.tree(repo), bench.profiles["legacy"], timed=True), prompts[repo], highest)
-    grew = round(highest["E"] - highest["B"], 1)
-    gate = {"value": grew, "limit": MEMORY_MIB, "passes": grew <= MEMORY_MIB}
+    grew = highest["E"] - highest["B"]
+    gate = {"value": round(grew, 3), "limit": MEMORY_MIB, "passes": grew <= MEMORY_MIB}
     return {"verdict": "PASS" if gate["passes"] else "MISS", "gates": {"memory": gate}, "missing": [], "memory_mib": highest}
 
 
@@ -673,6 +688,48 @@ def confirm(bench: Bench, open_keys: Callable[[], Sequence[Case]], *, prompts: M
     return _compare("confirm", cases, _ask(bench, cases, ready), resources)
 
 
+def deliver(
+    bench: Shipping, cases: Sequence[Case], *, prompts: Mapping[str, Sequence[str]], earlier: Rows | None, upgrade: Sequence[str]
+) -> dict[str, Any]:
+    """The marks once more, on what the shipped product really sends, and that this is the frozen setting: the same bytes, rows, file hashes
+    and retries. `earlier` is the screening's rows, for what moved since; rankings can move with the store (#944), so that is not judged."""
+    if bench.profiles["haiku"].budget != FROZEN:
+        raise Refused("refused: the shipped budget is not the frozen one")
+    otherwise: list[str] = []
+
+    def ship(case: Case, tree: Tree, session: MemorySession, held: Held, measured: Prepared) -> Prepared:
+        sent = bench.product.send(session.turn(), tree.root, case.task, held=held).prepared
+        request = "" if measured.refused else chat_request(session.turn(), case.task, measured.text)
+        if wrong := differences(replace(measured, text=request), sent):
+            otherwise.append(f"{case.case_id}: {', '.join(wrong)}")
+        return sent
+
+    asked = _ask(bench, cases, ship=ship)
+    others = {}
+    for repo in REPOSITORIES:
+        tree = bench.tree(repo)
+        others[repo] = other_turns(bench.product, _ready(tree, bench.profiles["haiku"]), tree.root, prompts[repo][:OTHER_PROMPTS], FROZEN)
+    result = _compare("screen", cases, asked, _resources(bench, prompts))
+    for name, found in (
+        ("questions not sent as frozen", len(otherwise)),
+        ("other turns not sent as frozen", sum(len(row["wrong"]) for by_kind in others.values() for row in by_kind.values())),
+        ("an earlier index not used as it was", len(upgrade)),
+        ("other models given the added room", len(added_elsewhere())),
+    ):
+        result["gates"][name] = {"value": found, "limit": 0, "passes": found == 0}
+    passed = all(row["passes"] for row in result["gates"].values())
+    now = asked[0]["haiku"]
+    return {
+        **result,
+        "verdict": "INCONCLUSIVE" if result["missing"] else "PASS" if passed else "MISS",
+        "sent_otherwise": otherwise,
+        "other_turns": others,
+        "upgrade": list(upgrade),
+        "moved_since_screen": earlier
+        and {name: sorted(case for case, row in now[name].items() if row["met"] != earlier["haiku"][name][case]["met"]) for name in SETUPS},
+    }
+
+
 # --- custody ----------------------------------------------------------------------------------------------------------------
 
 
@@ -681,12 +738,23 @@ class Refused(SystemExit):
 
 
 def code() -> dict[str, str]:
-    """What was measured with: this harness, and the product tree it drives."""
+    """What was measured with: every file of this harness in use, and the product tree it drives."""
     here = Path(__file__).resolve().parent
-    names = ("m1_evaluate.py", "m1_scale.py", "m7_evaluate.py", "m7_probe.py", "m7_search.py")
+    used = {Path(module.__file__) for module in list(sys.modules.values()) if getattr(module, "__file__", None)}
+    names = sorted(path.name for path in used if path.parent == here and path.name != "__init__.py")
     changed = _git_out(here.parents[1], "status", "--porcelain", "--", "src")
     product = "changed since the commit" if changed else "hex:" + _git_out(here.parents[1], "rev-parse", "HEAD:src")
     return {**{name: digest(here / name) for name in names}, "src": product}
+
+
+def uncommitted(repository: Path) -> str:
+    return _git_out(repository, "status", "--porcelain", "--", "src", "tools")
+
+
+def changed_since_frozen(manifest: Mapping[str, Any], repository: Path) -> list[str]:
+    """The product files that are not what was measured, for a reader to check that they only switch it on."""
+    frozen = manifest["frozen"]["code"]["src"].removeprefix("hex:")
+    return _git_out(repository, "diff", "--name-only", frozen, "HEAD:src").splitlines()
 
 
 def _git_out(repository: Path, *arguments: str) -> str:
@@ -797,6 +865,14 @@ def shipped_profiles() -> dict[str, Profile]:
     }
 
 
+def added_elsewhere() -> list[str]:
+    """The other models of the shipped registry that would get added entries. ADR-069 gives them to one."""
+    snapshot = trusted_snapshot()
+    assert snapshot is not None
+    budgets = {name: row.context_budget for name, row in snapshot.policy.models.items() if name != MODEL}
+    return sorted(name for name, budget in budgets.items() if budget is not None and budget.extra_signature_tokens)
+
+
 def timing_prompts(cases: Sequence[Case]) -> dict[str, list[str]]:
     """Java has twelve spent questions, so the other repository's fill its twenty: how long a turn takes does not hang on the answer."""
     return {repo: [case.task for case in sorted(cases, key=lambda case: case.repo != repo)][:PROMPTS] for repo in REPOSITORIES}
@@ -817,6 +893,8 @@ def _lay_out(manifest: Mapping[str, Any], repo: str, snapshot: str, repository: 
 class Stack:
     """The released Redis, a real Gateway in front of it, and one index line per repository, moved from tree to tree as a branch moves."""
 
+    product: Product  # only the delivery phase opens one
+
     def __init__(self, manifest: Mapping[str, Any], repository: Path, cleanup: ExitStack) -> None:
         config = manifest["stack"]
         self._manifest, self._repository, self._config = manifest, repository, config
@@ -831,9 +909,17 @@ class Stack:
                 capture_output=True,
                 check=False,
             )
-        root, memory, _password, self._client, self._gateway, self._settings, shipped = m1_scale._provision(
+        root, memory, password, self._client, self._gateway, self._settings, shipped = m1_scale._provision(
             {**config, "release_prefix": OWN}, repository, self._work, cleanup=cleanup
         )
+        self._root = root
+        self._store = {
+            "port": memory.port,
+            "user": memory.user,
+            "password": password,
+            "resource": memory.resource,
+            "secret": m1_scale._SECRET,
+        }
         self._raw = FastembedEmbedder(
             root, memory.embedding, directory=shipped["embedding"]["artifact_directory"], threads=config["embedding_threads"]
         )
@@ -916,16 +1002,33 @@ class Stack:
             return sum(process.memory_info().rss for process in processes) + self._client.info("memory")["used_memory_rss"]
 
         samples = sample_while(together, work)
-        peak = round(max(samples) / 1048576, 1)
+        peak = max(samples) / 1048576  # judged as read: rounding first could turn a miss into a pass
         self.sampled.append({"readings": len(samples), "peak_mib": peak})
         return peak
+
+    def upgraded(self, case: Case, prompts: Sequence[str]) -> dict[str, Any]:
+        """The code from before the change publishes this store's first index, this code uses it, and then the earlier code does again."""
+        before = self._work / "before"
+        materialize(self._repository, self._manifest["before"].removeprefix("hex:"), before, branch="before")
+        options = {
+            "manifest": self._manifest,
+            "repository": str(self._repository),
+            "work": str(self._work),
+            "config": str(self._root),
+            "store": self._store,
+            "repo": case.repo,
+            "snapshot": case.snapshot or _pinned(self._manifest, case.repo),
+            "prompts": list(prompts),
+        }
+        sides = [side(source, options) for source in (before, self._repository, before)]
+        return {"from": self._manifest["before"], "sides": sides, "wrong": moved_by_upgrade(*sides)}
 
     def store(self) -> dict[str, Any]:
         return m1_scale._redis_facts(self._client, self._config["container"])
 
 
 def _report(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": "plan12-memory-m7.search.v1", "attempts": []}
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": f"plan12-memory-m7.{path.stem}.v1", "attempts": []}
 
 
 def _record(path: Path, attempt: Mapping[str, Any]) -> None:
@@ -939,7 +1042,10 @@ def _record(path: Path, attempt: Mapping[str, Any]) -> None:
 
 def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str, Any]:
     """One attempt, on record before it starts and whatever becomes of it."""
-    out = repository / manifest["report"]
+    if uncommitted(repository):
+        raise Refused("refused: src or tools changed since the commit")
+    screened = repository / manifest["report"]
+    out = screened.with_name("delivery.json") if phase == "delivery" else screened
     if phase == "confirm":
         may_confirm(manifest, _report(out)["attempts"], repository)
     m1_scale._require_psutil()
@@ -952,6 +1058,7 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
         "started": began.isoformat(timespec="seconds"),
         "head": "hex:" + _git_out(repository, "rev-parse", "HEAD"),
         "code": code(),
+        "manifest": identity(manifest),
         "machine": {"platform": platform.platform(), "python": platform.python_version(), "processors": os.cpu_count()},
         "sources": manifest["sources"],
         "keys": manifest["keys"],
@@ -981,6 +1088,13 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
                 result = screen(stack, spent, prompts=timing_prompts(spent))
             elif phase == "memory":
                 result = memory(stack, timing_prompts(spent))
+            elif phase == "delivery":
+                attempt["src_changed_since_frozen"] = changed_since_frozen(manifest, repository)
+                attempt["upgrade"] = upgrade = stack.upgraded(spent[0], timing_prompts(spent)[spent[0].repo][:OTHER_PROMPTS])
+                stack.product = cleanup.enter_context(opened())
+                complete = [row for row in _report(screened)["attempts"] if (row["phase"], row["state"]) == ("screen", "complete")]
+                earlier = complete[-1]["result"]["rows"] if complete else None
+                result = deliver(stack, spent, prompts=timing_prompts(spent), earlier=earlier, upgrade=upgrade["wrong"])
             else:
                 result = confirm(stack, open_keys, prompts=timing_prompts(spent))
             if attempt["outside_connections"]:
@@ -1017,7 +1131,7 @@ def _save(path: Path, value: object) -> None:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="m7_evaluate")
-    parser.add_argument("--phase", choices=("keys", "screen", "confirm", "memory"), required=True)
+    parser.add_argument("--phase", choices=("keys", "screen", "confirm", "memory", "delivery"), required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--set", choices=("development", "confirm"), default="confirm", help="which answer keys the keys phase checks")
     options = parser.parse_args(arguments)
@@ -1042,7 +1156,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             manifest["frozen"] = frozen
             print(f"frozen as {identity(frozen)}")
         _save(options.manifest, manifest)
-    return 0
+    return int(options.phase == "delivery" and result["verdict"] != "PASS")
 
 
 if __name__ == "__main__":

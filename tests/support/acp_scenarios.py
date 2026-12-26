@@ -14,6 +14,8 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
   "set_config": {"key", "value"}, and for a prompt:
     "answers": [optionId | "kind:<option kind>"...]  the turn's permission requests, in order; none means it must ask
                none; "kind:allow_once" picks the request's option of that kind (an option id that carries a fresh nonce),
+    "pad_to": characters  (optional): the runner pads the prompt to this length, so that the request nears the model's limit
+               (Plan 12.22 v2),
     "capture": {name: regex}  (optional) the first group of the regex's first match in this turn's text, for later
                steps: a later prompt or expected text may say {{name}} (an id the agent made up, such as an episode id),
     "cancel": "on_permission" | "in_model_call" | "in_dependency_read"  (optional; in_model_call needs exactly one
@@ -69,6 +71,7 @@ SCENARIOS = (
     "memory_m5a",
     "memory_m5a_late",
     "memory_m6",
+    "memory_m7",
     "quoted_paths",
     "slash_commands",
     "stub_sequences",
@@ -88,6 +91,7 @@ ANSWER = "answer"
 EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace", "no_trace")
 TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture", "setup_refusal"})
 MAX_TIMEOUT_MS = 5_400_000  # 90 minutes: A2's real wait past a 3,590-second run deadline, with margin
+MAX_PADDED = 229_376  # Haiku 5.5's usable input, at a token per byte
 CONTROL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
@@ -266,7 +270,7 @@ def _prompt_problems(
     """One prompt step's problems; counts its calls into `called` (the script positions they take)."""
     expect = step.get("expect")
     if (
-        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline", "write_before_answer"}
+        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline", "write_before_answer", "pad_to"}
         or not isinstance(step.get("prompt"), str)
         or not isinstance(expect, dict)
     ):
@@ -278,6 +282,8 @@ def _prompt_problems(
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
     if step.get("cancel") == "in_dependency_read" and (fixture is None or not {"hold", "hold_open_seconds"} & set(fixture)):
         problems.append("an in_dependency_read cancel needs the scenario's fixture to hold a request")
+    if "pad_to" in step and not (type(step["pad_to"]) is int and 0 < step["pad_to"] <= MAX_PADDED):
+        problems.append(f"pad_to is a whole number of characters up to {MAX_PADDED}")
     if "answer_after_run_deadline" in step:
         after = step["answer_after_run_deadline"]
         if not (type(after) in (int, float) and 0 < after <= 60) or not step.get("answers") or fixture is None:

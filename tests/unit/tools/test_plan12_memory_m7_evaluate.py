@@ -563,7 +563,7 @@ def test_a_reading_that_fails_beside_the_work_is_not_a_small_peak() -> None:
 
 @pytest.mark.usefixtures("small")
 @pytest.mark.parametrize(
-    "peaks, grew, verdict", [([500.0, 510.0, 900.0, 1092.0], 192.0, "PASS"), ([500.0, 510.0, 900.0, 1092.1], 192.1, "MISS")]
+    "peaks, grew, verdict", [([500.0, 510.0, 900.0, 1092.0], 192.0, "PASS"), ([500.0, 510.0, 900.0, 1092.03125], 192.031, "MISS")]
 )
 def test_memory_alone_is_judged_on_the_highest_peak_of_each_pack(root: Path, peaks: list[float], grew: float, verdict: str) -> None:
     bench = Bench(root)
@@ -806,6 +806,7 @@ def ready(tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     monkeypatch.setattr(m7_evaluate, "Stack", Stack)
     monkeypatch.setattr(m1_scale, "_require_psutil", lambda: None)
+    monkeypatch.setattr(m7_evaluate, "uncommitted", lambda _repository: "")
     monkeypatch.setattr(m7_evaluate, "CASES", {stage: {"optimus": 2} for stage in ("screen", "confirm")})
     monkeypatch.setattr(m7_evaluate, "SETUPS", {"B": 0, "E": 400})
     cart = [["symbol:src/shop/cart.py::save_cart"], ["symbol:src/shop/pricing.py::list_price"]]

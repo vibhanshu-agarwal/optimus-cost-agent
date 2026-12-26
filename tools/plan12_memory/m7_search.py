@@ -7,12 +7,13 @@ fit the model is measured on the pack the product would send instead."""
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
 from context_engine.retrieval import Ranked, Retrieval, Retriever
 from optimus.agent.prompts import build_indexed_chat_input
+from optimus.context.assembly import STATE_HEADER
 from optimus.context.context_budget import BudgetPolicy
 from optimus.context.memory_session import MemoryTurn, named_symbols
 
@@ -71,10 +72,22 @@ class OneAnswer:
         return self.last
 
 
+# what a conversation without earlier turns carries; the delivery check compares it with what is really sent
+NO_HISTORY: Final = f"{STATE_HEADER}\nView: exact turns: none; summarized turns: none; omitted turns: none."
+
+
 def chat_request(turn: MemoryTurn, task: str, text: str) -> str:
     """A Chat turn's first request, as the runner builds it for a new conversation."""
     return build_indexed_chat_input(
-        task, workspace_context=text, conversation_envelope="", repo_map=turn.repo_map(), index_results="", tools_enabled=True
+        task, workspace_context=text, conversation_envelope=NO_HISTORY, repo_map=turn.repo_map(), index_results="", tools_enabled=True
+    )
+
+
+def shown_in(manifest: Mapping[str, Any]) -> tuple[Shown, ...]:
+    return tuple(
+        Shown(row["path"], row["symbol"] if row["kind"] == "symbol" else None, row["file_hash"], row["disclosure"], row["start_line"])
+        for row in manifest.get("selected", ())
+        if row["disclosure"] != "omitted"
     )
 
 
@@ -109,14 +122,9 @@ def prepare(turn: MemoryTurn, task: str, profile: Profile, extra: int = 0, held:
             turn.record_fit_retry()
     total = time.perf_counter() - started
     manifest = turn.manifest if blocked is None else {}
-    shown = tuple(
-        Shown(row["path"], row["symbol"] if row["kind"] == "symbol" else None, row["file_hash"], row["disclosure"], row["start_line"])
-        for row in manifest.get("selected", ())
-        if row["disclosure"] != "omitted" and not refused
-    )
     return Prepared(
         "" if refused else text,
-        shown,
+        () if refused else shown_in(manifest),
         0 if refused else manifest.get("budget", {}).get("tokens", 0),
         blocked,
         manifest.get("retrieval", {}).get("generation"),

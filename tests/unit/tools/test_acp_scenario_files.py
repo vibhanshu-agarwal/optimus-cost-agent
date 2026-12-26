@@ -85,6 +85,8 @@ def _broken(change) -> dict:
             id="unknown-expect-key",
         ),
         pytest.param(lambda s: s["steps"][0]["expect"].update(files=None), "files maps", id="files-null"),
+        pytest.param(lambda s: s["steps"][0].update(pad_to=300_000), "pad_to is", id="padded-past-any-request"),
+        pytest.param(lambda s: s["steps"][0].update(pad_to=True), "pad_to is", id="pad-not-a-number"),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"d/": None, "e/": "text"}), "files maps", id="directory-with-text"),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"f.py": "<dir>"}), "files maps", id="file-as-directory"),
         pytest.param(
@@ -176,6 +178,14 @@ def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:
 )
 def test_reserved_model_labels_read_the_model_the_agent_names(text, label, model) -> None:
     assert named_model(text, label) == model
+
+
+def test_a_padded_prompt_is_sound_and_the_runner_pads_it() -> None:
+    """Plan 12.22 v2 Task 11: a prompt long enough that only the smaller pack still fits beside it."""
+    local = copy.deepcopy(SOUND)
+    local["steps"][0]["pad_to"] = 200_000
+    assert scenario_problems(local["name"], local) == []
+    assert "pad(fill(step.prompt), step.pad_to)" in (FIXTURE / "runner.mjs").read_text(encoding="utf-8")
 
 
 def test_every_scenario_file_is_valid_json_with_steps() -> None:
