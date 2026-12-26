@@ -1625,6 +1625,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.mcp.client_disposition:ClientMcpDisposition._trust_lookup_finished:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "AST overmatch. Future.exception() marks the read failure as observed without passing it to a logger or to the event loop's exception handler.",
+      "sanitizer": "Future exception retrieval without diagnostic export",
+      "test_node": "tests/unit/acp/test_session_new_mcp_refusals.py::test_session_new_cancels_running_and_waiting_lookups_without_publishing_sessions",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.mcp.client_disposition:ClientMcpDisposition._resolve_server:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: sdk_adapter.open(...) opens an MCP transport through ClientMcpSdkAdapter; the broad AST heuristic falsely name-flags this method call as file_open, but the path performs no file I/O or diagnostic persistence.",

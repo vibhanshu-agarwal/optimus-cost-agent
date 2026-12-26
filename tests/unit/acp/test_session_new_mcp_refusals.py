@@ -356,6 +356,148 @@ async def test_a_prompt_sent_again_renews_once_the_review_channel_has_closed(age
     assert not state.suspended and len(agent.runner.requests) == 1
 
 
+async def test_session_new_cancels_running_and_waiting_lookups_without_publishing_sessions(
+    agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    release = threading.Event()
+    read = agent.keyring.get_password
+    calls: list[str] = []
+    workers: list[threading.Thread] = []
+    loop_failures: list[dict[str, Any]] = []
+    monkeypatch.setattr(loop, "call_exception_handler", loop_failures.append)
+
+    def controlled_read(service: str, key: str) -> str | None:
+        if service == ClientMcpDurableStore.service_name:
+            name = key.split(":")[2]
+            calls.append(name)
+            workers.append(threading.current_thread())
+            if name == "running":
+                loop.call_soon_threadsafe(entered.set)
+                if release.wait(5):
+                    raise RuntimeError(_PLANTED)  # a late credential-store failure after cancellation
+        return read(service, key)
+
+    monkeypatch.setattr(agent.keyring, "get_password", controlled_read)
+    running = asyncio.create_task(agent.new_session({**_SERVER, "name": "running"}))
+    queued: asyncio.Task[dict[str, Any]] | None = None
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        assert not running.done()
+        running.cancel()
+        await asyncio.sleep(0)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(running), 2)
+        assert not agent.sessions._sessions
+
+        queued = asyncio.create_task(agent.new_session({**_SERVER, "name": "waiting"}))
+        # Permission resolves immediately. Once the provisional session exists and has yielded, the read is waiting.
+        await asyncio.sleep(0)
+        assert not queued.done() and agent.sessions._sessions
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(queued), 2)
+        assert not agent.sessions._sessions
+    finally:
+        release.set()
+        await asyncio.gather(*(task for task in (running, queued) if task is not None), return_exceptions=True)
+    assert "result" in await asyncio.wait_for(agent.new_session({**_SERVER, "name": "next"}), 5)
+    assert calls == ["running", "next"]
+    assert workers[0] is workers[1] and workers[0] is not threading.current_thread()
+    assert [record for record in caplog.records if record.name == "optimus.acp.spec"] == []
+    assert not loop_failures
+    assert (await asyncio.to_thread(agent.runtime.close)).complete
+    assert not workers[0].is_alive()
+
+
+async def test_runtime_close_joins_a_cancelled_pending_trust_lookup(agent: _Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = asyncio.get_running_loop()
+    read_entered = asyncio.Event()
+    supervisor_closed = asyncio.Event()
+    release = threading.Event()
+    workers: list[threading.Thread] = []
+    read = agent.keyring.get_password
+    close_supervisor = agent.runtime.supervisor.close
+
+    def blocked_read(service: str, key: str) -> str | None:
+        if service == ClientMcpDurableStore.service_name:
+            workers.append(threading.current_thread())
+            loop.call_soon_threadsafe(read_entered.set)
+            assert release.wait(5), "test did not release the credential read"
+        return read(service, key)
+
+    def observed_supervisor_close() -> None:
+        close_supervisor()
+        loop.call_soon_threadsafe(supervisor_closed.set)
+
+    monkeypatch.setattr(agent.keyring, "get_password", blocked_read)
+    request = asyncio.create_task(agent.new_session())
+    closing = None
+    try:
+        await asyncio.wait_for(read_entered.wait(), 5)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(request), 2)
+        assert not agent.sessions._sessions
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(agent.runtime.supervisor, "close", observed_supervisor_close)
+            closing = asyncio.create_task(asyncio.to_thread(agent.runtime.close))
+            await asyncio.wait_for(supervisor_closed.wait(), 5)
+            done, _ = await asyncio.wait((closing,), timeout=0.05)
+            assert not done, "runtime close returned while the cancelled read was still held"
+            assert len(workers) == 1 and workers[0].is_alive()
+    finally:
+        release.set()
+        await asyncio.gather(request, return_exceptions=True)
+        if closing is not None:
+            await closing
+    assert closing is not None and closing.result().complete
+    assert not workers[0].is_alive()
+
+
+async def test_live_session_new_lookups_serialize_under_approval_lock_contention(agent: _Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ("first", "second", "third")
+    loop = asyncio.get_running_loop()
+    first_entered = asyncio.Event()
+    release_first = threading.Event()
+    timeline: list[tuple[str, str]] = []
+    read = ClientMcpDurableStore.read
+    holder = agent.other_process()
+
+    def observed_read(
+        store: ClientMcpDurableStore, workspace_digest: str, name: str, identity_fingerprint: str
+    ) -> ClientMcpDurableRecord | None:
+        timeline.append(("begin", name))
+        try:
+            if len(timeline) == 1:
+                loop.call_soon_threadsafe(first_entered.set)
+                assert release_first.wait(5), "test did not release the first lookup"
+            return read(store, workspace_digest, name, identity_fingerprint)
+        finally:
+            timeline.append(("end", name))
+
+    monkeypatch.setattr(ClientMcpDurableStore, "read", observed_read)
+    monkeypatch.setattr(launch_approvals, "_LOCK_WAIT_SECONDS", 0.15)
+    with holder._service_lock():
+        requests = [asyncio.create_task(agent.new_session({**_SERVER, "name": name})) for name in names]
+        try:
+            await asyncio.wait_for(first_entered.wait(), 5)
+            assert len(agent.sessions._sessions) == len(names)
+            assert all(not request.done() for request in requests)
+        finally:
+            release_first.set()
+            responses = await asyncio.wait_for(asyncio.gather(*requests), 5)
+
+    assert all(response["error"]["data"] == {"reason": "LOCK_CONTENTION"} for response in responses)
+    lookup_order = [name for phase, name in timeline if phase == "begin"]
+    assert sorted(lookup_order) == sorted(names)
+    assert timeline == [(phase, name) for name in lookup_order for phase in ("begin", "end")]
+    assert not agent.sessions._sessions
+
+
 async def test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_refusal(
     agent: _Agent, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -371,12 +513,15 @@ async def test_a_renewal_cancelled_while_its_lookup_fails_is_not_logged_as_a_ref
     monkeypatch.setattr(ClientMcpDurableStore, "read", create_autospec(ClientMcpDurableStore.read, side_effect=failing_late))
     with caplog.at_level(logging.WARNING, logger="optimus.acp.spec"):
         prompt = asyncio.create_task(agent.prompt(session_id))
-        assert await asyncio.to_thread(entered.wait, 5)
-        await agent.adapter.handle_client_notification({"method": "session/cancel", "params": {"sessionId": session_id}})
-        release.set()
-        response = await asyncio.wait_for(prompt, 5)
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            await agent.adapter.handle_client_notification({"method": "session/cancel", "params": {"sessionId": session_id}})
+            response = await asyncio.wait_for(asyncio.shield(prompt), 2)
+        finally:
+            release.set()
+            await asyncio.gather(prompt, return_exceptions=True)
     assert response["result"] == {"stopReason": "cancelled"}
-    assert [record for record in caplog.records if record.name == "optimus.acp.spec"] == []  # asyncio reports the late failure itself
+    assert [record for record in caplog.records if record.name == "optimus.acp.spec"] == []
     assert state.suspended
 
 

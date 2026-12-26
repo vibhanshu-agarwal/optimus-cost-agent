@@ -6,6 +6,7 @@ import asyncio
 import logging
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from multiprocessing.connection import Client
 from unittest.mock import Mock
@@ -785,6 +786,69 @@ async def test_slow_close_leaves_serving_loop_responsive(composed):
     finally:
         release.set()
         await sweep
+
+
+@pytest.mark.parametrize("operation", ["session-new", "renewal"])
+async def test_a_blocked_trust_lookup_does_not_spend_an_unrelated_idle_close_budget(composed, monkeypatch, request, operation):
+    adapter, session, clock, _, _ = composed
+    runtime = adapter._client_mcp_runtime
+    runtime.sdk_adapter._operation_timeout_seconds = 1
+    disposition = runtime.disposition
+    workspace = session.client_mcp_state._workspace_root
+    entries = [{"type": "http", "name": "other", "url": "https://mcp.example.com/other", "headers": []}]
+
+    async def allow(_params):
+        return "allow"
+
+    if operation == "renewal":
+        renewal = await disposition.disposition_for_new_session("other-session", workspace, entries, allow)
+        suspend(renewal)
+
+    closed = threading.Event()
+    session.client_mcp_state.register_close_hook(closed.set, peer=True)
+    envelope = await prompt(adapter, session, defer_response=True)
+    flush(envelope.turn_control)
+    adapter.note_turn_delivered(envelope.turn_control)
+    clock[0] = 110
+
+    entered = asyncio.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    loop = asyncio.get_running_loop()
+    read = ClientMcpDurableStore._read
+
+    def blocked_read(store, *args, **kwargs):
+        loop.call_soon_threadsafe(entered.set)
+        try:
+            assert release.wait(6), "test did not release the blocked trust read"
+            return read(store, *args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(ClientMcpDurableStore, "_read", blocked_read)
+    with ThreadPoolExecutor(max_workers=1) as small_default_pool, monkeypatch.context() as scoped:
+        # Exercise the constrained host case where one default-executor job would fill the only close worker.
+        scoped.setattr(loop, "_default_executor", small_default_pool)
+        lookup = asyncio.create_task(
+            disposition.reopen_suspended(renewal, allow)
+            if operation == "renewal"
+            else disposition.disposition_for_new_session("other-session", workspace, entries, allow)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 7)
+            assert not finished.is_set(), "the lookup held the event loop through the blocked read"
+            await adapter.sweep_idle_mcp_once()
+            suspended_within_budget = session.client_mcp_state.suspended and closed.is_set()
+            assert not finished.is_set()
+        finally:
+            release.set()
+            await asyncio.gather(lookup, return_exceptions=True)
+    if not suspended_within_budget:
+        with pytest.raises(RuntimeError, match="session cleanup incomplete") as caught:
+            await adapter.aclose()
+        request.node.stash[_ASSERTED_SHUTDOWN_FAILURE] = caught.value
+    assert suspended_within_budget, "idle close must complete before the blocked trust lookup is released"
+    assert lookup.exception() is None
 
 
 @pytest.mark.parametrize("raw", ["0", "-1", "off", "", "1.5", "2592001"])

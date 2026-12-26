@@ -9,6 +9,7 @@ import threading
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
+from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -346,8 +347,10 @@ class ClientMcpRuntime:
 
         if not (sdk_closed and endpoint_closed and supervisor_closed):
             self._stage_failure_recorded = True
-        if isinstance(self.disposition, ClientMcpDisposition) and self.disposition.close_failure_recorded:
-            self._stage_failure_recorded = True
+        if isinstance(self.disposition, ClientMcpDisposition):
+            self.disposition.close_trust_lookup()
+            if self.disposition.close_failure_recorded:
+                self._stage_failure_recorded = True
         complete = (not self._stage_failure_recorded) and (supervisor_state is MCPSupervisorState.DEAD)
         return ClientMcpShutdownOutcome(
             sdk_closed=sdk_closed,
@@ -382,9 +385,39 @@ class ClientMcpDisposition:
         self.close_failure_recorded = False
         self._cleanup_lock = asyncio.Lock()
         self._jobs: set[asyncio.Task[Any]] = set()
+        self._trust_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="optimus-mcp-trust")
+        self._trust_slot = asyncio.BoundedSemaphore(1)
 
     def record_session_close_failure(self) -> None:
         self.close_failure_recorded = True
+
+    def close_trust_lookup(self) -> None:
+        """Join the read-only worker after session cleanup; serving calls runtime close off-loop."""
+        self._trust_executor.shutdown()
+
+    def _trust_lookup_finished(self, job: asyncio.Future[ClientMcpDurableRecord | None]) -> None:
+        self._trust_slot.release()
+        job.exception()  # Observe a late failure even when the requesting session has cancelled.
+
+    async def _lookup_durable(self, server_name: str, fingerprint: str) -> ClientMcpDurableRecord | None:
+        # Admit at most one submission, including after cancellation. Other callers wait cancellably on the loop.
+        await self._trust_slot.acquire()
+        job = None
+        try:
+            job = asyncio.get_running_loop().run_in_executor(
+                self._trust_executor,
+                copy_context().run,
+                self._lease_authority.lookup_durable,
+                self._workspace_digest,
+                server_name,
+                fingerprint,
+            )
+            job.add_done_callback(self._trust_lookup_finished)
+            await asyncio.wait((job,))  # Cancel only the wait; this has no late-error reporting callback.
+            return job.result()
+        finally:
+            if job is None:
+                self._trust_slot.release()
 
     async def run_blocking(self, operation: Callable[[], Any]) -> Any:
         """One off-loop lane; cancellation cannot abandon the underlying work."""
@@ -491,13 +524,7 @@ class ClientMcpDisposition:
                         identity=identity,
                         identity_fingerprint=fingerprint,
                     )
-                    # #713, ADR-051: under the approvals lock, on the loop. Under rare contention it waits up to the
-                    # lock's 2 s and then refuses typed (LOCK_CONTENTION); an accepted limit, moving it off is #730.
-                    durable = self._lease_authority.lookup_durable(
-                        self._workspace_digest,
-                        identity.server_name,
-                        fingerprint,
-                    )
+                    durable = await self._lookup_durable(identity.server_name, fingerprint)
                     if durable is not None:
                         lease = replace(lease, effect_ceiling=durable.effect_ceiling)
                     state._servers[identity.server_name] = _ServerEntry(
@@ -577,14 +604,7 @@ class ClientMcpDisposition:
             outcome = await self._await_permission(request_permission, params)
             if outcome != "allow":
                 return outcome
-            durable = await self.run_blocking(
-                partial(
-                    self._lease_authority.lookup_durable,
-                    self._workspace_digest,
-                    name,
-                    entry.identity_fingerprint,
-                )
-            )
+            durable = await self._lookup_durable(name, entry.identity_fingerprint)
             lease = self._lease_authority.acquire_allow_once(
                 session_id=state.session_id,
                 workspace_digest=self._workspace_digest,
