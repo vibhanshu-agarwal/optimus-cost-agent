@@ -284,6 +284,16 @@ def test_an_api_only_the_other_version_has_is_flagged_and_blocks_nothing(java: t
 MAIN, TESTS = "src/main/java", "src/test/java"
 
 
+def test_a_workspace_static_import_has_no_other_version_hint(java: tuple[World, Path]) -> None:
+    workspace_type = java[1] / MAIN / "org/x/lib/New.java"
+    workspace_type.parent.mkdir(parents=True)
+    workspace_type.write_text("package org.x.lib;\npublic class New { public static void use() {} }\n", encoding="utf-8")
+    planned = _planned(java, "DEPS: advice org.x:lib 3", _java_plan("import static org.x.lib.New.use;"))
+    report = planned.turn.ground(planned.result.output_text, plan=True)
+    assert report.unchecked == ("org.x.lib.New.use",)
+    assert not report.other_version and report.note() is None
+
+
 @pytest.mark.parametrize(
     ("path", "text", "name", "found"),
     [
@@ -319,6 +329,8 @@ def test_an_import_is_grounded_by_a_declaration_its_source_set_sees(
         ("import org.x.lib.Both;", True),
         ("import static org.x.lib.Both.gone;", False),  # a JAR's facts hold top-level types only
         ("import org.x.lib.Both.Gone;", False),
+        pytest.param("import org.x.lib.New.Tip;", False, id="nested-type-in-other-version"),
+        pytest.param("import static org.x.lib.New;", False, id="static-import-matches-other-version-type"),
         ("import static org.x.lib.Both;", False),  # no Java: it names no member
     ],
 )
@@ -330,6 +342,17 @@ def test_only_a_type_is_ever_grounded(java: tuple[World, Path], line: str, found
     report = _planned(java, "DEPS: advice org.x:lib 3", _java_plan(line)).turn.ground(_java_plan(line), plan=True)
     name = line.removesuffix(";").split()[-1]
     assert (name in report.resolved, report.unchecked, report.other_version) == (found, () if found else (name,), {})
+
+
+def test_an_import_past_the_package_lookup_bound_is_undecided(tmp_path: Path) -> None:
+    package = ".".join(["p"] * 64)
+    found = f"{package}.Present"
+    unchecked = f"{package}.q.Present"
+    jars = {**JARS, "org.x:lib:2": jar({found: b"1", unchecked: b"1"})}
+    for online in impact_world(jars):
+        session = online.session(workspace(tmp_path, {"pom.xml": APP, JAVA: BEFORE.encode()}))
+        session.advice(phase="explicit", group="org.x", artifact="lib", version="3")
+        assert session.api_versions(JAVA, [found, unchecked]) == ({found}, {})
 
 
 def test_a_test_sees_its_modules_main_sources(java: tuple[World, Path]) -> None:
