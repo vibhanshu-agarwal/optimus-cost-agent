@@ -60830,6 +60830,171 @@
      "seconds": 91.1
     }
    ]
+  },
+  {
+   "code": {
+    "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
+    "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
+    "m7_evaluate.py": "hex:e9b79098746864f09227b160804f00ca2e5d253d3c6df3933c3b7b8549ba0913",
+    "m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
+    "m7_search.py": "hex:47a1820eda2512608880e6a7284116fbfd5fb121a14a2ac557a921e380e2a1ca",
+    "src": "hex:97aeb64641667aeceaa4b5b2bb299052eb5da567"
+   },
+   "head": "hex:2ab560fde19250c37e011da46c8bf40dda288708",
+   "id": "2026-12-26T17:32:41.374399+00:00 24200",
+   "keys": {
+    "confirm": [
+     {
+      "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/optimus-confirmation-2.json",
+      "repo": "optimus",
+      "sha256": "hex:c936efdf056780d8f3a495564c3e521f7eee785e33a62aa79f4df8b2226fcea9"
+     },
+     {
+      "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/java-confirmation-2.json",
+      "repo": "java",
+      "sha256": "hex:a40a532eac48701fecb9344971549bbf4a4b36d80272b7a4ea2ac5a234d4d471"
+     }
+    ],
+    "development": [
+     {
+      "path": "tests/fixtures/plan12_memory_m7/java-development.json",
+      "repo": "java",
+      "sha256": "hex:20e5a4e4a2528eec23b33c8ff9b6b9e6e840b719b2687693ca2d61b468ef29a1"
+     }
+    ],
+    "spent": [
+     {
+      "path": "tests/fixtures/plan12_memory_m1/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:4254408ded16fb4fdc8f0902b1735689f57ffe571a92b8eee377e1f033ed9688"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m1_fresh/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:caf1aefa78796438b073f5dae7acff96c691ce978ed7f5ca472f6e21b46e82a0"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m1_fresh2/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:eaaabf131ae9c17e499ebd71a4237d7a0d9d8589781b2c6bf15c7129d0a6b2b0"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m2b_fresh/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:49137b24683cbb68a0945f77a5db14ef5581898dd66d309f7c1f25071bf6ed37"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m2c_fresh/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b"
+     }
+    ]
+   },
+   "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processors": 12,
+    "python": "3.14.4"
+   },
+   "memory_readings": [
+    {
+     "peak_mib": 631.1,
+     "readings": 364
+    },
+    {
+     "peak_mib": 635.7,
+     "readings": 358
+    },
+    {
+     "peak_mib": 936.8,
+     "readings": 407
+    },
+    {
+     "peak_mib": 939.8,
+     "readings": 390
+    }
+   ],
+   "outside_connections": [],
+   "phase": "memory",
+   "result": {
+    "gates": {
+     "memory": {
+      "limit": 192.0,
+      "passes": true,
+      "value": 3.0
+     }
+    },
+    "memory_mib": {
+     "B": 936.8,
+     "E": 939.8
+    },
+    "missing": [],
+    "verdict": "PASS"
+   },
+   "seconds": 416.8,
+   "sources": {
+    "java": {
+     "module": "hadoop-common-project/hadoop-common",
+     "repository": "tmp/plan12-m7/hadoop",
+     "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b"
+    },
+    "optimus": {
+     "repository": ".",
+     "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1"
+    }
+   },
+   "started": "2026-12-26T17:32:41+00:00",
+   "state": "complete",
+   "store": {
+    "disk_kb": 408916,
+    "maxmemory_mb": 4096.0,
+    "used_memory_mb": 532.7,
+    "used_memory_peak_mb": 538.3
+   },
+   "trees": [
+    {
+     "coverage": {
+      "complete": true,
+      "excluded": 0,
+      "files_indexed": 2519,
+      "files_total": 2519,
+      "parsed_loc": {
+       "java": 383810,
+       "markdown": 66887,
+       "text": 310
+      },
+      "records": 32986,
+      "unsupported": 245
+     },
+     "embedded_now": 0,
+     "pauses": 0,
+     "records": 32986,
+     "repo": "java",
+     "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b",
+     "seconds": 76.9
+    },
+    {
+     "coverage": {
+      "complete": true,
+      "excluded": 0,
+      "files_indexed": 2574,
+      "files_total": 2574,
+      "parsed_loc": {
+       "java": 271,
+       "markdown": 132573,
+       "python": 463836,
+       "text": 485
+      },
+      "records": 44408,
+      "unsupported": 601
+     },
+     "embedded_now": 0,
+     "pauses": 0,
+     "records": 44408,
+     "repo": "optimus",
+     "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1",
+     "seconds": 102.7
+    }
+   ]
   }
  ],
  "schema": "plan12-memory-m7.search.v1"

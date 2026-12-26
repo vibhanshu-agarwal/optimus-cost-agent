@@ -29,19 +29,20 @@ Before the last answer, Claude's message gave the plan's full SHA-256 and said:
 The operator did not take that offer, so the sealed run was not released with the plan. It was released later the same day, after the known questions had passed (attempt 4). Claude reported that result and offered “Open them” and “Not yet”:
 
 - To “Let Fable 5.2 open the 60 sealed questions and run the one-time comparison?”: “Open them” (2026-12-26T14:05:21Z)
+- To “Run the missing memory check on known questions, about 10 minutes?”, after the checkpoint reviews: “Run it” (2026-12-26T17:31:48Z)
 
 **Correction made before the approval.** Claude had first called the price at most USD 0.0041 more per turn. It is per model request. The approved plan and the message above it say so: an Agent turn sends the larger pack once, and a Chat turn that searches sends it up to five times.
 
 ## Result of the test
 
-Both runs are in [search.json](../../reports/plan12-memory-m7/search.json). Points are needed items shown on Haiku 5.5, each project weighing as the plan sets.
+All runs are in [search.json](../../reports/plan12-memory-m7/search.json). Points are needed items shown on Haiku 5.5, each project weighing as the plan sets.
 
 | Run | Result | Optimus | Hadoop | Lost |
 |---|---|---|---|---|
 | 99 known questions (attempt 4) | +10.05 points, every mark passed but peak memory | +11.44 | 0 | None |
 | 60 sealed questions, opened once by Fable 5.2 (attempt 5) | +15.14 points, lower bound +10.28, every mark passed but peak memory | +18.06 | +12.22 | None |
 
-**Peak memory is not proven.** The plan asks for the peak of Optimus, the Gateway and Redis together. Both runs followed the first two throughout but read Redis once, after the work, so a short rise in Redis could be missed. Both reports print `CLEAR GAIN`; by the plan's own rule the verdict stays open until this mark is measured as defined. What was read was −0.5 and +1.7 MiB against a limit of 192. Codex found this in the checkpoint review.
+**Peak memory was measured afterwards.** The plan asks for the peak of Optimus, the Gateway and Redis together. Attempts 4 and 5 followed the first two throughout but read Redis once, after the work, so a short rise in Redis could be missed. Codex found this in the checkpoint review. Attempt 6 read all three together, with a 50 ms pause between readings and 358 to 407 readings per pass, over the same 20 known prompts per project: a highest peak of 939.8 MiB with the larger pack against 936.8 without it, +3.0 of the 192 allowed. A rise shorter than the gap between two readings could still be missed. It ran after main's #921 change had been merged; nothing else in the product differs from the source the sealed run used. With attempt 6, every mark in the plan is met.
 
 **What else this does not show.** That answers get better, only that more of the needed code reaches the model. Every question was asked as the first message of a new chat, without history, stored memory or dependency notes, so the runs say nothing about Agent turns, later messages, or a nearly full request, where the product would send the smaller pack. No question named a needed item outright and every request fitted, so the marks on named items and on the smaller pack rest on unit tests. In Java, one overload of a method counts for all of them, as in M1's scorer.
 
@@ -73,4 +74,3 @@ The approval covers filing v2 in the repository, updating #940 and the checkpoin
 
 1. **Session export.** Extend ADR-067's owed Claude export to 2026-12-26, verify the words quoted here, and register the shared turn reference and archive SHA-256 in the decision index.
 2. **Shipping.** This answers ADR-067's item 3 for the graph probe, v1's screening and v2's test. The candidate stays off. Whether it is turned on for Haiku 5.5 is the operator's decision, recorded in #940.
-3. **Peak memory.** Measure it as the plan defines it, on known questions only, or record the operator's decision to go without. `m7_evaluate --phase memory` does this and opens no sealed question.
