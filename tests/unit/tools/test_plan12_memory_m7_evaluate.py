@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import socket
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
@@ -500,6 +501,7 @@ class Bench:
         self.profiles = {"haiku": replace(_profile(200, aware=True), name="haiku"), "legacy": replace(_profile(200), name="legacy")}
         self.index = Index(root, {"lexical": FOUND})
         self.asked: list[tuple[str, str | None]] = []
+        self.peaks = [100.0, 100.0, 100.0, 100.0]  # today's pack and the larger one, in each repository
 
     def tree(self, repo: str, snapshot: str | None = None) -> m7_evaluate.Tree:
         self.asked.append((repo, snapshot))
@@ -507,7 +509,7 @@ class Bench:
 
     def peak_mib(self, work: Callable[[], object]) -> float:
         work()
-        return 100.0
+        return self.peaks.pop(0)
 
     def building(self, repo: str, work: Callable[[Any], object]) -> None:
         work(self.tree(repo).session())
@@ -526,6 +528,58 @@ EVERY = {"java": [TASK], "optimus": [TASK]}
 def small(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(m7_evaluate, "CASES", {stage: {"java": 2, "optimus": 2} for stage in ("screen", "confirm")})
     monkeypatch.setattr(m7_evaluate, "SETUPS", {"B": 0, "E": 400})
+
+
+def test_a_peak_that_is_over_before_the_work_ends_is_seen() -> None:
+    """Redis grows during a query and shrinks again, so one reading after the work says nothing about its peak."""
+    now, seen_high = [10], threading.Event()
+
+    def read() -> int:
+        if now[0] == 90:
+            seen_high.set()
+        return now[0]
+
+    def work() -> None:
+        now[0] = 90
+        assert seen_high.wait(10)
+        now[0] = 20
+
+    samples = m7_evaluate.sample_while(read, work)
+    assert (samples[0], max(samples), samples[-1]) == (10, 90, 20)
+
+
+def test_a_reading_that_fails_beside_the_work_is_not_a_small_peak() -> None:
+    readings, failed = [10], threading.Event()
+
+    def read() -> int:
+        if readings:
+            return readings.pop()
+        failed.set()
+        raise ConnectionError("the store went away")
+
+    with pytest.raises(ConnectionError):
+        m7_evaluate.sample_while(read, lambda: failed.wait(10))
+
+
+@pytest.mark.usefixtures("small")
+@pytest.mark.parametrize(
+    "peaks, grew, verdict", [([500.0, 510.0, 900.0, 1092.0], 192.0, "PASS"), ([500.0, 510.0, 900.0, 1092.1], 192.1, "MISS")]
+)
+def test_memory_alone_is_judged_on_the_highest_peak_of_each_pack(root: Path, peaks: list[float], grew: float, verdict: str) -> None:
+    bench = Bench(root)
+    bench.peaks = list(peaks)
+    result = m7_evaluate.memory(bench, EVERY)
+    assert (result["verdict"], result["gates"]["memory"]["value"], result["missing"]) == (verdict, grew, [])
+    assert result["memory_mib"] == {"B": 900.0, "E": peaks[-1]}
+    assert {repo for repo, _ in bench.asked} == {"java", "optimus"}
+
+
+@pytest.mark.usefixtures("small")
+def test_evidence_the_index_does_not_hold_leaves_the_verdict_open(root: Path) -> None:
+    [first, *others] = _questions()
+    gone = replace(first, required={**first.required, "R1": ("symbol:src/shop/cart.py::gone",)})
+    report = m7_evaluate.screen(Bench(root), [gone, *others], prompts=EVERY)
+    assert (report["verdict"], report["missing"]) == ("INCONCLUSIVE", ["java-0/R1 in the index"])
 
 
 def test_both_packs_work_from_one_answer(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -742,6 +796,7 @@ def ready(tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     class Stack(Bench):
         trees: list[Any] = []
+        sampled: list[Any] = []
 
         def __init__(self, *_parts: Any) -> None:
             super().__init__(root)
@@ -784,6 +839,21 @@ def test_only_a_clear_gain_is_frozen_and_every_attempt_is_kept(
     assert first["state"] == second["state"] == "complete" and first["result"]["verdict"] == "CLEAR GAIN"
     assert first["code"] == m7_evaluate.code() and first["outside_connections"] == []
     assert TASK not in (ready.parent / "search.json").read_text(encoding="utf-8")
+
+
+def test_a_run_that_reached_for_another_machine_freezes_nothing(
+    ready: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real = m7_evaluate.screen
+
+    def reaching(*parts: Any, **how: Any) -> Any:
+        with pytest.raises(PermissionError):  # as a caller that takes the refusal for an ordinary fault
+            socket.create_connection(("192.0.2.1", 443), timeout=5)
+        return real(*parts, **how)
+
+    monkeypatch.setattr(m7_evaluate, "screen", reaching)
+    assert "frozen" not in _screen(ready)
+    assert _attempts(ready)[0]["result"]["verdict"] == "INCONCLUSIVE" and "INCONCLUSIVE" in capsys.readouterr().out
 
 
 def test_a_failed_attempt_says_why_and_freezes_nothing(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -896,6 +966,18 @@ def test_an_opening_that_cannot_be_written_whole_opens_nothing(
     assert key_reads == [] and "opened" not in _attempts(released)[0]
     assert sorted(path.name for path in released.parent.glob("*search.json*")) == ["search.json"]  # nothing half written is left
     assert _confirm(released) == 0
+
+
+def test_memory_can_be_measured_after_the_opening_and_reads_no_sealed_question(
+    released: Path, key_reads: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _confirm(released) == 0
+    before = released.read_bytes(), _attempts(released), len(key_reads)
+    assert m7_evaluate.main(["--phase", "memory", "--manifest", str(released)]) == 0
+    assert "memory: 0.0 (limit 192.0)\nPASS" in capsys.readouterr().out
+    *earlier, last = _attempts(released)
+    assert (released.read_bytes(), earlier, len(key_reads)) == before
+    assert (last["phase"], last["state"], "opened" in last) == ("memory", "complete", False)
 
 
 def test_an_opening_by_another_run_in_the_meantime_is_respected(

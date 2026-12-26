@@ -8905,11 +8905,19 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "tools.plan12_memory.m7_evaluate:Stack.peak_mib:logger_export",
+      "key": "tools.plan12_memory.m7_evaluate:Stack.together:logger_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.22 evaluation): AST overmatch: this reads the store's memory statistics; nothing is logged.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_screening_compares_todays_pack_with_the_larger_one",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:sample_while:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): AST overmatch: an event that stops the sampling is set; nothing is written to Redis.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_peak_that_is_over_before_the_work_ends_is_seen",
       "evidence_tier": "unit"
     },
     {

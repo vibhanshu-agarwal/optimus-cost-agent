@@ -8,7 +8,7 @@
 
 ## Context and evidence
 
-[ADR-067](ADR-067-memory-m7-first-plan-scope.md) approved Plan 12.22 v1 ([#940](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/940)) and left the checkpoint 1 disposition open. v1's graph probe passed. Its screening of seven settings on 99 known questions found none that met the pass mark, so shipped search stayed frozen and the sealed questions stayed unopened ([search.json](../../reports/plan12-memory-m7/search.json), attempt 3).
+[ADR-067](ADR-067-memory-m7-first-plan-scope.md) approved Plan 12.22 v1 ([#940](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/940)) and left the checkpoint 1 disposition open. v1's graph probe passed on synthetic projects. Fable checked its expected links, walks and controls before it ran; Claude set two packing budgets afterwards, and no one else has checked those ([checked.json](../../tests/fixtures/plan12_memory_m7/checked.json) lists both sets of digests). v1's screening of seven settings on 99 known questions found none that met the pass mark, so shipped search stayed frozen and the sealed questions stayed unopened ([search.json](../../reports/plan12-memory-m7/search.json), attempt 3).
 
 Two later trials on the same known questions are not recorded attempts and prove nothing. They pointed to one change: keep what today's search picks and add up to 8,192 more tokens, by Optimus's own count, of one-line entries. In the trial it showed 110 of the 231 needed items instead of 91 and lost none. It gained nothing on the 12 Hadoop practice questions.
 
@@ -38,10 +38,12 @@ Both runs are in [search.json](../../reports/plan12-memory-m7/search.json). Poin
 
 | Run | Result | Optimus | Hadoop | Lost |
 |---|---|---|---|---|
-| 99 known questions (attempt 4) | Every mark passed, +10.05 points | +11.44 | 0 | None |
-| 60 sealed questions, opened once by Fable 5.2 (attempt 5) | Every mark passed, +15.14 points, lower bound +10.28 | +18.06 | +12.22 | None |
+| 99 known questions (attempt 4) | +10.05 points, every mark passed but peak memory | +11.44 | 0 | None |
+| 60 sealed questions, opened once by Fable 5.2 (attempt 5) | +15.14 points, lower bound +10.28, every mark passed but peak memory | +18.06 | +12.22 | None |
 
-What this does not show: that answers get better, only that more of the needed code reaches the model. No question named a needed item outright and every request fitted, so the marks on named items and on the smaller retry pack were met without being exercised; they rest on unit tests. In Java, one overload of a method counts for all of them, as in M1's scorer.
+**Peak memory is not proven.** The plan asks for the peak of Optimus, the Gateway and Redis together. Both runs followed the first two throughout but read Redis once, after the work, so a short rise in Redis could be missed. Both reports print `CLEAR GAIN`; by the plan's own rule the verdict stays open until this mark is measured as defined. What was read was −0.5 and +1.7 MiB against a limit of 192. Codex found this in the checkpoint review.
+
+**What else this does not show.** That answers get better, only that more of the needed code reaches the model. Every question was asked as the first message of a new chat, without history, stored memory or dependency notes, so the runs say nothing about Agent turns, later messages, or a nearly full request, where the product would send the smaller pack. No question named a needed item outright and every request fitted, so the marks on named items and on the smaller pack rest on unit tests. In Java, one overload of a method counts for all of them, as in M1's scorer.
 
 ## Options and trade-offs
 
@@ -70,4 +72,5 @@ The approval covers filing v2 in the repository, updating #940 and the checkpoin
 ## Open items
 
 1. **Session export.** Extend ADR-067's owed Claude export to 2026-12-26, verify the words quoted here, and register the shared turn reference and archive SHA-256 in the decision index.
-2. **Shipping.** This answers ADR-067's item 3 for the graph probe, v1's screening and v2's test. The candidate qualified and stays off. Whether it is turned on for Haiku 5.5 is the operator's decision, recorded in #940.
+2. **Shipping.** This answers ADR-067's item 3 for the graph probe, v1's screening and v2's test. The candidate stays off. Whether it is turned on for Haiku 5.5 is the operator's decision, recorded in #940.
+3. **Peak memory.** Measure it as the plan defines it, on known questions only, or record the operator's decision to go without. `m7_evaluate --phase memory` does this and opens no sealed question.

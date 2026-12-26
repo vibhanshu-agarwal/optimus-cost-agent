@@ -2,9 +2,9 @@
 
 Every question is asked of the real session over a real index of its own tree, through the real route, and scored on the pack the product
 would send: today's (B), and the same with more one-line entries (E). `screen` compares them on the known questions and freezes E on a clear
-gain, and `confirm` opens the sealed questions once, after everything that needs none of them. No model call is possible: only this machine
-may be connected to, and the Gateway's upstream is an unroutable local address. Reports carry counts, digests and question ids, never source
-text or a sealed question.
+gain, and `confirm` opens the sealed questions once, after everything that needs none of them. `memory` measures peak memory alone and opens
+nothing. No model call is possible: only this machine may be connected to, and the Gateway's upstream is an unroutable local address. Reports
+carry counts, digests and question ids, never source text or a sealed question.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -522,18 +523,53 @@ def _resources(bench: Bench, prompts: Mapping[str, Sequence[str]]) -> dict[str, 
         }
         session = _ready(tree, legacy, timed=True)
         out["warm"][repo] = {key: timings(session, prompts[repo], profile) for key, profile in bench.profiles.items()}
-        for name, extra in SETUPS.items():
-
-            def work(extra: int = extra, repo: str = repo, session: MemorySession = session) -> None:
-                for prompt in prompts[repo]:
-                    for profile in bench.profiles.values():
-                        prepare(session.turn(), prompt, profile, extra)
-
-            out["memory_mib"][name] = max(out["memory_mib"].get(name, 0.0), bench.peak_mib(work))
+        _peaks(bench, session, prompts[repo], out["memory_mib"])
         control = stale_control(tree, prompts[repo], legacy)
         out["stale_control"]["ran"] &= control["ran"]
         out["stale_control"]["wrong"] += control["wrong"]
     return out
+
+
+def _peaks(bench: Bench, session: MemorySession, prompts: Sequence[str], highest: dict[str, float]) -> None:
+    """Each setup's highest peak so far, over every prompt on both profiles."""
+    for name, extra in SETUPS.items():
+
+        def work(extra: int = extra) -> None:
+            for prompt in prompts:
+                for profile in bench.profiles.values():
+                    prepare(session.turn(), prompt, profile, extra)
+
+        highest[name] = max(highest.get(name, 0.0), bench.peak_mib(work))
+
+
+def memory(bench: Bench, prompts: Mapping[str, Sequence[str]]) -> dict[str, Any]:
+    """The memory mark alone, on the pinned trees and known prompts: nothing is scored and no sealed file is read."""
+    highest: dict[str, float] = {}
+    for repo in REPOSITORIES:
+        _peaks(bench, _ready(bench.tree(repo), bench.profiles["legacy"], timed=True), prompts[repo], highest)
+    grew = round(highest["E"] - highest["B"], 1)
+    gate = {"value": grew, "limit": MEMORY_MIB, "passes": grew <= MEMORY_MIB}
+    return {"verdict": "PASS" if gate["passes"] else "MISS", "gates": {"memory": gate}, "missing": [], "memory_mib": highest}
+
+
+def sample_while(read: Callable[[], int], work: Callable[[], object]) -> list[int]:
+    """What `read` gave every 50 ms while `work` ran, and once at each end. A reading that fails fails the measurement."""
+    done = threading.Event()
+
+    def beside() -> list[int]:
+        samples = []
+        while not done.wait(0.05):
+            samples.append(read())
+        return samples
+
+    first = read()
+    with ThreadPoolExecutor(1) as pool:
+        watching = pool.submit(beside)
+        try:
+            work()
+        finally:
+            done.set()
+        return [first, *watching.result(), read()]
 
 
 def _pairs(cases: Sequence[Case], before: Mapping[str, Any], after: Mapping[str, Any]) -> list[Pair]:
@@ -580,6 +616,11 @@ def _cost(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, floa
     return {"added_tokens": round(added, 1), "added_usd_per_request_at_most": round(max(added, 0.0) * price / 1_000_000, 6)}
 
 
+def _left_open(result: dict[str, Any], what: str) -> None:
+    result["missing"].append(what)
+    result["verdict"] = "INCONCLUSIVE"
+
+
 def _compare(stage: str, cases: Sequence[Case], asked: tuple[Rows, list[str]], resources: Mapping[str, Any]) -> dict[str, Any]:
     rows, absent = asked
     pairs = {profile: _pairs(cases, rows[profile]["B"], rows[profile]["E"]) for profile in PROFILES}
@@ -598,8 +639,9 @@ def _compare(stage: str, cases: Sequence[Case], asked: tuple[Rows, list[str]], r
         memory_mib=(resources["memory_mib"]["B"], resources["memory_mib"]["E"]),
     )
     if not control["ran"]:
-        result["missing"].append("the stale control")
-        result["verdict"] = "INCONCLUSIVE"
+        _left_open(result, "the stale control")
+    for evidence in absent:
+        _left_open(result, f"{evidence} in the index")
     return {
         **result,
         "moved": {profile: _moved(pairs[profile]) for profile in PROFILES},
@@ -799,6 +841,7 @@ class Stack:
         self.profiles = shipped_profiles()
         self._at: dict[str, tuple[str, Tree]] = {}
         self.trees: list[dict[str, Any]] = []
+        self.sampled: list[dict[str, float]] = []
 
     def _session(self, repo: str, root: Path, *, timed: bool = False) -> MemorySession:
         embedder: Any = self._raw if timed else self._cached
@@ -865,12 +908,17 @@ class Stack:
         self._build(repo, _pinned(self._manifest, repo), work)
 
     def peak_mib(self, work: Callable[[], object]) -> float:
+        """Optimus, the Gateway and Redis read together: Redis can grow during a query and shrink again before it ends."""
         launcher = m1_scale.psutil.Process(self._gateway.pid)
-        pids = {"gateway": (launcher.children() or [launcher])[0].pid, "optimus": os.getpid()}
-        with m1_scale._Sampler(pids, interval=0.05) as sampler:
-            work()
-        together = [sum(sample[1] for sample in samples) for samples in zip(*sampler.samples.values(), strict=False)]
-        return round((max(together) + self._client.info("memory")["used_memory_rss"]) / 1048576, 1)
+        processes = [(launcher.children() or [launcher])[0], m1_scale.psutil.Process()]
+
+        def together() -> int:
+            return sum(process.memory_info().rss for process in processes) + self._client.info("memory")["used_memory_rss"]
+
+        samples = sample_while(together, work)
+        peak = round(max(samples) / 1048576, 1)
+        self.sampled.append({"readings": len(samples), "peak_mib": peak})
+        return peak
 
     def store(self) -> dict[str, Any]:
         return m1_scale._redis_facts(self._client, self._config["container"])
@@ -912,7 +960,9 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
     started = time.perf_counter()
 
     def open_keys() -> list[Case]:
-        """The one opening: checked again on what is on disk now, written down whole, and only then are the questions read."""
+        """The one opening: checked again on what is on disk now, written down whole, and only then are the questions decoded (their bytes
+        were hashed before). shortcut: two runs started at the same moment could both pass, claim the report exclusively before a new
+        sealed set is opened with this."""
         may_confirm(manifest, _report(out)["attempts"], repository)
         attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
         try:
@@ -929,9 +979,13 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
             attempt["trees"] = stack.trees
             if phase == "screen":
                 result = screen(stack, spent, prompts=timing_prompts(spent))
+            elif phase == "memory":
+                result = memory(stack, timing_prompts(spent))
             else:
                 result = confirm(stack, open_keys, prompts=timing_prompts(spent))
-            attempt.update(state="complete", store=stack.store(), result=result)
+            if attempt["outside_connections"]:
+                _left_open(result, "a run that tried to reach no other machine")
+            attempt.update(state="complete", store=stack.store(), memory_readings=stack.sampled, result=result)
     except BaseException as error:
         attempt.update(state="failed", error=_redacted(error) if "opened" in attempt else f"{type(error).__name__}: {error}")
         raise
@@ -963,7 +1017,7 @@ def _save(path: Path, value: object) -> None:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="m7_evaluate")
-    parser.add_argument("--phase", choices=("keys", "screen", "confirm"), required=True)
+    parser.add_argument("--phase", choices=("keys", "screen", "confirm", "memory"), required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--set", choices=("development", "confirm"), default="confirm", help="which answer keys the keys phase checks")
     options = parser.parse_args(arguments)
