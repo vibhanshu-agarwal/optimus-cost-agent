@@ -26,7 +26,7 @@ Before the last answer, Claude's message gave the plan's full SHA-256 and said:
 >
 > **The sealed run is also separate.** To save a round trip, you can reply "Approve v2 and the sealed run". I would then open the questions only if the known ones pass and Optimus gains at least 10 points there; otherwise I stop and ask.
 
-The operator did not take that offer, so the sealed run was not released with the plan. It was released later the same day, after the known questions had passed (attempt 4). Claude reported that result and offered “Open them” and “Not yet”:
+The operator did not take that offer, so the sealed run was not released with the plan. It was released later the same day, after the run on the known questions (attempt 4) had reported `CLEAR GAIN`; its peak-memory mark had not been measured properly, which no one had seen yet. Claude passed on that result and offered “Open them” and “Not yet”:
 
 - To “Let Fable 5.2 open the 60 sealed questions and run the one-time comparison?”: “Open them” (2026-12-26T14:05:21Z)
 - To “Run the missing memory check on known questions, about 10 minutes?”, after the checkpoint reviews: “Run it” (2026-12-26T17:31:48Z)
@@ -44,7 +44,7 @@ All runs are in [search.json](../../reports/plan12-memory-m7/search.json). Point
 
 **Peak memory was measured afterwards.** The plan asks for the peak of Optimus, the Gateway and Redis together. Attempts 4 and 5 followed the first two throughout but read Redis once, after the work, so a short rise in Redis could be missed. Codex found this in the checkpoint review. Attempt 6 read all three together, with a 50 ms pause between readings and 358 to 407 readings per pass, over the same 20 known prompts per project: a highest peak of 939.8 MiB with the larger pack against 936.8 without it, +3.0 of the 192 allowed. A rise shorter than the gap between two readings could still be missed. It ran after main's #921 change had been merged; nothing else in the product differs from the source the sealed run used. With attempt 6, every mark in the plan is met.
 
-**What else this does not show.** That answers get better, only that more of the needed code reaches the model. Every question was asked as the first message of a new chat, without history, stored memory or dependency notes, so the runs say nothing about Agent turns, later messages, or a nearly full request, where the product would send the smaller pack. No question named a needed item outright and every request fitted, so the marks on named items and on the smaller pack rest on unit tests. In Java, one overload of a method counts for all of them, as in M1's scorer.
+**What else this does not show.** That answers get better, only that more of the needed code is in the request built for the model. No model received one. Every question was built as the first message of a new chat, without history, stored memory or dependency notes, so the runs say nothing about Agent turns, later messages, or a nearly full request, where the product may shorten the history, send the smaller pack or refuse. No question named a needed item outright and every request fitted, so the marks on named items and on the smaller pack rest on unit tests. In Java, one overload of a method counts for all of them, as in M1's scorer.
 
 ## Options and trade-offs
 

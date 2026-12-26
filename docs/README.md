@@ -114,7 +114,7 @@ relevant records before proposing a change in their area.
 | [ADR-065: Independent dependency audit and static results](decisions/ADR-065-independent-dependency-audit-and-static-results.md) | Records the operator-approved concurrent install and the required independent audit and static results (#918) |
 | [ADR-066: Memory M5b scope, implementer and the conditional skip to M7](decisions/ADR-066-memory-m5b-scope-and-conditional-skip.md) | Approves Plan 12.21 (#937) with Claude as implementer; if the probe validly shows no clear gain, M5b closes after it and M7 is next, once the operator has read the verdict; answers ADR-053 open item 2. The probe was inconclusive, and the operator closed M5b on 2026-12-25: `reports/plan12-memory-m5b/probe.json` |
 | [ADR-067: Memory M7's first plan](decisions/ADR-067-memory-m7-first-plan-scope.md) | Approves Plan 12.22 (#940) with Claude as implementer: leaves out the reranker the operator had confirmed, writes the Q&A answer keys at the start of the map plan, and keeps pack detail and size as separate decisions |
-| [ADR-068: Memory M7's search successor](decisions/ADR-068-memory-m7-search-successor-plan.md) | Approves Plan 12.22 v2 (#940): tests one larger search result under v1's pass marks; it met every mark on the known and the sealed questions and stays off until shipping is released |
+| [ADR-068: Memory M7's search successor](decisions/ADR-068-memory-m7-search-successor-plan.md) | Approves Plan 12.22 v2 (#940): tests one larger search result under v1's pass marks; it met every mark on the known and the sealed questions, peak memory in a separate run on known prompts, and stays off until shipping is released |
 | [ACP launch-audit append and recovery](decisions/2026-12-05-acp-launch-audit-recovery.md) | Records the operator’s choice for undoing a verified incomplete write and the offline procedure when a torn tail survives (#849) |
 | [Memory Store timed waits that expire before the request clock](decisions/2026-11-25-memory-store-timed-wait-classification.md) | Clarifies ADR-042 and records the operator's approved early `MEMORY_TIMEOUT` classification at five #614 boundaries |
 | [Ordering/lifecycle/signals and queue decision](decisions/2026-10-27-ordering-lifecycle-signals-queue-contract.md) | Exact operator authority, accepted proposals, alternatives and scoped ADR-027 supersession |
@@ -171,7 +171,7 @@ Live plans (each listed in the backlog's live plan registry):
 | [P11-FU-6 v2: bounded early POST rejection](superpowers/plans/2026-09-05-p11-fu6-bounded-early-post-rejection_v2.md) | Gateway early-rejection correction |
 | [Local-hook UTF-8 repair](superpowers/plans/2026-09-06-local-hook-utf8-repair.md) | Pre-commit hook decoding fix |
 | [Evidence collector](superpowers/plans/evidence-handoff-evidence-collector-implementation.md) | Evidence-handoff collector |
-| [Plan 12.22 v2: Memory M7, probe and search](superpowers/plans/2026-12-25-plan-12-22-memory-m7-probe-and-search-implementation_v2.md) | #940; the graph probe is done; one larger search result met every mark and is off, delivered only if released; scheduled by ADR-053, scope by ADR-067, successor by ADR-068 |
+| [Plan 12.22 v2: Memory M7, probe and search](superpowers/plans/2026-12-25-plan-12-22-memory-m7-probe-and-search-implementation_v2.md) | #940; the graph probe is done; one larger search result met every mark, peak memory in a separate run, and is off, delivered only if released; scheduled by ADR-053, scope by ADR-067, successor by ADR-068 |
 
 ## Current designs
 
