@@ -1578,7 +1578,7 @@ class DependencySession:
             folder
             for estimate in self._estimates.values()
             if isinstance(estimate, Estimate)
-            for folder in (*estimate.selection.options, *((estimate.selection.module.selector,) if estimate.selection.module else ()))
+            for folder in estimate.selection.reactor_directories
         }
         folder = posixpath.dirname(path)
         while True:

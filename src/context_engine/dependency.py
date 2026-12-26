@@ -5,12 +5,13 @@ fetches and checksum-verifies Central bytes), replay (a corpus reader) and the p
 identity the walk asks for comes from a verified parent reference, a BOM import or a runtime-classpath edge, and passes the
 positive grammar first.
 
-Rules (Maven 3's, restricted to the static subset): a root's direct declaration governs every transitive request for that
-key, then the root's dependency management (version, scope and exclusions); each identity expands once, at its nearest path,
-with that path's exclusions. The walk never chooses a winner between unmanaged versions: it keeps every justified incoming
-path, stops below the conflict and records it. Unresolved interpolation, ranges, dynamic versions, relocations, cycles,
-system scope and limits stop only the affected frontier, with a stable reason; implicit profile activation, declared
-repositories and unreadable management mark the result incomplete, naming the model.
+Optimus keeps an incoming edge from a transitive test or provided request when a matching direct dependency puts the
+key on the root's runtime classpath. For other transitive requests, Maven filters test and provided before applying the root's
+management of version, scope and exclusions. Each identity expands once at its nearest path, with that path's exclusions.
+The walk keeps every justified incoming path for unmanaged version conflicts, stops below the conflict and records it.
+Unresolved interpolation, ranges, dynamic versions, relocations, cycles, system scope and limits stop only the affected
+frontier, with a stable reason. Implicit profile activation, declared repositories and unreadable management mark the
+result incomplete, naming the model.
 """
 
 from __future__ import annotations
@@ -478,6 +479,7 @@ class _Governor:
     scope: str | None
     exclusions: tuple[Exclusion, ...]
     managed_scope: str | None  # the root's management alone, without its direct declaration (P1)
+    direct: bool = False
 
 
 def _governors(walker: _Walker, root: EffectiveModel) -> dict[Key, _Governor]:
@@ -496,7 +498,7 @@ def _governors(walker: _Walker, root: EffectiveModel) -> dict[Key, _Governor]:
             )
         except _Stop:
             continue  # the root's own edge stops with its reason when it is walked
-        governing[key] = _Governor(version, scope, managed.exclusions if managed else (), managed.scope if managed else None)
+        governing[key] = _Governor(version, scope, managed.exclusions if managed else (), managed.scope if managed else None, direct=True)
     return governing
 
 
@@ -857,9 +859,14 @@ def _resolve_edge(
     key = (group, artifact, kind, classifier)
     local = effective.management.get(key)
     governor = None if is_root else governors.get(key)
-    scope = (governor.scope if governor and governor.scope else None) or declared_scope or (local.scope if local else None) or "compile"
+    requested_scope = declared_scope or (local.scope if local else None) or "compile"
+    # Maven selects using the dependency's own scope before applying the root's management.
+    # A matching root declaration follows Optimus's recorded edge convention.
+    if not is_root and requested_scope in ("test", "provided") and not dependency.has_system_path and not (governor and governor.direct):
+        return None
+    scope = (governor.scope if governor else None) or requested_scope
     root_managed = (local.scope if local else None) if is_root else (governor.managed_scope if governor else None)
-    as_declared = root_managed or declared_scope or (local.scope if local else None) or "compile"
+    as_declared = root_managed or requested_scope
     if scope == "system" or dependency.has_system_path:
         raise _Stop("system_scope", f"{group}:{artifact}")
     if scope not in ("compile", "runtime", "test", "provided"):

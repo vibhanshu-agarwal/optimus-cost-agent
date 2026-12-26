@@ -57,6 +57,7 @@ class WorkspaceSelection:
     # every workspace file the selection read: its content sha256, or "reason:<code>" (missing, denied...). The same bytes give the
     # same selection, so an approval receipt binds these and nothing else (Plan 12.17 Task 4, A2)
     reads: Mapping[str, str] = field(default_factory=dict)
+    reactor_directories: tuple[str, ...] = ()  # discovered directories, including the root, aggregators and stopped descriptors
 
     @property
     def reactor(self) -> frozenset[Coordinate]:
@@ -157,7 +158,12 @@ class _Scan:
 def select_module(read: WorkspaceReader, selector: str | None = None) -> WorkspaceSelection:
     """Read the workspace's root POM and declared modules and select one module, or say why none is selected."""
     scan = _Scan(read)
-    return replace(_select(scan, selector), reads=scan.digests())
+    root = scan.load(ROOT_POM)
+    if isinstance(root, str):
+        return WorkspaceSelection("unavailable", f"root_{root}", None, (), {}, (), ((ROOT_POM, root),), reads=scan.digests())
+    modules, descriptors, stops, directories = _scan_modules(scan)
+    selection = _select(scan, selector, modules, descriptors, stops)
+    return replace(selection, reads=scan.digests(), reactor_directories=tuple(sorted(directories)))
 
 
 def workspace_names(
@@ -170,7 +176,7 @@ def workspace_names(
     root = scan.load(ROOT_POM)
     if isinstance(root, str):
         return {}, ((ROOT_POM, root),), f"root_{root}", scan.digests()
-    modules, descriptors, stops = _scan_modules(scan)
+    modules, descriptors, stops, _ = _scan_modules(scan)
     for module in modules.values():
         loaded = scan.load(module.path)
         assert not isinstance(loaded, str)  # the module was readable when it was listed
@@ -182,11 +188,12 @@ def workspace_names(
     return descriptors, tuple(stops), None, scan.digests()
 
 
-def _scan_modules(scan: _Scan) -> tuple[dict[str, Module], dict[Coordinate, bytes], list[tuple[str, str]]]:
-    """The root POM and its declared modules, breadth first: the modules by path, their descriptors and any stops."""
+def _scan_modules(scan: _Scan) -> tuple[dict[str, Module], dict[Coordinate, bytes], list[tuple[str, str]], set[str]]:
+    """Scan the reactor breadth first, retaining normalized declarations even if a descriptor cannot be used."""
     stops: list[tuple[str, str]] = []
     modules: dict[str, Module] = {}
     descriptors: dict[Coordinate, bytes] = {}
+    directories = {""}
     pending: deque[tuple[str, str]] = deque([("", ROOT_POM)])
     visited: set[str] = set()
     while pending:
@@ -217,15 +224,19 @@ def _scan_modules(scan: _Scan) -> tuple[dict[str, Module], dict[Coordinate, byte
             if child is None:
                 stops.append((f"{directory}/{entry}".lstrip("/"), "denied_path"))
                 continue
-            pending.append((posixpath.dirname(child), child))
-    return modules, descriptors, stops
+            child_directory = posixpath.dirname(child)
+            directories.add(child_directory)
+            pending.append((child_directory, child))
+    return modules, descriptors, stops, directories
 
 
-def _select(scan: _Scan, selector: str | None) -> WorkspaceSelection:
-    root = scan.load(ROOT_POM)
-    if isinstance(root, str):
-        return WorkspaceSelection("unavailable", f"root_{root}", None, (), {}, (), ((ROOT_POM, root),))
-    modules, descriptors, stops = _scan_modules(scan)
+def _select(
+    scan: _Scan,
+    selector: str | None,
+    modules: Mapping[str, Module],
+    descriptors: dict[Coordinate, bytes],
+    stops: list[tuple[str, str]],
+) -> WorkspaceSelection:
     eligible = {module.selector: module for module in modules.values() if module.packaging != "pom"}
     options = tuple(sorted(eligible))
     chosen: Module | None = None

@@ -98,10 +98,13 @@ def test_root_management_governs_transitive_versions_and_scope_rules_apply() -> 
     repo = Repo(
         pom(
             "org.app:app:1",
-            managed=dep("org.t:t:3"),
+            managed=dep("org.t:t:3") + dep("org.blocked:blocked:1", scope="provided"),
             deps=dep("org.a:a:1") + dep("org.test:junit:1", scope="test") + dep("org.p:prov:1", scope="provided"),
         ),
-        pom("org.a:a:1", deps=dep("org.t:t:1") + dep("org.r:r:1", scope="runtime") + dep("org.o:o:1", optional=True)),
+        pom(
+            "org.a:a:1",
+            deps=dep("org.t:t:1") + dep("org.r:r:1", scope="runtime") + dep("org.o:o:1", optional=True) + dep("org.blocked:blocked:1"),
+        ),
         pom("org.t:t:3"),
         pom("org.r:r:1", deps=dep("org.c:c:1")),
         pom("org.c:c:1"),
@@ -112,6 +115,60 @@ def test_root_management_governs_transitive_versions_and_scope_rules_apply() -> 
     assert scopes["org.r:r:1"] == "runtime" and scopes["org.c:c:1"] == "runtime"
     assert next(edge for edge in result.edges if str(edge.target) == "org.t:t:3").declared_version == "1"
     assert result.complete
+
+
+@pytest.mark.parametrize("scope", ["test", "provided"])
+@pytest.mark.parametrize("scope_from_local_management", [False, True], ids=["explicit", "local-management"])
+def test_root_management_does_not_admit_a_non_runtime_transitive_request(scope: str, scope_from_local_management: bool) -> None:
+    local_management = dep("org.x:x:1", scope=scope) if scope_from_local_management else ""
+    request = dep("org.x:x:1") if scope_from_local_management else dep("org.x:x:1", scope=scope)
+    repo = Repo(
+        pom("org.app:app:1", managed=dep("org.x:x:1", scope="compile"), deps=dep("org.a:a:1")),
+        pom("org.a:a:1", managed=local_management, deps=request),
+        pom("org.x:x:1"),
+    )
+
+    result = walk(repo, "org.app:app:1")
+
+    assert gavs(result) == {"org.app:app:1", "org.a:a:1"}
+    assert _scopes(result) == {"app->a": ("compile", "compile")}
+    assert parse_coordinate("org.x:x:1") not in repo.asked
+    assert result.complete
+
+
+@pytest.mark.parametrize("scope", ["test", "provided"])
+def test_root_direct_dependency_preserves_a_non_runtime_transitive_request_edge(scope: str) -> None:
+    repo = Repo(
+        pom(
+            "org.app:app:1",
+            managed=dep("org.x:x:1", scope="runtime"),
+            deps=dep("org.a:a:1") + dep("org.x:x:1", scope="compile"),
+        ),
+        pom("org.a:a:1", deps=dep("org.x:x:1", scope=scope)),
+        pom("org.x:x:1"),
+    )
+
+    result = walk(repo, "org.app:app:1")
+
+    assert _scopes(result) == {
+        "app->a": ("compile", "compile"),
+        "app->x": ("compile", "runtime"),
+        "a->x": ("compile", "runtime"),
+    }
+    assert result.complete
+
+
+def test_a_system_path_on_a_filtered_scope_keeps_its_frontier_stop() -> None:
+    request = dep("org.x:x:1", scope="test").replace("</dependency>", "<systemPath>/x.jar</systemPath></dependency>")
+    repo = Repo(
+        pom("org.app:app:1", managed=dep("org.x:x:1", scope="compile"), deps=dep("org.a:a:1")),
+        pom("org.a:a:1", deps=request),
+    )
+
+    result = walk(repo, "org.app:app:1")
+
+    assert gavs(result) == {"org.app:app:1", "org.a:a:1"}
+    assert [(stop.reason, stop.subject) for stop in result.frontier] == [("system_scope", "org.x:x")]
 
 
 def test_a_name_that_never_resolves_is_no_open_end_where_the_entry_is_never_in_the_graph() -> None:
@@ -490,7 +547,7 @@ def test_declared_scope_takes_root_management_but_never_a_root_direct_declaratio
         ),
         pom(
             "org.a:a:1",
-            managed=dep("org.u:u:1", scope="runtime"),
+            managed=dep("org.u:u:1", scope="runtime") + dep("org.d:d:1", scope="test"),
             deps=dep("org.m:m:1")
             + dep("org.d:d:1", scope="runtime")
             + dep("org.c:c:1")
@@ -504,7 +561,7 @@ def test_declared_scope_takes_root_management_but_never_a_root_direct_declaratio
     )
     scopes = _scopes(walk(repo, "org.app:app:1"))
     assert scopes["a->m"] == ("runtime", "runtime")  # root management sets both
-    assert scopes["a->d"] == ("compile", "compile")  # root management beats the edge's own `runtime`
+    assert scopes["a->d"] == ("compile", "compile")  # explicit runtime is eligible even though local management says test
     assert scopes["a->c"] == ("runtime", "compile")  # H3: compile-declared, made runtime by a root direct declaration
     assert scopes["a->p"] == ("compile", "provided")  # Codex v4.9 1: a provided edge kept by a root direct declaration
     assert scopes["a->u"] == ("runtime", "runtime")  # the declaring model's own management sets both

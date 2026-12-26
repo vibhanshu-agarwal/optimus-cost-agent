@@ -25,7 +25,7 @@ from optimus.runtime.modes import ExecutionMode
 from optimus.tools import mutation_tools
 from tests.unit.agent.test_dependency_approval import _Planned
 from tests.unit.context import test_memory_tools_and_turns as mt
-from tests.unit.context.test_dependency_service import APP, World, impact_world, jar
+from tests.unit.context.test_dependency_service import APP, World, dep, impact_world, jar, pom, workspace
 
 NEW = "WRITE a.py\nVALUE = 2\n"
 OLD = b"VALUE = 1\n"
@@ -444,17 +444,53 @@ def test_an_edit_that_no_longer_applies_checks_only_its_prose(root: Path) -> Non
     assert turn._planned_change("WRITE new.py base_sha256=absent\nx = 1\n").prose == "WRITE new.py\n"  # noqa: SLF001
 
 
-def test_a_module_described_under_another_name_is_its_own_module(java: tuple[World, Path]) -> None:
-    """Codex Task 6 review 2, minor: a module whose descriptor is not pom.xml is still not judged by the root's version."""
+def test_reading_a_parent_descriptor_does_not_create_a_module_boundary(java: tuple[World, Path]) -> None:
     planned = _planned(java, "DEPS: advice org.x:lib 3", _java_plan("import org.x.lib.New;"))
     session = planned.turn.dependencies._session  # noqa: SLF001
     for key, estimate in list(session._estimates.items()):  # noqa: SLF001
         if hasattr(estimate, "selection"):
-            reads = {**estimate.selection.reads, "src/old-parent.xml": "0" * 64}  # a parent tried there: no module (Codex review 3)
-            selection = replace(estimate.selection, options=(*estimate.selection.options, "web"), reads=reads)
+            reads = {**estimate.selection.reads, "src/old-parent.xml": "0" * 64}
+            selection = replace(estimate.selection, reads=reads)
             session._estimates[key] = replace(estimate, selection=selection)  # noqa: SLF001
-    assert session.api_versions("web/src/main/java/W.java", ["org.x.lib.New"]) == (set(), {})
     assert session.api_versions(JAVA, ["org.x.lib.New"])[1]
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "selectable"),
+    [
+        pytest.param(pom("com.acme:tools:1", deps=dep("org.x:lib:3")), True, id="jar"),
+        pytest.param(pom("com.acme:tools:1", packaging="pom"), False, id="pom"),
+        pytest.param(None, False, id="missing-descriptor"),
+    ],
+)
+def test_fixtures_below_a_custom_reactor_descriptor_need_their_own_estimate(
+    java: tuple[World, Path], tmp_path: Path, descriptor: bytes | None, selectable: bool
+) -> None:
+    online, _ = java
+    fixture = "app/tools/src/it/sample/Fixture.java"
+    source = f"app/{JAVA}"
+    files = {
+        "pom.xml": pom("com.acme:root:1", packaging="pom", modules="<module>app</module><module>app/tools/reactor.xml</module>"),
+        "app/pom.xml": APP,
+        source: BEFORE.encode(),
+        fixture: b"package sample; class Fixture {}",
+    }
+    if descriptor is not None:
+        files["app/tools/reactor.xml"] = descriptor
+    session = online.session(workspace(tmp_path / "reactor", files))
+    session.advice("app", phase="explicit", group="org.x", artifact="lib", version="3")
+    names = ["org.x.lib.Old", "org.x.lib.New"]
+    assert session.api_versions(source, names) == (
+        {"org.x.lib.Old"},
+        {"org.x.lib.New": "org.x:lib 2, the estimated version, does not have it; 3 does"},
+    )
+    assert session.api_versions(fixture, names) == (set(), {})
+    if selectable:
+        session.estimate("app/tools", phase="explicit")
+        assert session.api_versions(fixture, names) == (
+            {"org.x.lib.New"},
+            {"org.x.lib.Old": "org.x:lib 3, the estimated version, does not have it; 2 does"},
+        )
 
 
 def test_a_write_body_quoted_in_the_prose_is_removed_where_it_is_written(root: Path) -> None:
