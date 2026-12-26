@@ -2,7 +2,7 @@
 
 Every question is asked of the real session over a real index of its own tree, through the real route, and scored on the guarded pack the
 shipped assembly prepared. `baseline` measures what ships and picks the lookup counts, `screen` compares the changes on spent questions and
-freezes one, and `confirm` opens the sealed questions once. No model call is possible: only this machine may be connected to, and the
+freezes one, and `confirm` opens the sealed questions once, after everything that needs none of them. No model call is possible: only this machine may be connected to, and the
 Gateway's upstream is an unroutable local address. Reports carry counts, digests and question ids, never source text or a sealed question.
 """
 
@@ -21,6 +21,7 @@ import statistics
 import subprocess
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, replace
@@ -38,6 +39,7 @@ from optimus.context.project_registry import ProjectRegistration
 from optimus.context.shipped_policy import attachment_limits
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
 from optimus_model_policy.binding import trusted_snapshot
+from tools.doc_paths import doc_path
 from tools.plan12_memory import m1_scale
 from tools.plan12_memory.contracts import GoldenCase
 from tools.plan12_memory.m1_evaluate import CachedEmbedder, materialize, meets, parse_evidence
@@ -46,6 +48,7 @@ from tools.plan12_memory.m2b_evaluate import RESUME_SECONDS
 from tools.plan12_memory.m7_probe import digest
 from tools.plan12_memory.m7_search import FUSED_DEPTH, Lane, OneAnswer, Prepared, Profile, Setup, explicit, prepare
 
+PLAN: Final = "2026-12-25-plan-12-22-memory-m7-probe-and-search-implementation_v2.md"
 MODEL: Final = "anthropic/claude-haiku-5.5"
 EXTRA_TOKENS: Final = 8192
 REPOSITORIES: Final = ("java", "optimus")
@@ -403,6 +406,8 @@ def _row(case: Case, prepared: Prepared, tree: Tree) -> dict[str, Any]:
         "stopped": list(prepared.stopped),
         "lookups": prepared.lookups,
         "unsafe": unsafe(prepared, tree.root, epoch=tree.epoch),
+        "file_depth": file_depths(case, prepared.ranked[:FUSED_DEPTH]),
+        "rank": _locus_ranks(case, prepared.ranked),
     }
 
 
@@ -415,10 +420,11 @@ def _by_tree(bench: Bench, cases: Sequence[Case]) -> Iterator[tuple[Tree, list[C
         yield bench.tree(repo, snapshot or None), group
 
 
-def _ask(bench: Bench, cases: Sequence[Case], setups: Mapping[str, Setup]) -> Rows:
+def _ask(bench: Bench, cases: Sequence[Case], setups: Mapping[str, Setup], ready: Mapping[str, MemorySession] | None = None) -> Rows:
+    """Every question under every setup, on one ranking each. `ready` holds sessions on the pinned trees that are past their first turn."""
     rows: Rows = {profile: {name: {} for name in setups} for profile in bench.profiles}
     for tree, group in _by_tree(bench, cases):
-        session = _ready(tree, bench.profiles["legacy"], bench.lane)
+        session = (ready or {}).get(tree.repo) or _ready(tree, bench.profiles["legacy"], bench.lane)
         for case in group:
             held: dict[Any, Any] = {}
             for key, profile in bench.profiles.items():
@@ -452,13 +458,24 @@ def _locus_ranks(case: Case, ranked: Sequence[Ranked]) -> dict[str, int | None]:
     }
 
 
+def _reach(rows: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """How deep the needed files and items sit in the shipped order, over all requirements."""
+    depths = [depth for row in rows.values() for depth in row["file_depth"].values() if depth is not None]
+    ranks = [rank for row in rows.values() for rank in row["rank"].values()]
+    return {
+        "file_depth": {str(depth): depths.count(depth) for depth in sorted(set(depths))},
+        "within": {
+            **{str(k): sum(rank is not None and rank <= k for rank in ranks) for k in (50, 100, 150)},
+            "requirements": len(ranks),
+        },
+    }
+
+
 def baseline(bench: Bench, cases: Sequence[Case]) -> dict[str, Any]:
     """What ships: its pack for every question, whether this harness renders it byte for byte, and how deep the answers sit."""
     rows: Rows = {profile: {"B": {}} for profile in bench.profiles}
     differs: list[str] = []
     absent: list[str] = []
-    depths: list[int | None] = []
-    places: list[int | None] = []
     for tree, group in _by_tree(bench, cases):
         session = _ready(tree, bench.profiles["legacy"], bench.lane)
         for case in group:
@@ -477,13 +494,11 @@ def baseline(bench: Bench, cases: Sequence[Case]) -> dict[str, Any]:
                 )
                 differs += [f"{case.case_id} ({key})"] if prepared.text != plain.text else []
                 rows[key]["B"][case.case_id] = _row(case, prepared, tree)
-            depths += file_depths(case, prepared.ranked[:FUSED_DEPTH]).values()
-            places += _locus_ranks(case, prepared.ranked).values()
-    found = [depth for depth in depths if depth is not None]
+    reach = _reach(rows["haiku"]["B"])
+    found = [int(depth) for depth, count in reach["file_depth"].items() for _ in range(count)]
     return {
         "lookups": list(lookup_counts(found)),
-        "file_depth": {str(depth): found.count(depth) for depth in sorted(set(found))},
-        "within": {**{str(k): sum(p is not None and p <= k for p in places) for k in (50, 100, 150)}, "requirements": len(places)},
+        **reach,
         "text_differs": differs,
         "not_indexed": absent,
         "unsafe": [f"{case}: {what}" for by_case in rows.values() for case, row in by_case["B"].items() for what in row["unsafe"]],
@@ -655,8 +670,8 @@ def screen(bench: Bench, cases: Sequence[Case], counts: tuple[int, int], *, prom
     shares = {"D1": Setup(share=0.35), "D2": Setup(share=0.45)}
     both = {f"{f}+{name}": replace(setup, links=link.links) for f, setup in grouping.items() for name, link in linking.items()}
     setups = {"B": Setup(), **grouping, **linking, **shares, **both}
+    rows = _ask(bench, cases, setups)  # before the timing part, whose rebuilds move the rankings for a while (#944)
     resources = _resources(bench, prompts, setups)
-    rows = _ask(bench, cases, setups)
     compared = {name: _compare("screen", cases, rows, resources, "B", name, changes=name.count("+") + 1) for name in setups if name != "B"}
 
     def leading(names: Iterable[str]) -> str:
@@ -674,26 +689,38 @@ def screen(bench: Bench, cases: Sequence[Case], counts: tuple[int, int], *, prom
         "frozen": {"search": search, "setup": asdict(setups[search]), "detail": None if share == "B" else shares[share].share},
         "stale_control": resources["stale_control"],
         "resources": resources,
+        "reach": _reach(rows["haiku"]["B"]),
         "rows": rows,
     }
 
 
-def confirm(bench: Bench, cases: Sequence[Case], frozen: Mapping[str, Any], *, prompts: Mapping[str, Sequence[str]]) -> dict[str, Any]:
-    """The frozen setup against what ships, then each addition against the frozen setup. Nothing is chosen here."""
+def confirm(
+    bench: Bench, open_keys: Callable[[], Sequence[Case]], frozen: Mapping[str, Any], *, prompts: Mapping[str, Sequence[str]]
+) -> dict[str, Any]:
+    """The frozen setup against what ships, then each addition against the frozen setup. Nothing is chosen here, and everything that can
+    fail without a sealed question comes before `open_keys`."""
     kept = Setup(**frozen["setup"])
     base = "B" if frozen["search"] == "B" else "search"
     setups = {"B": Setup(), base: kept, "room": replace(kept, extra=EXTRA_TOKENS)}
     if frozen["detail"] is not None:
         setups["detail"] = replace(kept, share=frozen["detail"])
     resources = _resources(bench, prompts, setups)
-    rows = _ask(bench, cases, setups)
+    ready = {repo: _ready(bench.tree(repo), bench.profiles["legacy"], bench.lane) for repo in REPOSITORIES}
+    cases = open_keys()
+    rows = _ask(bench, cases, setups, ready)
     steps = [("B", "search"), (base, "detail"), (base, "room")]
     compared = {after: _compare("confirm", cases, rows, resources, before, after) for before, after in steps if after in setups}
     missed = "search" in compared and compared["search"]["verdict"] != "CLEAR GAIN"
     for name in ("detail", "room"):
         if name in compared:
             compared[name]["diagnostic_only"] = missed
-    return {"comparisons": compared, "stale_control": resources["stale_control"], "resources": resources, "rows": rows}
+    return {
+        "comparisons": compared,
+        "stale_control": resources["stale_control"],
+        "resources": resources,
+        "reach": _reach(rows["haiku"]["B"]),
+        "rows": rows,
+    }
 
 
 # --- custody ----------------------------------------------------------------------------------------------------------------
@@ -716,13 +743,20 @@ def _git_out(repository: Path, *arguments: str) -> str:
     return subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def identity(record: Mapping[str, Any]) -> str:
+    """What a release names: this frozen record, whole."""
+    return "hex:" + hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
+
+def _recorded(entry: Mapping[str, Any], repository: Path) -> Path:
+    path = repository / entry["path"]
+    if digest(path) != entry["sha256"]:
+        raise Refused(f"refused: {path.name} is not the recorded bytes")
+    return path
+
+
 def questions(manifest: Mapping[str, Any], name: str, repository: Path) -> list[Case]:
-    cases: list[Case] = []
-    for entry in manifest["keys"][name]:
-        path = repository / entry["path"]
-        if digest(path) != entry["sha256"]:
-            raise Refused(f"refused: {path.name} is not the recorded bytes")
-        cases += load_cases(path, entry["repo"])
+    cases = [case for entry in manifest["keys"][name] for case in load_cases(_recorded(entry, repository), entry["repo"])]
     if len({case.case_id for case in cases}) < len(cases):
         raise Refused(f"refused: two {name} questions share an id")
     return cases
@@ -737,16 +771,22 @@ def _oldest_first(cases: Sequence[Case], repository: Path) -> list[Case]:
 
 
 def may_confirm(manifest: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]], repository: Path) -> None:
-    """The sealed questions open once, on the operator's release of exactly those bytes, for the code and settings that were frozen."""
+    """The sealed questions open once, on the operator's release of exactly those bytes, for the plan, code and settings that were frozen.
+    An attempt that failed before its opening read no question and does not count."""
     frozen = manifest.get("frozen")
     if not frozen:
         raise Refused("refused: nothing is frozen")
     if frozen.get("code") != code():
         raise Refused("refused: the code changed after it was frozen")
-    if manifest.get("release", {}).get("confirm") != [entry["sha256"] for entry in manifest["keys"]["confirm"]]:
-        raise Refused("refused: these sealed questions are not released")
-    if any(attempt["phase"] == "confirm" for attempt in attempts):
+    if not frozen["plan_sha256"] == manifest["plan_sha256"] == digest(doc_path(PLAN)):
+        raise Refused("refused: this is not the approved plan")
+    sealed = [entry["sha256"] for entry in manifest["keys"]["confirm"]]
+    if manifest.get("release") != {"confirm": sealed, "frozen": identity(frozen)}:
+        raise Refused("refused: these sealed questions are not released for what is frozen")
+    if any(attempt["phase"] == "confirm" and "opened" in attempt for attempt in attempts):
         raise Refused("refused: the sealed questions were already opened")
+    for entry in manifest["keys"]["confirm"]:
+        _recorded(entry, repository)
 
 
 @contextmanager
@@ -929,12 +969,14 @@ class Stack:
         return m1_scale._redis_facts(self._client, self._config["container"])
 
 
+def _report(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": "plan12-memory-m7.search.v1", "attempts": []}
+
+
 def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str, Any]:
     """One attempt, on record before it starts and whatever becomes of it."""
     out = repository / manifest["report"]
-    report: dict[str, Any] = (
-        json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"schema": "plan12-memory-m7.search.v1", "attempts": []}
-    )
+    report = _report(out)
     if phase == "screen" and "lookups" not in manifest:
         raise Refused("refused: the baseline has not set the lookup counts")
     if phase == "confirm":
@@ -943,7 +985,7 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
     spent = _oldest_first([*questions(manifest, "spent", repository), *questions(manifest, "development", repository)], repository)
     attempt: dict[str, Any] = {
         "phase": phase,
-        "state": "opened",
+        "state": "started",
         "started": datetime.now(UTC).isoformat(timespec="seconds"),
         "head": "hex:" + _git_out(repository, "rev-parse", "HEAD"),
         "code": code(),
@@ -954,6 +996,18 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
     report["attempts"].append(attempt)
     _save(out, report)
     started = time.perf_counter()
+
+    def open_keys() -> list[Case]:
+        """The one opening: checked again on what is on disk now, written down whole, and only then are the questions read."""
+        may_confirm(manifest, _report(out)["attempts"], repository)
+        attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
+        try:
+            _save(out, report)
+        except BaseException:
+            del attempt["opened"]
+            raise
+        return questions(manifest, "confirm", repository)
+
     try:
         with ExitStack() as cleanup:
             attempt["outside_connections"] = cleanup.enter_context(loopback_only())
@@ -964,10 +1018,10 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
             elif phase == "screen":
                 result = screen(stack, spent, tuple(manifest["lookups"]), prompts=timing_prompts(spent))
             else:
-                result = confirm(stack, questions(manifest, "confirm", repository), manifest["frozen"], prompts=timing_prompts(spent))
+                result = confirm(stack, open_keys, manifest["frozen"], prompts=timing_prompts(spent))
             attempt.update(state="complete", store=stack.store(), result=result)
     except BaseException as error:
-        attempt.update(state="failed", error=f"{type(error).__name__}: {error}")
+        attempt.update(state="failed", error=_redacted(error) if "opened" in attempt else f"{type(error).__name__}: {error}")
         raise
     finally:
         attempt["seconds"] = round(time.perf_counter() - started, 1)
@@ -975,9 +1029,24 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
     return result
 
 
+def _redacted(error: BaseException) -> str:
+    """Where it failed and how, without its words: after the opening they could hold a sealed question."""
+    last = traceback.extract_tb(error.__traceback__)[-1]
+    return f"{type(error).__name__} in {Path(last.filename).name}:{last.lineno}"
+
+
 def _save(path: Path, value: object) -> None:
+    """The whole file or none of it, on the disk before this returns: an opening must never be lost or half written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
+    try:
+        with partial.open("w", encoding="utf-8", newline="\n") as file:
+            file.write(json.dumps(value, indent=1, sort_keys=True) + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -1002,7 +1071,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(f"lookups {result['lookups']}, text differs for {len(result['text_differs'])}, unsafe {len(result['unsafe'])}")
         return bool(broken)
     if options.phase == "screen":
-        manifest["frozen"] = {**result["frozen"], "code": code()}
+        manifest["frozen"] = {**result["frozen"], "code": code(), "plan_sha256": manifest["plan_sha256"]}
         _save(options.manifest, manifest)
         print(f"frozen: {result['frozen']}")
     print("\n".join(f"{name}: {row['verdict']}" for name, row in result["comparisons"].items()))

@@ -8917,15 +8917,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.22 evaluation): the evaluation's report and manifest: question ids, counts, timings and digests, with no question or source text.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_clean_baseline_sets_the_lookup_counts_and_keeps_every_attempt",
-      "evidence_tier": "unit"
-    },
-    {
-      "key": "tools.plan12_memory.m7_evaluate:_save:text_file_write",
-      "policy": "safe-by-construction",
-      "rationale": "Inspection (Plan 12.22 evaluation): the evaluation's report and manifest: question ids, counts, timings and digests, with no question or source text.",
-      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_clean_baseline_sets_the_lookup_counts_and_keeps_every_attempt",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
       "evidence_tier": "unit"
     },
     {
@@ -8933,7 +8925,7 @@
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.22 evaluation): verdicts and counts, or what is wrong with an answer key, for the person running the tool.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_clean_baseline_sets_the_lookup_counts_and_keeps_every_attempt",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
       "evidence_tier": "unit"
     },
     {

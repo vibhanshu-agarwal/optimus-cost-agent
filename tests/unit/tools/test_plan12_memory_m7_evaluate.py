@@ -23,6 +23,7 @@ from optimus.context.context_budget import BudgetPolicy
 from optimus.context.memory_session import MemorySession
 from optimus.context.project_registry import ProjectRegistration
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from tools.doc_paths import doc_path
 from tools.plan12_memory import m1_scale, m7_evaluate, m7_search
 from tools.plan12_memory.m7_evaluate import Case, Pair, Seen, check_keys, choose, judge, load_cases, lookup_counts, seen
 from tools.plan12_memory.m7_search import Augmented, Lane, Prepared, Profile, Setup, Shown, prepare
@@ -700,9 +701,9 @@ class Bench:
         work(self.tree(repo).session())
 
 
-def _questions() -> list[Case]:
+def _questions(snapshot: str = "git:0") -> list[Case]:
     needs = {"R1": ("symbol:src/shop/cart.py::checkout_total",), "R2": ("symbol:src/shop/cart.py::save_cart",)}
-    return [Case(repo, f"{repo}-{n}", f"{repo}-{n}", TASK, "git:0", needs) for repo in ("java", "optimus") for n in range(2)]
+    return [Case(repo, f"{repo}-{n}", f"{repo}-{n}", TASK, snapshot, needs) for repo in ("java", "optimus") for n in range(2)]
 
 
 def test_the_baseline_measures_depth_and_proves_the_shipped_text(root: Path, lane: Lane) -> None:
@@ -740,19 +741,32 @@ def test_screening_measures_every_change_alone_and_one_combination(root: Path, l
     assert first["pooled gain"]["value"] > 0 and first["unsafe results"]["value"] == 0
     assert report["frozen"]["search"] in considered | {"B"}
     assert report["stale_control"]["ran"] is True
-    assert bench.asked[:4] == [("java", None)] * 2 + [("optimus", None)] * 2  # timing on the pinned trees comes first
+    assert bench.asked[:3] == [
+        ("java", "git:0"),
+        ("optimus", "git:0"),
+        ("java", None),
+    ]  # the questions, then the timing that rebuilds the trees
 
 
 def test_confirming_compares_the_frozen_setup_and_then_each_addition_to_it(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(m7_evaluate, "CASES", {"confirm": {"java": 2, "optimus": 2}})
     frozen = {"search": "F1", "setup": {"files": 1, "per_file": 2}, "detail": 0.45}
-    report = m7_evaluate.confirm(Bench(root, lane), _questions(), frozen, prompts={"java": [TASK], "optimus": [TASK]})
+    bench = Bench(root, lane)
+
+    def opened() -> list[Case]:
+        bench.asked.append(("the keys", None))
+        return _questions("")
+
+    report = m7_evaluate.confirm(bench, opened, frozen, prompts={"java": [TASK], "optimus": [TASK]})
+    asked = bench.asked.index(("the keys", None))
+    assert {repo for repo, _ in bench.asked[:asked]} == {"java", "optimus"} and len(bench.asked[asked + 1 :]) == 2
+    assert report["reach"] == {"file_depth": {"1": 8}, "within": {"50": 4, "100": 4, "150": 4, "requirements": 8}}
     assert list(report["comparisons"]) == ["search", "detail", "room"]
     assert report["comparisons"]["search"]["moved"]["haiku"]["added"] == sorted(f"{case.case_id}/R1" for case in _questions())
     assert report["comparisons"]["room"]["cost"]["haiku"]["added_tokens_per_turn"] > 0
     assert "lower bound" in report["comparisons"]["room"]["gates"]
     shipped = m7_evaluate.confirm(
-        Bench(root, lane), _questions(), {"search": "B", "setup": {}, "detail": None}, prompts={"java": [TASK], "optimus": [TASK]}
+        Bench(root, lane), lambda: _questions(""), {"search": "B", "setup": {}, "detail": None}, prompts={"java": [TASK], "optimus": [TASK]}
     )
     assert list(shipped["comparisons"]) == ["room"]
 
@@ -778,29 +792,43 @@ def test_a_slow_change_is_counted_as_a_fallback(root: Path, lane: Lane, monkeypa
 # --- custody -------------------------------------------------------------------------------------------------------------------
 
 
+def _released(manifest: dict[str, Any], **frozen: Any) -> dict[str, Any]:
+    """The manifest as it stands once something is frozen and the operator has released the sealed questions for exactly that."""
+    plan = m7_evaluate.digest(doc_path(m7_evaluate.PLAN))
+    fixed = {"search": "F1", "setup": {}, "detail": None, "code": m7_evaluate.code(), "plan_sha256": plan, **frozen}
+    release = {"confirm": [entry["sha256"] for entry in manifest["keys"]["confirm"]], "frozen": m7_evaluate.identity(fixed)}
+    return {**manifest, "plan_sha256": plan, "frozen": fixed, "release": release}
+
+
 def _manifest(tmp_path: Path, **changes: Any) -> dict[str, Any]:
     keys = tmp_path / "sealed.json"
     keys.write_text("{}", encoding="utf-8")
-    sealed = m7_evaluate.digest(keys)
-    return {
-        "keys": {"confirm": [{"repo": "java", "path": str(keys), "sha256": sealed}]},
-        "frozen": {"search": "F1", "setup": {}, "detail": None, "code": m7_evaluate.code()},
-        "release": {"confirm": [sealed]},
-        **changes,
-    }
+    entry = {"repo": "java", "path": str(keys), "sha256": m7_evaluate.digest(keys)}
+    return {**_released({"keys": {"confirm": [entry]}}), **changes}
 
 
 def test_the_sealed_questions_open_once_for_the_frozen_code_on_release(tmp_path: Path) -> None:
-    m7_evaluate.may_confirm(_manifest(tmp_path), [], tmp_path)
+    m7_evaluate.may_confirm(
+        _manifest(tmp_path), [{"phase": "confirm", "state": "failed"}, {"phase": "screen", "state": "complete"}], tmp_path
+    )
+    release = _manifest(tmp_path)["release"]
+    other = _released(_manifest(tmp_path), search="F2")
     for changes, report, said in (
         ({"release": {}}, [], "not released"),
-        ({"release": {"confirm": ["hex:0"]}}, [], "not released"),
+        ({"release": {**release, "confirm": ["hex:0"]}}, [], "not released"),
+        ({"frozen": other["frozen"]}, [], "not released"),  # the release names what was frozen, not only the questions
         ({"frozen": None}, [], "nothing is frozen"),
         ({"frozen": {"code": {}}}, [], "the code changed"),
-        ({}, [{"phase": "confirm", "state": "opened"}], "already opened"),
+        ({"plan_sha256": "hex:0"}, [], "not the approved plan"),
+        (_released(_manifest(tmp_path), plan_sha256="hex:0"), [], "not the approved plan"),
+        ({}, [{"phase": "confirm", "state": "failed", "opened": "2026-12-26T00:00:00+00:00"}], "already opened"),
     ):
         with pytest.raises(m7_evaluate.Refused, match=said):
             m7_evaluate.may_confirm(_manifest(tmp_path, **changes), report, tmp_path)
+    released = _manifest(tmp_path)
+    (tmp_path / "sealed.json").write_text('{"cases": []}', encoding="utf-8")
+    with pytest.raises(m7_evaluate.Refused, match="not the recorded bytes"):  # found out before the opening, not after it
+        m7_evaluate.may_confirm(released, [], tmp_path)
 
 
 def test_keys_that_are_not_the_recorded_bytes_are_not_read(tmp_path: Path) -> None:
@@ -925,3 +953,120 @@ def test_a_failed_attempt_says_why_and_sets_nothing(ready: Path, monkeypatch: py
     assert "lookups" not in json.loads(ready.read_text(encoding="utf-8"))
     with pytest.raises(m7_evaluate.Refused, match="lookup counts"):
         m7_evaluate.main(["--phase", "screen", "--manifest", str(ready)])
+
+
+@pytest.fixture
+def released(ready: Path) -> Path:
+    manifest = json.loads(ready.read_text(encoding="utf-8"))
+    cart = [["symbol:src/shop/cart.py::save_cart"], ["symbol:src/shop/cart.py::checkout_total"]]
+    manifest["keys"]["confirm"] = _bundle(ready.parent, "confirm", _key(3, question="A sealed question.", evidence=cart))
+    ready.write_text(json.dumps(_released(manifest)), encoding="utf-8")
+    return ready
+
+
+def _confirm(manifest: Path) -> int:
+    return m7_evaluate.main(["--phase", "confirm", "--manifest", str(manifest)])
+
+
+def _attempts(manifest: Path) -> list[dict[str, Any]]:
+    report = manifest.parent / "search.json"
+    return json.loads(report.read_text(encoding="utf-8"))["attempts"] if report.exists() else []
+
+
+@pytest.fixture
+def key_reads(released: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """What stood on disk each time the sealed questions were read."""
+    real, reads = m7_evaluate.questions, []
+
+    def questions(manifest: Mapping[str, Any], name: str, repository: Path) -> list[Case]:
+        if name == "confirm":
+            reads.append(_attempts(released)[-1])
+        return real(manifest, name, repository)
+
+    monkeypatch.setattr(m7_evaluate, "questions", questions)
+    return reads
+
+
+def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once(
+    released: Path, key_reads: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _confirm(released) == 0
+    [opening] = key_reads
+    assert opening["state"] == "started" and opening["opened"] and "result" not in opening
+    [attempt] = _attempts(released)
+    assert (attempt["state"], attempt["opened"]) == ("complete", opening["opened"])
+    assert "sealed question" not in (released.parent / "search.json").read_text(encoding="utf-8") + capsys.readouterr().out
+    with pytest.raises(m7_evaluate.Refused, match="already opened"):
+        _confirm(released)
+    assert len(key_reads) == 1 and _attempts(released) == [attempt]
+
+
+@pytest.mark.parametrize("fault", ["Stack", "_resources", "_ready"])
+def test_a_fault_before_the_opening_is_kept_and_does_not_use_up_the_run(
+    released: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    def broken(*_parts: Any, **_how: Any) -> None:
+        raise RuntimeError("Docker went away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(m7_evaluate, fault, broken)
+        with pytest.raises(RuntimeError):
+            _confirm(released)
+    [failed] = _attempts(released)
+    assert (failed["state"], failed["error"], "opened" in failed) == ("failed", "RuntimeError: Docker went away", False)
+    assert key_reads == []
+    assert _confirm(released) == 0
+    assert [attempt["state"] for attempt in _attempts(released)] == ["failed", "complete"] and len(key_reads) == 1
+
+
+def test_a_fault_after_the_opening_uses_up_the_run_and_says_where_without_the_question(
+    released: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_case: Case, *_parts: Any, **_how: Any) -> None:
+        raise RuntimeError(_case.task)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(m7_evaluate, "_row", broken)
+        with pytest.raises(RuntimeError):
+            _confirm(released)
+    [attempt] = _attempts(released)
+    assert attempt["state"] == "failed" and attempt["opened"]
+    assert attempt["error"].startswith("RuntimeError in test_plan12_memory_m7_evaluate.py:") and "sealed" not in attempt["error"]
+    with pytest.raises(m7_evaluate.Refused, match="already opened"):
+        _confirm(released)
+
+
+def test_an_opening_that_cannot_be_written_whole_opens_nothing(
+    released: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = m7_evaluate.os.replace
+
+    def full_disk(source: Any, target: Any) -> None:
+        if "opened" in json.loads(Path(source).read_text(encoding="utf-8")).get("attempts", [{}])[-1]:
+            raise OSError("no space left on device")
+        real(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(m7_evaluate.os, "replace", full_disk)
+        with pytest.raises(OSError, match="no space left"):
+            _confirm(released)
+    assert key_reads == [] and "opened" not in _attempts(released)[0]
+    assert sorted(path.name for path in released.parent.glob("*search.json*")) == ["search.json"]  # nothing half written is left
+    assert _confirm(released) == 0
+
+
+def test_an_opening_by_another_run_in_the_meantime_is_respected(
+    released: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = m7_evaluate._resources
+
+    def meanwhile(*parts: Any, **how: Any) -> Any:
+        report = json.loads((released.parent / "search.json").read_text(encoding="utf-8"))
+        report["attempts"].insert(0, {"phase": "confirm", "state": "started", "opened": "2026-12-26T00:00:00+00:00"})
+        (released.parent / "search.json").write_text(json.dumps(report), encoding="utf-8")
+        return real(*parts, **how)
+
+    monkeypatch.setattr(m7_evaluate, "_resources", meanwhile)
+    with pytest.raises(m7_evaluate.Refused, match="already opened"):
+        _confirm(released)
+    assert key_reads == []
