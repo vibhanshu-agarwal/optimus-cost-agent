@@ -603,7 +603,7 @@ def test_a_dirty_checkout_is_refused_before_provisioning(tmp_path, monkeypatch):
 
 def test_staged_routes_reads_the_shipped_candidate():
     legacy, staged, estimate = ev.staged_routes()
-    assert (legacy, staged) == (BudgetPolicy("legacy", 16_384, None), BudgetPolicy("model-aware", 32_768, 19_660, 16_384))
+    assert (legacy, staged) == (BudgetPolicy("legacy", 16_384, None), BudgetPolicy("model-aware", 32_768, 19_660, 16_384, 8_192))
     assert estimate("x" * 1000) - estimate("") == 1000
 
 

@@ -34,7 +34,7 @@ from tests.unit.tools.test_plan12_memory_m2b_production_bytes import LOADER, TAS
 from tools.plan12_memory import m2b_paid as paid
 
 HAIKU = "anthropic/claude-haiku-5.5"
-STAGED = BudgetPolicy("model-aware", 32_768, 19_660, 16_384)  # the plan's forecast for the staged entry
+STAGED = BudgetPolicy("model-aware", 32_768, 19_660, 16_384, 8_192)  # what the one entry with a budget ships
 SMALL = BudgetPolicy("model-aware", 1_500, 1_200, 150)  # the same shape, scaled so a 600-token legacy pack holds only the required file
 FITS_ONLY_LEGACY = 1_950  # measured: the legacy request is 1,879 characters and the grown one 2,053 under the estimator len
 
@@ -218,7 +218,7 @@ def test_an_index_outage_builds_no_pack_and_records_the_staged_policy(workspace,
     memory = _session(workspace, _Storage(current=False)).turn()
     memory.assemble(run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=len, usable_input_tokens=229_376, pack_budget=STAGED)
     assert packs == [] and "budget" not in memory.manifest
-    assert memory.manifest["config"]["budget_policy"] == {"name": "model-aware", "ceiling": 32_768, "target": 19_660, "legacy": 16_384}
+    assert memory.manifest["config"]["budget_policy"] == STAGED.record()
 
 
 def test_without_a_memory_turn_the_staged_route_sends_no_pack(tmp_path, workspace, snapshot, packs):  # noqa: F811
@@ -428,6 +428,7 @@ def test_added_entries_reach_the_request_and_the_manifest_and_nothing_else_chang
     assert zero == today and packs[1] == packs[0]  # at 0 every byte and record is the shipped one
     assert packs[0].tokens < packs[2].tokens <= packs[0].tokens + 600 and packs[2].text in more[0]
     assert more[1]["config"]["budget_policy"] == {**today[1]["config"]["budget_policy"], "extra_signatures": 600}
+    assert more[1]["budget"]["added_tokens"] == packs[2].tokens - packs[0].tokens and "added_tokens" not in today[1]["budget"]
     assert {**more[1], "budget": 0, "selected": 0, "config": 0} == {**today[1], "budget": 0, "selected": 0, "config": 0}
 
 
@@ -442,7 +443,30 @@ def test_a_larger_request_that_does_not_fit_is_sent_once_with_the_smaller_pack(t
     smaller = today.legacy_text or today.text
     assert row["logical_requests"] == 1 and more.legacy_text == smaller != more.text
     assert smaller in payload["input"] and more.text not in payload["input"]
-    assert packer.memory.manifest["fit_retry"] == "legacy" and packer.memory.manifest["budget"]["tokens"] == len(smaller)
+    sent = "legacy" if today.legacy_text else "without-added"
+    budget = packer.memory.manifest["budget"]
+    assert packer.memory.manifest["fit_retry"] == sent and (budget["tokens"], budget["added_tokens"]) == (len(smaller), 0)
+
+
+def test_a_retry_over_a_large_named_file_is_not_called_legacy(tmp_path, workspace, snapshot, packs, parts):  # noqa: F811
+    """Codex CP1 finding 5: the named file alone is over the legacy budget, so what is sent instead is today's own larger pack."""
+    policy = BudgetPolicy("model-aware", 3_000, 700, 100)
+    fits = len(_send(workspace, _prepared(workspace, policy, storage=parts), snapshot)[1].payloads[0]["input"])
+    packer = _prepared(workspace, _more(policy), storage=parts, usable=fits + 80)
+    [payload] = _send(workspace, packer, snapshot)[1].payloads
+    today, more = packs
+    assert today.legacy_text is None and today.tokens > 100 and today.text in payload["input"] and more.text not in payload["input"]
+    assert packer.memory.manifest["fit_retry"] == "without-added"
+
+
+def test_a_later_requests_retry_keeps_the_rows_and_names_the_smaller_pack(tmp_path, workspace, snapshot, packs, parts):  # noqa: F811
+    for policy, name in ((LEAN, "without-added-later"), (GROWN, "legacy-later")):
+        packer = _prepared(workspace, _more(policy), storage=parts)
+        _send(workspace, packer, snapshot)
+        memory, before = packer.memory, packer.memory.manifest
+        assert before["budget"]["added_tokens"] > 0 and "fit_retry" not in before
+        memory.record_later_fit_retry()
+        assert memory.manifest == {**before, "fit_retry": name}
 
 
 @pytest.mark.parametrize("policy", [LEAN, GROWN], ids=["legacy", "model-aware"])

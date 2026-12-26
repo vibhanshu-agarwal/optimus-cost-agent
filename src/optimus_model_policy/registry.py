@@ -298,18 +298,31 @@ class Prices(BaseModel):
         return _decimal_text(value)
 
 
+MAX_EXTRA_SIGNATURE_TOKENS = 8_192
+"""The most Plan 12.22 v2 measured. A larger amount needs its own measurement first."""
+
+
 class ContextBudget(BaseModel):
     """Plan 12.14 (D3): the context pack's soft input target, in USD per request, priced at the entry's input price. It sets a
-    model-aware budget for implementer turns (optimus.context.context_budget); summarizers never use it. Absent, the legacy budget holds."""
+    model-aware budget for implementer turns (optimus.context.context_budget); summarizers never use it. Absent, the legacy budget holds.
+    `extra_signature_tokens` (Plan 12.22 v2) adds one-line entries to the pack that target gives; absent, nothing is added."""
 
     model_config = _FROZEN
 
     input_target_usd: PositiveDecimal
+    extra_signature_tokens: Annotated[int, Field(gt=0, le=MAX_EXTRA_SIGNATURE_TOKENS, strict=True)] | None = None
 
     @field_validator("input_target_usd", mode="before")
     @classmethod
     def target_from_text(cls, value: Any) -> Any:
         return _decimal_text(value)
+
+    @model_serializer(mode="wrap")
+    def absent_added_entries_keep_identity(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.extra_signature_tokens is None:
+            data.pop("extra_signature_tokens", None)
+        return data
 
 
 class DataUse(BaseModel):

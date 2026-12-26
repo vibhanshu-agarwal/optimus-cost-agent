@@ -25,11 +25,12 @@ CASES = {
     "prompt-and-history": ("explain notes.md", f"explain pkg/a.py{NL}explain notes.md"),
 }
 VOLATILE = {"created_at", "run_id", "elapsed_ms", "generated_at"}
+CAPTURED = {"budget_policy_version": "m2c-v1"}  # Plan 12.22 v2 renames the version; everything else must still be what was captured
 
 
 def _stable(value):
     if isinstance(value, dict):
-        return {key: _stable(item) for key, item in sorted(value.items()) if key not in VOLATILE}
+        return {key: CAPTURED.get(key, _stable(item)) for key, item in sorted(value.items()) if key not in VOLATILE}
     if isinstance(value, list):
         return [_stable(item) for item in value]
     return value

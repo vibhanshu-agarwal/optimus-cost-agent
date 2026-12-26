@@ -455,7 +455,7 @@ def test_a_manifest_is_v2_and_records_the_budget_policy_the_pack_used(workspace)
     )
     aware = turn.manifest
     assert legacy["schema"] == aware["schema"] == "optimus.context-manifest.v2"
-    assert legacy["config"]["budget_policy_version"] == aware["config"]["budget_policy_version"] == "m2c-v1"
+    assert legacy["config"]["budget_policy_version"] == aware["config"]["budget_policy_version"] == "m7-v1"
     assert legacy["config"]["budget_policy"] == {"name": "legacy", "ceiling": 10_000, "target": None, "legacy": None}
     assert aware["config"]["budget_policy"] == {"name": "model-aware", "ceiling": 10_000, "target": 2_000, "legacy": None}
     assert aware["budget"]["budget_tokens"] <= 10_000
@@ -480,7 +480,7 @@ def test_an_index_fallback_manifest_still_records_the_turns_budget_policy(worksp
             pack_budget=policy,
         )
         assert turn.manifest["schema"] == "optimus.context-manifest.v2" and "budget" not in turn.manifest, "the pack stays unavailable"
-        assert turn.manifest.get("config") == {"budget_policy_version": "m2c-v1", "budget_policy": expected}
+        assert turn.manifest.get("config") == {"budget_policy_version": "m7-v1", "budget_policy": expected}
 
 
 def test_a_document_shown_only_by_its_signature_still_reaches_memory_lineage(workspace):

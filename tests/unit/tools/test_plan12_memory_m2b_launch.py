@@ -188,7 +188,7 @@ def test_each_arm_is_productions_d3_composition_with_only_bs_pack_budget_replace
         launch.D3_MODEL,
         composition.snapshot.effective_hash,
     )
-    assert built.pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384)  # Plan 12.15's candidate, staged on the shipped entry
+    assert built.pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384, 8_192)  # what the one entry with a budget ships
     asked: list[dict] = []
     monkeypatch.setattr(launch, "ordinary_attachment", lambda **kwargs: asked.append(kwargs) or built)
     f, b = composition.attachment("F"), composition.attachment("B")
