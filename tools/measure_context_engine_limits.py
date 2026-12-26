@@ -884,7 +884,7 @@ def completion_status(
 def fixed_request_material() -> dict[str, int]:
     """UTF-8 bytes of each request's non-history material at its existing maximums (no history, no
     current prompt): instructions, the longest correction notice (#403), a full loop-recovery note (Plan
-    12.3), workspace files, carried observations, current read evidence and MCP evidence for planning;
+    12.3), workspace files, carried observations, current read or in-file search evidence, and MCP evidence for planning;
     instructions and workspace files for Chat; the summarizer's prompt."""
     from optimus.agent.planning_loop import (
         _RECOVERY_NOTE_MAX_BYTES,
@@ -895,21 +895,30 @@ def fixed_request_material() -> dict[str, int]:
     from optimus.agent.prompts import _MCP_EVIDENCE_MAX_BYTES, _build_chat_answer_input, build_multi_turn_planner_input
     from optimus.agent.workspace_context import DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES
 
-    planning = build_multi_turn_planner_input(
-        "",
-        planning_turn=3,
-        max_planning_turns=3,
-        remaining_wall_clock_minutes=30,
-        carried_observations_envelope=text_of("ascii", PLANNING_OBSERVATION_MAX_BYTES),
-        current_read_evidence_envelope=text_of("ascii", PLANNING_NEW_READ_MAX_BYTES),
-        mcp_evidence_envelope=text_of("ascii", _MCP_EVIDENCE_MAX_BYTES),
-        initial_workspace_context=text_of("ascii", DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES),
-        correction_notice=max(PLANNING_PARSE_FEEDBACK.values(), key=lambda notice: len(notice.encode("utf-8"))),
-        recovery_note=text_of("ascii", _RECOVERY_NOTE_MAX_BYTES),
-    )
+    def planning_bytes(*, current_reads: str = "", file_search_results: str = "") -> int:
+        prompt = build_multi_turn_planner_input(
+            "",
+            planning_turn=2,
+            max_planning_turns=3,
+            remaining_wall_clock_minutes=30,
+            carried_observations_envelope=text_of("ascii", PLANNING_OBSERVATION_MAX_BYTES),
+            current_read_evidence_envelope=current_reads,
+            mcp_evidence_envelope=text_of("ascii", _MCP_EVIDENCE_MAX_BYTES),
+            initial_workspace_context=text_of("ascii", DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES),
+            correction_notice=max(PLANNING_PARSE_FEEDBACK.values(), key=lambda notice: len(notice.encode("utf-8"))),
+            recovery_note=text_of("ascii", _RECOVERY_NOTE_MAX_BYTES),
+            evidence_limits=(PLANNING_OBSERVATION_MAX_BYTES, PLANNING_NEW_READ_MAX_BYTES, DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES),
+            file_search_enabled=True,
+            file_search_results=file_search_results,
+        )
+        return len(prompt.encode("utf-8"))
+
+    # Locator results use the current-evidence partition alone. Bound either envelope with the full partition.
+    current_evidence = text_of("ascii", PLANNING_NEW_READ_MAX_BYTES)
+    planning = max(planning_bytes(current_reads=current_evidence), planning_bytes(file_search_results=current_evidence))
     chat = _build_chat_answer_input("", workspace_context=text_of("ascii", DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES), conversation_envelope="")
     return {
-        "planning": len(planning.encode("utf-8")),
+        "planning": planning,
         "chat": len(chat.encode("utf-8")),
         "summarizer": len(build_summary_prompt("").encode("utf-8")),
     }

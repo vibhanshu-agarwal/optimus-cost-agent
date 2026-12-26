@@ -3,10 +3,12 @@ semantics comparison, and the real reader; denied content must never be opened."
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -630,6 +632,60 @@ def test_a_file_replaced_after_validation_is_never_consumed(tmp_path, monkeypatc
     decision, data = FilePolicy(tmp_path).read("src/app.py", purpose=AUTO)
 
     assert data is None and decision.reason == "deny.identity_changed" and reads == []
+
+
+def test_a_resolved_target_other_than_the_one_authorized_is_never_opened(tmp_path, monkeypatch):
+    expected = _write(tmp_path, "expected.py").resolve()
+    _write(tmp_path, "replacement.py", SENTINEL)
+    opened = _recording_open(monkeypatch)
+
+    decision, data = FilePolicy(tmp_path).read("replacement.py", purpose=AUTO, max_bytes=1024, expected_target=expected)
+
+    assert decision.reason == "deny.identity_changed" and data is None
+    assert opened == []
+
+
+def test_a_nonregular_handle_is_never_consumed(tmp_path, monkeypatch):
+    target = _write(tmp_path, "target.py").resolve()
+    original_fstat = os.fstat
+    identity = target.stat().st_ino
+
+    def report_nonregular_handle(fd):
+        stat_result = original_fstat(fd)
+        if stat_result.st_ino == identity:
+            return SimpleNamespace(st_mode=stat.S_IFIFO, st_ino=identity, st_dev=stat_result.st_dev)
+        return stat_result
+
+    reads = _recording_reads(monkeypatch)
+    monkeypatch.setattr(file_policy.os, "fstat", report_nonregular_handle)
+
+    decision, data = FilePolicy(tmp_path).read("target.py", purpose=AUTO, max_bytes=1024)
+
+    assert decision.reason == "excluded.not_found" and data is None and reads == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFO replacement")
+def test_a_file_swapped_for_a_fifo_is_opened_without_waiting(tmp_path, monkeypatch):
+    target = _write(tmp_path, "target.py").resolve()
+    real_os_open = os.open
+
+    def checked_os_open(path, flags, *args, **kwargs):
+        if Path(path) == target:
+            assert flags & os.O_NONBLOCK
+        return real_os_open(path, flags, *args, **kwargs)
+
+    def replace_with_fifo(path, *args, opener, **kwargs):
+        assert Path(path) == target
+        target.unlink()
+        os.mkfifo(target)
+        return open(path, *args, opener=opener, **kwargs)
+
+    monkeypatch.setattr(file_policy.os, "open", checked_os_open)
+    monkeypatch.setattr(file_policy, "open", replace_with_fifo, raising=False)
+
+    decision, data = FilePolicy(tmp_path).read("target.py", purpose=AUTO, max_bytes=1024)
+
+    assert decision.reason == "excluded.not_found" and data is None
 
 
 def test_an_excluded_folders_ignore_file_is_never_opened(tmp_path, monkeypatch):

@@ -65,6 +65,66 @@ class _TopReadThenPlan:
         raise AssertionError("no model call is expected after the plan")
 
 
+class _FindThenRead:
+    """The second and third replies depend on evidence actually received in that turn."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def create_response(self, *, model: str, input_text: str, metadata: dict[str, Any] | None = None) -> GatewayResponse:
+        del model, metadata
+        self.calls.append(input_text)
+        turn = len(self.calls)
+        if turn == 1:
+            assert "- large file.py: size 110000 bytes;" in input_text
+            assert "CHANGE_ME_409 = " not in input_text
+            assert "Search tools (read-only)" not in input_text  # No attached memory turn.
+            reply = (
+                'SEARCH_FILE: "large file.py" "CHANGE_ME_409"'
+                if "SEARCH_FILE: <workspace-relative-path>" in input_text
+                else 'OBSERVE: try the first chunk\nREAD: "large file.py"#bytes=0:8192'
+            )
+        elif turn == 2:
+            locator = re.search(r"^bytes=(\d+):(\d+)$", input_text, re.MULTILINE)
+            assert "CHANGE_ME_409 = " not in input_text
+            reply = (
+                f'OBSERVE: read the located line\nREAD: "large file.py"#bytes={locator[1]}:{locator[2]}'
+                if locator
+                else 'OBSERVE: try the next chunk\nREAD: "large file.py"#bytes=8192:16384'
+            )
+        else:
+            assert turn == 3
+            assert not re.search(r"^bytes=\d+:\d+$", input_text, re.MULTILINE)
+            line = re.search(r"^CHANGE_ME_409 = [^\r\n]+", input_text, re.MULTILINE)
+            reply = (
+                f'EDIT "large file.py"\n<<<<<<< OLD\n{line[0]}\n======= NEW\nCHANGE_ME_409 = 2\n>>>>>>> END\n'
+                if line
+                else "REFUSE: The target line is outside the ranges I could inspect."
+            )
+        return _response(reply, f"gw-{turn}")
+
+
+def test_search_locates_and_reads_a_late_line_before_proposing_an_edit_without_index(tmp_path: Path) -> None:
+    target = tmp_path / "large file.py"
+    lead = "# café\r\n".encode() * 10000
+    old = b"CHANGE_ME_409 = 1\r\n"
+    source = lead + old + b"#" * (110_000 - len(lead) - len(old))
+    target.write_bytes(source)
+    gateway = _FindThenRead()
+    runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=InMemoryAgentStateStore())
+
+    plan = runner.run(_request(tmp_path, 'Set CHANGE_ME_409 to 2 in "large file.py"'))
+
+    assert plan.status is AgentRunStatus.AWAITING_APPROVAL, plan.output_text
+    assert len(gateway.calls) == 3
+    assert all(f"Planning turn: {turn} of 3" in prompt for turn, prompt in enumerate(gateway.calls, 1))
+    assert f"bytes={len(lead)}:{len(lead) + len(old)}" in gateway.calls[1]
+    assert "Current guarded read evidence" in gateway.calls[2]
+    assert f'EDIT "large file.py" base_sha256={hashlib.sha256(source).hexdigest()}' in plan.output_text
+    assert target.read_bytes() == source
+    assert plan.mutation_count == 0
+
+
 class _Plan:
     def __init__(self, plan: str) -> None:
         self._plan = plan
