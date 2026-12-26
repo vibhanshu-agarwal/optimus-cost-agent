@@ -6,6 +6,7 @@ import itertools
 import json
 import os
 import socket
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -350,12 +351,15 @@ def _run(tmp_path: Path, fixtures: Sequence[dict[str, Any]], *, checked: bool = 
 def test_every_attempt_is_kept_and_an_unchecked_fixture_is_inconclusive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(m7_probe, "LANGUAGES", ("python",))
     monkeypatch.setattr(m7_probe, "REPEATS", 2)
-    monkeypatch.setattr(m7_probe.sys, "platform", "win32")
-    assert _run(tmp_path, [_fixture()], checked=False)[1]["attempts"][-1]["verdict"] == "INCONCLUSIVE"
+    elsewhere = [] if sys.platform == "win32" else ["not native Windows"]  # only a native Windows run can pass
+    first = _run(tmp_path, [_fixture()], checked=False)[1]["attempts"][-1]
+    assert (first["verdict"], first["unsound"]) == ("INCONCLUSIVE", ["a fixture was not checked against its source", *elsewhere])
     assert _run(tmp_path, [_fixture(edges=[])])[1]["attempts"][-1]["verdict"] == "FAIL"
     code, report = _run(tmp_path, [_fixture()])
-    assert [attempt["verdict"] for attempt in report["attempts"]] == ["INCONCLUSIVE", "FAIL", "PASS"]
-    assert (code, report["verdict"], report["attempts"][-1]["network_calls"]) == (0, "PASS", 0)
+    last = "INCONCLUSIVE" if elsewhere else "PASS"
+    assert [attempt["verdict"] for attempt in report["attempts"]] == ["INCONCLUSIVE", "FAIL", last]
+    assert (code, report["verdict"], report["attempts"][-1]["unsound"]) == (len(elsewhere), last, elsewhere)
+    assert report["attempts"][-1]["network_calls"] == 0
 
 
 @pytest.mark.parametrize("language", ["python", "java"])
