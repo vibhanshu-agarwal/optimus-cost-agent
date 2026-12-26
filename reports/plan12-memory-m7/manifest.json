@@ -1,24 +1,5 @@
 {
  "embedding_cache": "tmp/plan12-m7/embedding-cache.sqlite starts as the union of Plans 12.10's and 12.14's caches, which agree byte for byte on all 40,170 vectors they share. Timed sessions do not use it.",
- "frozen": {
-  "code": {
-   "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
-   "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
-   "m7_evaluate.py": "hex:2847cda694a83396a860c15c0c697d93dda48b81402d1c347917deec0db6188e",
-   "m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
-   "m7_search.py": "hex:ee732cba814b6d52d707ea3473f19a66c8788ef325dae593659d05cea8206e0a",
-   "src": "hex:1a07cd21f69121c093248880bf4271060ffd3467"
-  },
-  "detail": null,
-  "search": "B",
-  "setup": {
-   "extra": 0,
-   "files": 0,
-   "links": 0,
-   "per_file": 0,
-   "share": 0.25
-  }
- },
  "issue": 940,
  "keys": {
   "confirm": [
@@ -68,14 +49,10 @@
    }
   ]
  },
- "lookups": [
-  9,
-  20
- ],
  "model": "anthropic/claude-haiku-5.5 for its budget and price only: no model is called",
- "note": "What the search evaluation runs on. The tool adds the lookup counts after the baseline and the frozen setup after screening. The sealed questions run only once `release.confirm` lists their recorded digests, on the operator's word.",
+ "note": "What the search evaluation runs on. The tool adds the frozen setting after a screening that clears every mark, and removes an older one when it does not. The sealed questions run only once `release` names their recorded digests and that frozen record, on the operator's word.",
  "plan": "12.22",
- "plan_sha256": "hex:5704eb90e2598bac425ed3b810206baa2340ca6502387621a9fdaad62dc925d0",
+ "plan_sha256": "hex:019477715c735e6ae4526171190b2fa84b29037471d8f4320eaa248a63927b3d",
  "report": "reports/plan12-memory-m7/search.json",
  "schema": "plan12-memory-m7.manifest.v1",
  "sources": {

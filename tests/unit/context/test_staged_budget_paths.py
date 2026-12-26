@@ -8,8 +8,11 @@ stored plan behave as under legacy; and a budget-only change leaves the request'
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from context_engine.context_pack import SECTION_BODIES
 from context_engine.engine import ContextEngine
@@ -25,7 +28,7 @@ from optimus.runtime.modes import ExecutionMode
 from optimus_model_policy.binding import auto_snapshot, trusted_snapshot, use_operator_override
 from tests.unit.agent.test_context_selection import SANITIZER, _SummarizerCall, limits, parameters, turn
 from tests.unit.agent.test_route_binding import STANDARD, InProcessGateway, ScriptedUpstream, _client
-from tests.unit.context.test_memory_tools_and_turns import _session, _Storage, workspace  # noqa: F401 - fixture
+from tests.unit.context.test_memory_tools_and_turns import _record, _session, _sha, _Storage, workspace  # noqa: F401 - fixture
 from tests.unit.tools.test_plan12_memory_m2b_paid import _approved, _binder, _ceiling, no_sleep, snapshot  # noqa: F401 - fixtures
 from tests.unit.tools.test_plan12_memory_m2b_production_bytes import LOADER, TASK, _records, _SymbolsOnly, packs  # noqa: F401 - fixture
 from tools.plan12_memory import m2b_paid as paid
@@ -381,3 +384,91 @@ def test_the_budget_pass_keeps_a_legacy_block_an_unanchored_f_would_evict(tmp_pa
     )
     assert "a.py:100-104" in production.text
     assert row["arms"]["F"]["pack_sha256"] == "hex:" + __import__("hashlib").sha256(production.text.encode("utf-8")).hexdigest()
+
+
+# --- Plan 12.22 v2: more one-line entries on the real path, off unless the policy names them -----------------------------------------
+
+PARTS = "".join(f"def part_{i}(value_{i}):\n    return value_{i} + {i}\n" for i in range(40))
+LEAN = BudgetPolicy("legacy", 900, None)  # the required file, a few entries and a few excerpts of PARTS
+GROWN = BudgetPolicy("model-aware", 3_000, 1_400, 900)
+
+
+def _more(policy: BudgetPolicy, extra: int = 600) -> BudgetPolicy:
+    return replace(policy, extra_signatures=extra)
+
+
+@pytest.fixture
+def parts(workspace) -> _Storage:  # noqa: F811
+    (workspace / "pkg" / "parts.py").write_text(PARTS, encoding="utf-8", newline="\n")
+    signature = "def part_{0}(value_{0}):".format
+    return _Storage(
+        [
+            _record(f"p{i}", "pkg/parts.py", f"part_{i}", _sha(PARTS), lines=(2 * i + 1, 2 * i + 2), signature=signature(i))
+            for i in range(40)
+        ]
+    )
+
+
+def _assembled(root: Path, storage: _Storage, policy: BudgetPolicy, dependencies: Any = None) -> dict[str, Any]:
+    memory = _session(root, storage).turn()
+    memory.dependencies = dependencies
+    memory.assemble(run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=len, usable_input_tokens=50_000, pack_budget=policy)
+    return memory.manifest
+
+
+@pytest.mark.parametrize("policy", [LEAN, GROWN], ids=["legacy", "model-aware"])
+def test_added_entries_reach_the_request_and_the_manifest_and_nothing_else_changes(tmp_path, workspace, snapshot, packs, parts, policy):  # noqa: F811
+    sent = []
+    for chosen in (policy, _more(policy, 0), _more(policy)):
+        packer = _prepared(workspace, chosen, storage=parts)
+        _row, gateway = _send(workspace, packer, snapshot)
+        [payload] = gateway.payloads
+        sent.append((payload["input"], packer.memory.manifest))
+    today, zero, more = sent
+    assert zero == today and packs[1] == packs[0]  # at 0 every byte and record is the shipped one
+    assert packs[0].tokens < packs[2].tokens <= packs[0].tokens + 600 and packs[2].text in more[0]
+    assert more[1]["config"]["budget_policy"] == {**today[1]["config"]["budget_policy"], "extra_signatures": 600}
+    assert {**more[1], "budget": 0, "selected": 0, "config": 0} == {**today[1], "budget": 0, "selected": 0, "config": 0}
+
+
+@pytest.mark.parametrize("policy", [LEAN, GROWN], ids=["legacy", "model-aware"])
+def test_a_larger_request_that_does_not_fit_is_sent_once_with_the_smaller_pack(tmp_path, workspace, snapshot, packs, parts, policy):  # noqa: F811
+    """The retry is today's own: its legacy pack, or today's whole pack where it has none."""
+    fits = len(_send(workspace, _prepared(workspace, policy, storage=parts), snapshot)[1].payloads[0]["input"])
+    packer = _prepared(workspace, _more(policy), storage=parts, usable=fits + 80)
+    row, gateway = _send(workspace, packer, snapshot)
+    [payload] = gateway.payloads
+    today, more = packs
+    smaller = today.legacy_text or today.text
+    assert row["logical_requests"] == 1 and more.legacy_text == smaller != more.text
+    assert smaller in payload["input"] and more.text not in payload["input"]
+    assert packer.memory.manifest["fit_retry"] == "legacy" and packer.memory.manifest["budget"]["tokens"] == len(smaller)
+
+
+@pytest.mark.parametrize("policy", [LEAN, GROWN], ids=["legacy", "model-aware"])
+def test_the_dependency_section_is_charged_before_the_added_entries(workspace, packs, parts, policy):  # noqa: F811
+    """The section comes off the ceiling once, so the pack and the section stay within the ceiling and what may be added to it."""
+
+    class Section:
+        def fit_section(self, _estimate, _allowance):
+            return 120
+
+    for section in (None, Section()):
+        _assembled(workspace, parts, _more(policy, 2_000), section)
+    alone, charged = packs
+    most = 3_000 if policy is GROWN else 2_900
+    assert (alone.budget_tokens, charged.budget_tokens) == (most, most - 120) and 0 < charged.tokens <= most - 120
+
+
+def test_a_file_edited_or_hidden_after_indexing_gives_no_added_entry(workspace, packs, parts):  # noqa: F811
+    """Through the real reader and policy: every added entry comes from a file that still holds the bytes the index saw."""
+    source = workspace / "pkg" / "parts.py"
+    _assembled(workspace, parts, _more(LEAN, 5_000))
+    source.write_text(PARTS + "# edited\n", encoding="utf-8", newline="\n")
+    _assembled(workspace, parts, _more(LEAN, 5_000))
+    source.write_text(PARTS, encoding="utf-8", newline="\n")
+    (workspace / ".gitignore").write_text("/pkg/parts.py\n", encoding="utf-8")
+    _assembled(workspace, parts, _more(LEAN, 5_000))
+    asked, edited, hidden = packs[0], packs[-2], packs[-1]
+    assert "part_39" in asked.text and edited.stale_paths == ("pkg/parts.py",)
+    assert "part_" not in edited.text and "part_" not in hidden.text

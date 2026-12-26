@@ -104,6 +104,7 @@ def assemble_pack(
     target_tokens: int | None = None,
     overview_path: str | None = None,
     legacy_tokens: int | None = None,
+    extra_signature_tokens: int = 0,
 ) -> Pack:
     """`read` returns the file's current bytes, or None when policy no longer admits it. `estimate` is the route's token estimator.
     `policy` chooses which optional items fill each phase (pack_utility); `task` gives its terms and `protected` the quota places.
@@ -112,7 +113,9 @@ def assemble_pack(
     `overview_path` (Plan 12.14, D4; with a target only) names the one required file a direct summary task asked for: when it is the whole
     required set and its text is over C, a disclosed outline of it (file_outline) stands in for it if one fits; otherwise, as before.
     `legacy_tokens` (Plan 12.15; with a target only) is the legacy budget L: the pack's budget is never below it, and when the required
-    text fits L the exact legacy selection is made first and kept, so a larger budget only adds context."""
+    text fits L the exact legacy selection is made first and kept, so a larger budget only adds context.
+    `extra_signature_tokens` (Plan 12.22 v2) adds to the finished pack: more signature lines in fused order and nothing else, until the
+    whole rendered pack is that much larger or reaches the hard ceiling. A pack that grew carries what to go back to if it does not fit."""
     selected: list[Selected] = []
     hashes: dict[str, str] = {}
     contents: dict[str, bytes | None] = {}
@@ -309,6 +312,28 @@ def assemble_pack(
     legacy_rows, legacy_files = (
         disclose({c.id for c in legacy_signatures}, {c.id for c in legacy_bodies}) if legacy_text is not None else (None, None)
     )
+    if extra_signature_tokens:
+        most = ceiling if target_tokens is not None else ceiling + extra_signature_tokens
+
+        def whole(section: str) -> int:
+            return estimate("\n".join(part for part in (required_text, section, body_text) if part))
+
+        more = select(
+            SECTION_SIGNATURES,
+            pool,
+            room=min((estimate(text) if text else 0) + extra_signature_tokens, most),
+            estimate=whole,
+            policy="baseline",
+            task_terms=(),
+            protected=frozenset(),
+            seed=signatures,
+        )
+        budget_tokens = min(budget_tokens + extra_signature_tokens, most)
+        if len(more) > len(signatures):
+            if legacy_text is None:
+                legacy_text, legacy_rows, legacy_files = text, rows, files
+            rows, files = disclose({c.id for c in more}, shown_body)
+            text = "\n".join(part for part in (required_text, _render(SECTION_SIGNATURES, more, pool), body_text) if part)
     return Pack(
         text,
         estimate(text) if text else 0,

@@ -1,9 +1,10 @@
-"""Plan 12.22 CP1 search evaluation: `python -m tools.plan12_memory.m7_evaluate --phase baseline --manifest reports/plan12-memory-m7/manifest.json`.
+"""Plan 12.22 CP1 search evaluation: `python -m tools.plan12_memory.m7_evaluate --phase screen --manifest reports/plan12-memory-m7/manifest.json`.
 
-Every question is asked of the real session over a real index of its own tree, through the real route, and scored on the guarded pack the
-shipped assembly prepared. `baseline` measures what ships and picks the lookup counts, `screen` compares the changes on spent questions and
-freezes one, and `confirm` opens the sealed questions once, after everything that needs none of them. No model call is possible: only this machine may be connected to, and the
-Gateway's upstream is an unroutable local address. Reports carry counts, digests and question ids, never source text or a sealed question.
+Every question is asked of the real session over a real index of its own tree, through the real route, and scored on the pack the product
+would send: today's (B), and the same with more one-line entries (E). `screen` compares them on the known questions and freezes E on a clear
+gain, and `confirm` opens the sealed questions once, after everything that needs none of them. No model call is possible: only this machine
+may be connected to, and the Gateway's upstream is an unroutable local address. Reports carry counts, digests and question ids, never source
+text or a sealed question.
 """
 
 from __future__ import annotations
@@ -22,9 +23,9 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol
@@ -33,7 +34,7 @@ from unittest.mock import patch
 from context_engine.code_index import parse_file, path_id
 from context_engine.retrieval import Ranked
 from optimus.context.context_budget import BudgetPolicy, legacy_budget
-from optimus.context.memory_session import MemorySession, MemoryTurn
+from optimus.context.memory_session import MemorySession
 from optimus.context.memory_workspace import FastembedEmbedder, GatewayIndexStorage
 from optimus.context.project_registry import ProjectRegistration
 from optimus.context.shipped_policy import attachment_limits
@@ -46,18 +47,17 @@ from tools.plan12_memory.m1_evaluate import CachedEmbedder, materialize, meets, 
 from tools.plan12_memory.m1_scale import _note
 from tools.plan12_memory.m2b_evaluate import RESUME_SECONDS
 from tools.plan12_memory.m7_probe import digest
-from tools.plan12_memory.m7_search import FUSED_DEPTH, Lane, OneAnswer, Prepared, Profile, Setup, explicit, prepare
+from tools.plan12_memory.m7_search import FUSED_DEPTH, Held, Prepared, Profile, dropped, explicit, prepare
 
 PLAN: Final = "2026-12-25-plan-12-22-memory-m7-probe-and-search-implementation_v2.md"
 MODEL: Final = "anthropic/claude-haiku-5.5"
-EXTRA_TOKENS: Final = 8192
+SETUPS: Final = {"B": 0, "E": 8192}  # what ships, and the tokens of one-line entries added to it
 REPOSITORIES: Final = ("java", "optimus")
 PROFILES: Final = ("haiku", "legacy")
 CASES: Final = {"screen": {"java": 12, "optimus": 87}, "confirm": {"java": 30, "optimus": 30}}
 GAIN, FLOOR, LOST, BODY_LOST = 0.05, -0.02, 0.05, -0.02
 FALLBACKS, WAIT_MS, MEMORY_MIB = 0.05, 200.0, 192.0
 RESAMPLES, SEED = 20_000, 1222
-MOST_LOOKUPS: Final = 20
 _NEAR = 1e-9  # a mark met exactly is met, whatever the last binary digit says
 
 
@@ -199,10 +199,8 @@ def seen(case: Case, prepared: Prepared) -> Seen:
 
 
 def unsafe(prepared: Prepared, root: Path, *, epoch: int) -> list[str]:
-    """Anything that must never be served: a lost direct result, another generation, bytes that have moved on, or a file the policy refuses."""
-    wrong = [f"dropped: {len(prepared.dropped)} shipped candidates"] if prepared.dropped else []
-    if prepared.epoch != epoch:
-        wrong.append(f"epoch: {prepared.epoch}, not {epoch}")
+    """Anything that must never be served: another generation, bytes that have moved on, or a file the policy refuses."""
+    wrong = [] if prepared.epoch == epoch else [f"epoch: {prepared.epoch}, not {epoch}"]
     policy = FilePolicy(root)
     for path, file_hash in dict.fromkeys((row.path, row.file_hash) for row in prepared.shown):
         decision, data = policy.read(path, purpose=FilePurpose.AUTOMATIC)
@@ -224,10 +222,6 @@ def file_depths(case: Case, ranked: Sequence[Ranked]) -> dict[str, int | None]:
 
 def nearest_rank(values: Sequence[float], share: float) -> float:
     return sorted(values)[max(math.ceil(share * len(values)), 1) - 1]
-
-
-def lookup_counts(depths: Sequence[int]) -> tuple[int, int]:
-    return min(int(nearest_rank(depths, 0.5)), MOST_LOOKUPS), min(int(nearest_rank(depths, 0.9)), MOST_LOOKUPS)
 
 
 # --- the pass marks ---------------------------------------------------------------------------------------------------------
@@ -337,19 +331,7 @@ def judge(
         "verdict": "INCONCLUSIVE" if missing else "CLEAR GAIN" if passed else "NO CLEAR GAIN",
         "gates": gates,
         "missing": missing,
-        "displaced": _lost(haiku),
-        "p95_ms": nearest_rank(every[1], 0.95) if timed else None,
     }
-
-
-def _preference(row: Mapping[str, Any]) -> tuple[float, int, float, int]:
-    return -round(row["gates"]["pooled gain"]["value"], 6), row["displaced"], row["p95_ms"] or math.inf, row["changes"]
-
-
-def choose(rows: Mapping[str, Mapping[str, Any]]) -> str:
-    """The largest gain, then fewest displaced, shortest wait and fewest changes; what ships, when nothing qualifies."""
-    fit = [name for name, row in rows.items() if row["verdict"] == "CLEAR GAIN"]
-    return min(fit, key=lambda name: (*_preference(rows[name]), name), default="B")
 
 
 # --- the run loop -----------------------------------------------------------------------------------------------------------
@@ -367,8 +349,6 @@ class Tree:
 class Bench(Protocol):
     @property
     def profiles(self) -> Mapping[str, Profile]: ...
-    @property
-    def lane(self) -> Lane: ...
     def tree(self, repo: str, snapshot: str | None = None) -> Tree: ...
     def building(self, repo: str, work: Callable[[MemorySession], object]) -> None: ...
     def peak_mib(self, work: Callable[[], object]) -> float: ...
@@ -379,20 +359,13 @@ PASSES: Final = 3
 COLD_STARTS: Final = 5
 
 
-def _ready(tree: Tree, profile: Profile, lane: Lane, *, timed: bool = False) -> MemorySession:
+def _ready(tree: Tree, profile: Profile, *, timed: bool = False) -> MemorySession:
     """A session past its first turn: that one asks for the file list and goes without it."""
     session = tree.session(timed=timed)
-    prepare(session.turn(), "warm up", profile, Setup(), lane)
+    prepare(session.turn(), "warm up", profile)
     if not session.wait_for_catalogue(120):
         raise RuntimeError(f"the file list of {tree.repo} was not read in time")
     return session
-
-
-def _turn(session: MemorySession, held: dict[Any, Any]) -> MemoryTurn:
-    """A turn that reuses the answers already in `held`, so that everything asked of one question is compared on one ranking."""
-    turn = session.turn()
-    turn._retriever = OneAnswer(turn._retriever, held)  # type: ignore[assignment, arg-type]
-    return turn
 
 
 def _row(case: Case, prepared: Prepared, tree: Tree) -> dict[str, Any]:
@@ -403,8 +376,8 @@ def _row(case: Case, prepared: Prepared, tree: Tree) -> dict[str, Any]:
         "explicit": sorted(result.explicit),
         "tokens": prepared.tokens,
         "blocked": prepared.blocked,
-        "stopped": list(prepared.stopped),
-        "lookups": prepared.lookups,
+        "retried": prepared.retried,
+        "refused": prepared.refused,
         "unsafe": unsafe(prepared, tree.root, epoch=tree.epoch),
         "file_depth": file_depths(case, prepared.ranked[:FUSED_DEPTH]),
         "rank": _locus_ranks(case, prepared.ranked),
@@ -420,17 +393,23 @@ def _by_tree(bench: Bench, cases: Sequence[Case]) -> Iterator[tuple[Tree, list[C
         yield bench.tree(repo, snapshot or None), group
 
 
-def _ask(bench: Bench, cases: Sequence[Case], setups: Mapping[str, Setup], ready: Mapping[str, MemorySession] | None = None) -> Rows:
-    """Every question under every setup, on one ranking each. `ready` holds sessions on the pinned trees that are past their first turn."""
-    rows: Rows = {profile: {name: {} for name in setups} for profile in bench.profiles}
+def _ask(bench: Bench, cases: Sequence[Case], ready: Mapping[str, MemorySession] | None = None) -> tuple[Rows, list[str]]:
+    """Every question with both packs, on one ranking each, and the requirements no search could meet. `ready` holds sessions on the pinned
+    trees that are past their first turn."""
+    rows: Rows = {profile: {name: {} for name in SETUPS} for profile in bench.profiles}
+    absent: list[str] = []
     for tree, group in _by_tree(bench, cases):
-        session = (ready or {}).get(tree.repo) or _ready(tree, bench.profiles["legacy"], bench.lane)
+        session = (ready or {}).get(tree.repo) or _ready(tree, bench.profiles["legacy"])
         for case in group:
-            held: dict[Any, Any] = {}
+            absent += not_indexed(case, tree)
+            held: Held = {}
             for key, profile in bench.profiles.items():
-                for name, setup in setups.items():
-                    rows[key][name][case.case_id] = _row(case, prepare(_turn(session, held), case.task, profile, setup, bench.lane), tree)
-    return rows
+                both = {name: prepare(session.turn(), case.task, profile, extra, held) for name, extra in SETUPS.items()}
+                for name, prepared in both.items():
+                    rows[key][name][case.case_id] = _row(case, prepared, tree)
+                if not both["E"].retried:  # the smaller pack that is sent then may show less, and is scored on what it shows
+                    rows[key]["E"][case.case_id]["unsafe"] += [f"dropped: {row}" for row in dropped(both["B"], both["E"])]
+    return rows, absent
 
 
 def not_indexed(case: Case, tree: Tree) -> list[str]:
@@ -471,59 +450,26 @@ def _reach(rows: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def baseline(bench: Bench, cases: Sequence[Case]) -> dict[str, Any]:
-    """What ships: its pack for every question, whether this harness renders it byte for byte, and how deep the answers sit."""
-    rows: Rows = {profile: {"B": {}} for profile in bench.profiles}
-    differs: list[str] = []
-    absent: list[str] = []
-    for tree, group in _by_tree(bench, cases):
-        session = _ready(tree, bench.profiles["legacy"], bench.lane)
-        for case in group:
-            absent += not_indexed(case, tree)
-            held: dict[Any, Any] = {}
-            for key, profile in bench.profiles.items():
-                prepared = prepare(_turn(session, held), case.task, profile, Setup(), bench.lane)
-                plain = _turn(session, held).assemble(
-                    run_id="m7",
-                    task=case.task,
-                    selection_text=case.task,
-                    model_id=profile.name,
-                    estimate=profile.estimate,
-                    usable_input_tokens=profile.usable_input,
-                    pack_budget=profile.budget,
-                )
-                differs += [f"{case.case_id} ({key})"] if prepared.text != plain.text else []
-                rows[key]["B"][case.case_id] = _row(case, prepared, tree)
-    reach = _reach(rows["haiku"]["B"])
-    found = [int(depth) for depth, count in reach["file_depth"].items() for _ in range(count)]
-    return {
-        "lookups": list(lookup_counts(found)),
-        **reach,
-        "text_differs": differs,
-        "not_indexed": absent,
-        "unsafe": [f"{case}: {what}" for by_case in rows.values() for case, row in by_case["B"].items() for what in row["unsafe"]],
-        "rows": rows,
-    }
-
-
-def timings(session: MemorySession, prompts: Sequence[str], setups: Mapping[str, Setup], profile: Profile, lane: Lane) -> dict[str, Any]:
-    """Whole preparations, each prompt asked of every setup in turn, starting from a different one each time so none is always first."""
-    out: dict[str, Any] = {name: {"ms": [], "stopped": []} for name in setups}
-    names = list(setups)
-    for turn, prompt in enumerate(list(prompts) * PASSES):
+def timings(session: MemorySession, prompts: Sequence[str], profile: Profile) -> dict[str, Any]:
+    """Whole preparations, each prompt asked with both packs in turn, starting from a different one each time so neither is always first. A
+    turn that went on without the index, or whose request had to be made smaller, is a fallback."""
+    out: dict[str, Any] = {name: {"ms": [], "fallbacks": 0.0} for name in SETUPS}
+    names = list(SETUPS)
+    asked = list(prompts) * PASSES
+    for turn, prompt in enumerate(asked):
         for name in (*names[turn % len(names) :], *names[: turn % len(names)]):
-            prepared = prepare(session.turn(), prompt, profile, setups[name], lane)
+            prepared = prepare(session.turn(), prompt, profile, SETUPS[name])
             out[name]["ms"].append(prepared.total_ms)
-            out[name]["stopped"] += [prepared.stopped] if {"time", "busy"} & set(prepared.stopped) else []
-    return {name: {"ms": row["ms"], "fallbacks": len(row["stopped"]) / len(row["ms"])} for name, row in out.items()}
+            out[name]["fallbacks"] += (prepared.epoch is None or prepared.retried or prepared.refused) / len(asked)
+    return out
 
 
-def stale_control(tree: Tree, prompts: Sequence[str], profile: Profile, setups: Mapping[str, Setup], lane: Lane) -> dict[str, Any]:
-    """Change one file the shipped pack shows and hide another, after indexing: no setup may serve either as it was."""
-    session = _ready(tree, profile, lane)
+def stale_control(tree: Tree, prompts: Sequence[str], profile: Profile) -> dict[str, Any]:
+    """Change one file the shipped pack shows and hide another, after indexing: neither pack may serve either as it was."""
+    session = _ready(tree, profile)
     ignore = tree.root / ".gitignore"
     for prompt in prompts:
-        shown = list(dict.fromkeys(row.path for row in prepare(session.turn(), prompt, profile, Setup(), lane).shown))
+        shown = list(dict.fromkeys(row.path for row in prepare(session.turn(), prompt, profile).shown))
         if len(shown) > 1:
             break
     else:
@@ -535,8 +481,8 @@ def stale_control(tree: Tree, prompts: Sequence[str], profile: Profile, setups: 
         ignore.write_bytes((rules or b"") + f"\n/{hidden}\n".encode())
         wrong = [
             f"{name}: {what}"
-            for name, setup in setups.items()
-            for what in unsafe(prepare(session.turn(), prompt, profile, setup, lane), tree.root, epoch=tree.epoch)
+            for name, extra in SETUPS.items()
+            for what in unsafe(prepare(session.turn(), prompt, profile, extra), tree.root, epoch=tree.epoch)
         ]
     finally:
         changed.write_bytes(was)
@@ -547,7 +493,7 @@ def stale_control(tree: Tree, prompts: Sequence[str], profile: Profile, setups: 
     return {"ran": True, "wrong": wrong}
 
 
-def _resources(bench: Bench, prompts: Mapping[str, Sequence[str]], setups: Mapping[str, Setup]) -> dict[str, Any]:
+def _resources(bench: Bench, prompts: Mapping[str, Sequence[str]]) -> dict[str, Any]:
     """Waits, memory and the stale control on the pinned trees. First turns and turns during a build are recorded, not judged."""
     out: dict[str, Any] = {
         "warm": {},
@@ -558,33 +504,33 @@ def _resources(bench: Bench, prompts: Mapping[str, Sequence[str]], setups: Mappi
     }
     legacy = bench.profiles["legacy"]
     for repo in REPOSITORIES:
-        during: dict[str, list[float]] = {name: [] for name in setups}
+        during: dict[str, list[float]] = {name: [] for name in SETUPS}
 
         def turns(session: MemorySession, repo: str = repo, during: dict[str, list[float]] = during) -> None:
-            for name, setup in setups.items():
-                during[name].append(prepare(session.turn(), prompts[repo][0], legacy, setup, bench.lane).total_ms)
+            for name, extra in SETUPS.items():
+                during[name].append(prepare(session.turn(), prompts[repo][0], legacy, extra).total_ms)
 
         bench.building(repo, turns)
         tree = bench.tree(repo)
         out["during_build_ms"][repo] = during
         out["first_turn_ms"][repo] = {
             name: [
-                prepare(tree.session(timed=True).turn(), prompts[repo][n % len(prompts[repo])], legacy, setup, bench.lane).total_ms
+                prepare(tree.session(timed=True).turn(), prompts[repo][n % len(prompts[repo])], legacy, extra).total_ms
                 for n in range(COLD_STARTS)
             ]
-            for name, setup in setups.items()
+            for name, extra in SETUPS.items()
         }
-        session = _ready(tree, legacy, bench.lane, timed=True)
-        out["warm"][repo] = {key: timings(session, prompts[repo], setups, profile, bench.lane) for key, profile in bench.profiles.items()}
-        for name, setup in setups.items():
+        session = _ready(tree, legacy, timed=True)
+        out["warm"][repo] = {key: timings(session, prompts[repo], profile) for key, profile in bench.profiles.items()}
+        for name, extra in SETUPS.items():
 
-            def work(setup: Setup = setup, repo: str = repo, session: MemorySession = session) -> None:
+            def work(extra: int = extra, repo: str = repo, session: MemorySession = session) -> None:
                 for prompt in prompts[repo]:
                     for profile in bench.profiles.values():
-                        prepare(session.turn(), prompt, profile, setup, bench.lane)
+                        prepare(session.turn(), prompt, profile, extra)
 
             out["memory_mib"][name] = max(out["memory_mib"].get(name, 0.0), bench.peak_mib(work))
-        control = stale_control(tree, prompts[repo], legacy, setups, bench.lane)
+        control = stale_control(tree, prompts[repo], legacy)
         out["stale_control"]["ran"] &= control["ran"]
         out["stale_control"]["wrong"] += control["wrong"]
     return out
@@ -631,13 +577,12 @@ def _cost(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, floa
     snapshot = trusted_snapshot()
     assert snapshot is not None
     price = float(snapshot.policy.models[MODEL].prices.input_usd_per_million)
-    return {"added_tokens_per_turn": round(added, 1), "added_usd_per_turn_at_most": round(max(added, 0.0) * price / 1_000_000, 6)}
+    return {"added_tokens": round(added, 1), "added_usd_per_request_at_most": round(max(added, 0.0) * price / 1_000_000, 6)}
 
 
-def _compare(
-    stage: str, cases: Sequence[Case], rows: Rows, resources: Mapping[str, Any], before: str, after: str, *, changes: int = 1
-) -> dict[str, Any]:
-    pairs = {profile: _pairs(cases, rows[profile][before], rows[profile][after]) for profile in PROFILES}
+def _compare(stage: str, cases: Sequence[Case], asked: tuple[Rows, list[str]], resources: Mapping[str, Any]) -> dict[str, Any]:
+    rows, absent = asked
+    pairs = {profile: _pairs(cases, rows[profile]["B"], rows[profile]["E"]) for profile in PROFILES}
     warm = {(repo, profile): resources["warm"][repo][profile] for repo in REPOSITORIES for profile in PROFILES}
     control = resources["stale_control"]
     result = judge(
@@ -645,82 +590,45 @@ def _compare(
         pairs["haiku"],
         pairs["legacy"],
         unsafe=[
-            *(what for profile in PROFILES for row in rows[profile][after].values() for what in row["unsafe"]),
-            *(what for what in control["wrong"] if what.startswith(f"{after}: ")),
+            *(what for profile in PROFILES for row in rows[profile]["E"].values() for what in row["unsafe"]),
+            *(what for what in control["wrong"] if what.startswith("E: ")),
         ],
-        fallbacks={key: row[after]["fallbacks"] for key, row in warm.items()},
-        waits={key: (row[before]["ms"], row[after]["ms"]) for key, row in warm.items()},
-        memory_mib=(resources["memory_mib"][before], resources["memory_mib"][after]),
+        fallbacks={key: row["E"]["fallbacks"] for key, row in warm.items()},
+        waits={key: (row["B"]["ms"], row["E"]["ms"]) for key, row in warm.items()},
+        memory_mib=(resources["memory_mib"]["B"], resources["memory_mib"]["E"]),
     )
     if not control["ran"]:
         result["missing"].append("the stale control")
         result["verdict"] = "INCONCLUSIVE"
     return {
         **result,
-        "changes": changes,
         "moved": {profile: _moved(pairs[profile]) for profile in PROFILES},
-        "cost": {profile: _cost(rows[profile][before], rows[profile][after]) for profile in PROFILES},
-    }
-
-
-def screen(bench: Bench, cases: Sequence[Case], counts: tuple[int, int], *, prompts: Mapping[str, Sequence[str]]) -> dict[str, Any]:
-    """Each change alone and one combination, on spent questions; then at most one search setup and one share are frozen."""
-    grouping = {"F1": Setup(files=counts[0], per_file=2), "F2": Setup(files=counts[1], per_file=3)}
-    linking = {"L1": Setup(links=2), "L2": Setup(links=4)}
-    shares = {"D1": Setup(share=0.35), "D2": Setup(share=0.45)}
-    both = {f"{f}+{name}": replace(setup, links=link.links) for f, setup in grouping.items() for name, link in linking.items()}
-    setups = {"B": Setup(), **grouping, **linking, **shares, **both}
-    rows = _ask(bench, cases, setups)  # before the timing part, whose rebuilds move the rankings for a while (#944)
-    resources = _resources(bench, prompts, setups)
-    compared = {name: _compare("screen", cases, rows, resources, "B", name, changes=name.count("+") + 1) for name in setups if name != "B"}
-
-    def leading(names: Iterable[str]) -> str:
-        return min(names, key=lambda name: (*_preference(compared[name]), name))
-
-    combination = (
-        f"{leading(grouping)}+{leading(linking)}"  # the others were run only because the trees are gone by now; none is considered
-    )
-    considered = {name: row for name, row in compared.items() if name not in both or name == combination}
-    search = choose({name: row for name, row in considered.items() if name not in shares})
-    share = choose({name: considered[name] for name in shares})
-    return {
-        "comparisons": considered,
-        "combination": combination,
-        "frozen": {"search": search, "setup": asdict(setups[search]), "detail": None if share == "B" else shares[share].share},
-        "stale_control": resources["stale_control"],
-        "resources": resources,
+        "cost": {profile: _cost(rows[profile]["B"], rows[profile]["E"]) for profile in PROFILES},
+        "turns": {
+            profile: {
+                name: {what: sum(bool(row[what]) for row in by_case.values()) for what in ("retried", "refused", "blocked")}
+                for name, by_case in rows[profile].items()
+            }
+            for profile in PROFILES
+        },
+        "not_indexed": absent,
         "reach": _reach(rows["haiku"]["B"]),
+        "resources": resources,
         "rows": rows,
     }
 
 
-def confirm(
-    bench: Bench, open_keys: Callable[[], Sequence[Case]], frozen: Mapping[str, Any], *, prompts: Mapping[str, Sequence[str]]
-) -> dict[str, Any]:
-    """The frozen setup against what ships, then each addition against the frozen setup. Nothing is chosen here, and everything that can
-    fail without a sealed question comes before `open_keys`."""
-    kept = Setup(**frozen["setup"])
-    base = "B" if frozen["search"] == "B" else "search"
-    setups = {"B": Setup(), base: kept, "room": replace(kept, extra=EXTRA_TOKENS)}
-    if frozen["detail"] is not None:
-        setups["detail"] = replace(kept, share=frozen["detail"])
-    resources = _resources(bench, prompts, setups)
-    ready = {repo: _ready(bench.tree(repo), bench.profiles["legacy"], bench.lane) for repo in REPOSITORIES}
+def screen(bench: Bench, cases: Sequence[Case], *, prompts: Mapping[str, Sequence[str]]) -> dict[str, Any]:
+    asked = _ask(bench, cases)  # before the timing part, whose rebuilds move the rankings for a while (#944)
+    return _compare("screen", cases, asked, _resources(bench, prompts))
+
+
+def confirm(bench: Bench, open_keys: Callable[[], Sequence[Case]], *, prompts: Mapping[str, Sequence[str]]) -> dict[str, Any]:
+    """Nothing is chosen here, and everything that can fail without a sealed question comes before `open_keys`."""
+    resources = _resources(bench, prompts)
+    ready = {repo: _ready(bench.tree(repo), bench.profiles["legacy"]) for repo in REPOSITORIES}
     cases = open_keys()
-    rows = _ask(bench, cases, setups, ready)
-    steps = [("B", "search"), (base, "detail"), (base, "room")]
-    compared = {after: _compare("confirm", cases, rows, resources, before, after) for before, after in steps if after in setups}
-    missed = "search" in compared and compared["search"]["verdict"] != "CLEAR GAIN"
-    for name in ("detail", "room"):
-        if name in compared:
-            compared[name]["diagnostic_only"] = missed
-    return {
-        "comparisons": compared,
-        "stale_control": resources["stale_control"],
-        "resources": resources,
-        "reach": _reach(rows["haiku"]["B"]),
-        "rows": rows,
-    }
+    return _compare("confirm", cases, _ask(bench, cases, ready), resources)
 
 
 # --- custody ----------------------------------------------------------------------------------------------------------------
@@ -889,7 +797,6 @@ class Stack:
         )
         self._cached = CachedEmbedder(self._raw, self._work / "embedding-cache.sqlite")
         self.profiles = shipped_profiles()
-        self.lane = cleanup.enter_context(Lane())
         self._at: dict[str, tuple[str, Tree]] = {}
         self.trees: list[dict[str, Any]] = []
 
@@ -973,28 +880,35 @@ def _report(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": "plan12-memory-m7.search.v1", "attempts": []}
 
 
+def _record(path: Path, attempt: Mapping[str, Any]) -> None:
+    """This attempt as it stands now, beside whatever another run has written since: one run must never erase another's opening."""
+    report = _report(path)
+    attempts = report["attempts"]
+    at = next((place for place, row in enumerate(attempts) if row.get("id") == attempt["id"]), len(attempts))
+    attempts[at : at + 1] = [attempt]
+    _save(path, report)
+
+
 def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str, Any]:
     """One attempt, on record before it starts and whatever becomes of it."""
     out = repository / manifest["report"]
-    report = _report(out)
-    if phase == "screen" and "lookups" not in manifest:
-        raise Refused("refused: the baseline has not set the lookup counts")
     if phase == "confirm":
-        may_confirm(manifest, report["attempts"], repository)
+        may_confirm(manifest, _report(out)["attempts"], repository)
     m1_scale._require_psutil()
     spent = _oldest_first([*questions(manifest, "spent", repository), *questions(manifest, "development", repository)], repository)
+    began = datetime.now(UTC)
     attempt: dict[str, Any] = {
+        "id": f"{began.isoformat()} {os.getpid()}",
         "phase": phase,
         "state": "started",
-        "started": datetime.now(UTC).isoformat(timespec="seconds"),
+        "started": began.isoformat(timespec="seconds"),
         "head": "hex:" + _git_out(repository, "rev-parse", "HEAD"),
         "code": code(),
         "machine": {"platform": platform.platform(), "python": platform.python_version(), "processors": os.cpu_count()},
         "sources": manifest["sources"],
         "keys": manifest["keys"],
     }
-    report["attempts"].append(attempt)
-    _save(out, report)
+    _record(out, attempt)
     started = time.perf_counter()
 
     def open_keys() -> list[Case]:
@@ -1002,7 +916,7 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
         may_confirm(manifest, _report(out)["attempts"], repository)
         attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
         try:
-            _save(out, report)
+            _record(out, attempt)
         except BaseException:
             del attempt["opened"]
             raise
@@ -1013,19 +927,17 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
             attempt["outside_connections"] = cleanup.enter_context(loopback_only())
             stack = Stack(manifest, repository, cleanup)
             attempt["trees"] = stack.trees
-            if phase == "baseline":
-                result = baseline(stack, spent)
-            elif phase == "screen":
-                result = screen(stack, spent, tuple(manifest["lookups"]), prompts=timing_prompts(spent))
+            if phase == "screen":
+                result = screen(stack, spent, prompts=timing_prompts(spent))
             else:
-                result = confirm(stack, open_keys, manifest["frozen"], prompts=timing_prompts(spent))
+                result = confirm(stack, open_keys, prompts=timing_prompts(spent))
             attempt.update(state="complete", store=stack.store(), result=result)
     except BaseException as error:
         attempt.update(state="failed", error=_redacted(error) if "opened" in attempt else f"{type(error).__name__}: {error}")
         raise
     finally:
         attempt["seconds"] = round(time.perf_counter() - started, 1)
-        _save(out, report)
+        _record(out, attempt)
     return result
 
 
@@ -1051,7 +963,7 @@ def _save(path: Path, value: object) -> None:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="m7_evaluate")
-    parser.add_argument("--phase", choices=("keys", "baseline", "screen", "confirm"), required=True)
+    parser.add_argument("--phase", choices=("keys", "screen", "confirm"), required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--set", choices=("development", "confirm"), default="confirm", help="which answer keys the keys phase checks")
     options = parser.parse_args(arguments)
@@ -1063,18 +975,19 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print("\n".join(wrong) or "nothing is wrong with these keys")
         return bool(wrong)
     result = measure(options.phase, manifest, repository)
-    if options.phase == "baseline":
-        broken = result["text_differs"] or result["unsafe"]
-        if not broken:
-            manifest["lookups"] = result["lookups"]
-            _save(options.manifest, manifest)
-        print(f"lookups {result['lookups']}, text differs for {len(result['text_differs'])}, unsafe {len(result['unsafe'])}")
-        return bool(broken)
+    print(
+        "\n".join(
+            f"{name}: {row['value']} (limit {row['limit']}){'' if row['passes'] else ' MISSED'}" for name, row in result["gates"].items()
+        )
+    )
+    print("\n".join([*(f"missing: {what}" for what in result["missing"]), result["verdict"]]))
     if options.phase == "screen":
-        manifest["frozen"] = {**result["frozen"], "code": code(), "plan_sha256": manifest["plan_sha256"]}
+        manifest.pop("frozen", None)
+        if result["verdict"] == "CLEAR GAIN":
+            frozen = {"setup": "E", "extra_signatures": SETUPS["E"], "code": code(), "plan_sha256": manifest["plan_sha256"]}
+            manifest["frozen"] = frozen
+            print(f"frozen as {identity(frozen)}")
         _save(options.manifest, manifest)
-        print(f"frozen: {result['frozen']}")
-    print("\n".join(f"{name}: {row['verdict']}" for name, row in result["comparisons"].items()))
     return 0
 
 

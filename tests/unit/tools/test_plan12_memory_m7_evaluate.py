@@ -1,13 +1,11 @@
-"""Plan 12.22 Tasks 3 and 4: the search changes on the real session and packer, their scoring, the pass marks and the answer keys."""
+"""Plan 12.22 v2: today's pack against the larger one on the real session and packer, the scoring, the pass marks and the answer keys."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import socket
-import threading
-import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -15,18 +13,19 @@ from typing import Any
 
 import pytest
 
+from context_engine import context_pack
 from context_engine.code_index import parse_file
-from context_engine.index_worker import StorageRefusedError, StorageUnavailableError
-from context_engine.retrieval import Hit, Ranked, Retriever, read_catalogue
+from context_engine.index_worker import StorageUnavailableError
+from context_engine.retrieval import Hit, Ranked
 from optimus.context import memory_session
 from optimus.context.context_budget import BudgetPolicy
 from optimus.context.memory_session import MemorySession
 from optimus.context.project_registry import ProjectRegistration
-from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.guardrails.file_policy import FilePolicy
 from tools.doc_paths import doc_path
 from tools.plan12_memory import m1_scale, m7_evaluate, m7_search
-from tools.plan12_memory.m7_evaluate import Case, Pair, Seen, check_keys, choose, judge, load_cases, lookup_counts, seen
-from tools.plan12_memory.m7_search import Augmented, Lane, Prepared, Profile, Setup, Shown, prepare
+from tools.plan12_memory.m7_evaluate import Case, Pair, Seen, check_keys, judge, load_cases, seen
+from tools.plan12_memory.m7_search import Prepared, Profile, Shown, dropped, prepare
 
 EPOCH = 7
 FILES = {
@@ -75,15 +74,13 @@ class Index:
         named = {record.get("symbol"): record for record in rows if record.get("symbol")}
         return {"records": [named[symbol] for symbol in self.finds.get(fields["mode"], ())]}
 
-    @property
-    def lookups(self) -> list[dict[str, Any]]:
-        return [fields for fields in self.calls if fields["mode"] == "path" and fields.get("kinds") == ["symbol"]]
-
 
 @pytest.fixture(autouse=True)
-def no_wait_for_a_worker(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A shipped turn gives a running worker two seconds to index a changed file; these sessions have none."""
+def small_scale(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shipped turn gives a running worker two seconds to index a changed file, and these sessions have none. Its floor of optional room
+    would show this whole tree, whatever the budget."""
     monkeypatch.setattr(memory_session, "_RECONCILE_WAIT_SECONDS", 0.0)
+    monkeypatch.setattr(context_pack, "REQUIRED_FLOOR_TOKENS", 0)
 
 
 @pytest.fixture
@@ -94,183 +91,7 @@ def root(tmp_path: Path) -> Path:
     return tmp_path / "w"
 
 
-@pytest.fixture
-def lane() -> Iterator[Lane]:
-    with Lane() as lane:
-        yield lane
-
-
-def _search(index: Index, setup: Setup, lane: Lane, **changes: Any) -> Augmented:
-    policy = FilePolicy(index.root)
-    settings: dict[str, Any] = {
-        "lane": lane,
-        "read": lambda path: policy.read(path, purpose=FilePurpose.AUTOMATIC)[1],
-        "catalogue": lambda epoch, complete: read_catalogue(index, epoch),
-        **changes,
-    }
-    return Augmented(Retriever(index, None, catalogue=settings["catalogue"]), index, setup, **settings)
-
-
 TASK = "why is the total discount wrong for a cart"
-
-
-def _symbols(retrieval: Any) -> list[str | None]:
-    return [item.hit.symbol for item in retrieval.ranked]
-
-
-# --- grouping by file ---------------------------------------------------------------------------------------------------
-
-
-def test_the_shipped_setup_changes_nothing_and_asks_for_nothing(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["save_cart", "record"]})
-    assert _search(index, Setup(), lane).retrieve(TASK) == Retriever(index, None).retrieve(TASK)
-    assert index.lookups == []
-
-
-def test_grouping_adds_each_files_best_new_symbols_at_the_pinned_epoch(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["save_cart", "record", "list_price"]})
-    search = _search(index, Setup(files=2, per_file=1), lane)
-    found = search.retrieve(TASK)
-    assert found.channels["files"] == "1 results"  # audit.py's only symbol was found already
-    assert _symbols(found) == ["save_cart", "record", "checkout_total", "list_price"]  # the first two hold the quota places
-    assert found.ranked[2].ranks == {"files": 1}
-    assert {item.hit.id for item in search.base.ranked} <= {item.hit.id for item in found.ranked}
-    assert [(row["epoch"], row["k"]) for row in index.lookups] == [(EPOCH, 100), (EPOCH, 100)]
-
-
-def test_a_file_past_the_window_is_not_looked_up(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_search, "FUSED_DEPTH", 1)
-    index = Index(root, {"lexical": ["save_cart", "record"]})
-    _search(index, Setup(files=2, per_file=1), lane).retrieve(TASK)
-    assert len(index.lookups) == 1
-
-
-def test_quota_picks_and_named_symbols_stay_in_front_in_their_shipped_order(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["empty_cart", "record", "list_price"]})
-    setup = Setup(files=3, per_file=3)
-    search = _search(index, setup, lane)
-    found = search.retrieve(TASK)
-    assert found.protected == search.base.protected != ()
-    assert [item.hit.id for item in found.ranked[:2]] == list(found.protected)
-    named = _search(index, setup, lane).retrieve(TASK, named_symbols=("list_price", "record"))
-    assert _symbols(named)[:2] == ["list_price", "record"]
-
-
-def test_a_symbol_already_found_leaves_its_place_to_the_next_one(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["checkout_total", "record"]})
-    found = _search(index, Setup(files=1, per_file=1), lane).retrieve(TASK)
-    assert {item.hit.symbol: item.ranks for item in found.ranked} == {
-        "checkout_total": {"lexical": 1},
-        "record": {"lexical": 2},
-        "save_cart": {"files": 1},
-    }
-
-
-# --- following links ----------------------------------------------------------------------------------------------------
-
-
-def test_links_add_symbols_from_imported_and_importing_files_ranked_by_the_task(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["checkout_total"]})
-    found = _search(index, Setup(links=2), lane).retrieve("why is the monthly report wrong when pricing has a discount")
-    assert found.channels["links"] == "2 results"
-    assert {item.hit.symbol for item in found.ranked if "links" in item.ranks} == {"discount", "monthly_total"}
-    assert found.ranked[0].hit.symbol == "checkout_total"
-    assert max(item.score for item in found.ranked if "links" in item.ranks) == pytest.approx(0.5 / 61)
-
-
-def test_a_link_needs_both_files_as_they_were_indexed_and_still_admitted(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["checkout_total"]})
-    (root / "src/shop/pricing.py").write_text("def discount(prices):\n    return 0\n", encoding="utf-8")
-    (root / ".gitignore").write_text("src/shop/audit.py\n", encoding="utf-8")
-    search = _search(index, Setup(links=4), lane)
-    assert {item.hit.path for item in search.retrieve("total discount record").ranked if "links" in item.ranks} == {"src/shop/report.py"}
-    (root / "src/shop/cart.py").write_text("changed = 1\n", encoding="utf-8")
-    index.calls.clear()
-    assert _search(index, Setup(links=4), lane).retrieve("total discount record").channels["links"] == "0 results"
-    assert index.lookups == []
-
-
-def test_links_are_not_followed_on_an_incomplete_index(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["checkout_total"]}, complete=False)
-    found = _search(index, Setup(links=2), lane).retrieve(TASK)
-    assert found.channels["links"] == "0 results, stopped: the index is not complete"
-    waiting = Index(root, {"lexical": ["checkout_total"]})
-    found = _search(waiting, Setup(links=2), lane, catalogue=lambda epoch, complete: None).retrieve(TASK)
-    assert found.channels["links"] == "0 results, stopped: the catalogue is not ready"
-
-
-# --- the turn's shared allowance ----------------------------------------------------------------------------------------
-
-
-def test_lookups_are_shared_with_links_reserved_and_answers_are_reused(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_search, "LOOKUPS", 3)
-    index = Index(root, {"lexical": ["save_cart", "record", "list_price"]})
-    search = _search(index, Setup(files=3, per_file=1, links=1), lane)
-    first = search.retrieve(TASK)
-    assert len(index.lookups) == 3 and first.channels["links"].endswith("results")
-    assert search.retrieve(TASK) == first  # the packer may ask again after a repair, and it is still the same turn
-    assert len(index.lookups) == 3
-
-
-def test_a_slow_reply_is_dropped_and_what_was_finished_is_kept(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_search, "WAIT_SECONDS", 0.2)
-    index = Index(root, {"lexical": ["save_cart", "record", "discount"]})
-    release = threading.Event()
-
-    def stall(fields: dict[str, Any]) -> None:
-        if len(index.lookups) == 3 and fields is index.lookups[-1]:
-            release.wait(5)
-
-    index.before = stall
-    search = _search(index, Setup(files=3, per_file=3), lane)
-    started = time.perf_counter()
-    found = search.retrieve(TASK)
-    assert time.perf_counter() - started < 1.0
-    assert found.channels["files"] == "2 results, stopped after 2 of 3 files: time"
-    assert search.stopped == ["time"]
-    assert {item.hit.id for item in search.base.ranked} <= {item.hit.id for item in found.ranked}
-    later = _search(index, Setup(files=1, per_file=1), lane)  # another turn, while that request is still out
-    assert later.retrieve(TASK).channels["files"] == "0 results, stopped after 0 of 1 files: busy"
-    assert len(index.lookups) == 3
-    release.set()
-
-
-def test_waits_add_up_over_the_whole_turn_and_its_retries(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_search, "WAIT_SECONDS", 0.5)
-    index = Index(root, {"lexical": ["save_cart", "record", "discount"]})
-    index.before = lambda fields: time.sleep(0.2) if index.lookups and fields is index.lookups[-1] else None
-    search = _search(index, Setup(files=3, per_file=1), lane)
-    assert search.retrieve(TASK).channels["files"].endswith("stopped after 2 of 3 files: time")  # none of them was slow alone
-    asked = len(index.lookups)
-    assert search.retrieve(TASK).channels["files"].endswith("stopped after 2 of 3 files: " + search.stopped[0])
-    assert search.stopped[0] in {"time", "busy"} and len(index.lookups) == asked
-
-
-def test_a_retry_that_finds_other_files_gets_no_new_allowance(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_search, "LOOKUPS", 2)
-    index = Index(root, {"lexical": ["save_cart", "record"]})
-    search = _search(index, Setup(files=2, per_file=1), lane)
-    search.retrieve(TASK)
-    index.finds = {"lexical": ["discount", "monthly_total"]}
-    assert search.retrieve(TASK).channels["files"] == "0 results, stopped after 0 of 2 files: lookups"
-    assert len(index.lookups) == 2
-
-
-@pytest.mark.parametrize(
-    "error, said", [(StorageRefusedError("EPOCH_EXPIRED"), "refused:EPOCH_EXPIRED"), (StorageUnavailableError("gone"), "unavailable")]
-)
-def test_a_lookup_that_fails_leaves_the_shipped_results(root: Path, lane: Lane, error: Exception, said: str) -> None:
-    index = Index(root, {"lexical": ["save_cart"]})
-
-    def fail(fields: dict[str, Any]) -> None:
-        if fields["mode"] == "path" and fields.get("kinds") == ["symbol"]:
-            raise error
-
-    index.before = fail
-    search = _search(index, Setup(files=1, per_file=1), lane)
-    found = search.retrieve(TASK)
-    assert found.ranked == search.base.ranked
-    assert found.channels["files"] == f"0 results, stopped after 0 of 1 files: {said}"
 
 
 # --- through the session and the packer -----------------------------------------------------------------------------------
@@ -294,70 +115,84 @@ def _bytes(text: str) -> int:
 
 
 def _profile(budget: int, *, aware: bool = False) -> Profile:
-    policy = BudgetPolicy("model-aware", budget * 2, budget, budget // 2) if aware else BudgetPolicy("legacy", budget, None)
+    policy = BudgetPolicy("model-aware", budget * 4, budget, budget // 2) if aware else BudgetPolicy("legacy", budget, None)
     return Profile("p", policy, 100_000, _bytes)
 
 
-@pytest.mark.parametrize("aware", [False, True])
-def test_the_shipped_setup_renders_the_shipped_context_byte_for_byte(root: Path, lane: Lane, aware: bool) -> None:
-    index = Index(root, {"lexical": ["save_cart", "record", "discount"]})
-    session, profile = _session(root, index), _profile(700, aware=aware)
-    prepare(session.turn(), TASK, profile, Setup(), lane)
+FOUND = ["save_cart", "record", "discount", "monthly_total", "list_price", "checkout_total", "empty_cart"]
+
+
+@pytest.fixture
+def asked(root: Path) -> tuple[MemorySession, Index]:
+    index = Index(root, {"lexical": FOUND})
+    session = _session(root, index)
+    prepare(session.turn(), TASK, _profile(700))
     assert session.wait_for_catalogue(5)  # the first turn asks for the file list and goes without it
-    plain = session.turn().assemble(
-        run_id="r", task=TASK, selection_text=TASK, model_id="m", estimate=_bytes, usable_input_tokens=100_000, pack_budget=profile.budget
+    return session, index
+
+
+@pytest.mark.parametrize("extra", [0, 400])
+@pytest.mark.parametrize("aware", [False, True])
+def test_what_is_measured_is_the_products_own_pack(asked: tuple[MemorySession, Index], aware: bool, extra: int) -> None:
+    profile = _profile(200, aware=aware)
+    turn = asked[0].turn()
+    plain = turn.assemble(
+        run_id="r",
+        task=TASK,
+        selection_text=TASK,
+        model_id="m",
+        estimate=_bytes,
+        usable_input_tokens=profile.usable_input,
+        pack_budget=replace(profile.budget, extra_signatures=extra),
     )
-    prepared = prepare(session.turn(), TASK, profile, Setup(), lane)
-    assert prepared.text == plain.text != ""
-    assert prepared.epoch == EPOCH
+    prepared = prepare(asked[0].turn(), TASK, profile, extra)
+    assert prepared.text == plain.text != "" and prepared.tokens == turn.manifest["budget"]["tokens"]
+    assert (prepared.epoch, prepared.retried, prepared.refused) == (EPOCH, False, False)
+    assert [item.hit.symbol for item in prepared.ranked] == FOUND
 
 
-def test_a_prepared_turn_says_what_it_showed_and_how(root: Path, lane: Lane) -> None:
+@pytest.mark.parametrize("aware", [False, True])
+def test_the_larger_pack_shows_more_and_drops_nothing(asked: tuple[MemorySession, Index], aware: bool) -> None:
+    today, more = (prepare(asked[0].turn(), TASK, _profile(200, aware=aware), extra) for extra in (0, 250))
+    assert dropped(today, more) == [] and dropped(more, today) != []
+    assert today.tokens < more.tokens <= today.tokens + 250
+
+
+def test_a_row_that_went_or_shrank_is_dropped() -> None:
+    before = _prepared(Shown("a.py", "f", "", "body"), Shown("a.py", "g", "", "signature"), Shown("b.py", None, "", "required"))
+    assert dropped(before, before) == []
+    after = _prepared(Shown("a.py", "f", "", "signature"), Shown("a.py", "g", "", "body"))
+    assert dropped(before, after) == ["a.py::f", "b.py"]
+
+
+@pytest.mark.parametrize("aware", [False, True])
+def test_a_larger_request_that_does_not_fit_is_scored_on_the_pack_sent_instead(asked: tuple[MemorySession, Index], aware: bool) -> None:
+    profile = _profile(200, aware=aware)
+    turn = asked[0].turn()
+    today = prepare(turn, TASK, profile)
+    room = _bytes(m7_search.chat_request(turn, TASK, today.text))
+    tight = replace(profile, usable_input=room)
+    assert not prepare(asked[0].turn(), TASK, tight).retried
+    more = prepare(asked[0].turn(), TASK, tight, 400)
+    assert (more.retried, more.refused) == (True, False)
+    assert more.tokens <= today.tokens and dropped(more, today) == []  # today's own pack, or its smaller retry pack where it has one
+    nothing = prepare(asked[0].turn(), TASK, replace(profile, usable_input=room // 2), 400)
+    assert (nothing.retried, nothing.refused, nothing.shown) == (False, True, ())
+
+
+def test_a_prepared_turn_says_what_it_showed_and_how(root: Path) -> None:
     index = Index(root, {"lexical": ["save_cart", "record", "discount"]})
-    prepared = prepare(
-        _session(root, index).turn(), "fix the total in src/shop/report.py", _profile(4000), Setup(files=3, per_file=3), lane
-    )
+    prepared = prepare(_session(root, index).turn(), "fix the total in src/shop/report.py", _profile(4000))
     shown = {(row.path, row.symbol): row.disclosure for row in prepared.shown}
     assert shown["src/shop/report.py", None] == "required"
-    assert shown["src/shop/cart.py", "checkout_total"] == "body"
-    assert prepared.lookups == 3 and prepared.dropped == () and prepared.stopped == ()
+    assert shown["src/shop/cart.py", "save_cart"] == "body"
 
 
-def test_the_explicit_search_tool_keeps_the_shipped_retriever(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["save_cart"]})
-    turn = _session(root, index).turn()
+def test_measuring_leaves_the_turns_own_search_as_it_was(root: Path) -> None:
+    turn = _session(root, Index(root, {"lexical": ["save_cart"]})).turn()
     shipped = turn._retriever
-    prepare(turn, TASK, _profile(4000), Setup(files=1, per_file=3), lane)
+    prepare(turn, TASK, _profile(4000), 400)
     assert turn._retriever is shipped
-    index.calls.clear()
-    assert "checkout_total" not in turn.tools.run("SEARCH", TASK)
-    assert index.lookups == []
-
-
-@pytest.mark.parametrize("aware", [False, True])
-def test_a_larger_share_moves_room_to_signatures_and_the_packer_is_put_back(root: Path, lane: Lane, aware: bool) -> None:
-    index = Index(root, {"lexical": ["save_cart", "record", "discount", "monthly_total", "checkout_total"]})
-    session, profile = _session(root, index), _profile(420, aware=aware)
-
-    def signatures(share: float) -> int:
-        text = prepare(session.turn(), TASK, profile, Setup(share=share), lane).text
-        return text.partition(m7_search.SECTION_BODIES)[0].count(" (") + text.partition(m7_search.SECTION_BODIES)[0].count("src/")
-
-    before = signatures(0.25)
-    assert signatures(0.45) > before == signatures(0.25)
-
-
-@pytest.mark.parametrize("aware", [False, True])
-def test_more_room_only_adds_to_the_pack(root: Path, lane: Lane, aware: bool) -> None:
-    index = Index(root, {"lexical": ["save_cart", "record", "discount", "monthly_total", "checkout_total"]})
-    session, profile = _session(root, index), _profile(250, aware=aware)
-    frozen = prepare(session.turn(), TASK, profile, Setup(), lane)
-    grown = prepare(session.turn(), TASK, profile, Setup(extra=600), lane)
-    rank = {"signature": 1, "body": 2, "required": 3}
-    after = {(row.path, row.symbol): rank[row.disclosure] for row in grown.shown}
-    assert all(after[row.path, row.symbol] >= rank[row.disclosure] for row in frozen.shown)
-    assert sum(after.values()) > sum(rank[row.disclosure] for row in frozen.shown)
-    assert frozen.tokens < grown.tokens <= frozen.tokens + 600 + 250  # what the frozen pack left unused may be filled too
 
 
 def _case(task: str = "why is the total wrong", **required: Sequence[str]) -> Case:
@@ -366,8 +201,8 @@ def _case(task: str = "why is the total wrong", **required: Sequence[str]) -> Ca
 
 def _prepared(*shown: Shown, **changes: Any) -> Prepared:
     values: dict[str, Any] = {
-        "text": "", "shown": shown, "tokens": 0, "blocked": None, "epoch": 3, "ranked": (), "dropped": (), "stopped": (),
-        "lookups": 0, "extra_ms": 0.0, "total_ms": 0.0, **changes,
+        "text": "", "shown": shown, "tokens": 0, "blocked": None, "epoch": 3, "ranked": (), "retried": False, "refused": False,
+        "total_ms": 0.0, **changes,
     }  # fmt: skip
     return Prepared(**values)
 
@@ -403,13 +238,13 @@ def test_what_the_task_named_itself_is_marked() -> None:
     assert seen(case, shown).explicit == {"a", "b"}
 
 
-def test_a_stale_a_denied_a_dropped_or_a_wrong_generation_result_is_named(tmp_path: Path) -> None:
+def test_a_stale_a_denied_or_a_wrong_generation_result_is_named(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_bytes(b"x = 1\n")
     (tmp_path / ".env").write_bytes(b"A=1\n")
     good = hashlib.sha256(b"x = 1\n").hexdigest()
     assert m7_evaluate.unsafe(_prepared(Shown("a.py", "x", good, "body")), tmp_path, epoch=3) == []
-    bad = _prepared(Shown("a.py", "x", "0" * 64, "body"), Shown(".env", None, good, "body"), dropped=("id",))
-    assert m7_evaluate.unsafe(bad, tmp_path, epoch=4) == ["dropped: 1 shipped candidates", "epoch: 3, not 4", "stale: a.py", "denied: .env"]
+    bad = _prepared(Shown("a.py", "x", "0" * 64, "body"), Shown(".env", None, good, "body"))
+    assert m7_evaluate.unsafe(bad, tmp_path, epoch=4) == ["epoch: 3, not 4", "stale: a.py", "denied: .env"]
 
 
 # --- the pass marks --------------------------------------------------------------------------------------------------------
@@ -549,7 +384,7 @@ def test_the_bound_is_the_same_every_time_and_draws_whole_clusters() -> None:
     assert m7_evaluate.lower_bound(together) != m7_evaluate.lower_bound(pairs)
 
 
-# --- settings and selection --------------------------------------------------------------------------------------------------
+# --- depth --------------------------------------------------------------------------------------------------
 
 
 def _ranked(*paths: str) -> tuple[Ranked, ...]:
@@ -559,22 +394,6 @@ def _ranked(*paths: str) -> tuple[Ranked, ...]:
 def test_depth_counts_distinct_files_down_to_the_evidence() -> None:
     case = _case(a=["symbol:b.py::x"], b=["symbol:c.py::x", "path:a.py"], c=["path:gone.py"])
     assert m7_evaluate.file_depths(case, _ranked("a.py", "a.py", "b.py", "a.py", "c.py")) == {"a": 2, "b": 1, "c": None}
-
-
-def test_lookup_counts_are_the_middle_and_the_ninetieth_place_within_twenty() -> None:
-    assert lookup_counts([1, 2, 3, 4, 5, 6, 7, 8, 9, 40]) == (5, 9)
-    assert lookup_counts([30, 31]) == (20, 20)
-
-
-def test_the_choice_is_the_largest_gain_then_the_least_disturbance() -> None:
-    def row(gain: float, lost: int, wait: float, changes: int, verdict: str = "CLEAR GAIN") -> dict[str, Any]:
-        return {"verdict": verdict, "gates": {"pooled gain": {"value": gain}}, "displaced": lost, "p95_ms": wait, "changes": changes}
-
-    assert choose({"F1": row(0.06, 0, 1, 1), "F+L": row(0.08, 5, 9, 2)}) == "F+L"
-    assert choose({"F1": row(0.06, 2, 1, 1), "L1": row(0.06, 1, 9, 1)}) == "L1"
-    assert choose({"F1": row(0.06, 1, 5, 1), "L1": row(0.06, 1, 4, 1)}) == "L1"
-    assert choose({"F+L": row(0.06, 1, 4, 2), "L1": row(0.06, 1, 4, 1)}) == "L1"
-    assert choose({"F1": row(0.20, 0, 1, 1, "NO CLEAR GAIN")}) == "B"
 
 
 # --- the answer keys -----------------------------------------------------------------------------------------------------------
@@ -664,13 +483,6 @@ def test_the_spent_cases_still_load_and_their_words_are_not_judged() -> None:
 # --- the run loop, over small trees --------------------------------------------------------------------------------------------
 
 
-def test_extra_room_never_passes_the_policy_ceilings(root: Path, lane: Lane) -> None:
-    index = Index(root, {"lexical": ["save_cart", "record", "discount", "monthly_total", "checkout_total"]})
-    small = replace(_profile(250), usable_input=1200)  # a quarter of it is 300
-    grown = prepare(_session(root, index).turn(), TASK, small, Setup(extra=600), lane)
-    assert 178 < grown.tokens <= 300
-
-
 def test_only_this_machine_may_be_connected_to() -> None:
     with socket.create_server(("127.0.0.1", 0)) as server, m7_evaluate.loopback_only() as outside:
         socket.create_connection(server.getsockname(), timeout=5).close()
@@ -683,10 +495,10 @@ def test_only_this_machine_may_be_connected_to() -> None:
 class Bench:
     """Small trees standing in for the indexed repositories; the session, the packer and the scoring are the real ones."""
 
-    def __init__(self, root: Path, lane: Lane) -> None:
-        self.lane, self.root = lane, root
-        self.profiles = {"haiku": replace(_profile(210, aware=True), name="haiku"), "legacy": replace(_profile(340), name="legacy")}
-        self.index = Index(root, {"lexical": ["save_cart", "record", "empty_cart", "list_price"]})
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.profiles = {"haiku": replace(_profile(200, aware=True), name="haiku"), "legacy": replace(_profile(200), name="legacy")}
+        self.index = Index(root, {"lexical": FOUND})
         self.asked: list[tuple[str, str | None]] = []
 
     def tree(self, repo: str, snapshot: str | None = None) -> m7_evaluate.Tree:
@@ -702,91 +514,109 @@ class Bench:
 
 
 def _questions(snapshot: str = "git:0") -> list[Case]:
-    needs = {"R1": ("symbol:src/shop/cart.py::checkout_total",), "R2": ("symbol:src/shop/cart.py::save_cart",)}
+    """The first thing search finds, and one that is found but that today's pack has no room for."""
+    needs = {"R1": ("symbol:src/shop/pricing.py::list_price",), "R2": ("symbol:src/shop/cart.py::save_cart",)}
     return [Case(repo, f"{repo}-{n}", f"{repo}-{n}", TASK, snapshot, needs) for repo in ("java", "optimus") for n in range(2)]
 
 
-def test_the_baseline_measures_depth_and_proves_the_shipped_text(root: Path, lane: Lane) -> None:
-    report = m7_evaluate.baseline(Bench(root, lane), _questions())
-    assert report["lookups"] == [1, 1]
-    assert (report["text_differs"], report["not_indexed"], report["unsafe"]) == ([], [], [])
-    assert report["file_depth"] == {"1": 8}
-    assert report["within"] == {"50": 4, "100": 4, "150": 4, "requirements": 8}  # checkout_total was found by no channel
-    assert set(report["rows"]["haiku"]["B"]) == {"java-0", "java-1", "optimus-0", "optimus-1"}
+EVERY = {"java": [TASK], "optimus": [TASK]}
 
 
-def test_every_setup_and_the_shipped_text_work_from_one_answer(root: Path, lane: Lane) -> None:
+@pytest.fixture
+def small(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_evaluate, "CASES", {stage: {"java": 2, "optimus": 2} for stage in ("screen", "confirm")})
+    monkeypatch.setattr(m7_evaluate, "SETUPS", {"B": 0, "E": 400})
+
+
+def test_both_packs_work_from_one_answer(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keyword scores move while Redis clears replaced entries, so asking twice could compare two different rankings."""
-    bench = Bench(root, lane)
-    found = bench.index.finds["lexical"]
+    monkeypatch.setattr(m7_evaluate, "SETUPS", {"B": 0, "E": 0})
+    bench = Bench(root)
+    found = bench.index.finds["lexical"] = list(FOUND)
     bench.index.before = lambda fields: found.append(found.pop(0)) if fields["mode"] == "lexical" else None
-    assert m7_evaluate.baseline(bench, _questions())["text_differs"] == []
-    for by_setup in m7_evaluate._ask(bench, _questions(), {"B": Setup(), "again": Setup()}).values():
-        assert by_setup["B"] == by_setup["again"]
+    rows, _absent = m7_evaluate._ask(bench, _questions())
+    for by_setup in rows.values():
+        assert by_setup["B"] == by_setup["E"]
 
 
-def test_evidence_the_index_does_not_hold_is_named(root: Path, lane: Lane) -> None:
+def test_evidence_the_index_does_not_hold_is_named(root: Path) -> None:
     gone = Case("java", "j", "j", TASK, "git:0", {"R1": ("symbol:src/shop/cart.py::gone",), "R2": ("path:docs/shop.md",)})
-    assert m7_evaluate.baseline(Bench(root, lane), [gone])["not_indexed"] == ["j/R1"]
+    assert m7_evaluate._ask(Bench(root), [gone])[1] == ["j/R1"]
 
 
-def test_screening_measures_every_change_alone_and_one_combination(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_evaluate, "CASES", {"screen": {"java": 2, "optimus": 2}})
-    bench = Bench(root, lane)
-    report = m7_evaluate.screen(bench, _questions(), (1, 2), prompts={"java": [TASK], "optimus": [TASK]})
-    considered = set(report["comparisons"])
-    assert {"F1", "F2", "L1", "L2", "D1", "D2"} < considered and len(considered) == 7
-    assert [name for name in considered if "+" in name] == [report["combination"]]
-    first = report["comparisons"]["F1"]["gates"]
-    assert first["pooled gain"]["value"] > 0 and first["unsafe results"]["value"] == 0
-    assert report["frozen"]["search"] in considered | {"B"}
-    assert report["stale_control"]["ran"] is True
-    assert bench.asked[:3] == [
-        ("java", "git:0"),
-        ("optimus", "git:0"),
-        ("java", None),
-    ]  # the questions, then the timing that rebuilds the trees
+@pytest.mark.usefixtures("small")
+def test_screening_compares_todays_pack_with_the_larger_one(root: Path) -> None:
+    bench = Bench(root)
+    report = m7_evaluate.screen(bench, _questions(), prompts=EVERY)
+    assert (report["verdict"], report["missing"]) == ("CLEAR GAIN", [])
+    for profile in ("haiku", "legacy"):
+        moved = report["moved"][profile]
+        assert moved["added"] == sorted(f"{case.case_id}/R1" for case in _questions()) and moved["displaced"] == []
+        assert 0 < report["cost"][profile]["added_tokens"] <= 400
+        assert report["turns"][profile] == {name: {"retried": 0, "refused": 0, "blocked": 0} for name in ("B", "E")}
+    assert report["reach"] == {"file_depth": {"1": 4, "3": 4}, "within": {"50": 8, "100": 8, "150": 8, "requirements": 8}}
+    assert report["not_indexed"] == [] and report["resources"]["stale_control"] == {"ran": True, "wrong": []}
+    asked = [("java", "git:0"), ("optimus", "git:0"), ("java", None)]  # the questions, then the timing that rebuilds the trees
+    assert bench.asked[:3] == asked
 
 
-def test_confirming_compares_the_frozen_setup_and_then_each_addition_to_it(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_evaluate, "CASES", {"confirm": {"java": 2, "optimus": 2}})
-    frozen = {"search": "F1", "setup": {"files": 1, "per_file": 2}, "detail": 0.45}
-    bench = Bench(root, lane)
+@pytest.mark.usefixtures("small")
+def test_confirming_asks_the_sealed_questions_after_everything_else(root: Path) -> None:
+    bench = Bench(root)
 
     def opened() -> list[Case]:
         bench.asked.append(("the keys", None))
         return _questions("")
 
-    report = m7_evaluate.confirm(bench, opened, frozen, prompts={"java": [TASK], "optimus": [TASK]})
+    report = m7_evaluate.confirm(bench, opened, prompts=EVERY)
     asked = bench.asked.index(("the keys", None))
     assert {repo for repo, _ in bench.asked[:asked]} == {"java", "optimus"} and len(bench.asked[asked + 1 :]) == 2
-    assert report["reach"] == {"file_depth": {"1": 8}, "within": {"50": 4, "100": 4, "150": 4, "requirements": 8}}
-    assert list(report["comparisons"]) == ["search", "detail", "room"]
-    assert report["comparisons"]["search"]["moved"]["haiku"]["added"] == sorted(f"{case.case_id}/R1" for case in _questions())
-    assert report["comparisons"]["room"]["cost"]["haiku"]["added_tokens_per_turn"] > 0
-    assert "lower bound" in report["comparisons"]["room"]["gates"]
-    shipped = m7_evaluate.confirm(
-        Bench(root, lane), lambda: _questions(""), {"search": "B", "setup": {}, "detail": None}, prompts={"java": [TASK], "optimus": [TASK]}
-    )
-    assert list(shipped["comparisons"]) == ["room"]
+    assert report["verdict"] == "CLEAR GAIN" and "lower bound" in report["gates"]
+    assert set(report["reach"]["within"]) == {"50", "100", "150", "requirements"} and report["reach"]["file_depth"]
 
 
-def test_the_stale_control_changes_and_hides_files_and_puts_them_back(root: Path, lane: Lane) -> None:
-    bench = Bench(root, lane)
+@pytest.mark.usefixtures("small")
+def test_a_row_the_larger_pack_drops_is_unsafe_unless_the_smaller_pack_was_sent(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = m7_evaluate.prepare
+    retried = False
+
+    def short(turn: Any, task: str, profile: Profile, extra: int = 0, held: Any = None) -> Prepared:
+        prepared = real(turn, task, profile, extra, held)
+        return replace(prepared, shown=prepared.shown[1:], retried=retried) if extra else prepared
+
+    monkeypatch.setattr(m7_evaluate, "prepare", short)
+    rows, _absent = m7_evaluate._ask(Bench(root), _questions())
+    assert all(row["unsafe"] == ["dropped: src/shop/cart.py::save_cart"] for row in rows["haiku"]["E"].values())
+    retried = True
+    rows, _absent = m7_evaluate._ask(Bench(root), _questions())
+    assert all(row["unsafe"] == [] and row["retried"] for row in rows["haiku"]["E"].values())
+
+
+def test_the_stale_control_changes_and_hides_files_and_puts_them_back(root: Path) -> None:
+    bench = Bench(root)
     before = {path: (root / path).read_bytes() for path in FILES}
-    setups = {"B": Setup(), "F1": Setup(files=2, per_file=2)}
-    result = m7_evaluate.stale_control(bench.tree("java"), [TASK], bench.profiles["legacy"], setups, lane)
+    result = m7_evaluate.stale_control(bench.tree("java"), [TASK], bench.profiles["legacy"])
     assert result == {"ran": True, "wrong": []}
     assert {path: (root / path).read_bytes() for path in FILES} == before and not (root / ".gitignore").exists()
 
 
-def test_a_slow_change_is_counted_as_a_fallback(root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_search, "WAIT_SECONDS", 0.0)
-    bench = Bench(root, lane)
-    setups = {"B": Setup(), "F1": Setup(files=1, per_file=1)}
-    timed = m7_evaluate.timings(bench.tree("java").session(), [TASK], setups, bench.profiles["legacy"], lane)
-    assert len(timed["B"]["ms"]) == len(timed["F1"]["ms"]) == 3
-    assert (timed["B"]["fallbacks"], timed["F1"]["fallbacks"]) == (0.0, 1.0)
+@pytest.mark.usefixtures("small")
+def test_a_turn_without_an_index_answer_or_with_the_smaller_pack_is_a_fallback(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = Bench(root)
+    session, legacy = bench.tree("java").session(), bench.profiles["legacy"]
+    timed = m7_evaluate.timings(session, [TASK], legacy)
+    assert len(timed["B"]["ms"]) == len(timed["E"]["ms"]) == 3 and (timed["B"]["fallbacks"], timed["E"]["fallbacks"]) == (0.0, 0.0)
+    turn = session.turn()
+    room = _bytes(m7_search.chat_request(turn, TASK, prepare(turn, TASK, legacy).text))
+    timed = m7_evaluate.timings(session, [TASK], replace(legacy, usable_input=room))
+    assert (timed["B"]["fallbacks"], timed["E"]["fallbacks"]) == (0.0, 1.0)
+
+    def gone(_op: str, **_fields: Any) -> None:
+        raise StorageUnavailableError("gone")
+
+    monkeypatch.setattr(bench.index, "call", gone)
+    timed = m7_evaluate.timings(session, [TASK], legacy)
+    assert (timed["B"]["fallbacks"], timed["E"]["fallbacks"]) == (1.0, 1.0)
 
 
 # --- custody -------------------------------------------------------------------------------------------------------------------
@@ -795,7 +625,7 @@ def test_a_slow_change_is_counted_as_a_fallback(root: Path, lane: Lane, monkeypa
 def _released(manifest: dict[str, Any], **frozen: Any) -> dict[str, Any]:
     """The manifest as it stands once something is frozen and the operator has released the sealed questions for exactly that."""
     plan = m7_evaluate.digest(doc_path(m7_evaluate.PLAN))
-    fixed = {"search": "F1", "setup": {}, "detail": None, "code": m7_evaluate.code(), "plan_sha256": plan, **frozen}
+    fixed = {"setup": "E", "extra_signatures": 8192, "code": m7_evaluate.code(), "plan_sha256": plan, **frozen}
     release = {"confirm": [entry["sha256"] for entry in manifest["keys"]["confirm"]], "frozen": m7_evaluate.identity(fixed)}
     return {**manifest, "plan_sha256": plan, "frozen": fixed, "release": release}
 
@@ -812,7 +642,7 @@ def test_the_sealed_questions_open_once_for_the_frozen_code_on_release(tmp_path:
         _manifest(tmp_path), [{"phase": "confirm", "state": "failed"}, {"phase": "screen", "state": "complete"}], tmp_path
     )
     release = _manifest(tmp_path)["release"]
-    other = _released(_manifest(tmp_path), search="F2")
+    other = _released(_manifest(tmp_path), extra_signatures=4096)
     for changes, report, said in (
         ({"release": {}}, [], "not released"),
         ({"release": {**release, "confirm": ["hex:0"]}}, [], "not released"),
@@ -907,58 +737,71 @@ def test_the_profiles_are_the_shipped_ones() -> None:
 
 
 @pytest.fixture
-def ready(tmp_path: Path, root: Path, lane: Lane, monkeypatch: pytest.MonkeyPatch) -> Path:
+def ready(tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A manifest whose stack is the small bench, so that everything around the measurement is what a real run uses."""
 
     class Stack(Bench):
         trees: list[Any] = []
 
         def __init__(self, *_parts: Any) -> None:
-            super().__init__(root, lane)
+            super().__init__(root)
 
         def store(self) -> dict[str, Any]:
             return {}
 
     monkeypatch.setattr(m7_evaluate, "Stack", Stack)
     monkeypatch.setattr(m1_scale, "_require_psutil", lambda: None)
-    cart = [["symbol:src/shop/cart.py::save_cart"], ["symbol:src/shop/cart.py::checkout_total"]]
+    monkeypatch.setattr(m7_evaluate, "CASES", {stage: {"optimus": 2} for stage in ("screen", "confirm")})
+    monkeypatch.setattr(m7_evaluate, "SETUPS", {"B": 0, "E": 400})
+    cart = [["symbol:src/shop/cart.py::save_cart"], ["symbol:src/shop/pricing.py::list_price"]]
     keys = {
         name: _bundle(tmp_path, name, _key(n, question=TASK, evidence=cart)) for n, name in enumerate(("spent", "development"), start=1)
     }
     path = tmp_path / "manifest.json"
-    path.write_text(json.dumps({"report": str(tmp_path / "search.json"), "sources": {}, "keys": keys}), encoding="utf-8")
+    plan = m7_evaluate.digest(doc_path(m7_evaluate.PLAN))
+    manifest = {"report": str(tmp_path / "search.json"), "sources": {}, "keys": keys, "plan_sha256": plan}
+    path.write_text(json.dumps(manifest), encoding="utf-8")
     return path
 
 
-def test_a_clean_baseline_sets_the_lookup_counts_and_keeps_every_attempt(ready: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    for number in (1, 2):
-        assert m7_evaluate.main(["--phase", "baseline", "--manifest", str(ready)]) == 0
-        attempts = json.loads((ready.parent / "search.json").read_text(encoding="utf-8"))["attempts"]
-        assert [attempt["state"] for attempt in attempts] == ["complete"] * number
-    assert json.loads(ready.read_text(encoding="utf-8"))["lookups"] == [1, 1]
-    assert attempts[0]["code"] == m7_evaluate.code() and attempts[0]["outside_connections"] == []
-    assert "lookups [1, 1]" in capsys.readouterr().out
+def _screen(manifest: Path) -> dict[str, Any]:
+    assert m7_evaluate.main(["--phase", "screen", "--manifest", str(manifest)]) == 0
+    return json.loads(manifest.read_text(encoding="utf-8"))
+
+
+def test_only_a_clear_gain_is_frozen_and_every_attempt_is_kept(
+    ready: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    frozen = _screen(ready)["frozen"]
+    assert (frozen["setup"], frozen["extra_signatures"]) == ("E", 400)
+    assert frozen["code"] == m7_evaluate.code() and frozen["plan_sha256"] == m7_evaluate.digest(doc_path(m7_evaluate.PLAN))
+    said = capsys.readouterr().out
+    assert "CLEAR GAIN" in said and m7_evaluate.identity(frozen) in said  # what a release has to name
+    monkeypatch.setattr(m7_evaluate, "SETUPS", {"B": 0, "E": 0})
+    assert "frozen" not in _screen(ready)  # a miss leaves nothing an earlier run froze
+    assert "NO CLEAR GAIN" in capsys.readouterr().out
+    first, second = _attempts(ready)
+    assert first["state"] == second["state"] == "complete" and first["result"]["verdict"] == "CLEAR GAIN"
+    assert first["code"] == m7_evaluate.code() and first["outside_connections"] == []
     assert TASK not in (ready.parent / "search.json").read_text(encoding="utf-8")
 
 
-def test_a_failed_attempt_says_why_and_sets_nothing(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(*_parts: Any) -> None:
+def test_a_failed_attempt_says_why_and_freezes_nothing(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_parts: Any, **_how: Any) -> None:
         raise RuntimeError("the store went away")
 
-    monkeypatch.setattr(m7_evaluate, "baseline", broken)
+    monkeypatch.setattr(m7_evaluate, "screen", broken)
     with pytest.raises(RuntimeError):
-        m7_evaluate.main(["--phase", "baseline", "--manifest", str(ready)])
-    attempt = json.loads((ready.parent / "search.json").read_text(encoding="utf-8"))["attempts"][0]
+        _screen(ready)
+    [attempt] = _attempts(ready)
     assert (attempt["state"], attempt["error"]) == ("failed", "RuntimeError: the store went away")
-    assert "lookups" not in json.loads(ready.read_text(encoding="utf-8"))
-    with pytest.raises(m7_evaluate.Refused, match="lookup counts"):
-        m7_evaluate.main(["--phase", "screen", "--manifest", str(ready)])
+    assert "frozen" not in json.loads(ready.read_text(encoding="utf-8"))
 
 
 @pytest.fixture
 def released(ready: Path) -> Path:
     manifest = json.loads(ready.read_text(encoding="utf-8"))
-    cart = [["symbol:src/shop/cart.py::save_cart"], ["symbol:src/shop/cart.py::checkout_total"]]
+    cart = [["symbol:src/shop/cart.py::save_cart"], ["symbol:src/shop/pricing.py::list_price"]]
     manifest["keys"]["confirm"] = _bundle(ready.parent, "confirm", _key(3, question="A sealed question.", evidence=cart))
     ready.write_text(json.dumps(_released(manifest)), encoding="utf-8")
     return ready
@@ -1059,14 +902,16 @@ def test_an_opening_by_another_run_in_the_meantime_is_respected(
     released: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = m7_evaluate._resources
+    other = {"id": "another", "phase": "confirm", "state": "started", "opened": "2026-12-26T00:00:00+00:00"}
 
     def meanwhile(*parts: Any, **how: Any) -> Any:
         report = json.loads((released.parent / "search.json").read_text(encoding="utf-8"))
-        report["attempts"].insert(0, {"phase": "confirm", "state": "started", "opened": "2026-12-26T00:00:00+00:00"})
+        report["attempts"].insert(0, other)
         (released.parent / "search.json").write_text(json.dumps(report), encoding="utf-8")
         return real(*parts, **how)
 
     monkeypatch.setattr(m7_evaluate, "_resources", meanwhile)
-    with pytest.raises(m7_evaluate.Refused, match="already opened"):
-        _confirm(released)
-    assert key_reads == []
+    for _again in range(2):  # and it stays on record beside this run's own attempt
+        with pytest.raises(m7_evaluate.Refused, match="already opened"):
+            _confirm(released)
+    assert key_reads == [] and [attempt for attempt in _attempts(released) if "opened" in attempt] == [other]
