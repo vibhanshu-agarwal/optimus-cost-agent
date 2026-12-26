@@ -1,0 +1,188 @@
+{
+ "embedding_cache": "tmp/plan12-m7/embedding-cache.sqlite starts as the union of Plans 12.10's and 12.14's caches, which agree byte for byte on all 40,170 vectors they share. Timed sessions do not use it.",
+ "frozen": {
+  "code": {
+   "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
+   "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
+   "m7_evaluate.py": "hex:1477af530bb7e81dd289fb6b793c7415d05d8c80385cca63bac24f7ef11852ac",
+   "m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
+   "m7_search.py": "hex:47a1820eda2512608880e6a7284116fbfd5fb121a14a2ac557a921e380e2a1ca",
+   "src": "hex:c5489e1f8045069b08407eabd3bc2328decb006d"
+  },
+  "extra_signatures": 8192,
+  "plan_sha256": "hex:019477715c735e6ae4526171190b2fa84b29037471d8f4320eaa248a63927b3d",
+  "setup": "E"
+ },
+ "issue": 940,
+ "keys": {
+  "confirm": [
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/optimus-confirmation-2.json",
+    "repo": "optimus",
+    "sha256": "hex:c936efdf056780d8f3a495564c3e521f7eee785e33a62aa79f4df8b2226fcea9"
+   },
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/java-confirmation-2.json",
+    "repo": "java",
+    "sha256": "hex:a40a532eac48701fecb9344971549bbf4a4b36d80272b7a4ea2ac5a234d4d471"
+   }
+  ],
+  "development": [
+   {
+    "path": "tests/fixtures/plan12_memory_m7/java-development.json",
+    "repo": "java",
+    "sha256": "hex:20e5a4e4a2528eec23b33c8ff9b6b9e6e840b719b2687693ca2d61b468ef29a1"
+   }
+  ],
+  "spent": [
+   {
+    "path": "tests/fixtures/plan12_memory_m1/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:4254408ded16fb4fdc8f0902b1735689f57ffe571a92b8eee377e1f033ed9688"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m1_fresh/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:caf1aefa78796438b073f5dae7acff96c691ce978ed7f5ca472f6e21b46e82a0"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m1_fresh2/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:eaaabf131ae9c17e499ebd71a4237d7a0d9d8589781b2c6bf15c7129d0a6b2b0"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m2b_fresh/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:49137b24683cbb68a0945f77a5db14ef5581898dd66d309f7c1f25071bf6ed37"
+   },
+   {
+    "path": "tests/fixtures/plan12_memory_m2c_fresh/localization.json",
+    "repo": "optimus",
+    "sha256": "hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b"
+   }
+  ]
+ },
+ "model": "anthropic/claude-haiku-5.5 for its budget and price only: no model is called",
+ "note": "What the search evaluation runs on. The tool adds the frozen setting after a screening that clears every mark, and removes an older one when it does not. The sealed questions run only once `release` names their recorded digests and that frozen record, on the operator's word.",
+ "plan": "12.22",
+ "plan_sha256": "hex:019477715c735e6ae4526171190b2fa84b29037471d8f4320eaa248a63927b3d",
+ "release": {
+  "confirm": [
+   "hex:c936efdf056780d8f3a495564c3e521f7eee785e33a62aa79f4df8b2226fcea9",
+   "hex:a40a532eac48701fecb9344971549bbf4a4b36d80272b7a4ea2ac5a234d4d471"
+  ],
+  "frozen": "hex:b77128a1a3fcb2e901f57cefda84d3464ebbcbe7dc855d8177b705a927c1e49d"
+ },
+ "report": "reports/plan12-memory-m7/search.json",
+ "schema": "plan12-memory-m7.manifest.v1",
+ "sources": {
+  "java": {
+   "module": "hadoop-common-project/hadoop-common",
+   "repository": "tmp/plan12-m7/hadoop",
+   "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b"
+  },
+  "optimus": {
+   "repository": ".",
+   "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1"
+  }
+ },
+ "stack": {
+  "artifact_cache": "../optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+  "container": "p1222-index-test-redis",
+  "embedding_threads": 2,
+  "gateway_port": 8782,
+  "maxmemory_mb": 4096,
+  "port": 6402,
+  "volume": "p1222-index-test-data"
+ },
+ "used": [
+  "hex:0582c902643f9f7d725f06ef57b996f93a807045",
+  "hex:0b9e9822135ef744c8e21e9887723b933f4bf36b",
+  "hex:0e41b59350712208a3b038d8e0e6c55cc8577536",
+  "hex:0ec91225c6f05dfccc62105f7367e5e30879a48b",
+  "hex:10bb75678df6ffd16e540623d889b50711bc88bd",
+  "hex:157dfea39c94df0a07441e6469f4b3e823c80145",
+  "hex:159a712b31eda0eb023cb9ede4d44eb5a8a60d2a",
+  "hex:1be9e0562b8d20a7a76196fdf279a283ec4f5532",
+  "hex:1e5df7196bbad0a7ee5959bed452880678bb5ab6",
+  "hex:1eb5dd48e1ad8136f7b9de4fafecf2fc838c1549",
+  "hex:1f4d3e37963c77eb0c451a936b200df287bd99ee",
+  "hex:20288659fbd738d148332e5fb80baafd6e3e534d",
+  "hex:23ce0458f0d871d573c714a7691a10046b174ae3",
+  "hex:252740f4799f38f4e8d0d27d232a5e0091ed7c1c",
+  "hex:2587e4439a728ffc8e4bd0d0566557e91af859c7",
+  "hex:2cc4ff96aec413eeeb15391b6d28f38e2993e8c2",
+  "hex:32f32ef48957510e4c2dc012e9e6ec321c75bd0c",
+  "hex:33aff086660ca6c8fd5f426e9de79f9239b50b43",
+  "hex:35263daa97524f28dad98e11d2fef21a332652ee",
+  "hex:38e6e3a437e4354ec1c30c710e6d0462752ea5bc",
+  "hex:39c020a29f4037c84a6a287c961a7c77fdbd6711",
+  "hex:41634cd2dcc8fae31315f9dfacdd1b95c679d82f",
+  "hex:45890e61ea1e8abdc4e85392f5553c9e8f8943f9",
+  "hex:4590dbf9e77a2bea11a9c28356fd59116568e50d",
+  "hex:47f9994acdfe4c5fe84c0c7029c258803294c77a",
+  "hex:4a21291e147cdf40b5f87c3de5002534d0092290",
+  "hex:4a44ead7a1580151a866d194f52d6846f155f774",
+  "hex:4c7a006aca678d8550e585ba78e1a390efe23def",
+  "hex:4fe353bb21ff3a39914e5cf84979a4494c54e25b",
+  "hex:516eefad5293235d92ed52d96ee28ee261d4995a",
+  "hex:53c6854e3f7f84f83694bf85ef84959effc5c928",
+  "hex:5977155c2bce9728156ee5898ff9e17d0ae08750",
+  "hex:5ad8ef4f62b7147737a2ed40a7f335bf3acdf4fe",
+  "hex:5b28b2b19b0a665484d04614044bd87abe179eef",
+  "hex:60d938e8ebe595d09c1dd6650ee7489abfb34c2c",
+  "hex:62c7d84217b9e9b347df043a0f857968e72038dd",
+  "hex:6ae69979a153d9e90c19bf81e514759577bfce5c",
+  "hex:6fae6a816f327e1b47b0024a96e149807084d7d9",
+  "hex:7059fd2f02269c4e8a841b979f7519a347e230a0",
+  "hex:72d2349bba987df419ac69a23694ff1766dee12f",
+  "hex:7373849e9519de45141e817165f4ef0012213b01",
+  "hex:7b5865f6c947fb128d1a17b138ca99f81083fd8c",
+  "hex:7d4e466ad8d71fad43a56a4be2eb460dd332d7da",
+  "hex:8008791770e1d96f12a498d158e40c789ed0d94d",
+  "hex:84fb87ca6546c44d3a1f72e027a04bac638e70f8",
+  "hex:86452b536a924c81c9d7dc392a077873030d9df1",
+  "hex:8713dcbfbc05f9372619dfe655f83b247dc3751a",
+  "hex:8a22e22d7be0a8c89bbe0b0302e38d879242d003",
+  "hex:8aa9776411e6f433463c1493b118435520fc6f3c",
+  "hex:8ef34c99a538a64059c83d8801a6e2cd65571ccb",
+  "hex:93958ce8c783a952be1bc9611a2a3089c39762b1",
+  "hex:a02c2b975973c66aa0f9ec78076d1d92ab4aa0cf",
+  "hex:a15b333225c3ea5564d5b5ca36d78fe23d6ef7f7",
+  "hex:a192f9b1bcef08963f7be4112a2b33431474630f",
+  "hex:a47201ea8451fc4872344efa4bc0e8ede6b85e39",
+  "hex:a51a97811a7422fbf250d57f61deba2035662ce9",
+  "hex:a72a8b57e7cd1cc0d7c89692197e6b954735c915",
+  "hex:a88fde86a2ddf382a9bb39a6e2c1a74a1db20498",
+  "hex:a9dae8462b35554325c5a50a1f778829bc33bcdb",
+  "hex:ba490e5df982e50450a9eb91a2196ccd66476cca",
+  "hex:bf440cba5c184f8bca7ed8af0a0ae6bb824f14f1",
+  "hex:c509fc8e68f60fce52e369397ca70ecc2c98d256",
+  "hex:d13fd34bde86a656188f6f7b5b3b6f6703ff9dac",
+  "hex:d1f62b0498bd0cf38047c4def1dd9c533deb3c2c",
+  "hex:d457a3cf40e6c91106362cf1050fdb388f00abef",
+  "hex:d873125f1e067ef780c7d825610f55c15fdaf6c5",
+  "hex:d9a831bb79195e3b5b56f762ec20caf3e0d7cd8d",
+  "hex:db47802d4e8654f4cfd3e50ff214e67efcee2949",
+  "hex:dc21421ca76cf862ecf88d49fd5c7d9a6e90a89a",
+  "hex:dc42eb60ea5c1ed0109f66508a65d18f367c101a",
+  "hex:dc9a0807233ed70b22269056234446d95c151a75",
+  "hex:dcd3975a317b53726053cf1d19a386d3b5264061",
+  "hex:dfab8b2102e4a05e3bb4681660631e3616a934ac",
+  "hex:e346e7ac75f2f24ec4699ab2b46e5441507085cd",
+  "hex:e388258dc77bbeafbfe1b6f0f06229c3261416b0",
+  "hex:e3f92b2da690e85ec681b53091b856aec6aa7b64",
+  "hex:e41b66d949291401feb30a33858b3e5f21a0ea78",
+  "hex:e718836f09b7bffa5b081e0e1343ab72722f352d",
+  "hex:e9c8e39789f64a56a932a141722a90d1a28b65df",
+  "hex:ed2671837895983f6a23191513a5ca339cc0315c",
+  "hex:efa1235975d693a723eedec05fe23e4cc5b0e53f",
+  "hex:f13441e42ec7aa5e5042cd5a12324537398d59bc",
+  "hex:f181958ed0b60e3e1338c0b02277a6566a856931",
+  "hex:f1e3bac9581a18f4ea670d85790176240c9b1349",
+  "hex:f5437df8f29eec7eac6f4f3ecbc15a4551811e90",
+  "hex:fb6bdcec0a6ab9b6c920da6c74865195106cbbff",
+  "hex:fcc72ce8e77b262226c1909ff8f7784e7ce4ab09"
+ ],
+ "work_dir": "tmp/plan12-m7"
+}

@@ -8919,6 +8919,102 @@
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_plan12_memory_m5b_probe.py::test_the_verdict_waits_for_a_hand_check_of_every_selected_row",
       "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:Stack.together:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): AST overmatch: this reads the store's memory statistics; nothing is logged.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_screening_compares_todays_pack_with_the_larger_one",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:sample_while:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): AST overmatch: an event that stops the sampling is set; nothing is written to Redis.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_a_peak_that_is_over_before_the_work_ends_is_seen",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:_save:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): the evaluation's report and manifest: question ids, counts, timings and digests, with no question or source text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:_save:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): the evaluation's report and manifest: question ids, counts, timings and digests, with no question or source text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:identity:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): the frozen record, serialized only to be hashed; nothing of it is written or shown but the digest.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_sealed_questions_open_once_for_the_frozen_code_on_release",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:_save:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): the evaluation's report and manifest: question ids, counts, timings and digests, with no question or source text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_evaluate:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 evaluation): verdicts and counts, or what is wrong with an answer key, for the person running the tool.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_probe:_lay_out:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 probe): a made-up project's fixed text, in the probe's own scratch folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_probe.py::test_a_right_fixture_passes_and_reports_no_source",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_probe:_sha:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 probe): canonical bytes for a digest; nothing is written.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_probe.py::test_every_edge_carries_its_snapshot_and_both_hashes_and_no_source",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_probe:main:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 probe): the probe's report: names, positions, counts and timings over made-up projects, with no source text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_probe.py::test_every_attempt_is_kept_and_an_unchecked_fixture_is_inconclusive",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_probe:main:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 probe): an attempt's verdict and what failed, for the person running the tool.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_probe.py::test_every_attempt_is_kept_and_an_unchecked_fixture_is_inconclusive",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_probe:main:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 probe): the probe's report: names, positions, counts and timings over made-up projects, with no source text.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_probe.py::test_every_attempt_is_kept_and_an_unchecked_fixture_is_inconclusive",
+      "evidence_tier": "unit"
     }
   ]
 }

@@ -1,0 +1,13 @@
+{
+ "by": "Fable 5.2, reading only, on 2026-12-26, before the probe had run on either file",
+ "found": "every expected edge, line, walk, control and case is right in both files; packing budgets were not checked, as they depend on the packer and not on the source",
+ "files_as_checked": {
+  "java.json": "hex:53dff3bdd917e050b6aa7f685f89040af06edd7e1307ca22c30b1aaa792778bf",
+  "python.json": "hex:4c73b25ef3cf03c30d87596f2745eecfb6e39449c0b890643163fba20b81011e"
+ },
+ "changed_since": "member-coupon keeps its budget and no longer claims to be over it; member-coupon-tight repeats it at the middle of the range where G0 alone shows its own evidence and runs out of room, to the nearest hundred. Undoing those two edits gives the checked bytes.",
+ "files": {
+  "java.json": "hex:dae35f156dc2310d9fad6c960f804bb60dc7eac10fe83c1664241113c20e5bc8",
+  "python.json": "hex:645dd07ffd1eea894c1f0ac6e3ec0890c14f24146be71df661158ddc670116d4"
+ }
+}

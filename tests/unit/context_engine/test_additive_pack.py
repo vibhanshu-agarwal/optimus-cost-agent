@@ -4,6 +4,9 @@ same greedy pass adds over the extra room (25% signatures, 75% bodies), so every
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
+
+import pytest
 
 from context_engine.context_pack import SECTION_BODIES, SECTION_SIGNATURES, assemble_pack, chosen_budget
 from context_engine.retrieval import Hit, Ranked
@@ -168,3 +171,124 @@ def test_the_grown_packs_fallback_is_exactly_the_legacy_pack():
         required=("r.py",), ranked=RANKED, read=files.get, estimate=_estimate, budget_tokens=2_000, target_tokens=100, legacy_tokens=1_900
     )
     assert same.legacy_text is None
+
+
+# --- Plan 12.22 v2: today's whole pack, then more one-line entries only ------------------------------------------------------
+
+MANY = [*RANKED, *(_hit(i, 1 + i, 3 + i) for i in range(30, 120))]
+SHIPPED = {"legacy": dict(budget=1_600), "model-aware": dict(budget=6_000, target_tokens=2_400, legacy_tokens=1_600)}
+
+
+def _lines(pack) -> list[str]:
+    return [line for line in _section(pack.text, SECTION_SIGNATURES).splitlines() if line]
+
+
+@pytest.mark.parametrize("shape", SHIPPED)
+def test_more_one_line_entries_keep_todays_pack_whole_and_in_order(shape):
+    today, more = _pack(MANY, **SHIPPED[shape]), _pack(MANY, **SHIPPED[shape], extra_signature_tokens=900)
+    assert _in_order(_lines(today), "\n".join(_lines(more))) and len(_lines(more)) > len(_lines(today)) > 0
+    assert _section(more.text, SECTION_BODIES) == _section(today.text, SECTION_BODIES) != ""  # no excerpt gains or loses a byte
+    order = [int(line.split(" s", 1)[1].split(":")[0]) for line in _lines(more)]
+    assert order == sorted(order)  # new lines sit among today's by rank
+    assert more.file_sha256s == today.file_sha256s and more.stale_paths == today.stale_paths
+    before, after = ({row.symbol: row for row in pack.selected} for pack in (today, more))
+    changed = {symbol for symbol in before if before[symbol] != after[symbol]}
+    assert changed and {(before[s].disclosure, after[s].disclosure) for s in changed} == {("omitted", "signature")}
+
+
+@pytest.mark.parametrize("shape", SHIPPED)
+def test_the_added_room_counts_the_whole_rendered_pack_with_its_joins(shape):
+    """The estimator here is the text's own length, so the count is exact: the next entry left out would not have fitted."""
+    today, more = _pack(MANY, **SHIPPED[shape]), _pack(MANY, **SHIPPED[shape], extra_signature_tokens=900)
+    assert more.tokens == len(more.text) <= len(today.text) + 900
+    shown = {row.symbol for row in more.selected if row.disclosure != "omitted"} | {line.split(" ")[1].rstrip(":") for line in _lines(more)}
+    shortest = min(
+        len(f"a.py:{r.hit.start_line}-{r.hit.end_line} {r.hit.symbol}: {r.hit.signature}") for r in MANY if r.hit.symbol not in shown
+    )
+    assert len(more.text) + 1 + shortest > len(today.text) + 900
+    assert more.budget_tokens == today.budget_tokens + 900
+
+
+@pytest.mark.parametrize("shape", SHIPPED)
+def test_without_added_room_the_pack_is_the_one_that_ships(shape):
+    assert _pack(MANY, **SHIPPED[shape], extra_signature_tokens=0) == _pack(MANY, **SHIPPED[shape])
+
+
+def test_the_added_room_never_passes_the_hard_ceiling():
+    full = dict(budget=1_700, target_tokens=1_700, legacy_tokens=1_600)
+    today, more = _pack(MANY, **full), _pack(MANY, **full, extra_signature_tokens=8_192)
+    assert len(today.text) <= len(more.text) <= 1_700 == more.budget_tokens
+    assert _in_order(_lines(today), more.text) and _section(more.text, SECTION_BODIES) == _section(today.text, SECTION_BODIES)
+    joined = {"a.py": SOURCE, "r.py": b"z" * 200}  # an anchored pack that the joins alone put over the ceiling stops, as it does today
+    stopped = assemble_pack(
+        required=("r.py",),
+        ranked=RANKED,
+        read=joined.get,
+        estimate=_estimate,
+        budget_tokens=600,
+        target_tokens=600,
+        legacy_tokens=600,
+        extra_signature_tokens=900,
+    )
+    assert stopped.text == "" and stopped.missing_required == ("r.py",)
+
+
+@pytest.mark.parametrize("files", [{"r.py": b"y" * 9_000}, {}], ids=["over the budget", "unreadable"])
+@pytest.mark.parametrize("shape", SHIPPED)
+def test_required_files_that_stop_a_turn_still_stop_it(shape, files):
+    how = {**SHIPPED[shape], "budget_tokens": SHIPPED[shape]["budget"]}
+    del how["budget"]
+    read = {"a.py": SOURCE, **files}.get
+    today, more = (
+        assemble_pack(required=("r.py",), ranked=MANY, read=read, estimate=_estimate, **how, extra_signature_tokens=extra)
+        for extra in (0, 900)
+    )
+    assert not today.complete and more == today
+
+
+def test_an_outline_stays_what_it_is_and_entries_are_added_beside_it():
+    big = ("\n".join(f"def f{i}():\n    return {i}" for i in range(400)) + "\n").encode("utf-8")
+    today, more = (
+        assemble_pack(
+            required=("r.py",),
+            ranked=MANY,
+            read={"a.py": SOURCE, "r.py": big}.get,
+            estimate=_estimate,
+            budget_tokens=6_000,
+            target_tokens=2_400,
+            legacy_tokens=1_600,
+            overview_path="r.py",
+            extra_signature_tokens=extra,
+        )
+        for extra in (0, 900)
+    )
+    assert today.outline is not None and more.outline == today.outline
+    assert more.text.split(SECTION_SIGNATURES)[0] == today.text.split(SECTION_SIGNATURES)[0]
+    assert len(more.text) <= 6_000 and more.selected[0] == today.selected[0]
+
+
+def test_changed_and_refused_files_give_no_added_entry():
+    changed = replace(_hit(200, 1, 3).hit, file_hash="0" * 64)
+    refused = replace(_hit(201, 1, 3).hit, path="secret.py")
+    ranked = [Ranked(changed, 2.0, {"lexical": 1}), Ranked(refused, 2.0, {"lexical": 1}), *MANY]
+    for shipped in SHIPPED.values():
+        today, more = _pack(ranked, **shipped), _pack(ranked, **shipped, extra_signature_tokens=4_000)
+        assert more.tokens > today.tokens and more.stale_paths == ("a.py",)
+        assert "s200" not in more.text and "s201" not in more.text
+        reasons = {row.symbol: row.reason for row in more.selected if row.disclosure == "omitted"}
+        assert reasons["s200"] == "the file changed since it was indexed" and reasons["s201"] == "refused by the file policy now"
+
+
+def test_the_retry_is_todays_own_retry_pack_or_todays_pack_where_it_has_none():
+    legacy, today = _pack(MANY, 1_600), _pack(MANY, **SHIPPED["model-aware"])
+    assert today.legacy_text == legacy.text
+    more = _pack(MANY, **SHIPPED["model-aware"], extra_signature_tokens=900)
+    assert (more.legacy_text, more.legacy_selected, more.legacy_file_sha256s) == (
+        legacy.text,
+        today.legacy_selected,
+        today.legacy_file_sha256s,
+    )
+    more = _pack(MANY, **SHIPPED["legacy"], extra_signature_tokens=900)
+    assert (more.legacy_text, more.legacy_selected, more.legacy_file_sha256s) == (legacy.text, legacy.selected, legacy.file_sha256s)
+    nothing_left = _pack(RANKED[:2], 6_000, extra_signature_tokens=900)  # nothing was added, so there is nothing to go back from
+    assert nothing_left.legacy_text is None and nothing_left.text == _pack(RANKED[:2], 6_000).text

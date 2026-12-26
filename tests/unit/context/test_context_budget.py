@@ -162,8 +162,18 @@ def test_required_text_between_legacy_and_the_ceiling_is_whole_with_a_floor_and_
 def test_the_memory_turn_takes_the_routes_ceiling_and_target_or_the_legacy_budget():
     from optimus.context.memory_session import pack_limits
 
-    assert pack_limits(None, 229_376) == (16_384, None, None)
-    assert pack_limits(BudgetPolicy("model-aware", 32_768, 13_107, 16_384), 229_376) == (32_768, 13_107, 16_384)
+    assert pack_limits(None, 229_376) == (16_384, None, None, 0)
+    assert pack_limits(BudgetPolicy("model-aware", 32_768, 13_107, 16_384), 229_376) == (32_768, 13_107, 16_384, 0)
+    # Plan 12.22 v2: a model-aware ceiling already holds; a legacy one grows by no more than the turn's quarter share leaves
+    assert pack_limits(BudgetPolicy("model-aware", 32_768, 13_107, 16_384, 8_192), 229_376) == (32_768, 13_107, 16_384, 8_192)
+    for usable, ceiling, extra in ((229_376, 16_384, 8_192), (80_000, 16_384, 3_616), (40_000, 10_000, 0)):
+        assert pack_limits(BudgetPolicy("legacy", ceiling, None, None, 8_192), usable) == (ceiling, None, None, extra)
+
+
+def test_the_record_of_a_policy_names_added_entries_only_when_there_are_any():
+    shipped = {"name": "model-aware", "ceiling": 32_768, "target": 13_107, "legacy": 16_384}
+    assert BudgetPolicy("model-aware", 32_768, 13_107, 16_384).record() == shipped
+    assert BudgetPolicy("model-aware", 32_768, 13_107, 16_384, 8_192).record() == {**shipped, "extra_signatures": 8_192}
 
 
 def test_the_memory_turn_hands_the_target_to_the_pack(monkeypatch):
@@ -184,8 +194,9 @@ def test_the_memory_turn_hands_the_target_to_the_pack(monkeypatch):
     turn._retriever = type("R", (), {"retrieve": staticmethod(lambda *_a, **_k: Retrieval("ok"))})()  # noqa: SLF001
     turn._read = lambda _p: None  # noqa: SLF001
     turn._cancelled = lambda: False  # noqa: SLF001
-    turn._retrieve("task", (), len, 32_768, "task", 13_107, None, 16_384)  # noqa: SLF001
+    turn._retrieve("task", (), len, 32_768, "task", 13_107, None, 16_384, 8_192)  # noqa: SLF001
     assert (seen["budget_tokens"], seen["target_tokens"], seen["legacy_tokens"]) == (32_768, 13_107, 16_384)
+    assert seen["extra_signature_tokens"] == 8_192
 
 
 def test_the_runner_hands_the_packers_budget_to_the_memory_turn(tmp_path):
@@ -221,7 +232,7 @@ def test_the_memory_turns_assemble_passes_the_target_to_retrieval(monkeypatch, t
     """Codex CP1 round 122 finding 7: through MemoryTurn.assemble itself, not only its helpers."""
     seen = _assembled(monkeypatch, tmp_path, None)
     # Plan 12.14 Task 3: a summary target still reaches the pack when a caller names one; Plan 12.15: the legacy floor does too.
-    assert seen == {"budget": 32_768, "target": 13_107, "overview": "big.py", "legacy": 16_384}
+    assert seen == {"budget": 32_768, "target": 13_107, "overview": "big.py", "legacy": 16_384, "extra": 0}
 
 
 def test_the_automatic_dependency_section_is_charged_once_against_the_pack(monkeypatch, tmp_path):
@@ -235,7 +246,7 @@ def test_the_automatic_dependency_section_is_charged_once_against_the_pack(monke
 
     seen = _assembled(monkeypatch, tmp_path, _Section())
     assert asked == [32_768]
-    assert seen == {"budget": 30_768, "target": 11_107, "overview": "big.py", "legacy": 14_384}
+    assert seen == {"budget": 30_768, "target": 11_107, "overview": "big.py", "legacy": 14_384, "extra": 0}
 
 
 def _assembled(monkeypatch, tmp_path, dependencies):
@@ -266,8 +277,8 @@ def _assembled(monkeypatch, tmp_path, dependencies):
     turn.dependencies = dependencies  # Plan 12.17 Task 4
     turn._capture_buffers = lambda _r: None  # noqa: SLF001
 
-    def retrieve(text, required, estimate, budget, task, target=None, overview_path=None, legacy=None):
-        seen.update(budget=budget, target=target, overview=overview_path, legacy=legacy)
+    def retrieve(text, required, estimate, budget, task, target=None, overview_path=None, legacy=None, extra=0):
+        seen.update(budget=budget, target=target, overview=overview_path, legacy=legacy, extra=extra)
         return Retrieval("unavailable"), None
 
     turn._retrieve = retrieve  # noqa: SLF001
