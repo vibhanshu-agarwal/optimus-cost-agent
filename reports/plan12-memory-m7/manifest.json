@@ -66,6 +66,13 @@
  "note": "What the search evaluation runs on. The tool adds the frozen setting after a screening that clears every mark, and removes an older one when it does not. The sealed questions run only once `release` names their recorded digests and that frozen record, on the operator's word.",
  "plan": "12.22",
  "plan_sha256": "hex:019477715c735e6ae4526171190b2fa84b29037471d8f4320eaa248a63927b3d",
+ "release": {
+  "confirm": [
+   "hex:c936efdf056780d8f3a495564c3e521f7eee785e33a62aa79f4df8b2226fcea9",
+   "hex:a40a532eac48701fecb9344971549bbf4a4b36d80272b7a4ea2ac5a234d4d471"
+  ],
+  "frozen": "hex:b77128a1a3fcb2e901f57cefda84d3464ebbcbe7dc855d8177b705a927c1e49d"
+ },
  "report": "reports/plan12-memory-m7/search.json",
  "schema": "plan12-memory-m7.manifest.v1",
  "sources": {
