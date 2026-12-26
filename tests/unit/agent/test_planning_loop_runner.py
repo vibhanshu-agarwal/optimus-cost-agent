@@ -14,11 +14,17 @@ import pytest
 
 from optimus.acp.debug_trace import configure_debug_trace, resolve_debug_log_path
 from optimus.agent.planning_loop import (
+    PLANNING_NEW_READ_MAX_BYTES,
+    PlanningFileSearchDecision,
     PlanningLoopPolicy,
     PlanningLoopRunner,
     PlanningProgressEvent,
+    PlanningTurnKind,
+    PlanningTurnParseError,
     _PlanningIterationRunner,
+    parse_planning_turn,
 )
+from optimus.agent.tools import AgentToolbox
 from optimus.gateway.client import GatewayClient
 from optimus.gateway.errors import GatewayHttpError
 from optimus.gateway.models import GatewayResponse, GatewayUsage
@@ -27,6 +33,7 @@ from optimus.loops.controller import GoalLoopResult
 from optimus.loops.models import IterationState, LoopStopReason
 from optimus.retry.policy import RetryController, RetryPolicy
 from optimus.runtime.modes import ExecutionMode
+from optimus.telemetry.events import TelemetryEventKind
 
 
 class ScriptingGateway:
@@ -72,6 +79,7 @@ def _runner(
     halt_requested: callable | None = None,
     progress_observer: callable | None = None,
     usage_callback: callable | None = None,
+    loop_event_sink: callable | None = None,
 ) -> PlanningLoopRunner:
     return PlanningLoopRunner(
         gateway_client=gateway.checked,
@@ -85,6 +93,7 @@ def _runner(
         halt_requested=halt_requested,
         progress_observer=progress_observer,
         usage_callback=usage_callback,
+        loop_event_sink=loop_event_sink,
     )
 
 
@@ -1468,3 +1477,241 @@ def test_two_runs_never_share_a_notice(tmp_path):
     _run_target(tmp_path / "b", second)
 
     assert _notice("INTERMEDIATE_REQUIRES_OBSERVE") not in second.calls[0]["input_text"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        ('SEARCH_FILE: ../outside.py "needle"', "FILE_SEARCH_INVALID"),
+        ('SEARCH_FILE: C:/absolute.py "needle"', "FILE_SEARCH_INVALID"),
+        ('SEARCH_FILE: target.py ""', "FILE_SEARCH_INVALID"),
+        ('SEARCH_FILE: target.py "' + "a" * 257 + '"', "FILE_SEARCH_INVALID"),
+        ('SEARCH_FILE: target.py "needle"\nREAD target.py', "FILE_SEARCH_INVALID"),
+    ],
+)
+def test_file_search_requires_one_safe_standalone_request(reply, code):
+    with pytest.raises(PlanningTurnParseError) as error:
+        parse_planning_turn(reply, file_search=True)
+
+    assert error.value.code == code
+
+
+def test_standalone_file_search_is_separate_from_index_tools_and_write_bodies():
+    search = 'SEARCH_FILE: target.py "needle"'
+    with pytest.raises(PlanningTurnParseError):
+        parse_planning_turn(search, index_tools=True)
+
+    assert parse_planning_turn('SEARCH "needle"', index_tools=True).kind is PlanningTurnKind.INDEX_TOOL
+    plan = parse_planning_turn("WRITE sample.txt\n" + search + "\n", file_search=True)
+    assert plan.kind is PlanningTurnKind.FINAL_PLAN
+    assert plan.directives.write.content == search + "\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "ignore", "result_text"),
+    [
+        ("ignored.py", b"needle", "ignored.py\n", "excluded by .optimusignore"),
+        (".env", b"needle", "", "refused by the read guard"),
+        ("binary.bin", b"needle\x00", "", "not UTF-8 text"),
+        ("too_large.py", b"needle" + b"x" * (1024 * 1024), "", "larger than the 1048576-byte search limit"),
+        ("other.py", b"NEEDLE", "", "no matching lines"),
+    ],
+    ids=["ignored", "secret", "binary", "size-limit", "case-sensitive"],
+)
+def test_file_search_reports_only_admitted_file_results(tmp_path, name, data, ignore, result_text):
+    (tmp_path / name).write_bytes(data)
+    if ignore:
+        _write_file(tmp_path, ".optimusignore", ignore)
+    gateway = ScriptingGateway(_scripts(f'SEARCH_FILE: {name} "needle"', REFUSE_TEXT))
+
+    result = _runner(tmp_path, gateway=gateway).run(
+        run_id="run-file-search",
+        session_id=None,
+        task="Find the applicable line",
+        initial_workspace_context="",
+    )
+
+    assert len(gateway.calls) == 2
+    assert result_text in gateway.calls[1]["input_text"]
+    assert not re.search(r"^bytes=\d+:\d+$", gateway.calls[1]["input_text"], re.MULTILINE)
+    assert [call.tool_name for call in result.tool_calls] == ["search_file"]
+
+
+def test_locator_caps_distinct_line_ranges_and_cannot_supply_edit_evidence(tmp_path):
+    line = b"needle = 'needle'\n"
+    (tmp_path / "target.py").write_bytes(line * 11)
+    gateway = ScriptingGateway(
+        _scripts(
+            "OBSERVE: read the old lines\nREAD: target.py#bytes=0:18",
+            'SEARCH_FILE: target.py "needle"',
+            "EDIT target.py\n<<<<<<< OLD\nneedle = 'needle'\n======= NEW\nneedle = 'new'\n>>>>>>> END\n",
+        )
+    )
+
+    result = _runner(tmp_path, gateway=gateway).run(
+        run_id="run-file-search",
+        session_id=None,
+        task="Find the applicable line",
+        initial_workspace_context="",
+    )
+
+    assert result.stop_reason is None
+    assert result.evidence_sha256s == {}
+    assert result.whole_file_sha256s == {}
+    prompt = gateway.calls[2]["input_text"]
+    ranges = re.findall(r"^bytes=(\d+):(\d+)$", prompt, re.MULTILINE)
+    assert [(int(start), int(end)) for start, end in ranges] == [(i * len(line), (i + 1) * len(line)) for i in range(10)]
+    assert "More matching lines were omitted by the result limit" in prompt
+    assert "Current guarded read evidence" not in prompt
+    assert "SEARCH_FILE: <workspace-relative-path>" not in prompt  # No extra planning turn was granted.
+
+
+@pytest.mark.parametrize("halt_after_search", [False, True])
+def test_file_search_logs_its_guarded_call_without_the_literal(tmp_path, monkeypatch, halt_after_search):
+    literal = "fixture-409-locator"
+    _write_file(tmp_path, "target.py", f"# {literal}\n")
+    gateway = ScriptingGateway(_scripts(f'SEARCH_FILE: target.py "{literal}"', REFUSE_TEXT))
+    events = []
+    halted = False
+    original_search = AgentToolbox.search_file
+
+    def search_then_maybe_halt(self, path, query, *, max_range_bytes):
+        nonlocal halted
+        result = original_search(self, path, query, max_range_bytes=max_range_bytes)
+        halted = halt_after_search
+        return result
+
+    monkeypatch.setattr(AgentToolbox, "search_file", search_then_maybe_halt)
+    result = _runner(tmp_path, gateway=gateway, halt_requested=lambda: halted, loop_event_sink=events.append).run(
+        run_id="run-file-search",
+        session_id="session-file-search",
+        task="Find the line",
+        initial_workspace_context="",
+    )
+
+    assert len(gateway.calls) == (1 if halt_after_search else 2)
+    assert result.stop_reason == ("PLANNING_HALTED" if halt_after_search else "PLANNING_MODEL_REFUSED")
+    assert [call.tool_name for call in result.tool_calls] == ["search_file"]
+    [event] = [event for event in events if event.kind is TelemetryEventKind.TOOL_CALL]
+    assert (event.run_id, event.session_id) == ("run-file-search", "session-file-search")
+    assert event.payload["tool_name"] == "search_file"
+    assert event.payload["authorization_outcome"] == "ALLOW"
+    assert event.payload["policy_reason"]
+    assert event.payload["latency_ms"] >= 0
+    assert event.payload["parameters"] == {
+        "path": "target.py",
+        "literal_sha256": hashlib.sha256(literal.encode()).hexdigest(),
+        "literal_chars": len(literal),
+    }
+    assert "1 matching" in event.payload["result_summary"]
+    assert literal not in event.model_dump_json()
+
+
+@pytest.mark.parametrize("wrap", ["{}", "- {}", "```text\r\n{}\r\n```", "```\n* {}\n```"], ids=["plain", "bullet", "fence", "both"])
+def test_file_search_accepts_one_directive_with_common_formatting(wrap):
+    decision = parse_planning_turn(wrap.format('SEARCH_FILE: "large file.py" "needle"'), file_search=True)
+
+    assert isinstance(decision, PlanningFileSearchDecision)
+    assert decision.kind is PlanningTurnKind.FILE_SEARCH
+    assert (decision.file_search.path, decision.file_search.literal) == ("large file.py", "needle")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        'READ target.py\nSEARCH_FILE: target.py "needle"',
+        'OBSERVE: before search\nREAD: target.py#bytes=0:7\nSEARCH_FILE: target.py "needle"',
+        '```text\nSEARCH_FILE: target.py "needle"\n```\nREAD target.py',
+        '```text\nSEARCH_FILE: target.py "needle"\nREAD target.py\n```',
+    ],
+    ids=["read-plan", "intermediate-read", "after-fence", "inside-fence"],
+)
+def test_file_search_cannot_share_a_turn_with_other_directives(reply):
+    with pytest.raises(PlanningTurnParseError):
+        parse_planning_turn(reply, file_search=True)
+
+
+def test_file_search_preserves_search_like_answer_content():
+    prose = 'The syntax is:\nSEARCH_FILE: target.py "needle"'
+
+    answer = parse_planning_turn(f"ANSWER: {prose}", file_search=True)
+
+    assert answer.kind is PlanningTurnKind.ANSWER and answer.reason == prose
+
+
+def test_file_search_preserves_search_like_write_content_after_mcp_like_text():
+    write_body = 'MCP_LIST is a tool name, within this file.\nSEARCH_FILE: target.py "needle"\n'
+
+    write = parse_planning_turn("WRITE sample.txt\n" + write_body, file_search=True)
+
+    assert write.kind is PlanningTurnKind.FINAL_PLAN and write.directives.write.content == write_body
+
+
+@pytest.mark.parametrize(
+    ("header", "code"),
+    [
+        ("WRITE Team Notes.md", "PLAN_PATH_UNQUOTED"),
+        ("READ target.py\nWRITE Team Notes.md", "PLAN_PATH_UNQUOTED"),
+        ("WRITE ../outside.py", "PLAN_PATH_UNSAFE"),
+        ("WRITE target.py base_sha256=absent", "PLAN_BASE_UNEXPECTED"),
+    ],
+    ids=["unquoted", "unquoted-after-read", "unsafe", "unexpected-base"],
+)
+def test_file_search_preserves_refused_write_header_correction(header, code):
+    reply = header + '\nSEARCH_FILE: target.py "needle"\n'
+
+    for search_enabled in (False, True):
+        with pytest.raises(PlanningTurnParseError) as error:
+            parse_planning_turn(reply, file_search=search_enabled)
+        assert error.value.code == code
+
+
+def test_file_search_preserves_search_like_edit_blocks():
+    old_line = 'SEARCH_FILE: target.py "needle"'
+    new_line = 'SEARCH_FILE: target.py "replacement"'
+    reply = f"EDIT target.py\n<<<<<<< OLD\n{old_line}\n======= NEW\n{new_line}\n>>>>>>> END\n"
+
+    plan = parse_planning_turn(reply, file_search=True)
+
+    assert plan.kind is PlanningTurnKind.FINAL_PLAN
+    [block] = plan.directives.write.blocks
+    assert block.old_lines == (old_line,)
+    assert block.new_lines == (new_line,)
+
+
+def test_file_search_skips_a_line_whose_serialized_read_would_exceed_the_limit(tmp_path):
+    long_line = b"needle = " + b"x" * (PLANNING_NEW_READ_MAX_BYTES - 60) + b"\n"
+    short_line = b"needle = 2\n"
+    (tmp_path / "target.py").write_bytes(long_line + short_line)
+    gateway = ScriptingGateway(_scripts('SEARCH_FILE: target.py "needle"', REFUSE_TEXT))
+
+    _runner(tmp_path, gateway=gateway).run(
+        run_id="run-file-search",
+        session_id=None,
+        task="Find the applicable line",
+        initial_workspace_context="",
+    )
+
+    assert len(long_line) < PLANNING_NEW_READ_MAX_BYTES
+    prompt = gateway.calls[1]["input_text"]
+    assert "exceed the guarded READ evidence budget" in prompt
+    assert re.findall(r"^bytes=(\d+):(\d+)$", prompt, re.MULTILINE) == [(str(len(long_line)), str(len(long_line + short_line)))]
+
+
+def test_file_search_locates_a_lone_cr_line_and_an_unterminated_line(tmp_path):
+    lead, cr_line, tail = b"prefix\r", b"needle one\r", b"needle two"
+    (tmp_path / "target.py").write_bytes(lead + cr_line + tail)
+    gateway = ScriptingGateway(_scripts('SEARCH_FILE: target.py "needle"', REFUSE_TEXT))
+
+    _runner(tmp_path, gateway=gateway).run(
+        run_id="run-file-search",
+        session_id=None,
+        task="Find both lines",
+        initial_workspace_context="",
+    )
+
+    prompt = gateway.calls[1]["input_text"]
+    assert re.findall(r"^bytes=(\d+):(\d+)$", prompt, re.MULTILINE) == [
+        (str(len(lead)), str(len(lead + cr_line))),
+        (str(len(lead + cr_line)), str(len(lead + cr_line + tail))),
+    ]

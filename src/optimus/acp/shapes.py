@@ -280,6 +280,7 @@ def tool_kind_for_name(tool_name: str) -> str:
         "write_file": "edit",
         "test_runner": "execute",
         "native_recipe": "execute",
+        "search_file": "search",
         "index_search": "search",
         "index_symbols": "search",
         "index_outline": "read",

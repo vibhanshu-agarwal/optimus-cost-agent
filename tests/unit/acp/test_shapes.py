@@ -7,6 +7,7 @@ from optimus.acp.shapes import (
     build_tool_call_update_notification,
     code_block,
     plan_entries_from_text,
+    tool_kind_for_name,
 )
 
 
@@ -106,3 +107,7 @@ def test_build_tool_call_update_flattens_fields_at_update_level():
         {"type": "content", "content": {"type": "text", "text": "wrote example.py"}},
     ]
     assert "toolCall" not in update
+
+
+def test_agent_file_search_uses_the_acp_search_tool_kind():
+    assert tool_kind_for_name("search_file") == "search"

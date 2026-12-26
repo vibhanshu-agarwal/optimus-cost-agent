@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import stat
 import subprocess
 import time
@@ -12,6 +13,7 @@ from typing import IO, TYPE_CHECKING, Any
 
 from optimus.agent.directives import IndexToolRequest, validate_mcp_name, windows_path_shape
 from optimus.agent.models import AgentMcpToolOutput, AgentToolCall
+from optimus.guardrails.file_policy import DEFAULT_MAX_INDEX_FILE_BYTES, FilePolicy, FilePurpose, describe
 from optimus.guardrails.native_recipe import Invocation, Recipe, parse_recipe
 from optimus.guardrails.permissions import ToolSurface
 from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolVerdict
@@ -32,6 +34,11 @@ from optimus.tools.mutation_tools import write_file_keeping_line_endings as guar
 
 if TYPE_CHECKING:
     from optimus.context.dependency_native import NativeChecks
+
+
+FILE_SEARCH_MAX_BYTES = DEFAULT_MAX_INDEX_FILE_BYTES
+_FILE_SEARCH_MAX_MATCHING_LINES = 10
+_FILE_SEARCH_LINE_END = re.compile(rb"\r\n|[\r\n]")
 
 
 def format_test_command(command: tuple[str, ...]) -> str:
@@ -137,6 +144,53 @@ class AgentToolbox:
             summary=f"read {target.relative_to(self._workspace_root).as_posix()}",
             authorization_outcome=result.verdict.value,
         )
+
+    def search_file(self, path: str, literal: str, *, max_range_bytes: int) -> tuple[str, AgentToolCall, str]:
+        """Find literal text in one admitted file. Return positions only, so a guarded READ must supply raw lines."""
+        requested = self._workspace_root / path
+        resolved = resolve_target(requested)
+        verdict = self._guard.check(
+            PreToolRequest(
+                run_id=self._run_id,
+                session_id=self._session_id,
+                execution_mode=self._context.execution_mode,
+                tool_surface=ToolSurface.FILE_READ,
+                action="search_file",
+                target_path=str(requested if resolved is None else resolved),
+                generation_scope=GenerationScope.INLINE_SNIPPET,
+                requested_relative_path=path,
+                target_unresolved=resolved is None,
+            )
+        )
+        if not verdict.allowed or resolved is None:
+            outcome = "BLOCK" if verdict.allowed else verdict.verdict.value
+            call = AgentToolCall(tool_name="search_file", summary="file search refused by the guard", authorization_outcome=outcome)
+            return "File search refused by the read guard.", call, verdict.reason
+
+        decision, data = FilePolicy(self._workspace_root).read(
+            path, purpose=FilePurpose.AUTOMATIC, max_bytes=FILE_SEARCH_MAX_BYTES, expected_target=resolved
+        )
+        if data is None:
+            reason = (
+                f"larger than the {FILE_SEARCH_MAX_BYTES}-byte search limit"
+                if decision.reason == "excluded.too_large"
+                else describe(decision.reason)
+            )
+            call = AgentToolCall(tool_name="search_file", summary=f"file search unavailable: {reason}", authorization_outcome="BLOCK")
+            return f"File search unavailable: {reason}.", call, decision.reason
+
+        ranges, truncated = _matching_file_lines(data, literal.encode("utf-8"))
+        summary = f"{len(ranges)} matching line(s)" if ranges else "no matching lines"
+        coverage = "More matching lines were omitted by the result limit." if truncated else "The admitted file was searched in full."
+        shown_path = f'"{path}"' if " " in path else path
+        readable_ranges = [f"bytes={start}:{end}" for start, end in ranges if end - start <= max_range_bytes]
+        result_lines = [f"Searched {shown_path}: {summary}. {coverage}", *readable_ranges]
+        too_long = len(ranges) - len(readable_ranges)
+        if too_long:
+            result_lines.append(f"{too_long} matching line(s) exceed the guarded READ evidence budget. Their ranges were omitted.")
+        result = "\n".join(result_lines)
+        call = AgentToolCall(tool_name="search_file", summary=summary, authorization_outcome=verdict.verdict.value)
+        return result, call, verdict.reason
 
     @staticmethod
     def index_tool_name(request: IndexToolRequest) -> str:
@@ -430,3 +484,16 @@ class AgentToolbox:
                 authorization_outcome=outcome,
             ),
         )
+
+
+def _matching_file_lines(data: bytes, literal: bytes) -> tuple[list[tuple[int, int]], bool]:
+    ranges: list[tuple[int, int]] = []
+    end = 0
+    while (offset := data.find(literal, end)) >= 0:
+        if len(ranges) == _FILE_SEARCH_MAX_MATCHING_LINES:
+            return ranges, True
+        start = 1 + max(data.rfind(b"\r", end, offset), data.rfind(b"\n", end, offset), end - 1)
+        terminator = _FILE_SEARCH_LINE_END.search(data, offset + len(literal))
+        end = terminator.end() if terminator is not None else len(data)
+        ranges.append((start, end))
+    return ranges, False

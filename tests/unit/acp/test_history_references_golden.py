@@ -2,8 +2,10 @@
 replacing the workspace root and session id), in both modes and on both history shapes. The original fixture is the #711 capture
 on 42170bd. The v2 fixture captures that same source with #721's planner versions and TEST example applied. The v3 fixture holds the
 compared Agent cells that #258 changed (Plan 12.18 Task 6): with its planner versions, its WRITE rule and the `base_sha256=` it adds to a
-kept plan undone, each equals 45c3227's under the same test driver, apart from the approved plan's own hash. All captures hash
-the prompts as sent; the closed set of #555 exceptions and their per-turn facts use the historical behavior table."""
+kept plan undone, each equals 45c3227's under the same test driver, apart from the approved plan's own hash. The v4 fixture
+covers the same 17 Agent cells with #409's non-indexed planner version and search grammar. Reversing just the version header
+and optional search-grammar suffix of the captured inputs recovers all v3 digests. Other compared cells retain their earlier
+inputs, and the closed set of #555 exceptions and their per-turn facts use the historical behavior table."""
 
 from __future__ import annotations
 
@@ -213,7 +215,8 @@ FIXTURES = Path(__file__).parents[2] / "fixtures" / "acp"
 HISTORICAL_MAIN = json.loads((FIXTURES / "p555-main-inputs.json").read_text(encoding="utf-8"))
 V2 = json.loads((FIXTURES / "p555-main-inputs_v2.json").read_text(encoding="utf-8"))
 V3 = json.loads((FIXTURES / "p555-main-inputs_v3.json").read_text(encoding="utf-8"))
-MAIN = {**V2, **V3}
+V4 = json.loads((FIXTURES / "p555-main-inputs_v4.json").read_text(encoding="utf-8"))
+MAIN = {**V2, **V3, **V4}
 MAIN_FACTS = json.loads((FIXTURES / "p555-main-facts.json").read_text(encoding="utf-8"))
 
 
@@ -225,6 +228,8 @@ def test_the_fixture_covers_every_case():
     assert {key for key in V2 if V2[key] != HISTORICAL_MAIN[key]} == agent  # #721 only changes Agent planner inputs.
     assert V3.keys() == agent - {"|".join(cell) for cell in EXCEPTIONS}  # so does #258
     assert all(V3[key] != V2[key] for key in V3)
+    assert V4.keys() == V3.keys()
+    assert all(V4[key] != V3[key] and len(V4[key]) == len(V3[key]) for key in V4)
     assert set(EXCEPTIONS) <= set(TABLE_PARAMS)  # every exception is a compared cell of the table
     assert sorted(MAIN_FACTS) == sorted(f"{name}|{shape}|{mode}" for name, shape, mode in TABLE_PARAMS)
 

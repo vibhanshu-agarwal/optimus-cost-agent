@@ -133,7 +133,9 @@ def mcp_step(
     )
 
 
-def index_step(*, requests: Sequence[tuple[str, str]], evidence_envelope: str, results: McpResults) -> LoopStep:
+def index_step(
+    *, requests: Sequence[tuple[str, str]], evidence_envelope: str, results: McpResults, subject: str = "the same index search"
+) -> LoopStep:
     """An index tool turn counts like a tool call (Plan 12.10): the same request returning the same result adds nothing."""
     canonical = json.dumps(list(requests), separators=(",", ":"))
     fingerprint = "INDEX:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -143,7 +145,7 @@ def index_step(*, requests: Sequence[tuple[str, str]], evidence_envelope: str, r
         fingerprint=fingerprint,
         result_digest=digest,
         novel=results.add(fingerprint, digest),
-        subject="the same index search",
+        subject=subject,
     )
 
 
