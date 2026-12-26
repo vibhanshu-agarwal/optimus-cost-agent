@@ -1,5 +1,18 @@
 {
  "embedding_cache": "tmp/plan12-m7/embedding-cache.sqlite starts as the union of Plans 12.10's and 12.14's caches, which agree byte for byte on all 40,170 vectors they share. Timed sessions do not use it.",
+ "frozen": {
+  "code": {
+   "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
+   "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
+   "m7_evaluate.py": "hex:1477af530bb7e81dd289fb6b793c7415d05d8c80385cca63bac24f7ef11852ac",
+   "m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
+   "m7_search.py": "hex:47a1820eda2512608880e6a7284116fbfd5fb121a14a2ac557a921e380e2a1ca",
+   "src": "hex:c5489e1f8045069b08407eabd3bc2328decb006d"
+  },
+  "extra_signatures": 8192,
+  "plan_sha256": "hex:019477715c735e6ae4526171190b2fa84b29037471d8f4320eaa248a63927b3d",
+  "setup": "E"
+ },
  "issue": 940,
  "keys": {
   "confirm": [
