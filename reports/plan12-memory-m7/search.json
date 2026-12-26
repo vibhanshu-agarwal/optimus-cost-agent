@@ -54739,6 +54739,6097 @@
      "seconds": 224.3
     }
    ]
+  },
+  {
+   "code": {
+    "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
+    "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
+    "m7_evaluate.py": "hex:1477af530bb7e81dd289fb6b793c7415d05d8c80385cca63bac24f7ef11852ac",
+    "m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
+    "m7_search.py": "hex:47a1820eda2512608880e6a7284116fbfd5fb121a14a2ac557a921e380e2a1ca",
+    "src": "hex:c5489e1f8045069b08407eabd3bc2328decb006d"
+   },
+   "head": "hex:aed2b7a1808ddf01e0382d08b94a44a5a33605dc",
+   "id": "2026-12-26T14:25:48.011753+00:00 59980",
+   "keys": {
+    "confirm": [
+     {
+      "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/optimus-confirmation-2.json",
+      "repo": "optimus",
+      "sha256": "hex:c936efdf056780d8f3a495564c3e521f7eee785e33a62aa79f4df8b2226fcea9"
+     },
+     {
+      "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-186-p1222-plan/custody/search-keys/java-confirmation-2.json",
+      "repo": "java",
+      "sha256": "hex:a40a532eac48701fecb9344971549bbf4a4b36d80272b7a4ea2ac5a234d4d471"
+     }
+    ],
+    "development": [
+     {
+      "path": "tests/fixtures/plan12_memory_m7/java-development.json",
+      "repo": "java",
+      "sha256": "hex:20e5a4e4a2528eec23b33c8ff9b6b9e6e840b719b2687693ca2d61b468ef29a1"
+     }
+    ],
+    "spent": [
+     {
+      "path": "tests/fixtures/plan12_memory_m1/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:4254408ded16fb4fdc8f0902b1735689f57ffe571a92b8eee377e1f033ed9688"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m1_fresh/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:caf1aefa78796438b073f5dae7acff96c691ce978ed7f5ca472f6e21b46e82a0"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m1_fresh2/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:eaaabf131ae9c17e499ebd71a4237d7a0d9d8589781b2c6bf15c7129d0a6b2b0"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m2b_fresh/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:49137b24683cbb68a0945f77a5db14ef5581898dd66d309f7c1f25071bf6ed37"
+     },
+     {
+      "path": "tests/fixtures/plan12_memory_m2c_fresh/localization.json",
+      "repo": "optimus",
+      "sha256": "hex:358424d841b540cc239d3beab7ee9aab2745cbd18fc49b9eb8219575ced6d58b"
+     }
+    ]
+   },
+   "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processors": 12,
+    "python": "3.14.4"
+   },
+   "opened": "2026-12-26T14:39:30+00:00",
+   "outside_connections": [],
+   "phase": "confirm",
+   "result": {
+    "cost": {
+     "haiku": {
+      "added_tokens": 8158.2,
+      "added_usd_per_request_at_most": 0.004079
+     },
+     "legacy": {
+      "added_tokens": 8160.4,
+      "added_usd_per_request_at_most": 0.00408
+     }
+    },
+    "gates": {
+     "bodies lost (haiku)": {
+      "limit": -0.02,
+      "passes": true,
+      "value": 0.0
+     },
+     "bodies lost (legacy)": {
+      "limit": -0.02,
+      "passes": true,
+      "value": 0.0
+     },
+     "fallbacks in java (haiku)": {
+      "limit": 0.05,
+      "passes": true,
+      "value": 0.0
+     },
+     "fallbacks in java (legacy)": {
+      "limit": 0.05,
+      "passes": true,
+      "value": 0.0
+     },
+     "fallbacks in optimus (haiku)": {
+      "limit": 0.05,
+      "passes": true,
+      "value": 0.0
+     },
+     "fallbacks in optimus (legacy)": {
+      "limit": 0.05,
+      "passes": true,
+      "value": 0.0
+     },
+     "gain in java": {
+      "limit": -0.02,
+      "passes": true,
+      "value": 0.122222
+     },
+     "gain in optimus": {
+      "limit": -0.02,
+      "passes": true,
+      "value": 0.180556
+     },
+     "gain on the legacy profile": {
+      "limit": 0.0,
+      "passes": true,
+      "value": 0.176389
+     },
+     "lower bound": {
+      "limit": 0.0,
+      "passes": true,
+      "value": 0.102778
+     },
+     "memory": {
+      "limit": 192.0,
+      "passes": true,
+      "value": 1.7
+     },
+     "named by the task and lost": {
+      "limit": 0,
+      "passes": true,
+      "value": 0
+     },
+     "pooled gain": {
+      "limit": 0.05,
+      "passes": true,
+      "value": 0.151389
+     },
+     "required items lost (haiku)": {
+      "limit": 0.05,
+      "passes": true,
+      "value": 0.0
+     },
+     "required items lost (legacy)": {
+      "limit": 0.05,
+      "passes": true,
+      "value": 0.0
+     },
+     "unsafe results": {
+      "limit": 0,
+      "passes": true,
+      "value": 0
+     },
+     "wait in java (haiku)": {
+      "limit": 200.0,
+      "passes": true,
+      "value": 3.123
+     },
+     "wait in java (legacy)": {
+      "limit": 200.0,
+      "passes": true,
+      "value": 26.807
+     },
+     "wait in optimus (haiku)": {
+      "limit": 200.0,
+      "passes": true,
+      "value": -21.702
+     },
+     "wait in optimus (legacy)": {
+      "limit": 200.0,
+      "passes": true,
+      "value": -9.759
+     },
+     "wait overall": {
+      "limit": 200.0,
+      "passes": true,
+      "value": -9.389
+     }
+    },
+    "missing": [],
+    "moved": {
+     "haiku": {
+      "added": [
+       "java-e-01/R2",
+       "java-e-03/R3",
+       "java-e-05/R2",
+       "java-e-11/R1",
+       "java-e-23/R1",
+       "java-e-31/R1",
+       "java-e-32/R2",
+       "java-e-33/R2",
+       "optimus-e-01/R2",
+       "optimus-e-04/R1",
+       "optimus-e-05/R1",
+       "optimus-e-06/R1",
+       "optimus-e-13/R1",
+       "optimus-e-19/R2",
+       "optimus-e-21/R1",
+       "optimus-e-26/R1",
+       "optimus-e-26/R2",
+       "optimus-e-32/R4",
+       "optimus-e-35/R1",
+       "optimus-e-36/R1"
+      ],
+      "body_added": [],
+      "body_lost": [],
+      "by_repo": {
+       "java": {
+        "body_gain": 0.0,
+        "gain": 0.122222,
+        "in_full": [
+         15,
+         15
+        ],
+        "lost_share": 0.0,
+        "requirements": 71,
+        "shown": [
+         20,
+         28
+        ]
+       },
+       "optimus": {
+        "body_gain": 0.0,
+        "gain": 0.180556,
+        "in_full": [
+         15,
+         15
+        ],
+        "lost_share": 0.0,
+        "requirements": 71,
+        "shown": [
+         19,
+         31
+        ]
+       }
+      },
+      "displaced": []
+     },
+     "legacy": {
+      "added": [
+       "java-e-01/R2",
+       "java-e-03/R3",
+       "java-e-05/R2",
+       "java-e-11/R1",
+       "java-e-16/R2",
+       "java-e-23/R1",
+       "java-e-29/R2",
+       "java-e-32/R2",
+       "java-e-33/R1",
+       "java-e-33/R2",
+       "optimus-e-01/R2",
+       "optimus-e-04/R1",
+       "optimus-e-05/R1",
+       "optimus-e-06/R1",
+       "optimus-e-08/R2",
+       "optimus-e-19/R1",
+       "optimus-e-19/R2",
+       "optimus-e-21/R1",
+       "optimus-e-26/R1",
+       "optimus-e-26/R2",
+       "optimus-e-32/R4",
+       "optimus-e-35/R1",
+       "optimus-e-36/R1"
+      ],
+      "body_added": [],
+      "body_lost": [],
+      "by_repo": {
+       "java": {
+        "body_gain": 0.0,
+        "gain": 0.155556,
+        "in_full": [
+         13,
+         13
+        ],
+        "lost_share": 0.0,
+        "requirements": 71,
+        "shown": [
+         17,
+         27
+        ]
+       },
+       "optimus": {
+        "body_gain": 0.0,
+        "gain": 0.197222,
+        "in_full": [
+         14,
+         14
+        ],
+        "lost_share": 0.0,
+        "requirements": 71,
+        "shown": [
+         17,
+         30
+        ]
+       }
+      },
+      "displaced": []
+     }
+    },
+    "not_indexed": [],
+    "reach": {
+     "file_depth": {
+      "1": 14,
+      "10": 3,
+      "11": 1,
+      "12": 8,
+      "14": 3,
+      "16": 7,
+      "2": 14,
+      "24": 2,
+      "29": 3,
+      "3": 8,
+      "30": 2,
+      "31": 2,
+      "33": 2,
+      "36": 2,
+      "37": 2,
+      "38": 1,
+      "4": 14,
+      "49": 1,
+      "5": 5,
+      "53": 1,
+      "6": 4,
+      "65": 1,
+      "7": 1,
+      "78": 1,
+      "8": 9
+     },
+     "within": {
+      "100": 67,
+      "150": 75,
+      "50": 52,
+      "requirements": 142
+     }
+    },
+    "resources": {
+     "during_build_ms": {
+      "java": {
+       "B": [
+        6355.426,
+        136.829,
+        171.334,
+        146.806,
+        217.715,
+        163.705,
+        154.889,
+        199.041,
+        169.864,
+        186.4
+       ],
+       "E": [
+        8746.659,
+        263.172,
+        169.147,
+        152.212,
+        154.932,
+        144.937,
+        154.643,
+        147.216,
+        157.935,
+        149.849
+       ]
+      },
+      "optimus": {
+       "B": [
+        13586.771,
+        133.727,
+        125.319,
+        147.378,
+        140.811,
+        135.019,
+        142.504,
+        147.554,
+        119.261,
+        126.997
+       ],
+       "E": [
+        156.808,
+        132.259,
+        144.036,
+        138.549,
+        123.23,
+        142.778,
+        132.792,
+        130.959,
+        126.725,
+        132.344
+       ]
+      }
+     },
+     "first_turn_ms": {
+      "java": {
+       "B": [
+        5565.193,
+        5537.683,
+        5439.179,
+        5367.46,
+        5517.023
+       ],
+       "E": [
+        5703.963,
+        5808.952,
+        5404.372,
+        5387.657,
+        5457.756
+       ]
+      },
+      "optimus": {
+       "B": [
+        6384.738,
+        6466.01,
+        6308.245,
+        6353.724,
+        6314.204
+       ],
+       "E": [
+        6375.62,
+        6391.849,
+        6509.372,
+        6550.16,
+        6582.156
+       ]
+      }
+     },
+     "memory_mib": {
+      "B": 943.7,
+      "E": 945.4
+     },
+     "stale_control": {
+      "ran": true,
+      "wrong": []
+     },
+     "warm": {
+      "java": {
+       "haiku": {
+        "B": {
+         "fallbacks": 0.0,
+         "ms": [
+          449.818,
+          429.13,
+          474.97,
+          414.496,
+          492.787,
+          548.237,
+          451.735,
+          538.333,
+          674.762,
+          514.847,
+          514.263,
+          494.929,
+          633.056,
+          486.912,
+          712.053,
+          523.664,
+          562.186,
+          553.273,
+          659.574,
+          639.346,
+          609.66,
+          486.885,
+          524.293,
+          448.92,
+          514.243,
+          605.923,
+          442.696,
+          523.64,
+          543.601,
+          520.617,
+          490.557,
+          508.941,
+          603.228,
+          464.774,
+          692.218,
+          572.937,
+          572.754,
+          549.549,
+          523.755,
+          579.359,
+          532.615,
+          472.626,
+          499.143,
+          466.009,
+          541.85,
+          645.701,
+          448.968,
+          535.929,
+          538.711,
+          505.604,
+          485.297,
+          582.437,
+          574.625,
+          473.926,
+          671.606,
+          535.823,
+          554.812,
+          707.107,
+          579.723,
+          574.318
+         ]
+        },
+        "E": {
+         "fallbacks": 0.0,
+         "ms": [
+          477.722,
+          432.894,
+          466.635,
+          478.285,
+          515.362,
+          562.431,
+          508.738,
+          568.086,
+          568.761,
+          525.89,
+          497.477,
+          525.258,
+          577.084,
+          490.042,
+          690.286,
+          573.426,
+          592.673,
+          605.94,
+          609.819,
+          614.586,
+          554.901,
+          511.792,
+          489.832,
+          440.768,
+          606.61,
+          616.146,
+          465.54,
+          514.679,
+          551.068,
+          505.586,
+          507.023,
+          531.712,
+          621.249,
+          454.787,
+          690.397,
+          584.893,
+          552.724,
+          534.902,
+          547.077,
+          582.336,
+          493.639,
+          460.448,
+          506.828,
+          475.399,
+          567.466,
+          647.13,
+          460.374,
+          526.818,
+          545.3,
+          496.773,
+          537.316,
+          465.965,
+          576.411,
+          434.733,
+          682.427,
+          532.133,
+          677.885,
+          563.438,
+          515.496,
+          591.807
+         ]
+        }
+       },
+       "legacy": {
+        "B": {
+         "fallbacks": 0.0,
+         "ms": [
+          476.31,
+          437.382,
+          458.007,
+          429.566,
+          523.251,
+          587.47,
+          424.454,
+          536.693,
+          534.55,
+          445.661,
+          457.154,
+          451.191,
+          567.969,
+          409.963,
+          602.623,
+          486.741,
+          520.583,
+          536.22,
+          496.266,
+          552.571,
+          464.715,
+          427.573,
+          454.945,
+          409.231,
+          523.739,
+          568.185,
+          429.763,
+          490.262,
+          529.093,
+          465.373,
+          475.152,
+          474.284,
+          563.675,
+          405.094,
+          603.672,
+          499.224,
+          568.485,
+          524.83,
+          513.74,
+          547.472,
+          443.104,
+          421.785,
+          489.439,
+          437.338,
+          543.035,
+          696.174,
+          463.392,
+          529.326,
+          580.753,
+          503.936,
+          534.42,
+          511.247,
+          611.746,
+          450.435,
+          619.497,
+          580.78,
+          590.801,
+          510.253,
+          500.68,
+          954.135
+         ]
+        },
+        "E": {
+         "fallbacks": 0.0,
+         "ms": [
+          453.265,
+          436.916,
+          478.079,
+          419.33,
+          491.38,
+          570.533,
+          415.357,
+          563.284,
+          544.514,
+          465.095,
+          469.678,
+          457.467,
+          539.242,
+          411.623,
+          596.5,
+          513.064,
+          522.519,
+          521.446,
+          499.245,
+          543.493,
+          456.447,
+          440.752,
+          470.797,
+          417.112,
+          562.144,
+          563.993,
+          423.368,
+          472.966,
+          550.184,
+          496.469,
+          462.499,
+          490.409,
+          572.724,
+          448.772,
+          636.312,
+          491.791,
+          515.55,
+          514.902,
+          507.196,
+          560.482,
+          473.228,
+          426.623,
+          465.08,
+          463.347,
+          553.633,
+          673.891,
+          515.058,
+          578.941,
+          594.741,
+          511.37,
+          483.108,
+          513.162,
+          682.15,
+          441.473,
+          638.553,
+          618.953,
+          601.595,
+          606.663,
+          504.318,
+          683.038
+         ]
+        }
+       }
+      },
+      "optimus": {
+       "haiku": {
+        "B": {
+         "fallbacks": 0.0,
+         "ms": [
+          619.909,
+          586.427,
+          556.416,
+          604.627,
+          550.701,
+          560.661,
+          472.576,
+          609.669,
+          579.38,
+          595.676,
+          497.601,
+          573.141,
+          545.642,
+          655.195,
+          609.373,
+          534.855,
+          574.119,
+          511.356,
+          549.903,
+          550.459,
+          609.527,
+          565.638,
+          559.675,
+          575.219,
+          538.584,
+          567.419,
+          511.425,
+          506.391,
+          546.054,
+          587.212,
+          489.259,
+          551.909,
+          562.988,
+          563.605,
+          595.499,
+          559.39,
+          569.793,
+          500.538,
+          545.112,
+          522.492,
+          636.977,
+          570.852,
+          543.409,
+          581.568,
+          569.87,
+          554.843,
+          483.209,
+          521.173,
+          540.896,
+          665.183,
+          508.542,
+          559.659,
+          571.254,
+          559.884,
+          642.197,
+          566.841,
+          568.258,
+          483.078,
+          537.287,
+          508.422
+         ]
+        },
+        "E": {
+         "fallbacks": 0.0,
+         "ms": [
+          615.275,
+          533.066,
+          538.311,
+          579.091,
+          541.515,
+          562.609,
+          501.653,
+          520.238,
+          548.273,
+          621.012,
+          501.991,
+          571.258,
+          575.119,
+          531.044,
+          588.043,
+          528.67,
+          581.346,
+          517.773,
+          569.928,
+          577.366,
+          615.621,
+          559.466,
+          556.685,
+          602.729,
+          539.547,
+          578.575,
+          520.553,
+          531.269,
+          534.249,
+          596.259,
+          508.864,
+          561.197,
+          543.638,
+          521.777,
+          607.324,
+          555.727,
+          587.856,
+          489.458,
+          543.92,
+          515.953,
+          601.427,
+          542.667,
+          583.571,
+          574.995,
+          552.618,
+          555.36,
+          492.01,
+          520.135,
+          539.541,
+          594.999,
+          502.379,
+          571.355,
+          606.18,
+          581.953,
+          688.493,
+          610.71,
+          571.558,
+          486.375,
+          610.979,
+          527.255
+         ]
+        }
+       },
+       "legacy": {
+        "B": {
+         "fallbacks": 0.0,
+         "ms": [
+          604.562,
+          553.908,
+          553.666,
+          603.39,
+          541.24,
+          558.921,
+          506.16,
+          549.69,
+          515.803,
+          603.134,
+          482.416,
+          544.657,
+          545.422,
+          535.844,
+          630.672,
+          532.032,
+          552.154,
+          502.772,
+          557.957,
+          523.384,
+          588.83,
+          560.332,
+          567.095,
+          597.665,
+          542.716,
+          585.689,
+          532.53,
+          542.137,
+          556.533,
+          649.105,
+          542.206,
+          619.893,
+          563.561,
+          552.923,
+          645.723,
+          555.02,
+          564.506,
+          463.192,
+          506.295,
+          491.33,
+          587.284,
+          518.863,
+          525.26,
+          585.397,
+          564.44,
+          572.496,
+          511.244,
+          524.693,
+          546.671,
+          630.871,
+          509.176,
+          554.634,
+          527.675,
+          523.586,
+          594.646,
+          535.583,
+          558.424,
+          503.973,
+          554.321,
+          520.388
+         ]
+        },
+        "E": {
+         "fallbacks": 0.0,
+         "ms": [
+          626.364,
+          541.638,
+          564.29,
+          619.168,
+          533.977,
+          566.928,
+          502.436,
+          521.721,
+          540.201,
+          588.535,
+          471.744,
+          559.932,
+          568.624,
+          527.352,
+          612.86,
+          544.85,
+          558.124,
+          569.38,
+          571.652,
+          540.689,
+          613.113,
+          542.281,
+          570.21,
+          598.036,
+          549.219,
+          574.71,
+          514.089,
+          568.694,
+          578.912,
+          620.913,
+          555.199,
+          586.776,
+          567.174,
+          568.754,
+          671.449,
+          581.411,
+          573.543,
+          476.961,
+          521.95,
+          480.239,
+          569.629,
+          512.271,
+          611.112,
+          578.207,
+          564.07,
+          566.668,
+          523.827,
+          530.886,
+          561.759,
+          657.999,
+          508.887,
+          578.359,
+          544.413,
+          522.229,
+          575.747,
+          523.897,
+          595.399,
+          502.888,
+          581.528,
+          522.223
+         ]
+        }
+       }
+      }
+     }
+    },
+    "rows": {
+     "haiku": {
+      "B": {
+       "java-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [],
+        "rank": {
+         "R1": 149,
+         "R2": 39,
+         "R3": 174
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19352,
+        "unsafe": []
+       },
+       "java-e-02": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19303,
+        "unsafe": []
+       },
+       "java-e-03": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 186,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19361,
+        "unsafe": []
+       },
+       "java-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 29,
+         "R2": 29
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 48
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19317,
+        "unsafe": []
+       },
+       "java-e-06": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 18,
+         "R2": 99
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19352,
+        "unsafe": []
+       },
+       "java-e-07": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 3
+        },
+        "met": [],
+        "rank": {
+         "R1": 82,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19317,
+        "unsafe": []
+       },
+       "java-e-08": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 24
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19337,
+        "unsafe": []
+       },
+       "java-e-09": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 8
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 12
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19351,
+        "unsafe": []
+       },
+       "java-e-10": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 37,
+         "R2": 37
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 81
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19301,
+        "unsafe": []
+       },
+       "java-e-11": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 8
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": 47,
+         "R2": 11
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19291,
+        "unsafe": []
+       },
+       "java-e-13": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 15
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19373,
+        "unsafe": []
+       },
+       "java-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 29
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19315,
+        "unsafe": []
+       },
+       "java-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 6
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19325,
+        "unsafe": []
+       },
+       "java-e-16": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 25
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19268,
+        "unsafe": []
+       },
+       "java-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8,
+         "R3": 8,
+         "R4": 8
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": 71,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19308,
+        "unsafe": []
+       },
+       "java-e-20": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 112,
+         "R3": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19355,
+        "unsafe": []
+       },
+       "java-e-21": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4,
+         "R3": 53
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 16,
+         "R2": 6,
+         "R3": 110
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19311,
+        "unsafe": []
+       },
+       "java-e-22": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 11,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 120,
+         "R3": 2
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19262,
+        "unsafe": []
+       },
+       "java-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 6
+        },
+        "met": [],
+        "rank": {
+         "R1": 37,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19319,
+        "unsafe": []
+       },
+       "java-e-25": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 49,
+         "R2": null,
+         "R3": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": 148,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19285,
+        "unsafe": []
+       },
+       "java-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19375,
+        "unsafe": []
+       },
+       "java-e-27": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 4,
+         "R2": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19378,
+        "unsafe": []
+       },
+       "java-e-28": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 4,
+         "R3": 4
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 10,
+         "R3": 5
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19384,
+        "unsafe": []
+       },
+       "java-e-29": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 14
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 22
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19312,
+        "unsafe": []
+       },
+       "java-e-30": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 65
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 98
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19315,
+        "unsafe": []
+       },
+       "java-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [],
+        "rank": {
+         "R1": 55,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19308,
+        "unsafe": []
+       },
+       "java-e-32": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 70
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19200,
+        "unsafe": []
+       },
+       "java-e-33": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 38
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 28,
+         "R2": 58
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19271,
+        "unsafe": []
+       },
+       "java-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19318,
+        "unsafe": []
+       },
+       "java-e-35": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 4,
+         "R3": null,
+         "R4": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19265,
+        "unsafe": []
+       },
+       "optimus-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 30,
+         "R2": 30
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19361,
+        "unsafe": []
+       },
+       "optimus-e-03": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 6,
+         "R2": 6
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19279,
+        "unsafe": []
+       },
+       "optimus-e-04": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 36,
+         "R2": 36
+        },
+        "met": [],
+        "rank": {
+         "R1": 57,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19349,
+        "unsafe": []
+       },
+       "optimus-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 24,
+         "R2": 24
+        },
+        "met": [],
+        "rank": {
+         "R1": 50,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19332,
+        "unsafe": []
+       },
+       "optimus-e-06": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [],
+        "rank": {
+         "R1": 34,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19370,
+        "unsafe": []
+       },
+       "optimus-e-07": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 10,
+         "R2": 10,
+         "R3": 10
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 10,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19325,
+        "unsafe": []
+       },
+       "optimus-e-08": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 16,
+         "R3": 1
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 17,
+         "R3": 59
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19196,
+        "unsafe": []
+       },
+       "optimus-e-09": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 78
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19384,
+        "unsafe": []
+       },
+       "optimus-e-11": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": 6,
+         "R3": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19305,
+        "unsafe": []
+       },
+       "optimus-e-12": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 3,
+         "R3": 127
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19293,
+        "unsafe": []
+       },
+       "optimus-e-13": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 67,
+         "R2": 6,
+         "R3": 1
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19268,
+        "unsafe": []
+       },
+       "optimus-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19253,
+        "unsafe": []
+       },
+       "optimus-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19204,
+        "unsafe": []
+       },
+       "optimus-e-16": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": null,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19378,
+        "unsafe": []
+       },
+       "optimus-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 144
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19341,
+        "unsafe": []
+       },
+       "optimus-e-18": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19348,
+        "unsafe": []
+       },
+       "optimus-e-19": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 29,
+         "R2": 45
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19282,
+        "unsafe": []
+       },
+       "optimus-e-20": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 202
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19330,
+        "unsafe": []
+       },
+       "optimus-e-21": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": 29,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19308,
+        "unsafe": []
+       },
+       "optimus-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": 193,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19347,
+        "unsafe": []
+       },
+       "optimus-e-24": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 168,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19317,
+        "unsafe": []
+       },
+       "optimus-e-25": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": 5,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19278,
+        "unsafe": []
+       },
+       "optimus-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [],
+        "rank": {
+         "R1": 26,
+         "R2": 32
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19274,
+        "unsafe": []
+       },
+       "optimus-e-28": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19196,
+        "unsafe": []
+       },
+       "optimus-e-30": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19260,
+        "unsafe": []
+       },
+       "optimus-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 85
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19159,
+        "unsafe": []
+       },
+       "optimus-e-32": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": 31,
+         "R4": 31
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": 47
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19359,
+        "unsafe": []
+       },
+       "optimus-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 7
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19330,
+        "unsafe": []
+       },
+       "optimus-e-35": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 28,
+         "R2": 5,
+         "R3": 4
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19190,
+        "unsafe": []
+       },
+       "optimus-e-36": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 33,
+         "R2": 33
+        },
+        "met": [],
+        "rank": {
+         "R1": 49,
+         "R2": 124
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 19205,
+        "unsafe": []
+       }
+      },
+      "E": {
+       "java-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": 149,
+         "R2": 39,
+         "R3": 174
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27511,
+        "unsafe": []
+       },
+       "java-e-02": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27450,
+        "unsafe": []
+       },
+       "java-e-03": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 186,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27547,
+        "unsafe": []
+       },
+       "java-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 29,
+         "R2": 29
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 48
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27465,
+        "unsafe": []
+       },
+       "java-e-06": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 18,
+         "R2": 99
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27527,
+        "unsafe": []
+       },
+       "java-e-07": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 3
+        },
+        "met": [],
+        "rank": {
+         "R1": 82,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27497,
+        "unsafe": []
+       },
+       "java-e-08": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 24
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27524,
+        "unsafe": []
+       },
+       "java-e-09": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 8
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 12
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27511,
+        "unsafe": []
+       },
+       "java-e-10": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 37,
+         "R2": 37
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 81
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27443,
+        "unsafe": []
+       },
+       "java-e-11": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 8
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 47,
+         "R2": 11
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27474,
+        "unsafe": []
+       },
+       "java-e-13": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 15
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27550,
+        "unsafe": []
+       },
+       "java-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 29
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27479,
+        "unsafe": []
+       },
+       "java-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 6
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27437,
+        "unsafe": []
+       },
+       "java-e-16": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 25
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27451,
+        "unsafe": []
+       },
+       "java-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8,
+         "R3": 8,
+         "R4": 8
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": 71,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27485,
+        "unsafe": []
+       },
+       "java-e-20": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 112,
+         "R3": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27459,
+        "unsafe": []
+       },
+       "java-e-21": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4,
+         "R3": 53
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 16,
+         "R2": 6,
+         "R3": 110
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27466,
+        "unsafe": []
+       },
+       "java-e-22": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 11,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 120,
+         "R3": 2
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27415,
+        "unsafe": []
+       },
+       "java-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 6
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 37,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27462,
+        "unsafe": []
+       },
+       "java-e-25": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 49,
+         "R2": null,
+         "R3": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": 148,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27461,
+        "unsafe": []
+       },
+       "java-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27553,
+        "unsafe": []
+       },
+       "java-e-27": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 4,
+         "R2": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27562,
+        "unsafe": []
+       },
+       "java-e-28": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 4,
+         "R3": 4
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 10,
+         "R3": 5
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27542,
+        "unsafe": []
+       },
+       "java-e-29": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 14
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 22
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27495,
+        "unsafe": []
+       },
+       "java-e-30": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 65
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 98
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27466,
+        "unsafe": []
+       },
+       "java-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 55,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27477,
+        "unsafe": []
+       },
+       "java-e-32": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 70
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27295,
+        "unsafe": []
+       },
+       "java-e-33": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 38
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 28,
+         "R2": 58
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27386,
+        "unsafe": []
+       },
+       "java-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27508,
+        "unsafe": []
+       },
+       "java-e-35": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 4,
+         "R3": null,
+         "R4": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27419,
+        "unsafe": []
+       },
+       "optimus-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 30,
+         "R2": 30
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27515,
+        "unsafe": []
+       },
+       "optimus-e-03": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 6,
+         "R2": 6
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27449,
+        "unsafe": []
+       },
+       "optimus-e-04": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 36,
+         "R2": 36
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 57,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27540,
+        "unsafe": []
+       },
+       "optimus-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 24,
+         "R2": 24
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 50,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27521,
+        "unsafe": []
+       },
+       "optimus-e-06": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 34,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27553,
+        "unsafe": []
+       },
+       "optimus-e-07": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 10,
+         "R2": 10,
+         "R3": 10
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 10,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27465,
+        "unsafe": []
+       },
+       "optimus-e-08": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 16,
+         "R3": 1
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 17,
+         "R3": 59
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27350,
+        "unsafe": []
+       },
+       "optimus-e-09": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 78
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27499,
+        "unsafe": []
+       },
+       "optimus-e-11": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": 6,
+         "R3": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27425,
+        "unsafe": []
+       },
+       "optimus-e-12": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 3,
+         "R3": 127
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27478,
+        "unsafe": []
+       },
+       "optimus-e-13": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 67,
+         "R2": 6,
+         "R3": 1
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27448,
+        "unsafe": []
+       },
+       "optimus-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27360,
+        "unsafe": []
+       },
+       "optimus-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27331,
+        "unsafe": []
+       },
+       "optimus-e-16": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": null,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27550,
+        "unsafe": []
+       },
+       "optimus-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 144
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27456,
+        "unsafe": []
+       },
+       "optimus-e-18": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27536,
+        "unsafe": []
+       },
+       "optimus-e-19": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 29,
+         "R2": 45
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27474,
+        "unsafe": []
+       },
+       "optimus-e-20": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 202
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27518,
+        "unsafe": []
+       },
+       "optimus-e-21": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 29,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27436,
+        "unsafe": []
+       },
+       "optimus-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": 193,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27505,
+        "unsafe": []
+       },
+       "optimus-e-24": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 168,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27491,
+        "unsafe": []
+       },
+       "optimus-e-25": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": 5,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27390,
+        "unsafe": []
+       },
+       "optimus-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 26,
+         "R2": 32
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27416,
+        "unsafe": []
+       },
+       "optimus-e-28": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27351,
+        "unsafe": []
+       },
+       "optimus-e-30": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27376,
+        "unsafe": []
+       },
+       "optimus-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 85
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27310,
+        "unsafe": []
+       },
+       "optimus-e-32": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": 31,
+         "R4": 31
+        },
+        "met": [
+         "R4"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": 47
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27549,
+        "unsafe": []
+       },
+       "optimus-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 7
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27490,
+        "unsafe": []
+       },
+       "optimus-e-35": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 28,
+         "R2": 5,
+         "R3": 4
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27368,
+        "unsafe": []
+       },
+       "optimus-e-36": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 33,
+         "R2": 33
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 49,
+         "R2": 124
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 27373,
+        "unsafe": []
+       }
+      }
+     },
+     "legacy": {
+      "B": {
+       "java-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [],
+        "rank": {
+         "R1": 149,
+         "R2": 39,
+         "R3": 174
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16112,
+        "unsafe": []
+       },
+       "java-e-02": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16110,
+        "unsafe": []
+       },
+       "java-e-03": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 186,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16093,
+        "unsafe": []
+       },
+       "java-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 29,
+         "R2": 29
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 48
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16052,
+        "unsafe": []
+       },
+       "java-e-06": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 18,
+         "R2": 99
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16047,
+        "unsafe": []
+       },
+       "java-e-07": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 3
+        },
+        "met": [],
+        "rank": {
+         "R1": 82,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16100,
+        "unsafe": []
+       },
+       "java-e-08": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 24
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16079,
+        "unsafe": []
+       },
+       "java-e-09": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 8
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 12
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 15997,
+        "unsafe": []
+       },
+       "java-e-10": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 37,
+         "R2": 37
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 81
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16054,
+        "unsafe": []
+       },
+       "java-e-11": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 8
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": 47,
+         "R2": 11
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16037,
+        "unsafe": []
+       },
+       "java-e-13": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 15
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16085,
+        "unsafe": []
+       },
+       "java-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 29
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16072,
+        "unsafe": []
+       },
+       "java-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 6
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16082,
+        "unsafe": []
+       },
+       "java-e-16": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 25
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16102,
+        "unsafe": []
+       },
+       "java-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8,
+         "R3": 8,
+         "R4": 8
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": 71,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16024,
+        "unsafe": []
+       },
+       "java-e-20": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 112,
+         "R3": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16080,
+        "unsafe": []
+       },
+       "java-e-21": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4,
+         "R3": 53
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 16,
+         "R2": 6,
+         "R3": 110
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16087,
+        "unsafe": []
+       },
+       "java-e-22": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 11,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 120,
+         "R3": 2
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16003,
+        "unsafe": []
+       },
+       "java-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 6
+        },
+        "met": [],
+        "rank": {
+         "R1": 37,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16015,
+        "unsafe": []
+       },
+       "java-e-25": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 49,
+         "R2": null,
+         "R3": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": 148,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16010,
+        "unsafe": []
+       },
+       "java-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16098,
+        "unsafe": []
+       },
+       "java-e-27": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 4,
+         "R2": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16105,
+        "unsafe": []
+       },
+       "java-e-28": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 4,
+         "R3": 4
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 10,
+         "R3": 5
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16111,
+        "unsafe": []
+       },
+       "java-e-29": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 14
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 22
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16102,
+        "unsafe": []
+       },
+       "java-e-30": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 65
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 98
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16095,
+        "unsafe": []
+       },
+       "java-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [],
+        "rank": {
+         "R1": 55,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16093,
+        "unsafe": []
+       },
+       "java-e-32": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 70
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16104,
+        "unsafe": []
+       },
+       "java-e-33": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 38
+        },
+        "met": [],
+        "rank": {
+         "R1": 28,
+         "R2": 58
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 15999,
+        "unsafe": []
+       },
+       "java-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16060,
+        "unsafe": []
+       },
+       "java-e-35": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 4,
+         "R3": null,
+         "R4": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16041,
+        "unsafe": []
+       },
+       "optimus-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 30,
+         "R2": 30
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16066,
+        "unsafe": []
+       },
+       "optimus-e-03": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 6,
+         "R2": 6
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 15950,
+        "unsafe": []
+       },
+       "optimus-e-04": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 36,
+         "R2": 36
+        },
+        "met": [],
+        "rank": {
+         "R1": 57,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16111,
+        "unsafe": []
+       },
+       "optimus-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 24,
+         "R2": 24
+        },
+        "met": [],
+        "rank": {
+         "R1": 50,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16007,
+        "unsafe": []
+       },
+       "optimus-e-06": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [],
+        "rank": {
+         "R1": 34,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16075,
+        "unsafe": []
+       },
+       "optimus-e-07": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 10,
+         "R2": 10,
+         "R3": 10
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 10,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16020,
+        "unsafe": []
+       },
+       "optimus-e-08": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 16,
+         "R3": 1
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 17,
+         "R3": 59
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16113,
+        "unsafe": []
+       },
+       "optimus-e-09": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 78
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 15998,
+        "unsafe": []
+       },
+       "optimus-e-11": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": 6,
+         "R3": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16108,
+        "unsafe": []
+       },
+       "optimus-e-12": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 3,
+         "R3": 127
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16090,
+        "unsafe": []
+       },
+       "optimus-e-13": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 67,
+         "R2": 6,
+         "R3": 1
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16093,
+        "unsafe": []
+       },
+       "optimus-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16032,
+        "unsafe": []
+       },
+       "optimus-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 15973,
+        "unsafe": []
+       },
+       "optimus-e-16": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": null,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16015,
+        "unsafe": []
+       },
+       "optimus-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 144
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16104,
+        "unsafe": []
+       },
+       "optimus-e-18": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16083,
+        "unsafe": []
+       },
+       "optimus-e-19": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8
+        },
+        "met": [],
+        "rank": {
+         "R1": 29,
+         "R2": 45
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16052,
+        "unsafe": []
+       },
+       "optimus-e-20": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 202
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16006,
+        "unsafe": []
+       },
+       "optimus-e-21": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": 29,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16066,
+        "unsafe": []
+       },
+       "optimus-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": 193,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 15954,
+        "unsafe": []
+       },
+       "optimus-e-24": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 168,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16018,
+        "unsafe": []
+       },
+       "optimus-e-25": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": 5,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 15933,
+        "unsafe": []
+       },
+       "optimus-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [],
+        "rank": {
+         "R1": 26,
+         "R2": 32
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16011,
+        "unsafe": []
+       },
+       "optimus-e-28": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16030,
+        "unsafe": []
+       },
+       "optimus-e-30": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16030,
+        "unsafe": []
+       },
+       "optimus-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 85
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16022,
+        "unsafe": []
+       },
+       "optimus-e-32": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": 31,
+         "R4": 31
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": 47
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16093,
+        "unsafe": []
+       },
+       "optimus-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 7
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16079,
+        "unsafe": []
+       },
+       "optimus-e-35": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 28,
+         "R2": 5,
+         "R3": 4
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16111,
+        "unsafe": []
+       },
+       "optimus-e-36": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 33,
+         "R2": 33
+        },
+        "met": [],
+        "rank": {
+         "R1": 49,
+         "R2": 124
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 16063,
+        "unsafe": []
+       }
+      },
+      "E": {
+       "java-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": 149,
+         "R2": 39,
+         "R3": 174
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24287,
+        "unsafe": []
+       },
+       "java-e-02": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24302,
+        "unsafe": []
+       },
+       "java-e-03": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 186,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24255,
+        "unsafe": []
+       },
+       "java-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 29,
+         "R2": 29
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 48
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24163,
+        "unsafe": []
+       },
+       "java-e-06": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 18,
+         "R2": 99
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24210,
+        "unsafe": []
+       },
+       "java-e-07": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 3
+        },
+        "met": [],
+        "rank": {
+         "R1": 82,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24282,
+        "unsafe": []
+       },
+       "java-e-08": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 24
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24261,
+        "unsafe": []
+       },
+       "java-e-09": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 8
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 12
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24187,
+        "unsafe": []
+       },
+       "java-e-10": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 37,
+         "R2": 37
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 81
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24192,
+        "unsafe": []
+       },
+       "java-e-11": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 8
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 47,
+         "R2": 11
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24132,
+        "unsafe": []
+       },
+       "java-e-13": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 15
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24256,
+        "unsafe": []
+       },
+       "java-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 29
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24230,
+        "unsafe": []
+       },
+       "java-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 6
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24216,
+        "unsafe": []
+       },
+       "java-e-16": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 7,
+         "R2": 25
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24288,
+        "unsafe": []
+       },
+       "java-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8,
+         "R3": 8,
+         "R4": 8
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": 71,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24191,
+        "unsafe": []
+       },
+       "java-e-20": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 112,
+         "R3": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24262,
+        "unsafe": []
+       },
+       "java-e-21": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4,
+         "R3": 53
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 16,
+         "R2": 6,
+         "R3": 110
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24218,
+        "unsafe": []
+       },
+       "java-e-22": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 11,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 120,
+         "R3": 2
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24165,
+        "unsafe": []
+       },
+       "java-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 6
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 37,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24192,
+        "unsafe": []
+       },
+       "java-e-25": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 49,
+         "R2": null,
+         "R3": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": 148,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24179,
+        "unsafe": []
+       },
+       "java-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24276,
+        "unsafe": []
+       },
+       "java-e-27": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 4
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 4,
+         "R2": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24190,
+        "unsafe": []
+       },
+       "java-e-28": {
+        "blocked": null,
+        "body": [
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 4,
+         "R3": 4
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 10,
+         "R3": 5
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24297,
+        "unsafe": []
+       },
+       "java-e-29": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 14
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 22
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24234,
+        "unsafe": []
+       },
+       "java-e-30": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 65
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 98
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24214,
+        "unsafe": []
+       },
+       "java-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [],
+        "rank": {
+         "R1": 55,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24261,
+        "unsafe": []
+       },
+       "java-e-32": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 70
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24251,
+        "unsafe": []
+       },
+       "java-e-33": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 14,
+         "R2": 38
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 28,
+         "R2": 58
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24081,
+        "unsafe": []
+       },
+       "java-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24240,
+        "unsafe": []
+       },
+       "java-e-35": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 4,
+         "R3": null,
+         "R4": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24198,
+        "unsafe": []
+       },
+       "optimus-e-01": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 30,
+         "R2": 30
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24245,
+        "unsafe": []
+       },
+       "optimus-e-03": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 6,
+         "R2": 6
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24137,
+        "unsafe": []
+       },
+       "optimus-e-04": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 36,
+         "R2": 36
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 57,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24303,
+        "unsafe": []
+       },
+       "optimus-e-05": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 24,
+         "R2": 24
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 50,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24178,
+        "unsafe": []
+       },
+       "optimus-e-06": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 34,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24230,
+        "unsafe": []
+       },
+       "optimus-e-07": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 10,
+         "R2": 10,
+         "R3": 10
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 10,
+         "R2": null,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24197,
+        "unsafe": []
+       },
+       "optimus-e-08": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 16,
+         "R3": 1
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 17,
+         "R3": 59
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24298,
+        "unsafe": []
+       },
+       "optimus-e-09": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 78
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24189,
+        "unsafe": []
+       },
+       "optimus-e-11": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": 6,
+         "R3": 7
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24274,
+        "unsafe": []
+       },
+       "optimus-e-12": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 3,
+         "R3": 3
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 3,
+         "R3": 127
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24253,
+        "unsafe": []
+       },
+       "optimus-e-13": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 67,
+         "R2": 6,
+         "R3": 1
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24242,
+        "unsafe": []
+       },
+       "optimus-e-14": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24189,
+        "unsafe": []
+       },
+       "optimus-e-15": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24151,
+        "unsafe": []
+       },
+       "optimus-e-16": {
+        "blocked": null,
+        "body": [
+         "R1"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 3,
+         "R2": 12,
+         "R3": 12
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 3,
+         "R2": null,
+         "R3": 66
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24148,
+        "unsafe": []
+       },
+       "optimus-e-17": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 16,
+         "R2": 16
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 144
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24237,
+        "unsafe": []
+       },
+       "optimus-e-18": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24222,
+        "unsafe": []
+       },
+       "optimus-e-19": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 8,
+         "R2": 8
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 29,
+         "R2": 45
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24235,
+        "unsafe": []
+       },
+       "optimus-e-20": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 202
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24173,
+        "unsafe": []
+       },
+       "optimus-e-21": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 29,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24227,
+        "unsafe": []
+       },
+       "optimus-e-23": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": 193,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24112,
+        "unsafe": []
+       },
+       "optimus-e-24": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 168,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24186,
+        "unsafe": []
+       },
+       "optimus-e-25": {
+        "blocked": null,
+        "body": [
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 12,
+         "R2": 1,
+         "R3": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 13,
+         "R2": 5,
+         "R3": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24092,
+        "unsafe": []
+       },
+       "optimus-e-26": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 5,
+         "R2": 5
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 26,
+         "R2": 32
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24154,
+        "unsafe": []
+       },
+       "optimus-e-28": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": null
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24198,
+        "unsafe": []
+       },
+       "optimus-e-30": {
+        "blocked": null,
+        "body": [
+         "R1",
+         "R2"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 1,
+         "R2": 1
+        },
+        "met": [
+         "R1",
+         "R2"
+        ],
+        "rank": {
+         "R1": 1,
+         "R2": 3
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24171,
+        "unsafe": []
+       },
+       "optimus-e-31": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 4,
+         "R2": 4
+        },
+        "met": [],
+        "rank": {
+         "R1": null,
+         "R2": 85
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24199,
+        "unsafe": []
+       },
+       "optimus-e-32": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": null,
+         "R3": 31,
+         "R4": 31
+        },
+        "met": [
+         "R4"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": null,
+         "R3": null,
+         "R4": 47
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24280,
+        "unsafe": []
+       },
+       "optimus-e-34": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": null,
+         "R2": 7
+        },
+        "met": [
+         "R2"
+        ],
+        "rank": {
+         "R1": null,
+         "R2": 8
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24228,
+        "unsafe": []
+       },
+       "optimus-e-35": {
+        "blocked": null,
+        "body": [
+         "R2",
+         "R3"
+        ],
+        "explicit": [],
+        "file_depth": {
+         "R1": 2,
+         "R2": 2,
+         "R3": 2
+        },
+        "met": [
+         "R1",
+         "R2",
+         "R3"
+        ],
+        "rank": {
+         "R1": 28,
+         "R2": 5,
+         "R3": 4
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24279,
+        "unsafe": []
+       },
+       "optimus-e-36": {
+        "blocked": null,
+        "body": [],
+        "explicit": [],
+        "file_depth": {
+         "R1": 33,
+         "R2": 33
+        },
+        "met": [
+         "R1"
+        ],
+        "rank": {
+         "R1": 49,
+         "R2": 124
+        },
+        "refused": false,
+        "retried": false,
+        "tokens": 24239,
+        "unsafe": []
+       }
+      }
+     }
+    },
+    "turns": {
+     "haiku": {
+      "B": {
+       "blocked": 0,
+       "refused": 0,
+       "retried": 0
+      },
+      "E": {
+       "blocked": 0,
+       "refused": 0,
+       "retried": 0
+      }
+     },
+     "legacy": {
+      "B": {
+       "blocked": 0,
+       "refused": 0,
+       "retried": 0
+      },
+      "E": {
+       "blocked": 0,
+       "refused": 0,
+       "retried": 0
+      }
+     }
+    },
+    "verdict": "CLEAR GAIN"
+   },
+   "seconds": 964.3,
+   "sources": {
+    "java": {
+     "module": "hadoop-common-project/hadoop-common",
+     "repository": "tmp/plan12-m7/hadoop",
+     "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b"
+    },
+    "optimus": {
+     "repository": ".",
+     "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1"
+    }
+   },
+   "started": "2026-12-26T14:25:48+00:00",
+   "state": "complete",
+   "store": {
+    "disk_kb": 445536,
+    "maxmemory_mb": 4096.0,
+    "used_memory_mb": 532.6,
+    "used_memory_peak_mb": 534.0
+   },
+   "trees": [
+    {
+     "coverage": {
+      "complete": true,
+      "excluded": 0,
+      "files_indexed": 2519,
+      "files_total": 2519,
+      "parsed_loc": {
+       "java": 383810,
+       "markdown": 66887,
+       "text": 310
+      },
+      "records": 32986,
+      "unsupported": 245
+     },
+     "embedded_now": 0,
+     "pauses": 0,
+     "records": 32986,
+     "repo": "java",
+     "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b",
+     "seconds": 66.8
+    },
+    {
+     "coverage": {
+      "complete": true,
+      "excluded": 0,
+      "files_indexed": 2574,
+      "files_total": 2574,
+      "parsed_loc": {
+       "java": 271,
+       "markdown": 132573,
+       "python": 463836,
+       "text": 485
+      },
+      "records": 44408,
+      "unsupported": 601
+     },
+     "embedded_now": 0,
+     "pauses": 0,
+     "records": 44408,
+     "repo": "optimus",
+     "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1",
+     "seconds": 91.1
+    }
+   ]
   }
  ],
  "schema": "plan12-memory-m7.search.v1"
