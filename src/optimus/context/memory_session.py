@@ -1258,8 +1258,8 @@ class MemoryTurn:
             name for name in change.imports if name not in members and any(declares(path, *wanted) for path, wanted in files(name).items())
         }
         names = [name for name in change.imports if name not in found]
-        here, elsewhere = (set(), {}) if self.dependencies is None else self.dependencies.api_versions(change.path, names)
-        here -= members
+        types = [name for name in names if name not in members]
+        here, elsewhere = (set(), {}) if self.dependencies is None else self.dependencies.api_versions(change.path, types)
         resolved.update(dict.fromkeys(name for name in change.imports if name in found or name in here))
         return tuple(name for name in names if name not in here and name not in elsewhere), elsewhere
 
