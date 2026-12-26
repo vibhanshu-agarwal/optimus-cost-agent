@@ -49,6 +49,10 @@
    }
   ]
  },
+ "lookups": [
+  9,
+  20
+ ],
  "model": "anthropic/claude-haiku-5.5 for its budget and price only: no model is called",
  "note": "What the search evaluation runs on. The tool adds the lookup counts after the baseline and the frozen setup after screening. The sealed questions run only once `release.confirm` lists their recorded digests, on the operator's word.",
  "plan": "12.22",
