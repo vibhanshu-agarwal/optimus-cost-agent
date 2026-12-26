@@ -5849,6 +5849,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "optimus.guardrails.file_policy:_open_without_waiting:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Adds the nonblocking flag to FilePolicy's binary read open. The caller checks the opened descriptor's file type and identity before reading workspace content.",
+      "sanitizer": "read-only descriptor open limited to the validated workspace path",
+      "test_node": "tests/unit/guardrails/test_file_policy.py::test_a_nonregular_handle_is_never_consumed",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.guardrails.file_policy:_read_validated:file_open",
       "policy": "safe-by-construction",
       "rationale": "Inspection: opens, read-only, only a workspace file the includable-files policy has already validated (security denials and ignore rules), checking the handle's file identity before reading; the bytes go to automatic context, never to a log, and decisions carry rule ids, not content.",

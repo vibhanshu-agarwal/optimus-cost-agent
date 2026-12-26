@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -129,11 +130,12 @@ class FilePolicy:
     def decide(self, relative_path: str, *, purpose: FilePurpose) -> FileDecision:
         return self._evaluate(relative_path, purpose)[0]
 
-    def read(self, relative_path: str, *, purpose: FilePurpose, max_bytes: int | None = None) -> tuple[FileDecision, bytes | None]:
-        """Decide and read in one validated step; content comes back only for an allowed, unchanged file. `max_bytes` bounds the
-        read for any purpose (indexing has its own limit): a larger file is `excluded.too_large`, and no more than one byte
-        past the bound is read."""
-        return self._evaluate(relative_path, purpose, max_bytes)
+    def read(
+        self, relative_path: str, *, purpose: FilePurpose, max_bytes: int | None = None, expected_target: Path | None = None
+    ) -> tuple[FileDecision, bytes | None]:
+        """Return the content of an admitted, unchanged file. Read at most max_bytes + 1 and refuse a larger file when bounded.
+        If the caller already authorized a resolved target, expected_target binds admission to that target before reading it."""
+        return self._evaluate(relative_path, purpose, max_bytes, expected_target=expected_target)
 
     def forget_ignore_files(self) -> None:
         """They are read once and then kept, so anything that lives longer than one operation says when to look at them again."""
@@ -281,11 +283,15 @@ class FilePolicy:
                 return self._decision(relative_path, ignored, chains)
         return path, target, identity, chains
 
-    def _evaluate(self, relative_path: str, purpose: FilePurpose, max_bytes: int | None = None) -> tuple[FileDecision, bytes | None]:
+    def _evaluate(
+        self, relative_path: str, purpose: FilePurpose, max_bytes: int | None = None, *, expected_target: Path | None = None
+    ) -> tuple[FileDecision, bytes | None]:
         gate = self._gate(relative_path)
         if isinstance(gate, FileDecision):
             return gate, None
         path, target, identity, chains = gate
+        if expected_target is not None and target != expected_target:
+            return self._decision(relative_path, "deny.identity_changed", chains), None
         limit = max_bytes if max_bytes is not None else self._max_index_file_bytes if purpose is FilePurpose.INDEX else None
         outcome, data = _read_validated(path, target, limit)
         if outcome != ALLOWED:
@@ -444,6 +450,10 @@ def _parts_denial(parts: tuple[str, ...]) -> str | None:
     return None
 
 
+def _open_without_waiting(path: str, flags: int) -> int:
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
 def _read_validated(path: Path, target: Path, limit: int | None) -> tuple[str, bytes | None]:
     """Read ``target`` only once the opened handle is proven to be the validated file: the operating system's real
     path of the handle must be the validated target (so a folder swapped after validation is caught before any byte
@@ -456,13 +466,15 @@ def _read_validated(path: Path, target: Path, limit: int | None) -> tuple[str, b
         before = os.stat(spelled)
         if limit is not None and before.st_size > limit:
             return "excluded.too_large", None
-        with open(spelled, "rb") as handle:
+        with open(spelled, "rb", opener=_open_without_waiting) as handle:
+            opened = os.fstat(handle.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                return "excluded.not_found", None
             real = _handle_path(handle.fileno())
             if real is None:
                 return "deny.unverifiable", None
             if os.path.normcase(real) != os.path.normcase(target):
                 return "deny.identity_changed", None  # a folder on the way was swapped: nothing is read
-            opened = os.fstat(handle.fileno())
             if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
                 return "deny.identity_changed", None  # replaced after validation: nothing is read
             data = handle.read() if limit is None else handle.read(limit + 1)

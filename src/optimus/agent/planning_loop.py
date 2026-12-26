@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ from optimus.agent.directives import (
     AgentWriteDirective,
     IndexToolRequest,
     _unwrap_markdown_code_fence,
+    _validate_relative_path,
     directive_path,
     directive_text,
     is_directive_line,
@@ -48,7 +50,7 @@ from optimus.agent.index_turn import MAX_INDEX_ROUNDS, IndexBlock, dependency_ev
 from optimus.agent.models import PLANNING_ANSWERED, AgentMcpToolOutput, AgentToolCall, ContextPacker
 from optimus.agent.operation_control import TurnOperationControl
 from optimus.agent.prompts import build_multi_turn_planner_input, format_mcp_evidence_envelope, indexed_planner_prefix
-from optimus.agent.tools import AgentToolbox
+from optimus.agent.tools import FILE_SEARCH_MAX_BYTES, AgentToolbox
 from optimus.agent.workspace_context import DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES
 from optimus.gateway.attempts import (
     ROUTE_STOPPED_NO_RETRY,
@@ -105,6 +107,9 @@ _OBSERVE_DIRECTIVE = re.compile(r"^OBSERVE:\s*(.*)$", re.DOTALL)
 _READ_RANGE_DIRECTIVE = re.compile(rf"^READ:\s+(?:{QUOTED_PATH}|(\S+))#bytes=(\d+):(\d+)\s*$")  # #711: a quoted path
 # #711: a ranged READ whose bare path runs on past a plain space; it only chooses the correction notice.
 _UNQUOTED_SPACED_RANGE = re.compile(r'^READ:\s+[^"\s]\S* .*#bytes=\d+:\d+\s*$')
+_FILE_SEARCH_PREFIX = "SEARCH_FILE:"
+_FILE_SEARCH_LINE = re.compile(rf'{_FILE_SEARCH_PREFIX}[ \t]+(?:{QUOTED_PATH}|([^"\s]+))[ \t]+"([^\r\n]+)"')
+_MAX_LITERAL_BYTES = 256
 _REFUSE_DIRECTIVE = re.compile(r"^REFUSE:\s*(.+)$")
 _DIRECTIVE_PREFIXES = ("OBSERVE:", "READ:", "WRITE", "TEST", "REFUSE:", "ANSWER:", "PLAN:", "MCP_LIST", "MCP_CALL")
 ANSWER_MAX_BYTES = 4096  # #512: an answer's bound; within MAX_PATH_CHARS code points, so only this bound measures length
@@ -115,6 +120,7 @@ class PlanningTurnKind(StrEnum):
     READ_MORE = "READ_MORE"
     MCP_TOOL = "MCP_TOOL"
     INDEX_TOOL = "INDEX_TOOL"
+    FILE_SEARCH = "FILE_SEARCH"
     FINAL_PLAN = "FINAL_PLAN"
     REFUSE = "REFUSE"
     ANSWER = "ANSWER"  # #512: the model answered a request for information; `reason` holds the answer
@@ -122,6 +128,35 @@ class PlanningTurnKind(StrEnum):
 
 # #512: the model's own replies that end planning without a plan; loop control treats them alike.
 _MODEL_REPLIES = frozenset({PlanningTurnKind.REFUSE, PlanningTurnKind.ANSWER})
+
+
+@dataclass(frozen=True)
+class PlanningFileSearchRequest:
+    path: str
+    literal: str
+
+
+def _try_parse_file_search(text: str) -> PlanningFileSearchRequest | None:
+    # Admit an optional fence only when it closes the whole reply.
+    if text.startswith("```") and plan_line_text(plan_lines(text)[-1]) == "```":
+        text = strip_plan_text(_unwrap_markdown_code_fence(text))
+    match = _FILE_SEARCH_LINE.fullmatch(_normalize_directive_surface_line(text))
+    if match is None:
+        return None
+    path = directive_path(match)
+    _validate_relative_path(path)
+    # Use the same separator during policy admission and the subsequent ranged READ on every OS.
+    path = path.replace("\\", "/")
+    _validate_relative_path(path)
+    literal = match[3]
+    if (
+        len(path.encode("utf-8")) > MAX_PATH_CHARS
+        or not literal.strip()
+        or unsafe_path_text(literal)
+        or len(literal.encode("utf-8")) > _MAX_LITERAL_BYTES
+    ):
+        raise ValueError("the file search path or literal exceeded its bounds")
+    return PlanningFileSearchRequest(path, literal)
 
 
 class PlanningTurnParseError(ValueError):
@@ -145,6 +180,7 @@ PLANNING_TURN_PARSE_CODES = frozenset(
         "ANSWER_UNSAFE_TEXT",
         "PLAN_PATH_UNSAFE",
         "INDEX_ARGUMENT_UNSAFE",
+        "FILE_SEARCH_INVALID",
         "MCP_MIXED_DIRECTIVES",
         "MCP_NOT_EXACTLY_ONE",
         "MCP_LIST_INVALID",
@@ -188,6 +224,7 @@ PLANNING_PARSE_FEEDBACK: dict[str, str] = {
     "INDEX_ARGUMENT_UNSAFE": (
         f"an index tool argument must be at most {MAX_PATH_CHARS} characters, with no control or invisible format characters."
     ),
+    "FILE_SEARCH_INVALID": 'use one SEARCH_FILE: line with a workspace-relative path and a quoted literal, e.g. SEARCH_FILE: src/a.py "target".',
     "MCP_MIXED_DIRECTIVES": "an MCP_LIST or MCP_CALL line must be the whole reply, never mixed with other directives.",
     "MCP_NOT_EXACTLY_ONE": "an MCP turn must contain exactly one MCP_LIST or MCP_CALL line.",
     "MCP_LIST_INVALID": "the MCP_LIST line was malformed; use MCP_LIST <server>.",
@@ -319,6 +356,10 @@ class PlanningTurnDecision(BaseModel):
     mcp_tool: str | None = None
     mcp_arguments: dict[str, object] | None = None
     index_requests: tuple[IndexToolRequest, ...] = ()
+
+
+class PlanningFileSearchDecision(PlanningTurnDecision):
+    file_search: PlanningFileSearchRequest
 
 
 class PlanningLoopResult(BaseModel):
@@ -662,8 +703,8 @@ def _resolve_workspace_file(*, workspace_root: Path, relative_path: str) -> Path
 _RANGED_READ_LINE = re.compile(rf"^READ:\s+(?:{QUOTED_PATH}|\S+)#bytes=\d+:\d+\s*$")  # #711: a quoted path
 
 
-def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurnDecision:
-    """`index_tools`: this turn may ask for index tools (Plan 12.10). Without it those lines are not grammar."""
+def parse_planning_turn(text: str, *, index_tools: bool = False, file_search: bool = False) -> PlanningTurnDecision:
+    """Parse a planner reply with the tools made available to that turn."""
     stripped = strip_plan_text(text)  # #410 R1: a content separator at either end survives classification
     if not stripped:
         raise PlanningTurnParseError("GRAMMAR_UNRECOGNIZED", "no recognized planning-turn grammar")
@@ -674,6 +715,14 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
             raise PlanningTurnParseError("INDEX_ARGUMENT_UNSAFE", "an index tool argument was refused") from exc
         if requests is not None:
             return PlanningTurnDecision(kind=PlanningTurnKind.INDEX_TOOL, index_requests=requests)
+
+    if file_search:
+        try:
+            request = _try_parse_file_search(stripped)
+        except ValueError as exc:
+            raise PlanningTurnParseError("FILE_SEARCH_INVALID", "the file search path or literal was refused") from exc
+        if request is not None:
+            return PlanningFileSearchDecision(kind=PlanningTurnKind.FILE_SEARCH, file_search=request)
 
     refuse_decision = _try_parse_refuse(stripped)
     if refuse_decision is not None:
@@ -705,6 +754,7 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
     if _surface_has_observe(surface_lines) and not only_in_the_body:
         return _parse_intermediate_turn(stripped)
 
+    file_search_on_surface = file_search and _FILE_SEARCH_PREFIX in stripped and _has_file_search_on_surface(text, final_decision)
     if final_decision is not None:
         # #711 Rule A: a plan with no WRITE and no EDIT whose top-level line is an unquoted spaced WRITE or EDIT would settle
         # read-only without it (Codex note review 4); with no body or block, no line can be inside one. Nothing else is refused.
@@ -714,18 +764,19 @@ def parse_planning_turn(text: str, *, index_tools: bool = False) -> PlanningTurn
             and unquoted_spaced_path_keywords(text) & {"WRITE", "EDIT"}
         ):
             raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
-        return final_decision
-
-    if _surface_has_ranged_read(surface_lines):
+        if not file_search_on_surface:
+            return final_decision
+    elif _surface_has_ranged_read(surface_lines):
         return _parse_intermediate_turn(stripped)
-
-    if names_a_base(text):  # e.g. a bound header copied from the conversation history (#258)
+    elif names_a_base(text):  # e.g. a bound header copied from the conversation history (#258)
         raise PlanningTurnParseError("PLAN_BASE_UNEXPECTED", "a plan line carries base_sha256")
-    if _final_plan_path_refused(text):
+    elif _final_plan_path_refused(text):
         raise PlanningTurnParseError("PLAN_PATH_UNSAFE", "a plan path was refused")
-    # #711: the reply failed to parse; this only picks the notice for it.
-    if unquoted_spaced_path_keywords(text) & {"READ", "WRITE", "EDIT", *(("OUTLINE", "LIST") if index_tools else ())}:
+    # #711: report the path problem before interpreting anything in the refused directive's body.
+    elif unquoted_spaced_path_keywords(text) & {"READ", "WRITE", "EDIT", *(("OUTLINE", "LIST") if index_tools else ())}:
         raise PlanningTurnParseError("PLAN_PATH_UNQUOTED", "a plan path with a space was not quoted")
+    if file_search_on_surface:
+        raise PlanningTurnParseError("FILE_SEARCH_INVALID", "the file search must be one valid standalone directive")
     raise PlanningTurnParseError("GRAMMAR_UNRECOGNIZED", "no recognized planning-turn grammar")
 
 
@@ -742,10 +793,26 @@ def _turn_markers_are_only_in_the_write_body(text: str, final_decision: Planning
         return False
     if not isinstance(final_decision.directives.write, AgentWriteDirective):
         return False
+    outside = _parts_outside_write_body(text)
+    return outside is not None and not any(
+        piece.strip().startswith(_TURN_MARKERS) for part in outside for piece in split_cr_lf_keepends(part)
+    )
+
+
+def _has_file_search_on_surface(text: str, final_decision: PlanningTurnDecision | None) -> bool:
+    # Preserve the final parser's opaque bodies. An outer search line is a mixed reply even if the final parser
+    # would have ignored it as prose.
+    directives = final_decision.directives if final_decision is not None else None
+    outside = _parts_outside_write_body(text) if directives is not None and isinstance(directives.write, AgentWriteDirective) else None
+    parts = outside if outside is not None else outside_edit_blocks(text)
+    return any(_normalize_directive_surface_line(line).startswith(_FILE_SEARCH_PREFIX) for part in parts for line in plan_lines(part))
+
+
+def _parts_outside_write_body(text: str) -> list[str] | None:
     plan = _unwrap_markdown_code_fence(text)
     at = text.find(plan)
     if at < 0:
-        return False
+        return None
     lines = plan_lines(plan)
     outside = [text[:at], text[at + len(plan) :]]
     index = 0
@@ -755,7 +822,7 @@ def _turn_markers_are_only_in_the_write_body(text: str, final_decision: Planning
         if WRITE_DIRECTIVE.match(_normalize_directive_surface_line(outside[-1])) is not None:
             while index < len(lines) and not is_directive_line(lines[index]):
                 index += 1
-    return not any(piece.strip().startswith(_TURN_MARKERS) for part in outside for piece in split_cr_lf_keepends(part))
+    return outside
 
 
 def _try_parse_mcp_turn(text: str) -> PlanningTurnDecision | None:
@@ -1500,6 +1567,7 @@ class _PlanningIterationRunner:
         self._observations: list[PlanningObservation] = []
         self._current_reads: tuple[PlanningReadEvidence, ...] = ()
         self._mcp_evidence_envelope: str = ""
+        self._file_search_results = ""
         self._mcp_tool_calls: list[AgentToolCall] = []
         self._memory = getattr(context_packer, "memory", None)  # Plan 12.10: the turn's context index, when it has one
         self._index_rounds = 0
@@ -1515,7 +1583,9 @@ class _PlanningIterationRunner:
         self._last_provider: str | None = None
         self._last_wire_retry_count = 0
         self._typed_planning_stop_reason: str | None = None
-        self._last_non_progress_kind: Literal["GATEWAY_FAILURE", "READ_MORE", "MCP_TOOL", "INDEX_TOOL", "UNPARSEABLE"] | None = None
+        self._last_non_progress_kind: (
+            Literal["GATEWAY_FAILURE", "READ_MORE", "MCP_TOOL", "INDEX_TOOL", "FILE_SEARCH", "UNPARSEABLE"] | None
+        ) = None
         self._halt_requested = halt_requested or (lambda: False)
         self._guard = guard or PreToolGuard.for_workspace(
             workspace_root=workspace_root,
@@ -2008,6 +2078,8 @@ class _PlanningIterationRunner:
                 cost_usd=Decimal("0"),
             )
         mcp_evidence_envelope = self._mcp_evidence_envelope
+        file_search_results = self._file_search_results
+        file_search_enabled = self._memory is None and self._execution_mode is ExecutionMode.AGENT and planning_turn < self._allowance_end
         recovery_note = self._nudge or ""
         # Captured once per turn, so every repack and wire retry of this turn carries the same notice (#403).
         correction_notice = _correction_notice(self._parse_failure_code)
@@ -2027,6 +2099,8 @@ class _PlanningIterationRunner:
                 repo_map=None if self._memory is None else repo_map,
                 index_results=self._index_results,
                 index_tools_enabled=self._index_tools_open(),
+                file_search_enabled=file_search_enabled,
+                file_search_results=file_search_results,
                 memory_context=self._memory_context,
                 dependency_context="" if self._dependencies is None else self._dependencies.section_text,
                 deps_enabled=self._dependencies is not None,
@@ -2085,8 +2159,9 @@ class _PlanningIterationRunner:
                     cost_usd=Decimal("0"),
                 )
             prompt = fitted
-        # MCP evidence is one-shot for the turn that just received it.
+        # Tool results are one-shot for the turn that just received them.
         self._mcp_evidence_envelope = ""
+        self._file_search_results = ""
         if self._nudge is not None:
             self._nudge, self._nudged = None, True  # one nudge per episode, carried by this request
         try:
@@ -2128,7 +2203,7 @@ class _PlanningIterationRunner:
             )
 
         try:
-            decision = parse_planning_turn(response.output_text, index_tools=self._index_tools_open())
+            decision = parse_planning_turn(response.output_text, index_tools=self._index_tools_open(), file_search=file_search_enabled)
         except PlanningTurnParseError as exc:
             self._last_non_progress_kind = "UNPARSEABLE"
             self._parse_failure_code = exc.code  # the next turn's notice; the repeat signature is unchanged (#403)
@@ -2294,6 +2369,9 @@ class _PlanningIterationRunner:
                 planning_turn,
             )
 
+        if isinstance(decision, PlanningFileSearchDecision):
+            return self._run_file_search(decision.file_search, planning_turn=planning_turn, cost_usd=attempt_cost)
+
         if decision.kind is PlanningTurnKind.INDEX_TOOL:
             self._last_non_progress_kind = "INDEX_TOOL"
             self._index_rounds += 1
@@ -2359,6 +2437,64 @@ class _PlanningIterationRunner:
             )
 
         raise AssertionError(f"unsupported planning decision: {decision.kind}")
+
+    def _run_file_search(self, request: PlanningFileSearchRequest, *, planning_turn: int, cost_usd: Decimal) -> IterationOutcome:
+        if self._halt_requested():
+            return self._typed_planning_failure(
+                stop_reason="PLANNING_HALTED", summary="planning halted before file search", cost_usd=cost_usd
+            )
+        started = time.monotonic()
+        # The longest serialized header for this path: maximal offsets and the longest line-ending label.
+        empty_read = PlanningReadEvidence(
+            path=request.path,
+            start_byte=FILE_SEARCH_MAX_BYTES,
+            end_byte=FILE_SEARCH_MAX_BYTES,
+            source_sha256=_PLACEHOLDER_SOURCE_SHA256,
+            range_text="",
+            line_endings="mixed",
+        )
+        max_range_bytes = PLANNING_NEW_READ_MAX_BYTES - len(_serialize_planning_read_evidence(empty_read).encode("utf-8"))
+        result, call, policy_reason = self._mcp_toolbox.search_file(request.path, request.literal, max_range_bytes=max_range_bytes)
+        literal_sha256 = hashlib.sha256(request.literal.encode("utf-8")).hexdigest()
+        if self._loop_event_sink is not None and (self._operation_control is None or not self._operation_control.transport_abandoned()):
+            self._loop_event_sink(
+                TelemetryEvent.tool_call(
+                    run_id=self._run_id,
+                    session_id=self._session_id,
+                    request_id=f"{self._run_id}:file-search:{planning_turn}",
+                    occurred_at=self._now(),
+                    tool_name=call.tool_name,
+                    parameters={"path": request.path, "literal_sha256": literal_sha256, "literal_chars": len(request.literal)},
+                    result_summary=call.summary,
+                    latency_ms=round((time.monotonic() - started) * 1000),
+                    policy_reason=policy_reason,
+                    authorization_outcome=call.authorization_outcome,
+                )
+            )
+        self._mcp_tool_calls.append(call)
+        if self._halt_requested():
+            return self._typed_planning_failure(
+                stop_reason="PLANNING_HALTED", summary="planning halted during file search", cost_usd=cost_usd
+            )
+        self._last_non_progress_kind = "FILE_SEARCH"
+        self._current_reads = ()
+        self._file_search_results = result
+        signature = f"SEARCH_FILE:{request.path}:{literal_sha256}"
+        return self._observed(
+            IterationOutcome(
+                summary="planning requested file search",
+                deterministic_completion=False,
+                failure_signature=signature,
+                cost_usd=cost_usd,
+            ),
+            index_step(
+                requests=[("SEARCH_FILE", signature)],
+                evidence_envelope=result,
+                results=self._mcp_results,
+                subject="the same in-file search",
+            ),
+            planning_turn,
+        )
 
     def _planning_resource_stop_after_final_plan(self, *, state: IterationState) -> str | None:
         cap = self.loop_budget_policy.max_budget_usd
@@ -2475,6 +2611,7 @@ class _PlanningIterationRunner:
                 "GATEWAY_FAILURE": "PLANNING_GATEWAY_FAILURE",
                 "UNPARSEABLE": "PLANNING_UNPARSEABLE_RESPONSE",
                 "MCP_TOOL": "PLANNING_REPEATED_MCP_REQUEST",  # not a read (Plan 12.3, Design 7)
+                "FILE_SEARCH": "PLANNING_REPEATED_READ_REQUEST",
                 "INDEX_TOOL": "PLANNING_REPEATED_MCP_REQUEST",  # the same closed code: a repeated tool request that adds nothing
             }
             repeated_stop = repeated_stops.get(self._last_non_progress_kind, "PLANNING_REPEATED_READ_REQUEST")
