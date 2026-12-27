@@ -291,15 +291,12 @@ def test_a_rotation_whose_confirmation_read_fails_is_unconfirmed_not_a_read_fail
     assert refused.value.code == "APPROVAL_STORE_WRITE_FAILED" and "not confirmed" in refused.value.detail
 
 
-# --- Codex code round 1, item 5: session/new waits off the loop and refuses typed when the lock stays held ----------
-
-
 @pytest.mark.asyncio
-async def test_a_contended_session_new_lookup_refuses_typed_within_the_lock_wait(tmp_path: Path) -> None:
-    """ADR-051's accepted limit: on the loop, a held approvals lock delays session/new by at most the lock's wait, then
-    it refuses typed (LOCK_CONTENTION), never a hang and never a silent "no trusted servers"."""
+async def test_a_contended_session_new_lookup_leaves_the_loop_responsive(tmp_path: Path, request: pytest.FixtureRequest) -> None:
+    """Use the normal two-second approval wait on a real, isolated approvals file lock."""
     import asyncio
-    import time
+    from contextlib import contextmanager
+    from time import monotonic
 
     from optimus.mcp.client_config import ClientMcpConfigNormalizer
     from optimus.mcp.client_disposition import ClientMcpDisposition
@@ -307,7 +304,22 @@ async def test_a_contended_session_new_lookup_refuses_typed_within_the_lock_wait
 
     keyring = FakeKeyring()
     approvals = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
-    trust = ClientMcpDurableStore(keyring_backend=keyring, hmac_key=approvals.hmac_key, locked_key=approvals.locked_key)
+    loop = asyncio.get_running_loop()
+    pulse_at: list[float] = []
+    lookup_started = lookup_ended = 0.0
+
+    @contextmanager
+    def observed_locked_key():
+        nonlocal lookup_started, lookup_ended
+        lookup_started = monotonic()
+        loop.call_soon_threadsafe(lambda: pulse_at.append(monotonic()))
+        try:
+            with approvals.locked_key() as key:
+                yield key
+        finally:
+            lookup_ended = monotonic()
+
+    trust = ClientMcpDurableStore(keyring_backend=keyring, hmac_key=approvals.hmac_key, locked_key=observed_locked_key)
     disposition = ClientMcpDisposition(
         normalizer=ClientMcpConfigNormalizer(),
         lease_authority=ClientMcpLeaseAuthority(store=trust),
@@ -321,8 +333,11 @@ async def test_a_contended_session_new_lookup_refuses_typed_within_the_lock_wait
         return "allow"
 
     holder = KeyringApprovalStore(keyring_backend=keyring, runtime_root=tmp_path)
-    started = time.monotonic()
     with holder._service_lock(), pytest.raises(ClientMcpTrustError) as refused:
-        await asyncio.wait_for(disposition.disposition_for_new_session("s1", tmp_path, [entry], allow), timeout=20)
+        await asyncio.wait_for(disposition.disposition_for_new_session("s1", tmp_path, [entry], allow), timeout=5)
     assert refused.value.code == "LOCK_CONTENTION"
-    assert time.monotonic() - started < 5  # the lock's 2 s wait, not a hang
+    assert len(pulse_at) == 1
+    wait = lookup_ended - lookup_started
+    pulse_delay = pulse_at[0] - lookup_started
+    request.node.user_properties += [("approval_lock_wait_seconds", wait), ("loop_pulse_delay_seconds", pulse_delay)]
+    assert pulse_delay < wait, f"loop pulse delayed {pulse_delay:.3f} s during a {wait:.3f} s approval wait"
