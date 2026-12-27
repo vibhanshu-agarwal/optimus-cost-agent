@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterator
 from contextlib import nullcontext
 from dataclasses import replace
@@ -12,6 +13,8 @@ from typing import Any, ClassVar
 import pytest
 
 from context_engine.context_pack import Pack
+from optimus.agent.prompts import build_indexed_chat_input
+from optimus.context import memory_session
 from optimus.context.context_budget import BudgetPolicy
 from optimus.context.memory_session import MemorySession
 from optimus.runtime.modes import ExecutionMode
@@ -28,18 +31,19 @@ from tests.unit.tools.test_plan12_memory_m7_evaluate import (  # noqa: F401 - re
     small_scale,
 )
 from tools.plan12_memory import m7_delivery, m7_evaluate
-from tools.plan12_memory.m7_delivery import KINDS, Product, differences, opened, other_turns
+from tools.plan12_memory.m7_delivery import KINDS, Measured, Product, differences, measured_product, opened, other_turns
 from tools.plan12_memory.m7_search import Held, Profile, chat_request, prepare
 
+REPO = Path(__file__).resolve().parents[3]
 FROZEN = BudgetPolicy("model-aware", 900, 200, 100, 400)  # E's shape, scaled to these small trees
 
 
 class Shop(Bench):
     """The small trees, with the shipped attachment scaled down and everything else in the turn as production has it."""
 
-    def __init__(self, root: Path, product: Product) -> None:  # noqa: F811
+    def __init__(self, root: Path, product: Product, measured: Measured) -> None:  # noqa: F811
         super().__init__(root)
-        self.product = product
+        self.product, self.measured = product, measured
         self.profiles["haiku"] = Profile("haiku", FROZEN, 100_000, _bytes)
 
 
@@ -50,16 +54,53 @@ def product() -> Iterator[Product]:
         yield made
 
 
+@pytest.fixture(scope="module")
+def copy() -> Measured:
+    """A second copy of this checkout's own product: what was measured, when nothing has changed since."""
+    return measured_product(REPO / "src")
+
+
 @pytest.fixture
-def shop(root: Path, product: Product, monkeypatch: pytest.MonkeyPatch) -> Shop:  # noqa: F811
+def measured(copy: Measured, monkeypatch: pytest.MonkeyPatch) -> Measured:
+    inner = copy.classes.MemorySession.__init__.__globals__  # what `small_scale` does to today's
+    monkeypatch.setitem(inner, "_RECONCILE_WAIT_SECONDS", 0.0)
+    monkeypatch.setitem(inner["assemble_pack"].__globals__, "REQUIRED_FLOOR_TOKENS", 0)
+    return copy
+
+
+@pytest.fixture
+def shop(root: Path, product: Product, measured: Measured, monkeypatch: pytest.MonkeyPatch) -> Shop:  # noqa: F811
     monkeypatch.setattr(m7_evaluate, "FROZEN", FROZEN)
     whole = m7_delivery.notes  # these trees have no room beside a full section
     monkeypatch.setattr(m7_delivery, "notes", lambda: whole(3))
-    return Shop(root, product)
+    return Shop(root, product, measured)
 
 
 def _ready(shop: Shop) -> MemorySession:
     return m7_evaluate._ready(shop.tree("java"), shop.profiles["haiku"])
+
+
+def _other(shop: Shop) -> dict[str, dict[str, Any]]:
+    past = m7_evaluate._ready(shop.tree("java"), shop.profiles["haiku"], parts=shop.measured.classes)
+    return other_turns(shop.product, _ready(shop), shop.measured, past, shop.root, [TASK], FROZEN)
+
+
+def test_the_measured_product_is_another_copy_and_todays_stays_in_place(measured: Measured) -> None:
+    assert sys.modules["optimus.context.memory_session"] is memory_session
+    assert measured.classes.MemorySession is not MemorySession and measured.build is not build_indexed_chat_input
+    packer = measured.classes.MemorySession.__init__.__globals__["assemble_pack"]
+    assert packer is not memory_session.assemble_pack and Path(packer.__code__.co_filename).is_relative_to(measured.source)
+
+
+def test_measured_code_that_reaches_for_todays_is_stopped(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+    inner = shop.measured.classes.MemorySession.__init__.__globals__
+
+    def reaches(**_how: Any) -> None:
+        exec("def late():\n    import optimus.context.memory_session\nlate()", {"__file__": inner["__file__"]})  # noqa: S102
+
+    monkeypatch.setitem(inner, "assemble_pack", reaches)
+    with pytest.raises(RuntimeError, match="would have used today's optimus.context.memory_session"):
+        shop.measured.prepare(shop.tree("java").session(parts=shop.measured.classes).turn(), TASK, shop.profiles["haiku"])
 
 
 def test_the_shipped_attachment_is_the_one_a_launch_makes() -> None:
@@ -91,9 +132,9 @@ def test_only_what_the_provider_received_counts_as_sent(shop: Shop, monkeypatch:
 
 
 def test_every_other_kind_of_turn_is_sent_as_frozen(shop: Shop) -> None:
-    found = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)
-    assert found == {kind: {"sent": found[kind]["sent"], "stopped": 0, "wrong": []} for kind in KINDS}
-    assert all(row["sent"] for row in found.values())
+    found = _other(shop)
+    assert found == {kind: {"sent": row["sent"], "stopped": 0, "ended": row["ended"], "wrong": []} for kind, row in found.items()}
+    assert tuple(found) == KINDS and all(row["sent"] and set(row["ended"]) <= set(m7_delivery.ANSWERED) for row in found.values())
 
 
 def _padded(shop: Shop, *, but: str = "") -> Shop:
@@ -101,7 +142,7 @@ def _padded(shop: Shop, *, but: str = "") -> Shop:
     for name, text in FILES.items():
         if name != but:
             (shop.root / name).write_text(text + "\n" * 40_000, encoding="utf-8", newline="\n")
-    return Shop(shop.root, shop.product)
+    return Shop(shop.root, shop.product, shop.measured)
 
 
 def _named(shop: Shop) -> list[str]:
@@ -112,13 +153,14 @@ def _named(shop: Shop) -> list[str]:
 
 def test_a_named_file_too_large_to_show_stops_the_turn_as_today_and_the_next_file_is_named(shop: Shop) -> None:
     shop = _padded(shop, but=_named(shop)[-1])
-    named = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)["named"]
-    assert named["wrong"] == [] and named["stopped"] == 3 * (len(_named(shop)) - 1) > 0 and named["sent"] == 3
+    named = _other(shop)["named"]
+    assert named["wrong"] == [] and named["stopped"] == 2 * (len(_named(shop)) - 1) > 0 and named["sent"] == 2
+    assert named["ended"] == {"REQUIRED_WORKSPACE_FILE_TOO_LARGE": named["stopped"], "completed": 2}
 
 
 def test_a_prompt_whose_every_file_is_too_large_tests_nothing_and_says_so(shop: Shop) -> None:
     shop = _padded(shop)
-    named = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)["named"]
+    named = _other(shop)["named"]
     assert named["sent"] == 0 and named["stopped"] > 0 and named["wrong"] == ["0: nothing to name"]
 
 
@@ -131,7 +173,7 @@ def test_a_named_file_that_only_the_shipped_turn_stops_on_is_wrong(shop: Shop, m
         return replace(sent, requests=(), prepared=replace(sent.prepared, shown=())) if grown and "Look at" in parts[2] else sent
 
     monkeypatch.setattr(Product, "send", stopped)
-    named = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)["named"]
+    named = _other(shop)["named"]
     assert any(line.startswith("0: dropped src/") for line in named["wrong"])
 
 
@@ -142,20 +184,20 @@ def test_a_smaller_pack_under_another_name_is_wrong(shop: Shop, monkeypatch: pyt
         made(self, *parts, **{**how, "fallback": "without-added"})
 
     monkeypatch.setattr(Pack, "__init__", misnamed)
-    found = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)
+    found = _other(shop)
     assert found["first retry"]["wrong"] == ["0: the smaller pack is not the one it is called"]
     assert found["later retry"]["wrong"] == ["0: the smaller pack is not the one it is called"]
 
 
 def test_a_shipped_setting_that_is_not_the_frozen_one_is_seen_in_every_kind(shop: Shop) -> None:
     shop.product.shipped = replace(shop.product.shipped, pack_budget=replace(FROZEN, extra_signatures=150))
-    found = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)
-    assert all("0: not the frozen turn" in found[kind]["wrong"] for kind in ("named", "dependencies", "agent"))
+    found = _other(shop)
+    assert all("0: not as measured: shown" in found[kind]["wrong"] for kind in ("named", "dependencies", "agent"))
 
 
 def test_what_todays_pack_showed_and_the_shipped_one_does_not_is_named(shop: Shop) -> None:
     shop.product.shipped = replace(shop.product.shipped, pack_budget=BudgetPolicy("legacy", 60, None))
-    found = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)
+    found = _other(shop)
     assert any(line.startswith("0: dropped src/shop/") for line in found["agent"]["wrong"])
 
 
@@ -198,6 +240,31 @@ def test_one_question_sent_otherwise_stops_delivery(shop: Shop, monkeypatch: pyt
     report = m7_evaluate.deliver(shop, _questions(), prompts=EVERY, earlier=None, upgrade=[])
     assert (report["verdict"], report["sent_otherwise"]) == ("MISS", ["java-0: tokens"])
     assert report["rows"]["haiku"]["E"]["java-0"]["tokens"] == 1  # what was really sent is what is scored
+
+
+@pytest.mark.usefixtures("small")
+@pytest.mark.parametrize(
+    "changed, said, unseen",
+    [
+        ("text", "java-0: text", set()),
+        ("file_sha256s", "java-0: files", {"dependencies", "first retry"}),
+    ],  # whose packs here show no file's body
+)
+def test_a_change_to_todays_packer_is_seen_although_the_harness_uses_it_too(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, changed: str, said: str, unseen: set[str]
+) -> None:
+    """Codex CP2 finding 2: with today's code on both sides, a change they share passed."""
+    packed = memory_session.assemble_pack
+
+    def otherwise(**how: Any) -> Pack:
+        pack = packed(**how)
+        both = {name: value for name in (changed, f"legacy_{changed}") if (value := getattr(pack, name)) is not None}  # and the retry's
+        return replace(pack, **{k: f"{v}\nmore" if isinstance(v, str) else dict.fromkeys(v, "0") for k, v in both.items()})
+
+    monkeypatch.setattr(memory_session, "assemble_pack", otherwise)
+    report = m7_evaluate.deliver(shop, _questions(), prompts=EVERY, earlier=None, upgrade=[])
+    assert report["verdict"] == "MISS" and said in report["sent_otherwise"]
+    assert {kind for kind, row in report["other_turns"]["java"].items() if not row["wrong"]} == unseen
 
 
 @pytest.mark.usefixtures("small")
@@ -247,6 +314,7 @@ def test_the_command_fails_unless_delivery_passed(
     ready: Path,  # noqa: F811
     root: Path,  # noqa: F811
     product: Product,
+    measured: Measured,
     monkeypatch: pytest.MonkeyPatch,
     wrong: list[str],
     status: int,
@@ -256,7 +324,7 @@ def test_the_command_fails_unless_delivery_passed(
         sampled: ClassVar[list[Any]] = []
 
         def __init__(self, *_parts: Any) -> None:
-            super().__init__(root, product)
+            super().__init__(root, product, measured)
 
         def upgraded(self, _case: Any, prompts: Any) -> dict[str, Any]:
             assert prompts
@@ -268,12 +336,19 @@ def test_the_command_fails_unless_delivery_passed(
     monkeypatch.setattr(m7_evaluate, "Stack", Stack)
     monkeypatch.setattr(m7_evaluate, "FROZEN", FROZEN)
     monkeypatch.setattr(m7_evaluate, "opened", lambda: nullcontext(product))
+    laid_out: list[Any] = []
+    monkeypatch.setattr(m7_evaluate, "materialize", lambda *parts, **_how: laid_out.append(parts[1:]))
+    monkeypatch.setattr(m7_evaluate, "measured_product", lambda source: laid_out.append(source) or measured)
+    manifest = json.loads(ready.read_text(encoding="utf-8")) | {"work_dir": "work", "frozen": {"code": {"src": "hex:" + "a" * 40}}}
+    ready.write_text(json.dumps(manifest), encoding="utf-8")
     monkeypatch.setattr(m7_evaluate, "changed_since_frozen", lambda *_parts: ["src/optimus/context/context_why.py"])
     whole = m7_delivery.notes
     monkeypatch.setattr(m7_delivery, "notes", lambda: whole(3))
     assert m7_evaluate.main(["--phase", "delivery", "--manifest", str(ready)]) == status
     [attempt] = json.loads((ready.parent / "delivery.json").read_text(encoding="utf-8"))["attempts"]
     assert (attempt["state"], attempt["result"]["verdict"]) == ("complete", "MISS" if status else "PASS")
+    [(tree, source), loaded] = laid_out
+    assert (tree, source.name, loaded) == ("a" * 40, "measured", source) and attempt["measured_src"] == "hex:" + tree
     assert attempt["src_changed_since_frozen"] and not (ready.parent / "search.json").exists()
 
 

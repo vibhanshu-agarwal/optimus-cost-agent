@@ -8,6 +8,7 @@ stored plan behave as under legacy; and a budget-only change leaves the request'
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -50,10 +51,12 @@ def _turn(
     storage: _Storage | None = None,
     memory: bool = True,
     prompt: str = TASK,
+    said: str = "",
+    attachment: Mapping[str, Any] | None = None,
 ) -> AttachedTurn:
     """A launch's attached turn with its memory turn joined, captured as the adapter captures it (prepared by the caller)."""
     (root / "pkg" / "b.py").write_text(LOADER, encoding="utf-8", newline="\n")
-    attachment = ContextAttachment(
+    whole = ContextAttachment(
         engine=ContextEngine(),
         parameters=parameters(),
         limits=limits(),
@@ -71,9 +74,10 @@ def _turn(
         record_receipt=[].append,
         max_repacks=2,
     )
-    records = {seq: turn(f"Turn {seq} about pkg/a.py") for seq in range(1, history + 1)}
+    chosen = replace(whole, **(attachment or {}))
+    records = {seq: turn(f"Turn {seq} about pkg/a.py{said}") for seq in range(1, history + 1)}
     attached = AttachedTurn.capture(
-        attachment=attachment,
+        attachment=chosen,
         session_key="q",
         records=records,
         approvals={},
@@ -457,6 +461,61 @@ def test_a_retry_over_a_large_named_file_is_not_called_legacy(tmp_path, workspac
     today, more = packs
     assert today.legacy_text is None and today.tokens > 100 and today.text in payload["input"] and more.text not in payload["input"]
     assert packer.memory.manifest["fit_retry"] == "without-added"
+
+
+def _long(root: Path, policy: BudgetPolicy, storage: _Storage, **how: Any) -> tuple[AttachedTurn, list[str]]:
+    """Eight earlier turns, whole under the shipped history sizes, and every summary call the turn makes."""
+    shipped, summaries, answer = attachment_limits(trusted_snapshot(), HAIKU), [], _SummarizerCall()
+
+    def summarize(**request: Any) -> Any:
+        summaries.append(request["prompt"])
+        return answer(**request)
+
+    sizes = {"parameters": shipped.parameters, "limits": shipped.limits, "summarizer": lambda identity, deliver_notice: summarize}
+    packer = _turn(root, policy, storage=storage, history=8, said=" " + "x" * 3_000, attachment=sizes, **how)
+    assert packer.prepare().kind == "view" and summaries == []
+    return packer, summaries
+
+
+def _requested(root: Path, packer: AttachedTurn, snapshot, mode: ExecutionMode) -> list[str]:  # noqa: F811
+    if mode is ExecutionMode.CHAT:
+        return [payload["input"] for payload in _send(root, packer, snapshot)[1].payloads]
+    gateway = _Gateway("ANSWER: done\n")
+    AgentRunner(gateway_client=gateway, model="m").run(
+        AgentRunRequest(run_id="s:9", session_id="s", task=TASK, execution_mode=mode, workspace_root=root), context_packer=packer
+    )
+    return gateway.calls
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.CHAT, ExecutionMode.AGENT])
+def test_the_added_entries_never_cost_a_long_conversation_a_summary(workspace, snapshot, packs, parts, mode):  # noqa: F811
+    """Codex CP2 finding 1: beside eight earlier turns today's request fits and the larger one does not. The smaller pack is next, so no
+    summary is paid for, nothing can stop the route before the turn is sent, and every earlier turn stays whole."""
+    [today] = _requested(workspace, _long(workspace, GROWN, parts, mode=mode)[0], snapshot, mode)
+    packer, summaries = _long(workspace, _more(GROWN), parts, mode=mode, usable=len(today) + 80)
+    [sent] = _requested(workspace, packer, snapshot, mode)
+    grown, more = packs
+    assert summaries == [] and sent.count(" about pkg/a.py x") == today.count(" about pkg/a.py x") == 8
+    assert more.added_tokens > 0 and grown.legacy_text in sent and more.text not in sent
+    assert packer.memory.manifest["fit_retry"] == "legacy"
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.CHAT, ExecutionMode.AGENT])
+def test_a_smaller_pack_that_does_not_fit_either_still_shortens_the_history(workspace, snapshot, packs, parts, mode):  # noqa: F811
+    [today] = _requested(workspace, _long(workspace, GROWN, parts, mode=mode)[0], snapshot, mode)
+    smaller = len(today) - len(packs[0].text) + len(packs[0].legacy_text)
+    packer, summaries = _long(workspace, _more(GROWN), parts, mode=mode, usable=smaller - 80)
+    [sent] = _requested(workspace, packer, snapshot, mode)
+    assert len(summaries) == 1 and packs[1].legacy_text in sent and packer.memory.manifest["fit_retry"] == "legacy"
+
+
+@pytest.mark.parametrize("mode", [ExecutionMode.CHAT, ExecutionMode.AGENT])
+def test_a_grown_pack_without_added_entries_keeps_its_order(workspace, snapshot, packs, parts, mode):  # noqa: F811
+    """Plan 12.15's own growth is not this change's: there the history is shortened first, as before."""
+    [today] = _requested(workspace, _long(workspace, GROWN, parts, mode=mode)[0], snapshot, mode)
+    packer, summaries = _long(workspace, GROWN, parts, mode=mode, usable=len(today) - 80)
+    [sent] = _requested(workspace, packer, snapshot, mode)
+    assert len(summaries) == 1 and packs[1].text in sent and "fit_retry" not in packer.memory.manifest
 
 
 def test_a_later_requests_retry_keeps_the_rows_and_names_the_smaller_pack(tmp_path, workspace, snapshot, packs, parts):  # noqa: F811

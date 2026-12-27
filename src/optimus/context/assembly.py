@@ -755,12 +755,15 @@ class AttachedTurn:
 
     # --- ContextPacker ---------------------------------------------------------------------------
 
-    def fit(self, build: Callable[[str], str]) -> str | None:
+    def fit(self, build: Callable[[str], str], *, smaller_next: bool = False) -> str | None:
         """The complete request to send, fitted to the route's usable input, or None.
 
         A full-history fallback is only checked. A view is repacked from the same captured snapshot
         to a smaller history budget, at most `max_repacks` times and within the turn's maintenance
-        allowance; the admitted context is unchanged."""
+        allowance; the admitted context is unchanged.
+
+        `smaller_next`: the caller has a smaller pack to try next. For a pack with added one-line entries that comes before a shorter
+        history, whose summary is paid for and can stop the route (Plan 12.22 v2, Codex CP2)."""
         if self.admitted is None or self._view is None:
             raise RuntimeError("fit() before an admitted view")
         estimate, usable = self._attachment.estimate_request, self._attachment.usable_input_tokens
@@ -768,7 +771,7 @@ class AttachedTurn:
         over = estimate(text) - usable
         if over <= 0:
             return text
-        if self._fallback:
+        if self._fallback or (smaller_next and self.memory is not None and self.memory.added_entries()):
             return None
         view = self._view
         for _ in range(self._attachment.max_repacks):

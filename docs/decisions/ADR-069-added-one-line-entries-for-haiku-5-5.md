@@ -25,8 +25,12 @@ ADR-068 lists what these runs do not show. The main limit: they show more of the
 1. Only `anthropic/claude-haiku-5.5` gets the addition, as `extra_signature_tokens: 8192` beside its existing `input_target_usd: "0.012288"`. Every other model keeps ADR-038's budget, and no other entry may set more than 8,192, the most that was measured.
 2. The pack is built as ADR-049 says, then the one-line entries are added. Nothing already picked is dropped or shortened. The whole pack still never passes ADR-049's ceiling, the smaller of 32,768 tokens and a quarter of the model's usable input.
 3. The input target for a whole request rises from USD 0.012288 to USD 0.017408 at the registry's price. That is 8,192 tokens at USD 0.625 per million, or USD 0.00512 more, with every token priced as a cache write.
-4. If the larger request does not fit the model, two steps run before a refusal, both as today. The conversation history is shortened first, which can make a paid summary call. If that is not enough, the smaller pack from the same preparation is tried once. That is the legacy pack of at most 16,384 tokens, which holds less than today's usual pack. Where today's pack has no legacy version to go back to, it is today's pack itself, without the added entries. That happens when nothing had been added to the legacy pack, or when the files the turn must show whole take more than 16,384 tokens by themselves. The record and `/why` name the pack really sent. A larger pack makes both steps somewhat more likely in a long conversation.
-5. The budget policy version changes from `m2c-v1` to `m7-v1`. Records written before the change keep their meaning. In `/why`, one phrase about a later retry now says "that pack's files" instead of "the legacy pack's files".
+4. If the larger request does not fit the model, the smaller pack from the same preparation is tried once, beside the conversation as it stands. Only if that does not fit either is the conversation history shortened, which can make a paid summary call. So the added entries never cost a conversation a summary. A pack without added entries keeps today's order: the history is shortened first, then the smaller pack is tried.
+
+   The smaller pack is the legacy pack of at most 16,384 tokens, which holds less than today's usual pack. Where today's pack has no legacy version to go back to, it is today's pack itself, without the added entries. That happens when nothing had been added to the legacy pack, or when the files the turn must show whole take more than 16,384 tokens by themselves. The record and `/why` name the pack really sent.
+
+   The larger pack makes this step somewhat more likely, but it stays rare: beside the longest history kept whole, the prompt and the search results together must pass about 52,000 bytes.
+5. The budget policy version changes from `m2c-v1` to `m7-v1`. The label is shared, so every model's records and `/why` show the new version, although only Haiku 5.5's budget changes. Records written before the change keep their meaning. In `/why`, one phrase about a later retry now says "that pack's files" instead of "the legacy pack's files".
 
 This record replaces ADR-049's target, policy version and pinned hashes. The rest of ADR-049 stands.
 
@@ -34,9 +38,11 @@ This record replaces ADR-049's target, policy version and pinned hashes. The res
 
 The target is a guide, not a cap. A pack at the ceiling costs about USD 0.0205, as under ADR-049.
 
-In the tests the addition averaged about 8,160 tokens by Optimus's own count. The count runs high, so the addition costs at most USD 0.0041 per model request. That is 8,192 tokens at Haiku 5.5's plain input price of USD 0.50 per million. The plain price applies because the pack comes after the part of the request that is cached, so it is neither written to the cache nor read from it. Item 3's USD 0.00512 is higher because the target prices every token as a cache write.
+In the tests the addition averaged about 8,160 tokens by Optimus's own count. At the full allowance it is estimated to cost USD 0.0041 per model request. That is 8,192 tokens at Haiku 5.5's plain input price of USD 0.50 per million. Optimus's count usually runs high, so the real cost should be lower, but the count is not a proven upper bound. The plain price applies because the pack comes after the part of the request that is cached, so it is neither written to the cache nor read from it. Item 3's USD 0.00512 is higher because the target prices every token as a cache write.
 
-Retries aside, an Agent turn sends the larger pack once. A Chat turn that searches can send it up to five times, so up to about USD 0.02 more for that turn.
+Trying the smaller pack sends no extra request, because the choice is made before anything is sent. Shortening the history can still cost a summary call, when the smaller request does not fit either.
+
+Provider retries aside, an Agent turn sends the larger pack once. A Chat turn that searches can send it up to five times, so up to about USD 0.02 more for that turn.
 
 A launch without Auto runs on Haiku 5.5 unless another model is set, so its turns get the addition. Auto gets it only on turns it gives to Haiku 5.5. Auto's `easy` tier tries its cheapest model first, today GPT-6 Luna, whose pack does not change, and turns to Haiku 5.5 once Luna has stopped in that launch. The addition stays on Haiku 5.5: Auto moves a turn to a stronger model only in Agent mode, after planning has got stuck, and the pack goes only with a turn's first planning request.
 
@@ -59,14 +65,14 @@ The index does not change and is not rebuilt. Removing the one setting restores 
 
 | Option | Trade-off and disposition |
 |---|---|
-| Turn it on for Haiku 5.5 | More of the needed code in each request, for up to USD 0.0041 more per request. Proposed. |
+| Turn it on for Haiku 5.5 | More of the needed code in each request, for an estimated USD 0.0041 more per request at the full allowance. Proposed. |
 | Leave it off | No added cost and no renewed approvals. The measured gain is not used, and the project map plan builds on today's search. |
 | Turn it on for every model | Only Haiku 5.5 was qualified for shipping. The other profile was tested for harm, not chosen. Not proposed. |
 | Raise `input_target_usd` instead | One number instead of two, but it would also change which files today's search picks. That was not tested. Not proposed. |
 
 ## Decision and authority
 
-The size, the form of the addition and the field name are agent-selected values. They are not operator requirements.
+The size, the form of the addition, the order in item 4 and the field name are agent-selected values. They are not operator requirements.
 
 Acceptance covers this budget for Haiku 5.5 and nothing else. It takes effect only on the operator-approved merge of the PR that files it, and only if checkpoint 2's delivery check and live checks pass. Launch approvals, push, PR, merge, Zed checks and paid calls each keep their own release.
 

@@ -1002,7 +1002,7 @@ class _Packer:
         self.memory = memory
         self.dispatched: list[str] = []
 
-    def fit(self, build):
+    def fit(self, build, **_how):
         return build("")
 
     def record_dispatch(self, text, **_where):

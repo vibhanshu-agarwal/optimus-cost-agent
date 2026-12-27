@@ -5,6 +5,7 @@ provider is a stand-in on this machine, so what is compared here is what left, n
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import secrets
@@ -13,31 +14,41 @@ import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, fields, replace
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
+from unittest.mock import patch
 
 from context_engine.dependency_evidence import OperationResult
 from optimus.acp.context_attachment import implementer_role, ordinary_attachment
 from optimus.acp.conversation import ConversationSanitizer, build_conversation_sanitizer_inputs
 from optimus.agent.models import AgentRunRequest
+from optimus.agent.prompts import WORKSPACE_FILES_FOOTER, WORKSPACE_FILES_HEADER
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import InMemoryAgentStateStore
 from optimus.context.assembly import AttachedTurn, ContextAttachment
 from optimus.context.context_budget import BudgetPolicy
 from optimus.context.dependency_turn import DependencyTurn
 from optimus.context.memory_session import MemorySession, MemoryTurn
+from optimus.context.memory_workspace import GatewayIndexStorage
+from optimus.context.project_registry import ProjectRegistration
 from optimus.gateway.route_binding import RoutePolicy
+from optimus.guardrails.file_policy import FilePolicy
 from optimus.runtime.modes import ExecutionMode
 from optimus_model_policy import RegistrySnapshot
 from optimus_model_policy.binding import disclosure_key, trusted_snapshot
 from tools.plan12_memory.m2b_launch import D3_MODEL, StubProvider, loopback_gateway
 from tools.plan12_memory.m2b_paid import OUTPUT_CAP, NoSummaries
 from tools.plan12_memory.m2b_paid import _sha as digest_of
-from tools.plan12_memory.m7_search import Held, OneAnswer, Prepared, Profile, chat_request, dropped, prepare, shown_in
+from tools.plan12_memory.m7_search import Build, Held, OneAnswer, Prepared, Profile, chat_request, dropped, prepare, shown_in
 
+SESSION_PARTS: Final = (MemorySession, FilePolicy, GatewayIndexStorage, ProjectRegistration)
 KINDS: Final = ("named", "dependencies", "agent", "first retry", "later retry")
 NOTE: Final = "org.example:library-0 1.0.0"
+TOO_LARGE: Final = "REQUIRED_WORKSPACE_FILE_TOO_LARGE"
+ANSWERED: Final = ("completed", "PLANNING_ANSWERED")  # Chat, Agent
+_NO_ROOM: Final = ("CHAT_CONTEXT_CAPACITY_EXCEEDED", "CONTEXT_CAPACITY_EXCEEDED")
 
 
 @dataclass(frozen=True)
@@ -45,6 +56,7 @@ class Sent:
     requests: tuple[str, ...]  # whole, and the provider received exactly these
     prepared: Prepared  # as `prepare` gives it, but from the turn that was sent: its text is the whole first request
     retry: str | None  # the smaller pack the product says it sent
+    ended: str  # the run's stop code, or its status when it has none
 
 
 class _Kept:
@@ -121,7 +133,7 @@ class Product:
         )
         client, before = _Kept(self._gateway), len(self._provider.calls)
         self._replies = list(replies)
-        AgentRunner(gateway_client=client, model=D3_MODEL, state_store=InMemoryAgentStateStore()).run(
+        ran = AgentRunner(gateway_client=client, model=D3_MODEL, state_store=InMemoryAgentStateStore()).run(
             AgentRunRequest(run_id="m7", task=task, execution_mode=mode, workspace_root=root),
             context_packer=attached,
             route_binder=route.capture(session_id="m7", turn_seq=1, deliver_notice=lambda _text: True),
@@ -131,20 +143,25 @@ class Product:
         if [call["input_sha256"] for call in self._provider.calls[before:]] != [digest_of(text) for text in requests]:
             raise RuntimeError("the provider did not receive what the runner sent")
         manifest, retry = turn.manifest if requests else {}, turn.manifest.get("fit_retry")
+        shown = attached._contexts[-1] if requests else None  # what the runner took from the turn: Agent checks an edit against it
+        refused = not requests and ran.stop_reason in _NO_ROOM
         return Sent(
             requests,
             Prepared(
                 requests[0] if requests else "",
                 shown_in(manifest),
                 manifest.get("budget", {}).get("tokens", 0),
-                None,
+                None if requests or refused else ran.stop_reason or ran.status.value,
                 turn.manifest.get("retrieval", {}).get("generation"),
                 search.last.ranked,
                 retry is not None,
-                not requests,
+                refused,
                 0.0,
+                {} if shown is None else dict(shown.file_sha256s),
+                frozenset() if shown is None else shown.whole_paths,
             ),
             retry,
+            ran.stop_reason or ran.status.value,
         )
 
 
@@ -156,8 +173,60 @@ def opened() -> Iterator[Product]:
         yield Product(snapshot, secret, gateway, provider)
 
 
+@dataclass(frozen=True)
+class Measured:
+    """The product as it was measured, from its own source tree and beside today's. What it prepares is what delivery has to send."""
+
+    source: Path
+    packages: frozenset[str]
+    classes: SimpleNamespace  # what a session is made of
+    build: Build
+
+    def prepare(self, turn: Any, task: str, profile: Profile, extra: int = 0, held: Held | None = None) -> Prepared:
+        plain = builtins.__import__
+
+        def guarded(name: str, at: Any = None, *how: Any, **more: Any) -> Any:
+            if name.partition(".")[0] in self.packages and str((at or {}).get("__file__")).startswith(str(self.source)):
+                raise RuntimeError(f"the measured code would have used today's {name}")
+            return plain(name, at, *how, **more)
+
+        with patch.object(builtins, "__import__", guarded):
+            return prepare(turn, task, profile, extra, held, build=self.build)
+
+    def request(self, turn: Any, task: str, pack: Prepared, *, results: str = "") -> Prepared:
+        """The same, with the whole request in place of the pack."""
+        nothing = pack.refused or pack.blocked is not None
+        return replace(pack, text="" if nothing else chat_request(turn, task, pack.text, results=results, build=self.build))
+
+
+def measured_product(source: Path) -> Measured:
+    """Loads the product in `source`. Its modules leave `sys.modules` again, so each version only ever meets its own."""
+    packages = frozenset(each.stem for each in source.iterdir())
+
+    def loaded() -> dict[str, Any]:
+        return {name: module for name, module in sys.modules.items() if name.partition(".")[0] in packages}
+
+    todays = loaded()
+    for name in todays:
+        del sys.modules[name]
+    sys.path.insert(0, str(source))
+    try:
+        classes = {each.__name__: getattr(import_module(each.__module__), each.__name__) for each in SESSION_PARTS}
+        build = import_module("optimus.agent.prompts").build_indexed_chat_input
+    finally:
+        sys.path.remove(str(source))
+        its = loaded()
+        for name in its:
+            del sys.modules[name]
+        sys.modules.update(todays)
+    if strange := [name for name, module in its.items() if not str(getattr(module, "__file__", None) or source).startswith(str(source))]:
+        raise RuntimeError(f"not from the measured source: {strange}")
+    return Measured(source, packages, SimpleNamespace(**classes), build)
+
+
 def differences(measured: Prepared, sent: Prepared) -> list[str]:
-    """What is not the same, by name: the whole request, the rows with their file hashes, the size, the index, the ranking or a retry."""
+    """What is not the same, by name: the whole request, the rows with their file hashes, the size, the index, the ranking, a retry, or what
+    an edit is checked against."""
     return [each.name for each in fields(Prepared) if each.name != "total_ms" and getattr(measured, each.name) != getattr(sent, each.name)]
 
 
@@ -172,12 +241,19 @@ def notes(count: int = 400) -> DependencyTurn:
     return turn
 
 
+def _otherwise(expected: Prepared, sent: Sent) -> list[str]:
+    """What the shipped turn did that the measured product does not: the names in `differences`, or more requests than one."""
+    several = ["requests"] if len(sent.requests) > 1 else []
+    return differences(expected, sent.prepared) + several
+
+
 def other_turns(
-    product: Product, session: MemorySession, root: Path, prompts: Sequence[str], frozen: BudgetPolicy
+    product: Product, session: MemorySession, measured: Measured, past: Any, root: Path, prompts: Sequence[str], frozen: BudgetPolicy
 ) -> dict[str, dict[str, Any]]:
-    """The turns the known questions do not cover, each sent as shipped, with the frozen setting written out, and with today's: a file and
-    symbol named, dependency notes beside the pack, an Agent turn, and a request too large at first or only after a search."""
-    found: dict[str, dict[str, Any]] = {kind: {"sent": 0, "stopped": 0, "wrong": []} for kind in KINDS}
+    """The turns the known questions do not cover, each sent as shipped, prepared by the measured product (its session is `past`), and sent
+    with today's pack: a file and symbol named, dependency notes beside the pack, an Agent turn, and a request too large at first or only
+    after a search."""
+    found: dict[str, dict[str, Any]] = {kind: {"sent": 0, "stopped": 0, "ended": {}, "wrong": []} for kind in KINDS}
     estimate, usable = product.shipped.estimate_request, product.shipped.usable_input_tokens
     today = replace(product.shipped, pack_budget=replace(frozen, extra_signatures=0))
     larger = Profile("larger", frozen, usable, estimate)
@@ -193,62 +269,87 @@ def other_turns(
             if kind == "dependencies":
                 turn.dependencies = notes()
             sent = product.send(turn, root, task, held={} if held is None else held, attachment=attachment, **how)
-            found[kind]["sent"] += len(sent.requests)
-            found[kind]["stopped"] += not sent.requests
+            row = found[kind]
+            row["sent"] += len(sent.requests)
+            row["stopped"] += not sent.requests
+            row["ended"][sent.ended] = row["ended"].get(sent.ended, 0) + 1
+            if sent.requests and sent.ended not in ANSWERED:
+                wrong(kind, f"ended {sent.ended}")
             return sent
 
-        def three(kind: str, task: str, **how: Any) -> Sent:
+        def compared(kind: str, task: str, **how: Any) -> Sent:
             held: Held = {}
-            shipped, written_out, before = (
-                send(kind, task, each, held, **how) for each in (None, replace(product.shipped, pack_budget=frozen), today)
-            )
-            if shipped != written_out:
-                wrong(kind, "not the frozen turn")
+            shipped, before = (send(kind, task, each, held, **how) for each in (None, today))
+            turn = past.turn()
+            if kind == "dependencies":
+                turn.dependencies = notes()
+            pack = measured.prepare(turn, task, larger, frozen.extra_signatures, held)
+            expected = measured.request(turn, task, pack)
+            if (
+                kind == "agent"
+            ):  # the planner's own words changed on main after the measurement (#409, #903), so there it is the pack's section
+                same = shipped.prepared.text.count(f"{WORKSPACE_FILES_HEADER}\n{pack.text}\n{WORKSPACE_FILES_FOOTER}\n") == 1
+                expected = replace(expected, text=shipped.prepared.text if same else "")
+            for what in _otherwise(expected, shipped):
+                wrong(kind, f"not as measured: {what}")
+            if before.ended != shipped.ended:
+                wrong(kind, f"today's ended {before.ended}, the shipped one {shipped.ended}")
             for row in dropped(before.prepared, shipped.prepared):
                 wrong(kind, f"dropped {row}")
             return shipped
 
         held: Held = {}
-        packs = {name: prepare(session.turn(), prompt, profile, extra, held) for name, profile, extra in (
+        packs = {name: measured.prepare(past.turn(), prompt, profile, extra, held) for name, profile, extra in (
             ("larger", larger, frozen.extra_signatures), ("without-added", larger, 0), ("legacy", legacy, 0)
         )}  # fmt: skip
-        whole = {name: chat_request(session.turn(), prompt, pack.text) for name, pack in packs.items()}
+        whole = {name: measured.request(past.turn(), prompt, pack) for name, pack in packs.items()}
 
         nameable: dict[str, str] = {}
         for row in packs["larger"].shown:
             if row.symbol:
                 nameable.setdefault(row.path, row.symbol)
         for path, symbol in nameable.items():
-            sent = three("named", f"{prompt}\nLook at `{symbol.split('.')[-1]}` in {path}")
-            if sent.requests:
-                if not any(row.path == path and row.disclosure == "required" for row in sent.prepared.shown):
-                    wrong("named", "the named file is not shown whole")
-                break  # a file too large to show whole stops the turn before it is paid for, today's too or `three` says so
+            sent = compared("named", f"{prompt}\nLook at `{symbol.split('.')[-1]}` in {path}")
+            if sent.ended == TOO_LARGE:  # stopped before it is paid for, as today's and the measured one are or `compared` says so
+                continue
+            if not any(row.path == path and row.disclosure == "required" for row in sent.prepared.shown):
+                wrong("named", "the named file is not shown whole")
+            break
         else:
             wrong("named", "nothing to name")
-        if NOTE not in "".join(three("dependencies", prompt).requests[:1]):
+        if NOTE not in "".join(compared("dependencies", prompt).requests[:1]):
             wrong("dependencies", "the notes are not in the request")
-        three("agent", prompt, mode=ExecutionMode.AGENT)
+        compared("agent", prompt, mode=ExecutionMode.AGENT, replies=("ANSWER: done\n",))
 
-        smaller = max(estimate(whole["without-added"]), estimate(whole["legacy"]))
-        tight = replace(product.shipped, usable_input_tokens=(smaller + estimate(whole["larger"])) // 2)
-        first = send("first retry", prompt, tight, held)
+        smaller = max(estimate(whole["without-added"].text), estimate(whole["legacy"].text))
+        room = (smaller + estimate(whole["larger"].text)) // 2
+        first = send("first retry", prompt, replace(product.shipped, usable_input_tokens=room), held)
+        turn = past.turn()
+        retried = measured.prepare(turn, prompt, replace(larger, usable_input=room), frozen.extra_signatures, held)
+        for what in _otherwise(measured.request(turn, prompt, retried), first):
+            wrong("first retry", f"not as measured: {what}")
         if first.retry not in ("legacy", "without-added"):
             wrong("first retry", "no smaller pack was sent")
-        elif (first.requests, first.prepared.shown, first.prepared.tokens) != (
-            (whole[first.retry],), packs[first.retry].shown, packs[first.retry].tokens
-        ):  # fmt: skip
+        elif first.requests != (whole[first.retry].text,):
             wrong("first retry", "the smaller pack is not the one it is called")
 
+        # what the measured product puts before and after a search's results
+        around = {
+            name: measured.request(past.turn(), prompt, pack, results="<results>").text.split("<results>") for name, pack in packs.items()
+        }
+        start, end = around["larger"]
         search = {"replies": ("SEARCH total",)}
-        second = send("later retry", prompt, None, held, **search).requests[-1]  # with the larger pack; one token less and it is too large
+        large = send("later retry", prompt, None, held, **search)
+        second = large.requests[-1]  # with the larger pack; one token less and it is too large
         later = send("later retry", prompt, replace(product.shipped, usable_input_tokens=estimate(second) - 1), held, **search)
         name = (later.retry or "").removesuffix("-later")
+        if len(large.requests) != 2 or not (second.startswith(start) and second.endswith(end)):
+            wrong("later retry", "not as measured: the request after a search")
         if name == later.retry or name not in ("legacy", "without-added") or len(later.requests) != 2:
             wrong("later retry", "no smaller pack was sent after the search")
-        elif later.requests[0] != whole["larger"] or later.prepared.shown != packs["larger"].shown:
+        elif differences(whole["larger"], later.prepared) != ["retried"]:  # the first request went out with the larger pack
             wrong("later retry", "the first request or its rows are not the larger pack's")
-        elif packs[name].text not in later.requests[1] or packs["larger"].text in later.requests[1]:
+        elif later.requests[1] != second[len(start) : len(second) - len(end)].join(around[name]):
             wrong("later retry", "the smaller pack is not the one it is called")
     return found
 

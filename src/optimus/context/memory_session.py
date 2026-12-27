@@ -959,6 +959,10 @@ class MemoryTurn:
             fallback_text=fallback_text,
         )
 
+    def added_entries(self) -> bool:
+        """Whether this turn's pack holds added one-line entries (Plan 12.22 v2)."""
+        return self.manifest.get("budget", {}).get("added_tokens", 0) > 0
+
     def record_fit_retry(self) -> WorkspaceContextResult | None:
         """Plan 12.15: the grown pack did not fit the route at dispatch, so the smaller pack from the same preparation fitted and is used.
         The manifest becomes that pack's (its rows, tokens and its name, body-free, for /why), and its context is returned so the

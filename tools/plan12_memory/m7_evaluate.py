@@ -27,9 +27,10 @@ import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import Any, Final, Protocol
 from unittest.mock import patch
 
@@ -37,8 +38,7 @@ from context_engine.code_index import parse_file, path_id
 from context_engine.retrieval import Ranked
 from optimus.context.context_budget import BudgetPolicy, legacy_budget
 from optimus.context.memory_session import MemorySession
-from optimus.context.memory_workspace import FastembedEmbedder, GatewayIndexStorage
-from optimus.context.project_registry import ProjectRegistration
+from optimus.context.memory_workspace import FastembedEmbedder
 from optimus.context.shipped_policy import attachment_limits
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
 from optimus_model_policy.binding import trusted_snapshot
@@ -48,9 +48,19 @@ from tools.plan12_memory.contracts import GoldenCase
 from tools.plan12_memory.m1_evaluate import CachedEmbedder, materialize, meets, parse_evidence
 from tools.plan12_memory.m1_scale import _note
 from tools.plan12_memory.m2b_evaluate import RESUME_SECONDS
-from tools.plan12_memory.m7_delivery import Product, differences, moved_by_upgrade, opened, other_turns, side
+from tools.plan12_memory.m7_delivery import (
+    SESSION_PARTS,
+    Measured,
+    Product,
+    differences,
+    measured_product,
+    moved_by_upgrade,
+    opened,
+    other_turns,
+    side,
+)
 from tools.plan12_memory.m7_probe import digest
-from tools.plan12_memory.m7_search import FUSED_DEPTH, Held, Prepared, Profile, chat_request, dropped, explicit, prepare
+from tools.plan12_memory.m7_search import FUSED_DEPTH, Held, Prepared, Profile, dropped, explicit, prepare
 
 PLAN: Final = "2026-12-25-plan-12-22-memory-m7-probe-and-search-implementation_v2.md"
 MODEL: Final = "anthropic/claude-haiku-5.5"
@@ -347,7 +357,9 @@ class Tree:
     root: Path
     storage: Any
     epoch: int
-    session: Callable[..., MemorySession]  # a new one, as a launch makes it; `timed` leaves out the vector cache
+    session: Callable[
+        ..., MemorySession
+    ]  # a new one, as a launch makes it; `timed` leaves out the vector cache, `parts` are another version's
 
 
 class Bench(Protocol):
@@ -360,6 +372,7 @@ class Bench(Protocol):
 
 class Shipping(Bench, Protocol):
     product: Product
+    measured: Measured
 
 
 Rows = dict[str, dict[str, dict[str, dict[str, Any]]]]  # by profile, setup and question
@@ -368,9 +381,9 @@ COLD_STARTS: Final = 5
 OTHER_PROMPTS: Final = 5  # of the timing prompts, in each repository, for every kind of turn the questions do not cover
 
 
-def _ready(tree: Tree, profile: Profile, *, timed: bool = False) -> MemorySession:
+def _ready(tree: Tree, profile: Profile, **how: Any) -> MemorySession:
     """A session past its first turn: that one asks for the file list and goes without it."""
-    session = tree.session(timed=timed)
+    session = tree.session(**how)
     prepare(session.turn(), "warm up", profile)
     if not session.wait_for_catalogue(120):
         raise RuntimeError(f"the file list of {tree.repo} was not read in time")
@@ -402,7 +415,7 @@ def _by_tree(bench: Bench, cases: Sequence[Case]) -> Iterator[tuple[Tree, list[C
         yield bench.tree(repo, snapshot or None), group
 
 
-Ship = Callable[[Case, Tree, MemorySession, Held, Prepared], Prepared]
+Ship = Callable[[Case, Tree, MemorySession, Held], Prepared]
 
 
 def _ask(
@@ -420,7 +433,7 @@ def _ask(
             for key, profile in bench.profiles.items():
                 both = {name: prepare(session.turn(), case.task, profile, extra, held) for name, extra in SETUPS.items()}
                 if ship is not None and key == "haiku":
-                    both["E"] = ship(case, tree, session, held, both["E"])
+                    both["E"] = ship(case, tree, session, held)
                 for name, prepared in both.items():
                     rows[key][name][case.case_id] = _row(case, prepared, tree)
                 if not both["E"].retried:  # the smaller pack that is sent then may show less, and is scored on what it shows
@@ -691,16 +704,24 @@ def confirm(bench: Bench, open_keys: Callable[[], Sequence[Case]], *, prompts: M
 def deliver(
     bench: Shipping, cases: Sequence[Case], *, prompts: Mapping[str, Sequence[str]], earlier: Rows | None, upgrade: Sequence[str]
 ) -> dict[str, Any]:
-    """The marks once more, on what the shipped product really sends, and that this is the frozen setting: the same bytes, rows, file hashes
-    and retries. `earlier` is the screening's rows, for what moved since; rankings can move with the store (#944), so that is not judged."""
+    """The marks once more, on what the shipped product really sends, and that this is what the measured product prepares from its own source
+    on the same answer of the store: the same bytes, rows, file hashes and retries. `earlier` is the screening's rows, for what moved since; rankings can move with the store (#944), so that is not judged."""
     if bench.profiles["haiku"].budget != FROZEN:
         raise Refused("refused: the shipped budget is not the frozen one")
     otherwise: list[str] = []
+    haiku, measured, at = bench.profiles["haiku"], bench.measured, dict[int, Any]()
 
-    def ship(case: Case, tree: Tree, session: MemorySession, held: Held, measured: Prepared) -> Prepared:
+    def past(tree: Tree) -> Any:
+        if id(tree) not in at:
+            at.clear()  # its index line has moved on
+            at[id(tree)] = _ready(tree, haiku, parts=measured.classes)
+        return at[id(tree)]
+
+    def ship(case: Case, tree: Tree, session: MemorySession, held: Held) -> Prepared:
+        turn = past(tree).turn()
+        expected = measured.request(turn, case.task, measured.prepare(turn, case.task, haiku, FROZEN.extra_signatures, held))
         sent = bench.product.send(session.turn(), tree.root, case.task, held=held).prepared
-        request = "" if measured.refused else chat_request(session.turn(), case.task, measured.text)
-        if wrong := differences(replace(measured, text=request), sent):
+        if wrong := differences(expected, sent):
             otherwise.append(f"{case.case_id}: {', '.join(wrong)}")
         return sent
 
@@ -708,7 +729,9 @@ def deliver(
     others = {}
     for repo in REPOSITORIES:
         tree = bench.tree(repo)
-        others[repo] = other_turns(bench.product, _ready(tree, bench.profiles["haiku"]), tree.root, prompts[repo][:OTHER_PROMPTS], FROZEN)
+        others[repo] = other_turns(
+            bench.product, _ready(tree, haiku), measured, past(tree), tree.root, prompts[repo][:OTHER_PROMPTS], FROZEN
+        )
     result = _compare("screen", cases, asked, _resources(bench, prompts))
     for name, found in (
         ("questions not sent as frozen", len(otherwise)),
@@ -847,6 +870,7 @@ def check_set(manifest: Mapping[str, Any], name: str, repository: Path) -> list[
 # --- the real stack ---------------------------------------------------------------------------------------------------------
 
 PARSER: Final = "m7-eval"
+TODAY: Final = SimpleNamespace(**{each.__name__: each for each in SESSION_PARTS})
 OWN: Final = "p1222-"  # every container and volume a run makes, and may remove, starts with this
 PROMPTS: Final = 20
 BUILD_ROUNDS: Final = 10
@@ -893,7 +917,8 @@ def _lay_out(manifest: Mapping[str, Any], repo: str, snapshot: str, repository: 
 class Stack:
     """The released Redis, a real Gateway in front of it, and one index line per repository, moved from tree to tree as a branch moves."""
 
-    product: Product  # only the delivery phase opens one
+    product: Product  # only the delivery phase opens these two
+    measured: Measured
 
     def __init__(self, manifest: Mapping[str, Any], repository: Path, cleanup: ExitStack) -> None:
         config = manifest["stack"]
@@ -929,12 +954,12 @@ class Stack:
         self.trees: list[dict[str, Any]] = []
         self.sampled: list[dict[str, float]] = []
 
-    def _session(self, repo: str, root: Path, *, timed: bool = False) -> MemorySession:
+    def _session(self, repo: str, root: Path, *, timed: bool = False, parts: Any = TODAY) -> MemorySession:
         embedder: Any = self._raw if timed else self._cached
-        session = MemorySession(
-            policy=FilePolicy(root),
-            registration=ProjectRegistration(f"m7-{repo}", 1, f"git:m7-{repo}", str(root), created=False),
-            storage_for=lambda scope: GatewayIndexStorage(self._settings, scope=scope),
+        session = parts.MemorySession(
+            policy=parts.FilePolicy(root),
+            registration=parts.ProjectRegistration(f"m7-{repo}", 1, f"git:m7-{repo}", str(root), created=False),
+            storage_for=lambda scope: parts.GatewayIndexStorage(self._settings, scope=scope),
             embedder_for=lambda: embedder,
             embedding_identity=embedder.identity,
             parser_version=PARSER,
@@ -1091,6 +1116,10 @@ def measure(phase: str, manifest: dict[str, Any], repository: Path) -> dict[str,
             elif phase == "delivery":
                 attempt["src_changed_since_frozen"] = changed_since_frozen(manifest, repository)
                 attempt["upgrade"] = upgrade = stack.upgraded(spent[0], timing_prompts(spent)[spent[0].repo][:OTHER_PROMPTS])
+                attempt["measured_src"] = tree = manifest["frozen"]["code"]["src"]
+                source = repository / manifest["work_dir"] / "measured"
+                materialize(repository, tree.removeprefix("hex:"), source, branch="measured")
+                stack.measured = measured_product(source)
                 stack.product = cleanup.enter_context(opened())
                 complete = [row for row in _report(screened)["attempts"] if (row["phase"], row["state"]) == ("screen", "complete")]
                 earlier = complete[-1]["result"]["rows"] if complete else None

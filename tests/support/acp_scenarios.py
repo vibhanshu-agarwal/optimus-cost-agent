@@ -41,8 +41,9 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
                    because a longer pack moves a line to a later page (Plan 12.22 v2)  (optional),
       "chat_models": [label, ...]  one label per chat call in the turn: equal labels mean the same model, different
                      labels different models; "auto" is the model the turn's "Auto: <tier> → <model>" line names, and
-                     "escalated" the one its "Auto: escalating to <model>:" line names (no model id is written here;
-                     models are configuration)  (optional),
+                     "escalated" the one its "Auto: escalating to <model>:" line names, and "added_entries" the one
+                     the registry gives added one-line entries (Plan 12.22; no model id is written here; models are
+                     configuration)  (optional),
       "trace": [{"message": text, "data": {key: value}}]  rows Optimus's own debug trace must hold during the turn,
                each with at least those data values  (optional),
       "no_trace": [message, ...]  debug-trace messages no row of this turn may carry (optional; Plan 12.17 A1's
@@ -61,6 +62,8 @@ import re
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from optimus_model_policy.binding import trusted_snapshot
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
 SCENARIO_DIR = FIXTURE / "scenarios"
@@ -114,8 +117,15 @@ def load(name: str) -> dict[str, Any]:
 NAMED_MODELS = {"auto": re.compile(r"Auto: \w+ → (\S+)"), "escalated": re.compile(r"Auto: escalating to (\S+): ")}
 
 
+ADDED_ENTRIES = "added_entries"
+
+
 def named_model(text: str, label: str) -> str | None:
-    """The model the agent's text names for a reserved chat_models label, with markdown escapes removed."""
+    """The model a reserved chat_models label means: the one the registry gives added entries, or the one the agent's text names, with
+    markdown escapes removed."""
+    if label == ADDED_ENTRIES:
+        models = trusted_snapshot().policy.models
+        return next(name for name, entry in models.items() if entry.context_budget and entry.context_budget.extra_signature_tokens)
     match = NAMED_MODELS[label].search(text.replace("\\", ""))
     return None if match is None else match.group(1)
 

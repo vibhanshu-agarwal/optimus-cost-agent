@@ -7,10 +7,13 @@ import json
 
 import pytest
 
+from optimus.context.shipped_policy import attachment_limits
+from optimus_model_policy.binding import trusted_snapshot
 from tests.support.acp_scenarios import (
     FIXTURE,
     SCENARIO_DIR,
     SCENARIOS,
+    _stub_module,
     expected_files,
     load,
     named_model,
@@ -90,6 +93,13 @@ def _broken(change) -> dict:
         pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(colour="red"), "unknown key", id="unknown-reply-key"),
         pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(status=500), "an error reply none", id="error-reply-with-content"),
         pytest.param(lambda s: s["stub"].update(A={"systemone": [{"tier": "hard"}]}), "tier must be one of", id="unknown-tier"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={}), "holds maps", id="holds-nothing"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={"(": [1, 1]}), "holds maps", id="holds-a-broken-regex"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={"x": 1}), "holds maps", id="holds-a-bare-number"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={"x": [2, 1]}), "holds maps", id="holds-an-empty-range"),
+        pytest.param(
+            lambda s: s["stub"].update(C={"systemone": [{"tier": "easy", "holds": {"x": [1, 1]}}]}), "unknown key", id="holds-on-systemone"
+        ),
         pytest.param(
             lambda s: s["steps"][0]["expect"].update(stopp=s["steps"][0]["expect"].pop("stop")),
             "expect needs calls",
@@ -344,3 +354,17 @@ def test_a_malformed_write_or_absent_trace_is_refused(change, why) -> None:
     change(scenario)
     problems = scenario_problems("x", scenario)
     assert any(why in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("content", ["one\ntwo [s:A]\ntwo", [{"type": "text", "text": "one"}, {"type": "text", "text": "two [s:A]\ntwo"}]])
+def test_the_stub_counts_what_a_request_holds_and_names_only_what_is_wrong(content: object) -> None:
+    """Codex CP2 finding 5 (Plan 12.22): a request without the evidence it should carry was answered like any other."""
+    stub, payload = _stub_module(), {"messages": [{"role": "system", "content": "two"}, {"role": "user", "content": content}]}
+    assert stub.miscounted({"content": "hi"}, payload) == {}
+    assert stub.miscounted({"holds": {"^two": [2, 2], "^one$": [1, 1], "three": [0, 0]}}, payload) == {}
+    assert stub.miscounted({"holds": {"^two$": [2, 3], "^one$": [0, 0], "three": [0, 0]}}, payload) == {"^two$": 1, "^one$": 1}
+
+
+def test_the_label_for_added_entries_is_the_model_the_registry_gives_them() -> None:
+    model = named_model("no model is named here", "added_entries")
+    assert model is not None and attachment_limits(trusted_snapshot(), model).pack_budget.extra_signatures > 0
