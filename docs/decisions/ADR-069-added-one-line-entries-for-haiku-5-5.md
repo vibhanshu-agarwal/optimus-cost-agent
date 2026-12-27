@@ -1,0 +1,73 @@
+# ADR-069: Haiku 5.5's context pack gains up to 8,192 tokens of one-line entries
+
+**Status.** Proposed. Draft for the operator's decision; not accepted and not in force.
+
+**Date.** 2026-12-27.
+
+**Decider.** The operator.
+
+## Context and evidence
+
+[ADR-049](ADR-049-model-aware-context-budget-for-haiku-5-5.md) gives one registry entry, `anthropic/claude-haiku-5.5`, a pack budget above [ADR-038](ADR-038-context-index-retrieval-tools-and-caching.md)'s 16,384 tokens, and says that changing its target needs a qualification and a new launch approval. [ADR-068](ADR-068-memory-m7-search-successor-plan.md) set the test for one change, Plan 12.22 v2 ([#940](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/940)): keep everything today's search picks and add up to 8,192 tokens of one-line entries, each naming a function, class or file without its code.
+
+It passed every mark. The runs are attempts 4 to 6 of [search.json](../../reports/plan12-memory-m7/search.json):
+
+| Run | Needed items shown | Lost |
+|---|---|---|
+| 99 known questions | +10.05 points | None |
+| 60 sealed questions, opened once by Fable 5.2 | +15.14 points, lower bound +10.28 | None |
+| Peak memory, 20 known prompts per project | +3.0 MiB of the 192 allowed | Not measured |
+
+ADR-068 lists what these runs do not show. The main limit: they show more of the needed code in the request, not better answers.
+
+## Decision
+
+1. Only `anthropic/claude-haiku-5.5` gets the addition, as `extra_signature_tokens: 8192` beside its existing `input_target_usd: "0.012288"`. Every other model keeps ADR-038's budget, and no other entry may set more than 8,192, the most that was measured.
+2. The pack is built as ADR-049 says, then the one-line entries are added. Nothing already picked is dropped or shortened. The whole pack still never passes ADR-049's ceiling, the smaller of 32,768 tokens and a quarter of the model's usable input.
+3. The input target for a whole request rises from USD 0.012288 to USD 0.017408 at the registry's price. That is 8,192 tokens at USD 0.625 per million, or USD 0.00512 more, with every token priced as a cache write.
+4. If the larger request does not fit the model, the smaller pack from the same preparation is tried once before refusing, as today. The record and `/why` name the pack really sent: the legacy pack, or the pack without the added entries.
+5. The budget policy version changes from `m2c-v1` to `m7-v1`. Records written before the change still read as they did.
+
+This record replaces ADR-049's target, policy version and pinned hashes. The rest of ADR-049 stands.
+
+## Cost
+
+The target is a guide, not a cap. A pack at the ceiling costs about USD 0.0205, as under ADR-049.
+
+In the tests the addition averaged about 8,160 tokens by Optimus's own count. The count runs high, so the evaluator prices it at no more than USD 0.0041 per model request. An Agent turn sends the larger pack once. A Chat turn that searches can send it up to five times, so up to about USD 0.02 more for that turn. Cached reuse costs less.
+
+Auto is affected too, because Haiku 5.5 is its `easy` model. If Auto escalates during such a turn, the pack goes along to the stronger model at that model's price. That is already so under ADR-049; the addition makes that pack larger.
+
+## Effect on launch approvals
+
+The registry's identity changes, so **every existing launch approval stops matching and must be renewed once**, the operator's own included.
+
+| Composition | Before | After |
+|---|---|---|
+| Shipped and attached | `hex:25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740` | `hex:2b96b0f4807870f4777f3fa2bc219d74af824dfcd19fa5f3fb1cff8eab918997` |
+| Auto | `hex:1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a` | `hex:05bec5d695ce34b84d5bdbac7666ae04813d94b7b3e250b0cc62b2581759d75d` |
+
+Two test-only profiles move with them: qualification to `hex:50eb41d4cf8fbe5d65560c8d98532abe4d4ab04ed21c24d17ad90fb11b257173` and evaluation to `hex:a029d1a79bfa8ed826f0cb6cb938ab019f19e231a1205740f17e847721a499c1`.
+
+A Gateway that was started before the change refuses requests, at no charge, until it is stopped and started again.
+
+The index does not change and is not rebuilt. Removing the one setting restores the earlier registry identity and pack, which is the way back.
+
+## Options and trade-offs
+
+| Option | Trade-off and disposition |
+|---|---|
+| Turn it on for Haiku 5.5 | More of the needed code in each request, for up to USD 0.0041 more per request. Proposed. |
+| Leave it off | No added cost and no renewed approvals. The measured gain is not used, and the project map plan builds on today's search. |
+| Turn it on for every model | Only Haiku 5.5 was qualified for shipping. The other profile was tested for harm, not chosen. Not proposed. |
+| Raise `input_target_usd` instead | One number instead of two, but it would also change which files today's search picks. That was not tested. Not proposed. |
+
+## Decision and authority
+
+The size, the form of the addition and the field name are agent-selected values. They are not operator requirements.
+
+Acceptance covers this budget for Haiku 5.5 and nothing else. It takes effect only on the operator-approved merge of the PR that files it, and only if checkpoint 2's delivery check and live checks pass. Launch approvals, push, PR, merge, Zed checks and paid calls each keep their own release.
+
+## Open items
+
+1. **Session export.** Extend ADR-067's owed Claude export to cover the acceptance, verify the quoted words, and register them in the decision index.
