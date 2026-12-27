@@ -147,6 +147,7 @@ function heldTarget(stepIndex) {
 
 // Plan 12.16 Task 5: values a step captured from its text ("capture"), filled into later prompts as {{name}}.
 const captured = Object.create(null); // no prototype: {{constructor}} is not a captured name
+const pad = (text, size = 0) => text + " .".repeat(Math.max(0, Math.ceil((size - text.length) / 2))); // Plan 12.22 v2
 const fill = (text) => text.replace(/\{\{([a-z_]{1,32})\}\}/g, (whole, name) => captured[name] ?? whole);
 
 async function promptStep(handle, step, stepIndex) {
@@ -187,7 +188,7 @@ async function promptStep(handle, step, stepIndex) {
   const heldCount = () => fixtureRows().filter((row) => row.event === "held").length;
   const heldBefore = heldCount(); // before the turn starts, or its own hold could be counted as an earlier one
   const started = Date.now();
-  turn = runtime.startTurn({ handle, text: fill(step.prompt), mode: "prompt", requestId: `${step.id}-${started}`, onPermissionRequest });
+  turn = runtime.startTurn({ handle, text: pad(fill(step.prompt), step.pad_to), mode: "prompt", requestId: `${step.id}-${started}`, onPermissionRequest });
   let ended = false;
   // "in_model_call": cancel only while the stub holds this step's own scripted reply, admitted and not yet delivered
   const target = step.cancel === "in_model_call" ? heldTarget(stepIndex) : null;

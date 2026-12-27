@@ -31,7 +31,7 @@ from tests.unit.acp.test_launch_gate_model_registry import _ENV, _candidate
 from tests.unit.acp.test_operator_registry_override import _run_gateway
 from tests.unit.optimus_gateway.test_main_model_registry import _manifest, started  # noqa: F401 - fixture
 
-STAGED = '    context_budget: {input_target_usd: "0.012288"}\n'
+STAGED = '    context_budget: {input_target_usd: "0.012288", extra_signature_tokens: 8192}\n'
 
 
 def _pre_candidate(tmp_path: Path) -> Path:

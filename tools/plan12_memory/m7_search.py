@@ -7,18 +7,20 @@ fit the model is measured on the pack the product would send instead."""
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from context_engine.retrieval import Ranked, Retrieval, Retriever
 from optimus.agent.prompts import build_indexed_chat_input
+from optimus.context.assembly import STATE_HEADER
 from optimus.context.context_budget import BudgetPolicy
 from optimus.context.memory_session import MemoryTurn, named_symbols
 
 FUSED_DEPTH: Final = 150  # how far down the fused order the reach report looks
 _FULLER: Final = {"signature": 1, "outline": 2, "body": 3, "required": 4}
 
+Build = Callable[..., str]  # a request builder: today's, or the one that was measured with
 Held = dict[tuple[str, tuple[str, ...], tuple[str, ...]], Retrieval]
 
 
@@ -50,6 +52,8 @@ class Prepared:
     retried: bool  # the request did not fit, so the product's smaller pack from the same preparation was sent
     refused: bool  # nor did that one, so nothing was
     total_ms: float
+    files: Mapping[str, str] = field(default_factory=dict)  # the hashes an edit of a shown file is checked against
+    whole: frozenset[str] = frozenset()  # the files shown from first byte to last, which alone may be overwritten
 
 
 class OneAnswer:
@@ -71,14 +75,42 @@ class OneAnswer:
         return self.last
 
 
-def chat_request(turn: MemoryTurn, task: str, text: str) -> str:
-    """A Chat turn's first request, as the runner builds it for a new conversation."""
-    return build_indexed_chat_input(
-        task, workspace_context=text, conversation_envelope="", repo_map=turn.repo_map(), index_results="", tools_enabled=True
+# what a conversation without earlier turns carries; the delivery check compares it with what is really sent
+NO_HISTORY: Final = f"{STATE_HEADER}\nView: exact turns: none; summarized turns: none; omitted turns: none."
+
+
+def chat_request(turn: MemoryTurn, task: str, text: str, *, results: str = "", build: Build = build_indexed_chat_input) -> str:
+    """A Chat turn's request, as the runner builds it for a new conversation: the first, or with `results` one after a search."""
+    notes = turn.dependencies
+    return build(
+        task,
+        workspace_context=text,
+        conversation_envelope=NO_HISTORY,
+        repo_map=turn.repo_map(),
+        index_results=results,
+        tools_enabled=True,
+        dependency_context="" if notes is None else notes.section_text,
+        deps_enabled=notes is not None,
     )
 
 
-def prepare(turn: MemoryTurn, task: str, profile: Profile, extra: int = 0, held: Held | None = None) -> Prepared:
+def shown_in(manifest: Mapping[str, Any]) -> tuple[Shown, ...]:
+    return tuple(
+        Shown(row["path"], row["symbol"] if row["kind"] == "symbol" else None, row["file_hash"], row["disclosure"], row["start_line"])
+        for row in manifest.get("selected", ())
+        if row["disclosure"] != "omitted"
+    )
+
+
+def prepare(
+    turn: MemoryTurn,
+    task: str,
+    profile: Profile,
+    extra: int = 0,
+    held: Held | None = None,
+    *,
+    build: Build = build_indexed_chat_input,
+) -> Prepared:
     """`extra` is what ships at 0. Preparations that share `held` work from one answer of the store."""
     shipped = turn._retriever
     turn._retriever = search = OneAnswer(shipped, {} if held is None else held)  # type: ignore[assignment]
@@ -97,7 +129,7 @@ def prepare(turn: MemoryTurn, task: str, profile: Profile, extra: int = 0, held:
         turn._retriever = shipped
 
     def fits(text: str) -> bool:
-        return profile.estimate(chat_request(turn, task, text)) <= profile.usable_input
+        return profile.estimate(chat_request(turn, task, text, build=build)) <= profile.usable_input
 
     text, blocked = context.text, context.blocking_stop_reason
     retried = refused = False
@@ -106,17 +138,13 @@ def prepare(turn: MemoryTurn, task: str, profile: Profile, extra: int = 0, held:
         refused = not retried
         if retried:
             text = context.fallback_text or ""
-            turn.record_fit_retry()
+            context = turn.record_fit_retry() or context
     total = time.perf_counter() - started
     manifest = turn.manifest if blocked is None else {}
-    shown = tuple(
-        Shown(row["path"], row["symbol"] if row["kind"] == "symbol" else None, row["file_hash"], row["disclosure"], row["start_line"])
-        for row in manifest.get("selected", ())
-        if row["disclosure"] != "omitted" and not refused
-    )
+    nothing = refused or blocked is not None
     return Prepared(
         "" if refused else text,
-        shown,
+        () if refused else shown_in(manifest),
         0 if refused else manifest.get("budget", {}).get("tokens", 0),
         blocked,
         manifest.get("retrieval", {}).get("generation"),
@@ -124,6 +152,8 @@ def prepare(turn: MemoryTurn, task: str, profile: Profile, extra: int = 0, held:
         retried,
         refused,
         round(total * 1000, 3),
+        {} if nothing else dict(context.file_sha256s),
+        frozenset() if nothing else context.whole_paths,
     )
 
 

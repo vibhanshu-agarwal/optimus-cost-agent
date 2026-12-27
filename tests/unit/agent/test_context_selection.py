@@ -587,7 +587,7 @@ class _FakePacker:
         self.where: list[tuple[int | None, int | None]] = []
         self.prepared: list[tuple[int, bool]] = []
 
-    def fit(self, build):
+    def fit(self, build, **_how):
         text = build(self.envelope)
         self.inputs.append(text)
         return None if self.refuse else text
@@ -621,7 +621,7 @@ def test_a_round_whose_request_does_not_fit_is_recorded_as_prepared_and_never_se
     records that preparation under its own round, though nothing is sent for it."""
 
     class SecondRoundTooBig(_FakePacker):
-        def fit(self, build):
+        def fit(self, build, **_how):
             text = build(self.envelope)
             self.inputs.append(text)
             return None if len(self.inputs) >= 2 else text
@@ -713,7 +713,7 @@ def test_a_request_not_fitted_because_the_turn_was_halted_reports_a_halt(tmp_pat
     halted: list[bool] = []
 
     class HaltedWhileFitting(_FakePacker):
-        def fit(self, build):
+        def fit(self, build, **_how):
             halted.append(True)  # the user cancels while the request is being fitted
             return None
 
@@ -857,7 +857,7 @@ class _FitsOnlyTheLegacyPack(_FakePacker):
         super().__init__(envelope)
         self.memory, self.model_id, self.estimate_request, self.usable_input_tokens, self.pack_budget = memory, "m", len, 229_376, None
 
-    def fit(self, build):
+    def fit(self, build, **_how):
         text = build(self.envelope)
         self.inputs.append(text)
         return None if "GROWN-PACK" in text else text
@@ -897,7 +897,7 @@ def test_without_a_fallback_a_request_that_does_not_fit_is_refused_as_before(tmp
 
 
 class _FitsNeitherPack(_FitsOnlyTheLegacyPack):
-    def fit(self, build):
+    def fit(self, build, **_how):
         self.inputs.append(build(self.envelope))
         return None
 
@@ -939,7 +939,7 @@ def test_a_fit_retry_is_recorded_through_the_turn_in_both_modes_even_when_a_halt
     fits = packer.fit
     halted: list[bool] = []
 
-    def fit_then_halt(build):
+    def fit_then_halt(build, **_how):
         fitted = fits(build)
         if fitted is not None and halt_after_fit:
             halted.append(True)
@@ -1018,7 +1018,7 @@ class _ScriptedGateway(_Gateway):
 class _GrownFitsUntilEvidence(_TurnRecordsTheRetry):
     """The grown pack fits the first request; with a search round's evidence added only the legacy pack does."""
 
-    def fit(self, build):
+    def fit(self, build, **_how):
         text = build(self.envelope)
         self.inputs.append(text)
         return None if "GROWN-PACK" in text and "INDEX-EVIDENCE" in text else text

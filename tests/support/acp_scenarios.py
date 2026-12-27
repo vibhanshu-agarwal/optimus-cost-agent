@@ -18,6 +18,8 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
                contain an earlier capture, and each unsuccessful observation is retained in the run evidence,
     "answers": [optionId | "kind:<option kind>"...]  the turn's permission requests, in order; none means it must ask
                none; "kind:allow_once" picks the request's option of that kind (an option id that carries a fresh nonce),
+    "pad_to": characters  (optional): the runner pads the prompt to this length, so that the request nears the model's limit
+               (Plan 12.22 v2),
     "capture": {name: regex}  (optional) the first group of the regex's first match in this turn's text, for later
                steps: a later prompt or expected text may say {{name}} (an id the agent made up, such as an episode id),
     "cancel": "on_permission" | "in_model_call" | "in_dependency_read"  (optional; in_model_call needs exactly one
@@ -42,10 +44,13 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
       "files": {path: text | "<dir>" (for "name/") | null (deleted)}  changes from the previous step,
       "options": [["optionId:kind", ...] per permission request]  (optional),
       "text": a substring, or a list of substrings, of the agent's message text  (optional),
+      "explained": [regex, ...]  on a /why step: each must match on its page or on one the /why steps right before it read,
+                   because a longer pack moves a line to a later page (Plan 12.22 v2)  (optional),
       "chat_models": [label, ...]  one label per chat call in the turn: equal labels mean the same model, different
                      labels different models; "auto" is the model the turn's "Auto: <tier> → <model>" line names, and
-                     "escalated" the one its "Auto: escalating to <model>:" line names (no model id is written here;
-                     models are configuration)  (optional),
+                     "escalated" the one its "Auto: escalating to <model>:" line names, and "added_entries" the one
+                     the registry gives added one-line entries (Plan 12.22; no model id is written here; models are
+                     configuration)  (optional),
       "trace": [{"message": text, "data": {key: value}}]  rows Optimus's own debug trace must hold during the turn,
                each with at least those data values  (optional),
       "no_trace": [message, ...]  debug-trace messages no row of this turn may carry (optional; Plan 12.17 A1's
@@ -62,8 +67,10 @@ import importlib.util
 import json
 import re
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
+
+from optimus_model_policy.binding import trusted_snapshot
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
 SCENARIO_DIR = FIXTURE / "scenarios"
@@ -76,6 +83,7 @@ SCENARIOS = (
     "memory_m5a",
     "memory_m5a_late",
     "memory_m6",
+    "memory_m7",
     "memory_prune",
     "quoted_paths",
     "slash_commands",
@@ -106,11 +114,13 @@ EXPECT_KEYS = (
     "chat_models",
     "trace",
     "no_trace",
+    "explained",
     "background",
     "test_exit",
 )
 TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture", "setup_refusal", "fresh_project"})
 MAX_TIMEOUT_MS = 5_400_000  # 90 minutes: A2's real wait past a 3,590-second run deadline, with margin
+MAX_PADDED = 229_376  # Haiku 5.5's usable input, at a token per byte
 CONTROL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
@@ -131,8 +141,15 @@ def load(name: str) -> dict[str, Any]:
 NAMED_MODELS = {"auto": re.compile(r"Auto: \w+ → (\S+)"), "escalated": re.compile(r"Auto: escalating to (\S+): ")}
 
 
+ADDED_ENTRIES = "added_entries"
+
+
 def named_model(text: str, label: str) -> str | None:
-    """The model the agent's text names for a reserved chat_models label, with markdown escapes removed."""
+    """The model a reserved chat_models label means: the one the registry gives added entries, or the one the agent's text names, with
+    markdown escapes removed."""
+    if label == ADDED_ENTRIES:
+        models = trusted_snapshot().policy.models
+        return next(name for name, entry in models.items() if entry.context_budget and entry.context_budget.extra_signature_tokens)
     match = NAMED_MODELS[label].search(text.replace("\\", ""))
     return None if match is None else match.group(1)
 
@@ -304,6 +321,13 @@ def _workspace_path(path: object) -> bool:
     return all(part not in ("", ".", "..") for part in parts) and parts[0].lower() not in (".git", ".optimus")
 
 
+def _patterns(value: object) -> bool:
+    try:
+        return isinstance(value, list) and bool(value) and all(re.compile(pattern) for pattern in value)
+    except TypeError, re.error:
+        return False
+
+
 def _prompt_problems(
     step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]], *, fixture: dict[str, Any] | None = None
 ) -> list[str]:
@@ -311,7 +335,18 @@ def _prompt_problems(
     expect = step.get("expect")
     if (
         set(step)
-        - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline", "write_before_answer", "until_text"}
+        - {
+            "id",
+            "prompt",
+            "answers",
+            "cancel",
+            "expect",
+            "capture",
+            "answer_after_run_deadline",
+            "write_before_answer",
+            "until_text",
+            "pad_to",
+        }
         or not isinstance(step.get("prompt"), str)
         or not isinstance(expect, dict)
     ):
@@ -323,6 +358,8 @@ def _prompt_problems(
         problems.append(f"cancel is one of {CANCELS}, and a cancelled turn scripts no answers")
     if step.get("cancel") == "in_dependency_read" and (fixture is None or not {"hold", "hold_open_seconds"} & set(fixture)):
         problems.append("an in_dependency_read cancel needs the scenario's fixture to hold a request")
+    if "pad_to" in step and not (type(step["pad_to"]) is int and 0 < step["pad_to"] <= MAX_PADDED):
+        problems.append(f"pad_to is a whole number of characters up to {MAX_PADDED}")
     if "answer_after_run_deadline" in step:
         after = step["answer_after_run_deadline"]
         if not (type(after) in (int, float) and 0 < after <= 60) or not step.get("answers") or fixture is None:
@@ -354,6 +391,8 @@ def _prompt_problems(
     text = expect.get("text", "")
     if not (isinstance(text, str) or (isinstance(text, list) and text and all(isinstance(t, str) and t for t in text))):
         problems.append("text is a string or a non-empty list of strings")
+    if "explained" in expect and not (step["prompt"].startswith("/why") and _patterns(expect["explained"])):
+        problems.append("explained is a non-empty list of regexes on a /why step")
     trace = expect.get("trace", [])
     if not (
         isinstance(trace, list)
@@ -430,9 +469,20 @@ def _prompt_problems(
     return problems
 
 
+def unexplained(steps: list[dict[str, Any]], ran: dict[str, dict[str, Any]], index: int) -> list[str]:
+    """Step `index`'s "explained" patterns that no page matches: its own text, or that of the /why steps right before it."""
+    pages: list[str] = []
+    for step in reversed(steps[: index + 1]):
+        if not step.get("prompt", "").startswith("/why"):
+            break
+        pages.append(ran[step["id"]]["text"])
+    return [pattern for pattern in steps[index]["expect"]["explained"] if not re.search(pattern, "\n".join(pages))]
+
+
 def expected_files(scenario: dict[str, Any], seed: dict[str, str], index: int) -> dict[str, Any]:
     """The workspace expected after step `index`: the seed with every step's file changes applied in order."""
-    files: dict[str, Any] = dict(seed)
+    folders = {f"{folder.as_posix()}/": DIR for path in seed for folder in PurePosixPath(path).parents if folder.name}
+    files: dict[str, Any] = {**folders, **seed}
     for step in scenario["steps"][: index + 1]:
         for path, text in step.get("expect", {}).get("files", {}).items():
             if text is None:

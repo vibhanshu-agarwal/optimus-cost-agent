@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
-from hypothesis import given, settings
+import pytest
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from optimus.agent import directives, planning_loop
@@ -82,13 +84,62 @@ def test_main_s_grammar_reads_every_plan_as_main():
 _PIECES = st.sampled_from([*"READWITEDabc. /\t\n\r#<=>-:", "READ ", "WRITE ", "EDIT ", "base_sha256=", "<<<<<<< OLD", "\x0b"])
 
 
-@settings(max_examples=300, deadline=None)
-@given(st.lists(_PIECES, max_size=30).map("".join))
-def test_a_plan_without_a_quote_reads_the_same_under_both_grammars(text):
-    def outcome(quoted_paths: bool) -> object:
-        try:
-            return directives.parse_agent_plan(text, quoted_paths=quoted_paths)
-        except directives.AgentDirectiveParseError as exc:
-            return (type(exc), str(exc))
+def _plan_outcome(text: str, *, quoted_paths: bool) -> object:
+    try:
+        return directives.parse_agent_plan(text, quoted_paths=quoted_paths)
+    except directives.AgentDirectiveParseError as exc:
+        return (type(exc), str(exc))
 
-    assert outcome(True) == outcome(False)
+
+def _assert_plan_grammar_parity(text: str) -> None:
+    replay = directives._MAIN_GRAMMAR  # noqa: SLF001 - compare against the replay grammar
+    no_write_base = r"((?!))?[ \t]*$"
+    assert replay.write_header.pattern.endswith(no_write_base)
+    write_header = re.compile(
+        replay.write_header.pattern.removesuffix(no_write_base) + r"(?:[ \t]+base_sha256=(\S*))?[ \t]*$",
+        replay.write_header.flags,
+    )
+    current = _plan_outcome(text, quoted_paths=True)
+    # #258 added a base token to WRITE headers. Extend only that matcher and let
+    # replay decide which lines are headers, which are body content, and what fails.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(directives, "_MAIN_GRAMMAR", replace(replay, write_header=write_header))
+        expected = _plan_outcome(text, quoted_paths=False)
+    assert current == expected
+
+
+_SHA256 = "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("text", "current", "replay"),
+    [
+        pytest.param(
+            "WRITE READ base_sha256=",
+            (directives.AgentDirectiveParseError, "malformed WRITE base_sha256"),
+            (directives.AgentDirectiveParseError, "no valid agent directives"),
+            id="malformed-write-base",
+        ),
+        pytest.param(
+            f"READ before.py\r\n- WRITE\tfile.py\tbase_sha256={_SHA256}\r\nx = 1\r\nREAD after.py",
+            directives.AgentPlanDirectives(("before.py", "after.py"), directives.AgentWriteDirective("file.py", "x = 1\r\n", _SHA256), ()),
+            directives.AgentPlanDirectives(("before.py", "after.py"), None, ()),
+            id="valid-write-base",
+        ),
+    ],
+)
+def test_write_base_is_the_intended_grammar_difference(text, current, replay):
+    assert _plan_outcome(text, quoted_paths=True) == current
+    assert _plan_outcome(text, quoted_paths=False) == replay
+    _assert_plan_grammar_parity(text)
+
+
+@settings(max_examples=300, deadline=None)
+@example("WRITE file.py\nx = 1\n")
+@example("READ before.py\nWRITE file.py base_sha256=absent trailing\n")
+@example("WRITE file.py\nWRITE other.py base_sha256=\nx = 1\n")
+@example("EDIT file.py base_sha256=\n")
+@example("WRITE file.py base_sha256=absent\nx = 1\nWRITE other.py\ny = 2\n")
+@given(st.lists(_PIECES, max_size=30).map("".join))
+def test_a_plan_without_a_quote_reads_the_same_except_for_write_bases(text):
+    _assert_plan_grammar_parity(text)

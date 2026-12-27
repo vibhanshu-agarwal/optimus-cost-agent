@@ -43,7 +43,7 @@ from tests.unit.acp.test_local_infra_model_registry import _spawned_args
 from tests.unit.acp.test_operator_registry_override import LUNA_OVERRIDE, _run_gateway, _write_override
 from tests.unit.optimus_gateway.test_main_model_registry import _manifest, started  # noqa: F401 - fixture
 
-AUTO_HASH = "1f71fe07526190f60adb50c24d847fa09015f5a99624a252322797b38c80529a"  # pragma: allowlist secret - registry identity (CA2), not a credential
+AUTO_HASH = "05bec5d695ce34b84d5bdbac7666ae04813d94b7b3e250b0cc62b2581759d75d"  # pragma: allowlist secret - registry identity (CA2), not a credential
 _BASE = {
     "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
     "OPTIMUS_API_KEY": "test-key",  # pragma: allowlist secret - synthetic test fixture
@@ -96,7 +96,7 @@ def test_auto_is_never_a_model_id() -> None:
 def test_the_auto_composition_is_defaults_then_overlay_then_override(tmp_path: Path) -> None:
     use_operator_override(None)
     snapshot = auto_snapshot()
-    assert snapshot is not None and snapshot.effective_hash == AUTO_HASH  # the hash the operator approved (CA2)
+    assert snapshot is not None and snapshot.effective_hash == AUTO_HASH  # Plan 12.22 v2; ADR-069
     assert select_eligible_models(snapshot, Role.CLASSIFIER) == ("typesafe/jev-1.14",)
     path = _write_override(tmp_path / "config")
     use_operator_override(path)

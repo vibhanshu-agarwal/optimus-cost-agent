@@ -2386,14 +2386,9 @@ class AgentRunner:
             if context_packer is None:
                 chat_input = build(request.conversation_envelope)
             else:
-                fitted = context_packer.fit(build)
-                fallback = workspace_context.fallback_text
-                if (
-                    fitted is None
-                    and fallback is not None
-                    and context_text != fallback
-                    and not (halt_requested is not None and halt_requested())
-                ):
+                fallback = workspace_context.fallback_text if context_text != workspace_context.fallback_text else None
+                fitted = context_packer.fit(build, smaller_next=fallback is not None)
+                if fitted is None and fallback is not None and not (halt_requested is not None and halt_requested()):
                     # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
                     # preparation, once, before refusing. It sends no extra request.
                     context_text = fallback
