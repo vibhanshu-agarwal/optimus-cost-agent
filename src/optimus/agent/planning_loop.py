@@ -2158,9 +2158,9 @@ class _PlanningIterationRunner:
             # An attached turn: files and evidence grow every round, so each complete request is
             # fitted to the route's usable input, repacking the history view when needed (Plan 12.2
             # Task 9). Nothing that does not fit is sent.
-            fitted = self._context_packer.fit(build)
-            fallback = self._initial_workspace_fallback
-            if fitted is None and planning_turn == 1 and fallback is not None and not self._halt_requested():
+            fallback = self._initial_workspace_fallback if planning_turn == 1 else None
+            fitted = self._context_packer.fit(build, smaller_next=fallback is not None)
+            if fitted is None and fallback is not None and not self._halt_requested():
                 # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
                 # preparation, once, before refusing; build() reads it at call time. It sends no extra request.
                 self._initial_workspace_context, self._initial_workspace_fallback = fallback, None

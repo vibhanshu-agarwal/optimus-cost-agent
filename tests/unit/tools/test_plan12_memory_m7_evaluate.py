@@ -21,7 +21,6 @@ from context_engine.retrieval import Hit, Ranked
 from optimus.context import memory_session
 from optimus.context.context_budget import BudgetPolicy
 from optimus.context.memory_session import MemorySession
-from optimus.context.project_registry import ProjectRegistration
 from optimus.guardrails.file_policy import FilePolicy
 from tools.doc_paths import doc_path
 from tools.plan12_memory import m1_scale, m7_evaluate, m7_search
@@ -98,10 +97,10 @@ TASK = "why is the total discount wrong for a cart"
 # --- through the session and the packer -----------------------------------------------------------------------------------
 
 
-def _session(root: Path, index: Index) -> MemorySession:
-    return MemorySession(
-        policy=FilePolicy(root),
-        registration=ProjectRegistration("p", 1, "git:p", str(root), created=False),
+def _session(root: Path, index: Index, parts: Any = m7_evaluate.TODAY) -> MemorySession:
+    return parts.MemorySession(
+        policy=parts.FilePolicy(root),
+        registration=parts.ProjectRegistration("p", 1, "git:p", str(root), created=False),
         storage_for=lambda scope: index,
         embedder_for=lambda: None,
         embedding_identity="e@1",
@@ -505,7 +504,9 @@ class Bench:
 
     def tree(self, repo: str, snapshot: str | None = None) -> m7_evaluate.Tree:
         self.asked.append((repo, snapshot))
-        return m7_evaluate.Tree(repo, self.root, self.index, EPOCH, lambda **_how: _session(self.root, self.index))
+        return m7_evaluate.Tree(
+            repo, self.root, self.index, EPOCH, lambda parts=m7_evaluate.TODAY, **_how: _session(self.root, self.index, parts)
+        )
 
     def peak_mib(self, work: Callable[[], object]) -> float:
         work()
@@ -563,7 +564,7 @@ def test_a_reading_that_fails_beside_the_work_is_not_a_small_peak() -> None:
 
 @pytest.mark.usefixtures("small")
 @pytest.mark.parametrize(
-    "peaks, grew, verdict", [([500.0, 510.0, 900.0, 1092.0], 192.0, "PASS"), ([500.0, 510.0, 900.0, 1092.1], 192.1, "MISS")]
+    "peaks, grew, verdict", [([500.0, 510.0, 900.0, 1092.0], 192.0, "PASS"), ([500.0, 510.0, 900.0, 1092.03125], 192.031, "MISS")]
 )
 def test_memory_alone_is_judged_on_the_highest_peak_of_each_pack(root: Path, peaks: list[float], grew: float, verdict: str) -> None:
     bench = Bench(root)
@@ -806,6 +807,7 @@ def ready(tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     monkeypatch.setattr(m7_evaluate, "Stack", Stack)
     monkeypatch.setattr(m1_scale, "_require_psutil", lambda: None)
+    monkeypatch.setattr(m7_evaluate, "uncommitted", lambda _repository: "")
     monkeypatch.setattr(m7_evaluate, "CASES", {stage: {"optimus": 2} for stage in ("screen", "confirm")})
     monkeypatch.setattr(m7_evaluate, "SETUPS", {"B": 0, "E": 400})
     cart = [["symbol:src/shop/cart.py::save_cart"], ["symbol:src/shop/pricing.py::list_price"]]

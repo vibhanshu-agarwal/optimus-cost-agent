@@ -5,7 +5,8 @@ gets a hard ceiling C = min(floor(0.25 * usable input), 32,768) and a soft targe
 in estimator tokens, never spend. A possible cache write prices input at CACHE_WRITE_INPUT_MULTIPLIER; there is no read discount. A zero
 price targets C. The pack then chooses min(C, max(V + min(1024, C - V), T)) once it has measured its required text V
 (context_engine.context_pack.chosen_budget), so required evidence wins over the soft target. Plan 12.15: never below the legacy
-budget L, and when V fits L the pack keeps the exact legacy selection and only adds to it (context_pack.assemble_pack).
+budget L, and when V fits L the pack keeps the exact legacy selection and only adds to it (context_pack.assemble_pack). Plan 12.22 v2:
+an entry's `extra_signature_tokens` then adds that many tokens of one-line entries to the finished pack, never past C.
 """
 
 from __future__ import annotations
@@ -14,12 +15,12 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from typing import Any, Final, Literal
 
-from optimus_model_policy.registry import CACHE_WRITE_INPUT_MULTIPLIER
+from optimus_model_policy.registry import CACHE_WRITE_INPUT_MULTIPLIER, MAX_EXTRA_SIGNATURE_TOKENS
 
 PACK_SHARE: Final = Decimal("0.25")  # of the route's usable input, as M1
 LEGACY_MAX_TOKENS: Final = 16_384
 HARD_MAX_TOKENS: Final = 32_768
-POLICY_VERSION: Final = "m2c-v1"  # Plan 12.15: the model-aware pack keeps the legacy selection and only adds
+POLICY_VERSION: Final = "m7-v1"  # Plan 12.22 v2: m2c-v1's pack (Plan 12.15), then added one-line entries where an entry has them
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,11 @@ class BudgetPolicy:
     ceiling: int  # the pack's budget_tokens: legacy's whole budget, or C
     target: int | None  # T; None under legacy
     legacy: int | None = None  # Plan 12.15: L, the floor and anchor a model-aware pack keeps; None under legacy (its ceiling is L)
-    extra_signatures: int = 0  # Plan 12.22 v2: tokens of one-line entries added to the finished pack; no entry sets it, so 0 is what ships
+    extra_signatures: int = 0  # Plan 12.22 v2: tokens of one-line entries added to the finished pack
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.extra_signatures <= MAX_EXTRA_SIGNATURE_TOKENS:
+            raise ValueError(f"added one-line entries take 0 to {MAX_EXTRA_SIGNATURE_TOKENS} tokens")
 
     def record(self) -> dict[str, Any]:
         """The manifest's row. One without added entries stays exactly the row it was."""
@@ -48,13 +53,19 @@ def target_tokens(input_target_usd: Decimal, input_usd_per_million: Decimal, *, 
     return int(Decimal(1_000_000) * input_target_usd / price)
 
 
-def plan_budget(usable_input: int, *, input_target_usd: Decimal | None, input_usd_per_million: Decimal, cache_write: bool) -> BudgetPolicy:
+def plan_budget(
+    usable_input: int,
+    *,
+    input_target_usd: Decimal | None,
+    input_usd_per_million: Decimal,
+    cache_write: bool,
+    extra_signatures: int = 0,
+) -> BudgetPolicy:
     if input_target_usd is None:
         return BudgetPolicy("legacy", legacy_budget(usable_input), None)
     if not input_target_usd.is_finite() or input_target_usd <= 0:
         raise ValueError("context_budget.input_target_usd must be a positive decimal")
     ceiling = min(_share(usable_input), HARD_MAX_TOKENS)
     floor = legacy_budget(usable_input)
-    if input_usd_per_million == 0:
-        return BudgetPolicy("model-aware", ceiling, ceiling, floor)
-    return BudgetPolicy("model-aware", ceiling, target_tokens(input_target_usd, input_usd_per_million, cache_write=cache_write), floor)
+    target = ceiling if input_usd_per_million == 0 else target_tokens(input_target_usd, input_usd_per_million, cache_write=cache_write)
+    return BudgetPolicy("model-aware", ceiling, target, floor, extra_signatures)

@@ -8921,6 +8921,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m7_delivery:side:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.22 delivery): the options one product version's child process reads on its standard input: the manifest, folders of the evaluation, public prompts and the test Redis's own password; never written to a file, a log or the report.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_delivery.py::test_an_upgrade_that_moved_the_index_stops_delivery",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m7_evaluate:Stack.together:logger_export",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.22 evaluation): AST overmatch: this reads the store's memory statistics; nothing is logged.",

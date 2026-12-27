@@ -770,6 +770,35 @@ def test_a_model_aware_pack_shows_its_legacy_floor_and_allowance():
     assert "- pack budget: legacy, ceiling 16384 tokens (policy m2c-v1)" in line and "allowance" not in line
 
 
+ADDED = {
+    "budget_policy_version": "m7-v1",
+    "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 19660, "legacy": 16384, "extra_signatures": 8192},
+}
+
+
+def test_the_room_for_added_entries_and_what_they_used_are_shown():
+    """Plan 12.22 v2: /why gives the room, what was used, and says nothing about either for a turn that had none."""
+    manifest = {"config": ADDED, "budget": {"tokens": 26900, "budget_tokens": 27852, "added_tokens": 7340}}
+    text = _plain(_text(_snapshot(index="used", manifest=manifest)))
+    assert "- index pack: 26900 of 27852 tokens, 7340 of them in added one-line entries" in text
+    assert "legacy floor 16384, added one-line entries up to 8192, allowance 27852 tokens (policy m7-v1)" in text
+    old = {**ADDED, "budget_policy_version": "m2c-v1", "budget_policy": {**ADDED["budget_policy"]}}
+    del old["budget_policy"]["extra_signatures"]
+    before = _plain(_text(_snapshot(index="used", manifest={"config": old, "budget": {"tokens": 1, "budget_tokens": 19660}})))
+    assert "(policy m2c-v1)" in before and "added" not in before
+
+
+def test_a_retry_names_the_pack_that_was_sent():
+    """Codex CP1 finding 5: the smaller pack is not always the legacy one."""
+    manifest = {"config": ADDED, "budget": {"tokens": 19000, "budget_tokens": 27852, "added_tokens": 0}, "fit_retry": "without-added"}
+    text = _plain(_text(_snapshot(index="used", manifest=manifest)))
+    assert "- index pack: 19000 tokens in the pack without the added one-line entries; the grown preparation was allowed 27852" in text
+    assert "so the request was rebuilt with the pack without the added one-line entries from the same preparation, which fitted" in text
+    later = _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": "without-added-later"})))
+    assert "a later request in this turn did not fit with the grown pack, so it was rebuilt with the pack without the added" in later
+    assert "in the legacy pack" not in text + later and "with the legacy pack" not in text + later
+
+
 def test_an_index_pack_reports_its_bytes_without_todays_byte_limit():
     """Plan 12.15 (Zed check, Z3): an index pack is budgeted in tokens, so the automatic context line gives its bytes without today's
     16 KiB selection limit, which a model-aware pack may pass; a turn without an index pack keeps today's limit."""

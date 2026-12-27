@@ -84,14 +84,27 @@ def test_the_staged_route_gives_the_plans_forecast_and_the_d3_target_its_own(tmp
     from optimus_model_policy.registry import load_registry
 
     haiku = "anthropic/claude-haiku-5.5"
-    # Plan 12.15 Task 2: the staged candidate, USD 0.012288 with a write priced (Haiku's route caches its prefix): T = 19,660, L kept.
-    assert attachment_limits(trusted_snapshot(), haiku).pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384)
+    # USD 0.012288 with a write priced (Haiku's route caches its prefix): T = 19,660, L kept; Plan 12.22 v2 adds 8,192 beside it.
+    assert attachment_limits(trusted_snapshot(), haiku).pack_budget == BudgetPolicy("model-aware", 32_768, 19_660, 16_384, 8_192)
     override = tmp_path / "override.yaml"
     override.write_text(f'models:\n  {haiku}:\n    context_budget: {{input_target_usd: "0.008192"}}\n', encoding="utf-8")
     staged = attachment_limits(
         load_registry(packaged_defaults(), override), haiku
     ).pack_budget  # a trusted layer, as the evaluator composes
-    assert staged == BudgetPolicy("model-aware", 32_768, 13_107, 16_384)
+    assert staged == BudgetPolicy("model-aware", 32_768, 13_107, 16_384, 8_192)
+
+
+def test_a_budget_adds_no_more_than_was_measured_and_never_less_than_nothing():
+    plan = dict(input_usd_per_million=Decimal("0.50"), cache_write=True)
+    for price in ("0.50", "0"):
+        planned = plan_budget(
+            262_144, input_target_usd=Decimal("0.012288"), input_usd_per_million=Decimal(price), cache_write=True, extra_signatures=8_192
+        )
+        assert planned.extra_signatures == 8_192
+    assert plan_budget(262_144, input_target_usd=None, **plan).extra_signatures == 0
+    for wrong in (-1, 8_193):
+        with pytest.raises(ValueError, match="added one-line entries"):
+            BudgetPolicy("model-aware", 32_768, 19_660, 16_384, wrong)
 
 
 def test_escalation_keeps_the_budget_the_pack_was_prepared_with():

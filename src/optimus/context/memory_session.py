@@ -916,7 +916,7 @@ class MemoryTurn:
         self.manifest = self._manifest(retrieval, pack, model_id=model_id, policy=chosen, task_terms=len(task.split()))
         self._session.write_manifest(run_id, self.manifest)
         if pack.legacy_text is not None and pack.legacy_selected is not None and pack.legacy_file_sha256s is not None:
-            # Plan 12.15: the legacy selection as a pack of its own, so a fit retry records what it sent, not the grown pack (Codex CP3)
+            # Plan 12.15: the smaller selection as a pack of its own, so a fit retry records what it sent, not the grown pack (Codex CP3)
             legacy_pack = replace(
                 pack,
                 text=pack.legacy_text,
@@ -926,6 +926,7 @@ class MemoryTurn:
                 legacy_text=None,
                 legacy_selected=None,
                 legacy_file_sha256s=None,
+                added_tokens=0,
             )
             self._legacy = (legacy_pack, self._result(retrieval, legacy_pack, required, diagnostics, policy, None))
         return self._result(retrieval, pack, required, diagnostics, policy, None if self._legacy is None else self._legacy[1].text), True
@@ -958,27 +959,32 @@ class MemoryTurn:
             fallback_text=fallback_text,
         )
 
+    def added_entries(self) -> bool:
+        """Whether this turn's pack holds added one-line entries (Plan 12.22 v2)."""
+        return self.manifest.get("budget", {}).get("added_tokens", 0) > 0
+
     def record_fit_retry(self) -> WorkspaceContextResult | None:
-        """Plan 12.15: the grown pack did not fit the route at dispatch, so the legacy pack from the same preparation fitted and is used. The
-        manifest becomes that pack's (its rows, tokens and the fit-retry mark, body-free, for /why), and its context is returned so the
+        """Plan 12.15: the grown pack did not fit the route at dispatch, so the smaller pack from the same preparation fitted and is used.
+        The manifest becomes that pack's (its rows, tokens and its name, body-free, for /why), and its context is returned so the
         turn's lineage records the files it actually carried (Codex CP3), never the grown pack's."""
         if not self.manifest or self._legacy is None:
             return None
         legacy_pack, result = self._legacy
         self.manifest = {
             **self.manifest,
-            "budget": {**self.manifest["budget"], "tokens": legacy_pack.tokens},
+            "budget": {**self.manifest["budget"], "tokens": legacy_pack.tokens}
+            | ({"added_tokens": 0} if "added_tokens" in self.manifest["budget"] else {}),
             "selected": [asdict(item) for item in legacy_pack.selected],
-            "fit_retry": "legacy",
+            "fit_retry": legacy_pack.fallback,
         }
         self._session.write_manifest(self._run_id, self.manifest)
         return result
 
     def record_later_fit_retry(self) -> None:
-        """Plan 12.15: a later Chat request in this turn was rebuilt with the legacy pack after an earlier one carried the grown pack, which
-        holds every legacy block. The rows stay the grown pack's (what the turn sent); only the mark is added for /why."""
+        """Plan 12.15: a later Chat request in this turn was rebuilt with the smaller pack after an earlier one carried the grown pack, which
+        holds every block of it. The rows stay the grown pack's (what the turn sent); only the mark is added for /why."""
         if self.manifest and self._legacy is not None:
-            self.manifest = {**self.manifest, "fit_retry": "legacy-later"}
+            self.manifest = {**self.manifest, "fit_retry": f"{self._legacy[0].fallback}-later"}
             self._session.write_manifest(self._run_id, self.manifest)
 
     def _capture_buffers(self, required: Sequence[str]) -> None:
@@ -1142,7 +1148,8 @@ class MemoryTurn:
                 "coverage": dict(retrieval.coverage),
                 "channels": dict(retrieval.channels),
             },
-            "budget": {"tokens": pack.tokens, "budget_tokens": pack.budget_tokens, "task_words": task_terms},
+            "budget": {"tokens": pack.tokens, "budget_tokens": pack.budget_tokens, "task_words": task_terms}
+            | ({"added_tokens": pack.added_tokens} if policy.extra_signatures else {}),
             "selected": [asdict(item) for item in pack.selected],
             "stale_paths": list(pack.stale_paths),
             "unsaved_buffers": sorted(self._overlay),

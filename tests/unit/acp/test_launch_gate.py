@@ -1810,7 +1810,7 @@ class TestEffectiveCredentialDisplayRows:
 _GOLDEN_DISPLAY_DIGEST = (
     "f7af89af0acce664b27825e5af9823c25b11579490bccc73e8f82d4ec316f248"  # pragma: allowlist secret - synthetic test fixture
 )
-_GOLDEN_SHIPPED_DISPLAY_DIGEST = "c61c4346a7317cdd651c484c6010b34ca9756fa77fcdac9197496453cc79bb39"  # 2026-11-20 merge of main (cdbed07) into CP4 design R: new registry hash  # pragma: allowlist secret - synthetic test fixture
+_GOLDEN_SHIPPED_DISPLAY_DIGEST = "69b67cbadc29308f7e229756cb2e72e7a0d73a8784faff6a9aa6ab5eaba2be30"  # Plan 12.22 v2: new registry hash  # pragma: allowlist secret - synthetic test fixture
 _GOLDEN_ENV = {
     "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
     "OPTIMUS_API_KEY": "agent-key",  # pragma: allowlist secret - synthetic test fixture

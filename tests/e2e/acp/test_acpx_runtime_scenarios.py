@@ -38,6 +38,7 @@ from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
 from tests.support.acp_memory_slot import ledger_down, ledger_up
 from tests.support.acp_refusal import assert_wire_refusal
 from tests.support.acp_scenarios import (
+    ADDED_ENTRIES,
     ANSWER,
     FIXTURE,
     NAMED_MODELS,
@@ -49,6 +50,7 @@ from tests.support.acp_scenarios import (
     model_calls_of,
     named_model,
     scenario_problems,
+    unexplained,
 )
 from tests.support.acp_suite_slot import SESSION_ID, Slot, SlotError, git, lease_any, load_pool, serving
 from tests.support.keyring_isolation import keyring_for_test
@@ -769,13 +771,14 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
 
     def calls() -> None:
         assert _turn_sequence(run, step) == calls_of(step), "the upstream calls and permission answers of this turn, in order"
+        assert [row for row in _turn_calls(run, step) if row["outcome"] != "served"] == [], "a request that does not hold what it should"
 
     def chat_models() -> None:
         models = [row["model"] for row in _turn_calls(run, step) if row["kind"] == "chat"]
         labels = expect["chat_models"]
         assert len(models) == len(labels), f"{len(models)} chat calls, {len(labels)} labels"
         for i, label in enumerate(labels):
-            if label in NAMED_MODELS:
+            if label in (*NAMED_MODELS, ADDED_ENTRIES):
                 named = named_model(got["text"], label)
                 assert named is not None, f"label {label!r}, but the agent's text has no line naming that model"
                 assert models[i] == named, f"chat call {i + 1} went to {models[i]}, but the agent named {named} as the {label} model"
@@ -812,6 +815,10 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         for part in [expect["text"]] if isinstance(expect["text"], str) else expect["text"]:
             part = fill(part, got.get("captured") or {})  # {{name}}: a value an earlier step captured (Plan 12.16 Task 5)
             assert part in got["text"], f"{part!r} not in the agent's text"
+
+    def explained() -> None:
+        missing = unexplained(run["scenario"]["steps"], run["steps"], index)
+        assert not missing, f"no /why page just read matches {missing}"
 
     def cancel() -> None:
         assert got["result"]["status"] == "cancelled"
@@ -863,6 +870,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "options": options,
         "stop": stop,
         "text": text,
+        "explained": explained,
         "trace": trace,
         "no_trace": no_trace,
         "wrote": wrote,
@@ -875,6 +883,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
     present = {
         "options": "options" in expect,
         "text": "text" in expect,
+        "explained": "explained" in expect,
         "cancel": "cancel" in step,
         "late": "answer_after_run_deadline" in step,
         "max_seconds": "max_seconds" in expect,

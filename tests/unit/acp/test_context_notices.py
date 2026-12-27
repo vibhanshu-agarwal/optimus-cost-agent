@@ -253,7 +253,7 @@ def test_the_runner_records_a_dispatch_only_when_it_actually_sends(tmp_path):
         def __init__(self) -> None:
             self.dispatched: list[str] = []
 
-        def fit(self, build):
+        def fit(self, build, **_how):
             return build("HISTORY")
 
         def record_dispatch(self, text: str, **_where: object) -> None:
