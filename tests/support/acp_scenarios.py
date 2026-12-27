@@ -37,6 +37,8 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
       "files": {path: text | "<dir>" (for "name/") | null (deleted)}  changes from the previous step,
       "options": [["optionId:kind", ...] per permission request]  (optional),
       "text": a substring, or a list of substrings, of the agent's message text  (optional),
+      "explained": [regex, ...]  on a /why step: each must match on its page or on one the /why steps right before it read,
+                   because a longer pack moves a line to a later page (Plan 12.22 v2)  (optional),
       "chat_models": [label, ...]  one label per chat call in the turn: equal labels mean the same model, different
                      labels different models; "auto" is the model the turn's "Auto: <tier> → <model>" line names, and
                      "escalated" the one its "Auto: escalating to <model>:" line names (no model id is written here;
@@ -88,7 +90,7 @@ CALL = re.compile(r"(systemone|chat) ([A-Za-z0-9-]{1,16})")
 ISSUE = re.compile(r"#[0-9]+")
 DIR = "<dir>"
 ANSWER = "answer"
-EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace", "no_trace")
+EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace", "no_trace", "explained")
 TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture", "setup_refusal"})
 MAX_TIMEOUT_MS = 5_400_000  # 90 minutes: A2's real wait past a 3,590-second run deadline, with margin
 MAX_PADDED = 229_376  # Haiku 5.5's usable input, at a token per byte
@@ -264,6 +266,13 @@ def _workspace_path(path: object) -> bool:
     return all(part not in ("", ".", "..") for part in parts) and parts[0].lower() not in (".git", ".optimus")
 
 
+def _patterns(value: object) -> bool:
+    try:
+        return isinstance(value, list) and bool(value) and all(re.compile(pattern) for pattern in value)
+    except TypeError, re.error:
+        return False
+
+
 def _prompt_problems(
     step: dict[str, Any], stub: dict[str, Any], called: Counter[tuple[str, str]], *, fixture: dict[str, Any] | None = None
 ) -> list[str]:
@@ -315,6 +324,8 @@ def _prompt_problems(
     text = expect.get("text", "")
     if not (isinstance(text, str) or (isinstance(text, list) and text and all(isinstance(t, str) and t for t in text))):
         problems.append("text is a string or a non-empty list of strings")
+    if "explained" in expect and not (step["prompt"].startswith("/why") and _patterns(expect["explained"])):
+        problems.append("explained is a non-empty list of regexes on a /why step")
     trace = expect.get("trace", [])
     if not (
         isinstance(trace, list)
@@ -364,6 +375,16 @@ def _prompt_problems(
     if step.get("cancel") == "in_model_call" and delayed != 1:
         problems.append("an in_model_call cancel needs exactly one delayed reply among the turn's calls")
     return problems
+
+
+def unexplained(steps: list[dict[str, Any]], ran: dict[str, dict[str, Any]], index: int) -> list[str]:
+    """Step `index`'s "explained" patterns that no page matches: its own text, or that of the /why steps right before it."""
+    pages: list[str] = []
+    for step in reversed(steps[: index + 1]):
+        if not step.get("prompt", "").startswith("/why"):
+            break
+        pages.append(ran[step["id"]]["text"])
+    return [pattern for pattern in steps[index]["expect"]["explained"] if not re.search(pattern, "\n".join(pages))]
 
 
 def expected_files(scenario: dict[str, Any], seed: dict[str, str], index: int) -> dict[str, Any]:

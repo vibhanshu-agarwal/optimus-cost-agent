@@ -7,7 +7,16 @@ import json
 
 import pytest
 
-from tests.support.acp_scenarios import FIXTURE, SCENARIO_DIR, SCENARIOS, expected_files, load, named_model, scenario_problems
+from tests.support.acp_scenarios import (
+    FIXTURE,
+    SCENARIO_DIR,
+    SCENARIOS,
+    expected_files,
+    load,
+    named_model,
+    scenario_problems,
+    unexplained,
+)
 from tools.tracked_repository_files import tracked_repository_files
 
 SOUND = {
@@ -87,6 +96,17 @@ def _broken(change) -> dict:
         pytest.param(lambda s: s["steps"][0]["expect"].update(files=None), "files maps", id="files-null"),
         pytest.param(lambda s: s["steps"][0].update(pad_to=300_000), "pad_to is", id="padded-past-any-request"),
         pytest.param(lambda s: s["steps"][0].update(pad_to=True), "pad_to is", id="pad-not-a-number"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(explained=["x"]), "explained is", id="explained-off-a-why-step"),
+        pytest.param(
+            lambda s: s["steps"][0].update(prompt="/why") or s["steps"][0]["expect"].update(explained=["("]),
+            "explained is",
+            id="explained-not-a-regex",
+        ),
+        pytest.param(
+            lambda s: s["steps"][0].update(prompt="/why") or s["steps"][0]["expect"].update(explained=[]),
+            "explained is",
+            id="explained-empty",
+        ),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"d/": None, "e/": "text"}), "files maps", id="directory-with-text"),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"f.py": "<dir>"}), "files maps", id="file-as-directory"),
         pytest.param(
@@ -186,6 +206,21 @@ def test_a_padded_prompt_is_sound_and_the_runner_pads_it() -> None:
     local["steps"][0]["pad_to"] = 200_000
     assert scenario_problems(local["name"], local) == []
     assert "pad(fill(step.prompt), step.pad_to)" in (FIXTURE / "runner.mjs").read_text(encoding="utf-8")
+
+
+def test_what_why_explains_may_stand_on_any_of_the_pages_just_read_and_on_no_others() -> None:
+    """Plan 12.22 v2 Task 11: /why comes in pages of 40 lines, and a longer pack moves its budget lines to a later page."""
+    steps = [
+        {"id": "old", "prompt": "/why"},
+        {"id": "turn", "prompt": "[s:A]"},
+        {"id": "one", "prompt": "/why"},
+        {"id": "three", "prompt": "/why 3", "expect": {"explained": ["[1-9][0-9]* of them", "a[.]py: required", "- fit retry"]}},
+    ]
+    texts = {"old": "- fit retry", "turn": "7 of them", "one": "a.py: required", "three": "0 of them"}
+    ran = {name: {"text": text} for name, text in texts.items()}
+    assert unexplained(steps, ran, 3) == ["[1-9][0-9]* of them", "- fit retry"]
+    ran["three"]["text"] = "- fit retry, 5177 of them"
+    assert unexplained(steps, ran, 3) == []
 
 
 def test_every_scenario_file_is_valid_json_with_steps() -> None:

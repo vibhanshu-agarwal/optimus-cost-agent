@@ -49,6 +49,7 @@ from tests.support.acp_scenarios import (
     model_calls_of,
     named_model,
     scenario_problems,
+    unexplained,
 )
 from tests.support.acp_suite_slot import SESSION_ID, Slot, SlotError, git, lease_any, load_pool, serving
 from tests.support.keyring_isolation import keyring_for_test
@@ -813,6 +814,10 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
             part = fill(part, got.get("captured") or {})  # {{name}}: a value an earlier step captured (Plan 12.16 Task 5)
             assert part in got["text"], f"{part!r} not in the agent's text"
 
+    def explained() -> None:
+        missing = unexplained(run["scenario"]["steps"], run["steps"], index)
+        assert not missing, f"no /why page just read matches {missing}"
+
     def cancel() -> None:
         assert got["result"]["status"] == "cancelled"
         _assert_cancel_on_wire(run, step)
@@ -863,6 +868,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "options": options,
         "stop": stop,
         "text": text,
+        "explained": explained,
         "trace": trace,
         "no_trace": no_trace,
         "wrote": wrote,
@@ -875,6 +881,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
     present = {
         "options": "options" in expect,
         "text": "text" in expect,
+        "explained": "explained" in expect,
         "cancel": "cancel" in step,
         "late": "answer_after_run_deadline" in step,
         "max_seconds": "max_seconds" in expect,
