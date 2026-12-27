@@ -177,7 +177,7 @@ def other_turns(
 ) -> dict[str, dict[str, Any]]:
     """The turns the known questions do not cover, each sent as shipped, with the frozen setting written out, and with today's: a file and
     symbol named, dependency notes beside the pack, an Agent turn, and a request too large at first or only after a search."""
-    found: dict[str, dict[str, Any]] = {kind: {"sent": 0, "wrong": []} for kind in KINDS}
+    found: dict[str, dict[str, Any]] = {kind: {"sent": 0, "stopped": 0, "wrong": []} for kind in KINDS}
     estimate, usable = product.shipped.estimate_request, product.shipped.usable_input_tokens
     today = replace(product.shipped, pack_budget=replace(frozen, extra_signatures=0))
     larger = Profile("larger", frozen, usable, estimate)
@@ -194,6 +194,7 @@ def other_turns(
                 turn.dependencies = notes()
             sent = product.send(turn, root, task, held={} if held is None else held, attachment=attachment, **how)
             found[kind]["sent"] += len(sent.requests)
+            found[kind]["stopped"] += not sent.requests
             return sent
 
         def three(kind: str, task: str, **how: Any) -> Sent:
@@ -213,13 +214,18 @@ def other_turns(
         )}  # fmt: skip
         whole = {name: chat_request(session.turn(), prompt, pack.text) for name, pack in packs.items()}
 
-        named = next((row for row in packs["larger"].shown if row.symbol), None)
-        if named is None or named.symbol is None:
-            wrong("named", "nothing to name")
+        nameable: dict[str, str] = {}
+        for row in packs["larger"].shown:
+            if row.symbol:
+                nameable.setdefault(row.path, row.symbol)
+        for path, symbol in nameable.items():
+            sent = three("named", f"{prompt}\nLook at `{symbol.split('.')[-1]}` in {path}")
+            if sent.requests:
+                if not any(row.path == path and row.disclosure == "required" for row in sent.prepared.shown):
+                    wrong("named", "the named file is not shown whole")
+                break  # a file too large to show whole stops the turn before it is paid for, today's too or `three` says so
         else:
-            shown = three("named", f"{prompt}\nLook at `{named.symbol.split('.')[-1]}` in {named.path}").prepared.shown
-            if not any(row.path == named.path and row.disclosure == "required" for row in shown):
-                wrong("named", "the named file is not shown whole")
+            wrong("named", "nothing to name")
         if NOTE not in "".join(three("dependencies", prompt).requests[:1]):
             wrong("dependencies", "the notes are not in the request")
         three("agent", prompt, mode=ExecutionMode.AGENT)
@@ -292,7 +298,7 @@ try:
                 passed = f"index generation {pack.epoch}, "  # it counts every pass, also one of the same version that writes nothing
                 assert request.count(passed) == 1, "the index did not answer"
                 request = request.replace(passed, "")
-                sent[name].append(hashlib.sha256(repr((request, pack.shown)).encode()).hexdigest())
+                sent[name].append("hex:" + hashlib.sha256(repr((request, pack.shown)).encode()).hexdigest())
     assert outside == []
     print("SIDE " + json.dumps({"records": stack.trees[-1]["records"], "epoch": tree.epoch, **sent}), flush=True)
 finally:

@@ -17,6 +17,7 @@ from optimus.context.memory_session import MemorySession
 from optimus.runtime.modes import ExecutionMode
 from tests.unit.tools.test_plan12_memory_m7_evaluate import (  # noqa: F401 - ready, root, small and small_scale are fixtures
     EVERY,
+    FILES,
     TASK,
     Bench,
     _bytes,
@@ -91,8 +92,47 @@ def test_only_what_the_provider_received_counts_as_sent(shop: Shop, monkeypatch:
 
 def test_every_other_kind_of_turn_is_sent_as_frozen(shop: Shop) -> None:
     found = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)
-    assert found == {kind: {"sent": found[kind]["sent"], "wrong": []} for kind in KINDS}
+    assert found == {kind: {"sent": found[kind]["sent"], "stopped": 0, "wrong": []} for kind in KINDS}
     assert all(row["sent"] for row in found.values())
+
+
+def _padded(shop: Shop, *, but: str = "") -> Shop:
+    """The same trees, indexed again with every file but one grown past what a turn may show whole."""
+    for name, text in FILES.items():
+        if name != but:
+            (shop.root / name).write_text(text + "\n" * 40_000, encoding="utf-8", newline="\n")
+    return Shop(shop.root, shop.product)
+
+
+def _named(shop: Shop) -> list[str]:
+    """The files a turn could name, in the order they are shown."""
+    pack = prepare(_ready(shop).turn(), TASK, Profile("larger", FROZEN, 100_000, _bytes), 400, Held())
+    return list(dict.fromkeys(row.path for row in pack.shown if row.symbol))
+
+
+def test_a_named_file_too_large_to_show_stops_the_turn_as_today_and_the_next_file_is_named(shop: Shop) -> None:
+    shop = _padded(shop, but=_named(shop)[-1])
+    named = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)["named"]
+    assert named["wrong"] == [] and named["stopped"] == 3 * (len(_named(shop)) - 1) > 0 and named["sent"] == 3
+
+
+def test_a_prompt_whose_every_file_is_too_large_tests_nothing_and_says_so(shop: Shop) -> None:
+    shop = _padded(shop)
+    named = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)["named"]
+    assert named["sent"] == 0 and named["stopped"] > 0 and named["wrong"] == ["0: nothing to name"]
+
+
+def test_a_named_file_that_only_the_shipped_turn_stops_on_is_wrong(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+    send = Product.send
+
+    def stopped(self: Product, *parts: Any, **how: Any) -> Any:
+        sent = send(self, *parts, **how)
+        grown = (how["attachment"] or self.shipped).pack_budget.extra_signatures
+        return replace(sent, requests=(), prepared=replace(sent.prepared, shown=())) if grown and "Look at" in parts[2] else sent
+
+    monkeypatch.setattr(Product, "send", stopped)
+    named = other_turns(shop.product, _ready(shop), shop.root, [TASK], FROZEN)["named"]
+    assert any(line.startswith("0: dropped src/") for line in named["wrong"])
 
 
 def test_a_smaller_pack_under_another_name_is_wrong(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
