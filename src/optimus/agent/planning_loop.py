@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -24,6 +24,7 @@ from optimus.agent.directives import (
     WRITE_DIRECTIVE,
     AgentDirectiveParseError,
     AgentDirectivePathError,
+    AgentEditDirective,
     AgentPlanDirectives,
     AgentWriteDirective,
     IndexToolRequest,
@@ -47,7 +48,7 @@ from optimus.agent.directives import (
     windows_path_shape,
 )
 from optimus.agent.index_turn import MAX_INDEX_ROUNDS, IndexBlock, dependency_evidence, keep_newest, render_blocks, run_index_tools
-from optimus.agent.models import PLANNING_ANSWERED, AgentMcpToolOutput, AgentToolCall, ContextPacker
+from optimus.agent.models import PLANNING_ANSWERED, PLANNING_WRITE_GUARD_BLOCKED, AgentMcpToolOutput, AgentToolCall, ContextPacker
 from optimus.agent.operation_control import TurnOperationControl
 from optimus.agent.prompts import build_multi_turn_planner_input, format_mcp_evidence_envelope, indexed_planner_prefix
 from optimus.agent.tools import FILE_SEARCH_MAX_BYTES, AgentToolbox
@@ -362,6 +363,31 @@ class PlanningFileSearchDecision(PlanningTurnDecision):
     file_search: PlanningFileSearchRequest
 
 
+# #903: a failed binding may get one correction within the current planning allowance.
+_BINDING_CORRECTIONS = {
+    "WRITE_SOURCE_UNSEEN": (
+        "Replacing the file requires seeing the whole file in one planning turn. "
+        "Request a guarded READ of the whole file, or read the specific lines and use EDIT."
+    ),
+    "EDIT_SOURCE_UNSEEN": "Request a guarded READ of the lines the edit changes before proposing a fresh EDIT.",
+    "EDIT_SOURCE_CHANGED": (
+        "Previous evidence for this path is obsolete. Request a fresh guarded READ before making a new plan. "
+        "You may reread ranges you already requested."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class PlanningBindingRefusal:
+    code: str
+    path: str
+
+
+PlanningCandidateBinder = Callable[
+    [str, AgentWriteDirective | AgentEditDirective, Mapping[str, str], Mapping[str, str]], str | PlanningBindingRefusal
+]
+
+
 class PlanningLoopResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -376,6 +402,8 @@ class PlanningLoopResult(BaseModel):
     plan_hash: str | None = None
     provider: str | None = None
     directives: AgentPlanDirectives | None = None
+    bound_plan_text: str | None = None
+    binding_refusal: PlanningBindingRefusal | None = None
     corrective_text: str = ""
     refusal_reason: str | None = None
     evidence_metadata: dict[str, str] = Field(default_factory=dict)
@@ -1344,6 +1372,7 @@ class PlanningLoopRunner:
         initial_workspace_sha256s: dict[str, str] | None = None,
         initial_workspace_whole_paths: frozenset[str] = frozenset(),
         memory_context: str = "",
+        bind_candidate: PlanningCandidateBinder | None = None,
     ) -> PlanningLoopResult:
         # Only an evaluation caller's explicit cap can stop planning on money (Plan 12.2 Task 11).
         if self._max_cost_usd is not None and self._max_cost_usd <= Decimal("0"):
@@ -1389,6 +1418,7 @@ class PlanningLoopRunner:
             interactive=self._recovery_checkin is not None,
             escalates=self._recovery_escalation is not None,
             loop_event_sink=self._loop_event_sink,
+            bind_candidate=bind_candidate,
         )
         tools = GuardedLoopToolExecutor(guard=self._guard)
 
@@ -1502,6 +1532,7 @@ class _PlanningIterationRunner:
         interactive: bool = False,
         escalates: bool = False,
         loop_event_sink: Callable[[TelemetryEvent], None] | None = None,
+        bind_candidate: PlanningCandidateBinder | None = None,
     ) -> None:
         self._gateway_client = gateway_client
         self._model = model
@@ -1538,6 +1569,11 @@ class _PlanningIterationRunner:
         self._route_stopped = False
         # The previous turn's closed parse-failure code, for the next turn's notice; None once a turn parses (#403).
         self._parse_failure_code: str | None = None
+        self._bind_candidate = bind_candidate
+        self._bound_plan_text: str | None = None
+        self._binding_refusal: PlanningBindingRefusal | None = None
+        self._binding_correction: str = ""
+        self._binding_correction_origin: PlanningBindingRefusal | None = None
         self._conversation_envelope = conversation_envelope
         self._memory_context = memory_context
         self._context_packer = context_packer
@@ -2081,8 +2117,9 @@ class _PlanningIterationRunner:
         file_search_results = self._file_search_results
         file_search_enabled = self._memory is None and self._execution_mode is ExecutionMode.AGENT and planning_turn < self._allowance_end
         recovery_note = self._nudge or ""
-        # Captured once per turn, so every repack and wire retry of this turn carries the same notice (#403).
-        correction_notice = _correction_notice(self._parse_failure_code)
+        # Captured once per turn, so every repack and wire retry of this turn carries the same notice (#403, #903).
+        correction_notice = self._binding_correction or _correction_notice(self._parse_failure_code)
+        self._binding_correction = ""
         repo_map = "" if self._memory is None else self._memory.repo_map()
         evidence_limits = (PLANNING_OBSERVATION_MAX_BYTES, PLANNING_NEW_READ_MAX_BYTES, DEFAULT_WORKSPACE_CONTEXT_MAX_BYTES)
 
@@ -2412,6 +2449,11 @@ class _PlanningIterationRunner:
             }
             shown = {p: digest for p, digest in self._initial_workspace_sha256s.items() if p in self._initial_whole_paths}
             self._final_whole_file_sha256s = {**(shown if planning_turn == 1 else {}), **whole_files(self._current_reads)}
+            write = decision.directives.write if decision.directives is not None else None
+            if self._bind_candidate is not None and decision.plan_text is not None and write is not None:
+                binding_stop = self._bind_final_candidate(state, planning_turn, attempt_cost, decision.plan_text, write)
+                if binding_stop is not None:
+                    return binding_stop
             return IterationOutcome(
                 summary="planning settled with a final directive plan",
                 deterministic_completion=True,
@@ -2437,6 +2479,44 @@ class _PlanningIterationRunner:
             )
 
         raise AssertionError(f"unsupported planning decision: {decision.kind}")
+
+    def _bind_final_candidate(
+        self,
+        state: IterationState,
+        planning_turn: int,
+        cost_usd: Decimal,
+        plan_text: str,
+        write: AgentWriteDirective | AgentEditDirective,
+    ) -> IterationOutcome | None:
+        clock_expired = state.elapsed_minutes(now=self._now()) >= self.loop_budget_policy.max_wall_clock_minutes
+        if self._halt_requested() or self._cap_reached(state.cost_usd_spent + cost_usd) or (clock_expired and not self._interactive):
+            # The controller already settles these limits before the plan can advance.
+            return None
+        assert self._bind_candidate is not None
+        binding = self._bind_candidate(plan_text, write, self._final_evidence_sha256s, self._final_whole_file_sha256s)
+        if isinstance(binding, str):
+            self._bound_plan_text = binding
+            return None
+        guidance = _BINDING_CORRECTIONS.get(binding.code)
+        if (
+            guidance is not None
+            and self._binding_correction_origin is None
+            and self._episode is None
+            and planning_turn < self._allowance_end
+            and not clock_expired
+        ):
+            self._binding_correction_origin = binding
+            self._binding_correction = f"{binding.code} for {binding.path!r}. {guidance}"
+            self._last_decision = None
+            return IterationOutcome(
+                summary="planning candidate requires current file evidence",
+                deterministic_completion=False,
+                failure_signature=None,
+                cost_usd=cost_usd,
+            )
+        self._binding_refusal = binding
+        stop_reason = binding.code if binding.code == PLANNING_WRITE_GUARD_BLOCKED else "EDIT_NOT_APPLICABLE"
+        return self._typed_planning_failure(stop_reason=stop_reason, summary="planning candidate binding was refused", cost_usd=cost_usd)
 
     def _run_file_search(self, request: PlanningFileSearchRequest, *, planning_turn: int, cost_usd: Decimal) -> IterationOutcome:
         if self._halt_requested():
@@ -2512,7 +2592,11 @@ class _PlanningIterationRunner:
         settled_turns: int,
         refusal_reason: str | None = None,
         detail: str | None = None,
+        binding_refusal: PlanningBindingRefusal | None = None,
     ) -> PlanningLoopResult:
+        if stop_reason == "PLANNING_TURN_LIMIT_EXHAUSTED":
+            # A correction can spend the last turn rereading without producing a new candidate.
+            binding_refusal = self._binding_correction_origin
         return PlanningLoopResult(
             stop_reason=stop_reason,
             settled_turns=settled_turns,
@@ -2521,6 +2605,7 @@ class _PlanningIterationRunner:
             unknown_cost_attempt_count=self._unknown_cost_attempt_count,
             gateway_request_ids=tuple(self._gateway_request_ids),
             tool_calls=tuple(self._mcp_tool_calls),
+            binding_refusal=binding_refusal,
             corrective_text=planning_corrective_text(
                 stop_reason,
                 refusal_reason=refusal_reason,
@@ -2540,7 +2625,7 @@ class _PlanningIterationRunner:
             evidence_metadata={"settled_turns": str(settled_turns)},
         )
 
-    def to_planning_result(self, loop_result) -> PlanningLoopResult:
+    def to_planning_result(self, loop_result: GoalLoopResult) -> PlanningLoopResult:
         settled_turns = self._turn_offset + loop_result.state.iteration
         # Unconditional halt recheck before any stop-reason conversion (Plan 11.25 Task 6).
         if loop_result.state.human_halt_requested or self._halt_requested() or self._host_halted:
@@ -2560,6 +2645,7 @@ class _PlanningIterationRunner:
                 return self._planning_failure_result(
                     stop_reason=self._typed_planning_stop_reason,
                     settled_turns=settled_turns,
+                    binding_refusal=self._binding_refusal,
                 )
 
             if decision is not None and decision.kind is PlanningTurnKind.ANSWER:
@@ -2599,6 +2685,7 @@ class _PlanningIterationRunner:
                     plan_hash=plan_hash,
                     provider=self._last_provider,
                     directives=decision.directives,
+                    bound_plan_text=self._bound_plan_text,
                     evidence_metadata={"settled_turns": str(settled_turns)},
                     evidence_sha256s=dict(self._final_evidence_sha256s),
                     whole_file_sha256s=dict(self._final_whole_file_sha256s),
@@ -2620,20 +2707,9 @@ class _PlanningIterationRunner:
                 settled_turns=settled_turns,
             )
 
-        mapped_stop = _PLANNING_STOP_REASONS.get(loop_result.stop_reason)
-        return PlanningLoopResult(
-            stop_reason=mapped_stop,
+        return self._planning_failure_result(
+            stop_reason=_PLANNING_STOP_REASONS[loop_result.stop_reason],
             settled_turns=settled_turns,
-            total_cost_usd=self._total_cost_usd,
-            cost_complete=self._cost_complete,
-            unknown_cost_attempt_count=self._unknown_cost_attempt_count,
-            gateway_request_ids=tuple(self._gateway_request_ids),
-            tool_calls=tuple(self._mcp_tool_calls),
-            corrective_text=planning_corrective_text(
-                mapped_stop,
-                workspace_root=self._workspace_root,
-            ),
-            evidence_metadata={"settled_turns": str(settled_turns)},
         )
 
     def emit_final_progress(self, result: PlanningLoopResult) -> None:

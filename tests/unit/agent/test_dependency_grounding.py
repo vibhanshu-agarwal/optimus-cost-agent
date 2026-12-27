@@ -56,12 +56,12 @@ class _Replies:
 
 
 class _Run:
-    def __init__(self, root: Path, *replies: Any, task: str = "Set VALUE in a.py") -> None:
+    def __init__(self, root: Path, *replies: Any, task: str = "Set VALUE in a.py", max_planning_turns: int = 3) -> None:
         self.root, self.task = root, task
         self.gateway = _Replies(*replies)
         self.store = InMemoryAgentStateStore()
         self.runner = AgentRunner(gateway_client=self.gateway, model="m", state_store=self.store)
-        self.planned = self.runner.run(self._request())
+        self.planned = self.runner.run(self._request(max_planning_turns=max_planning_turns))
 
     def _request(self, **extra: Any) -> AgentRunRequest:
         return AgentRunRequest(run_id="run-1", task=self.task, execution_mode=ExecutionMode.AGENT, workspace_root=self.root, **extra)
@@ -106,9 +106,110 @@ def test_a_guarded_read_on_the_turn_before_the_plan_is_evidence_too(root: Path) 
 )
 def test_less_than_the_whole_file_on_the_final_turn_refuses_the_overwrite(root: Path, replies: list[str]) -> None:
     (root / "b.py").write_bytes(b"x\n")
-    run = _Run(root, *replies)
+    run = _Run(root, *replies, max_planning_turns=len(replies))
     assert refused(run.planned, "WRITE_SOURCE_UNSEEN") and "a.py" in run.planned.output_text
     assert run.store.latest_plan_for_run(run_id="run-1") is None and (root / "a.py").read_bytes() == OLD
+
+
+@pytest.mark.parametrize("code", ["WRITE_SOURCE_UNSEEN", "EDIT_SOURCE_UNSEEN", "EDIT_SOURCE_CHANGED"])
+def test_a_refused_mutation_is_corrected_before_approval(root: Path, code: str) -> None:
+    target = root / "target.py"
+    target.write_bytes(OLD)
+    edit = "EDIT target.py\n<<<<<<< OLD\nVALUE = 1\n======= NEW\nVALUE = 2\n>>>>>>> END\n"
+    read_target = "OBSERVE: read the target\nREAD: target.py#bytes=0:10\n"
+    if code == "EDIT_SOURCE_CHANGED":
+        source = b"VALUE = 9\n"
+        replies = [read_target, (lambda: target.write_bytes(source), edit), read_target, edit.replace("VALUE = 1", "VALUE = 9")]
+    else:
+        source = OLD
+        first = "WRITE target.py\nVALUE = 2\n" if code == "WRITE_SOURCE_UNSEEN" else edit
+        # Only a.py is visible as current evidence on the turn that first proposes changing target.py.
+        replies = [WHOLE, first, read_target, edit]
+
+    run = _Run(root, *replies, task="Change target.py", max_planning_turns=len(replies))
+
+    assert run.planned.status is AgentRunStatus.AWAITING_APPROVAL, run.planned.output_text
+    assert len(run.gateway.inputs) == len(replies) and run.planned.total_cost_usd == Decimal("0.001") * len(replies)
+    correction_turn = 3
+    assert [turn for turn, prompt in enumerate(run.gateway.inputs, 1) if code in prompt] == [correction_turn]
+    correction_prompt = run.gateway.inputs[correction_turn - 1]
+    assert "target.py" in correction_prompt
+    if code == "EDIT_SOURCE_CHANGED":
+        assert "Previous evidence for this path is obsolete" in correction_prompt
+    assert f"EDIT target.py base_sha256={sha(source)}" in run.planned.output_text
+    assert run.planned.plan_hash == sha(run.planned.output_text.encode())
+    assert target.read_bytes() == source and run.planned.mutation_count == 0
+    assert run.apply().status is AgentRunStatus.COMPLETED
+    assert target.read_bytes() == b"VALUE = 2\n" and len(run.gateway.inputs) == len(replies)
+
+
+@pytest.mark.parametrize(
+    ("limits", "stop"),
+    [({"max_planning_turns": 1}, "EDIT_NOT_APPLICABLE"), ({"max_cost_usd": Decimal("0.001")}, "PLANNING_BUDGET_EXHAUSTED")],
+)
+def test_correction_never_sends_an_extra_gateway_request_at_a_planning_limit(root: Path, limits, stop: str) -> None:
+    target = root / "target.py"
+    source = OLD * 4_000
+    target.write_bytes(source)
+    gateway = _Replies("WRITE target.py\nVALUE = 2\n")
+    store = InMemoryAgentStateStore()
+    runner = AgentRunner(gateway_client=gateway, model="m", state_store=store)
+    result = runner.run(
+        AgentRunRequest(run_id="limit", task="Inspect a.py", execution_mode=ExecutionMode.AGENT, workspace_root=root, **limits)
+    )
+
+    assert result.stop_reason == stop
+    assert len(gateway.inputs) == 1 and target.read_bytes() == source
+    assert result.plan_hash is None and store.latest_plan_for_run(run_id="limit") is None
+
+
+def test_the_last_turn_can_correct_a_write_with_an_edit_using_current_evidence(root: Path) -> None:
+    partial = "OBSERVE: read the line to edit\nREAD: a.py#bytes=0:9\n"
+    edit = "EDIT a.py\n<<<<<<< OLD\nVALUE = 1\n======= NEW\nVALUE = 2\n>>>>>>> END\n"
+
+    run = _Run(root, partial, NEW, edit, max_planning_turns=3)
+
+    assert run.planned.status is AgentRunStatus.AWAITING_APPROVAL, run.planned.output_text
+    assert "WRITE_SOURCE_UNSEEN" in run.gateway.inputs[2]
+    assert (root / "a.py").read_bytes() == OLD and len(run.gateway.inputs) == 3
+    assert run.apply().status is AgentRunStatus.COMPLETED
+    assert (root / "a.py").read_bytes() == b"VALUE = 2\n" and len(run.gateway.inputs) == 3
+
+
+def test_a_halt_at_candidate_binding_prevents_a_correction(root: Path) -> None:
+    target = root / "target.py"
+    source = OLD * 4_000
+    target.write_bytes(source)
+    halted = False
+
+    def halt() -> None:
+        nonlocal halted
+        halted = True
+
+    gateway = _Replies((halt, "WRITE target.py\nVALUE = 2\n"))
+    store = InMemoryAgentStateStore()
+    runner = AgentRunner(gateway_client=gateway, model="m", state_store=store)
+    request = AgentRunRequest(run_id="halt", task="Inspect a.py", execution_mode=ExecutionMode.AGENT, workspace_root=root)
+
+    result = runner.run(request, halt_requested=lambda: halted)
+
+    assert result.stop_reason == "PLANNING_HALTED"
+    assert result.edit_failure_code is None and result.plan_hash is None
+    assert len(gateway.inputs) == 1 and target.read_bytes() == source
+    assert store.latest_plan_for_run(run_id="halt") is None
+
+
+def test_a_second_binding_refusal_stops_without_another_correction(root: Path) -> None:
+    target = root / "target.py"
+    source = OLD * 4_000
+    target.write_bytes(source)
+    ungrounded = "WRITE target.py\nVALUE = 2\n"
+
+    run = _Run(root, ungrounded, ungrounded, task="Inspect a.py")
+
+    assert refused(run.planned, "WRITE_SOURCE_UNSEEN")
+    assert len(run.gateway.inputs) == 2
+    assert target.read_bytes() == source and run.store.latest_plan_for_run(run_id="run-1") is None
 
 
 def test_ranges_that_cover_the_file_together_are_the_whole_file(root: Path) -> None:
@@ -118,7 +219,7 @@ def test_ranges_that_cover_the_file_together_are_the_whole_file(root: Path) -> N
 
 def test_a_file_the_context_never_named_is_not_overwritten(root: Path) -> None:
     (root / "big.txt").write_bytes(b"x" * 40_000)  # too large to be shown whole beside the named file
-    run = _Run(root, "WRITE big.txt\nshort\n")
+    run = _Run(root, "WRITE big.txt\nshort\n", max_planning_turns=1)
     assert refused(run.planned, "WRITE_SOURCE_UNSEEN") and (root / "big.txt").stat().st_size == 40_000
 
 
@@ -141,7 +242,7 @@ def test_an_empty_file_that_was_read_may_be_filled(root: Path) -> None:
 
 
 def test_a_change_while_the_model_answered_is_never_bound(root: Path) -> None:
-    run = _Run(root, WHOLE, (lambda: (root / "a.py").write_bytes(b"VALUE = 9\n"), NEW))
+    run = _Run(root, WHOLE, (lambda: (root / "a.py").write_bytes(b"VALUE = 9\n"), NEW), max_planning_turns=2)
     assert refused(run.planned, "EDIT_SOURCE_CHANGED") and (root / "a.py").read_bytes() == b"VALUE = 9\n"
 
 
@@ -403,9 +504,11 @@ def test_a_dependency_bound_overwrite_needs_the_file_read_whole_on_the_final_tur
     (tmp_path / "pom.xml").write_bytes(APP)
     for online in world(controls()):
         read = f"OBSERVE: the file\nREAD: pkg/a.py#bytes=0:{len(OLD)}\n"
-        unseen = _Planned(online, tmp_path, ["DEPS: why org.x:a", "WRITE pkg/a.py\nVALUE = 2\n"], task=TASK)
+        overwrite = "WRITE pkg/a.py\nVALUE = 2\n"
+        unseen = _Planned(online, tmp_path, ["DEPS: why org.x:a", overwrite, overwrite], task=TASK)
         assert refused(unseen.result, "WRITE_SOURCE_UNSEEN")
-        planned = _Planned(online, tmp_path, ["DEPS: why org.x:a", read, "WRITE pkg/a.py\nVALUE = 2\n"], task=TASK)
+        planned = _Planned(online, tmp_path, ["DEPS: why org.x:a", overwrite, read, overwrite], task=TASK)
+        assert "WRITE_SOURCE_UNSEEN" in planned.gateway.inputs[2]
         record = planned.record()
         assert record.dependency_bound is True and f"WRITE pkg/a.py base_sha256={sha(OLD)}\n" in record.plan_text
         assert planned.apply().status is AgentRunStatus.COMPLETED

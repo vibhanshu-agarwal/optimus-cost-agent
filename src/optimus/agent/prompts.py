@@ -383,8 +383,9 @@ def build_multi_turn_planner_input(
     dependency_context: str = "",
     deps_enabled: bool = False,
 ) -> str:
-    """``correction_notice``: the fixed notice for the previous turn's closed parse-failure code (#403), never
-    model text; empty leaves the input unchanged. ``repo_map`` is None without the context index, and the input is then
+    """``correction_notice``: host guidance for the previous turn's parse or binding refusal (#403, #903).
+    Only a binding refusal names a parsed target path. Empty leaves the input unchanged.
+    ``repo_map`` is None without the context index, and the input is then
     byte-identical to before; otherwise the same sections are laid out for provider caching: fixed text, the map, history,
     this turn's evidence, and the task and per-call lines last."""
     if repo_map is not None:

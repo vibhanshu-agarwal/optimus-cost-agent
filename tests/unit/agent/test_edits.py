@@ -1,9 +1,15 @@
 """Applying EDIT blocks to a file's raw text (#407): exact, unique, non-overlapping, byte-preserving."""
 
+import asyncio
+
 import pytest
 
 from optimus.agent.directives import AgentEditBlock
 from optimus.agent.edits import EDIT_FAILURE_CODES, EditNotApplicable, apply_edit_blocks, edit_failure_text
+from tests.unit.acp.test_loop_checkin import READ_A, STOP, _messages, _next_request, _start
+from tests.unit.agent import test_directive_path_characters as drive_module
+from tests.unit.agent.test_directive_path_characters import _drive, _RealRunner, _SamePlan
+from tests.unit.agent.test_write_new_folders import _final_text
 
 
 def _block(old: str, new: str | None) -> AgentEditBlock:
@@ -112,12 +118,14 @@ _NEXT_STEPS = {
     "EDIT_TARGET_MISSING": "Check the path, then send your request again.",
     "EDIT_NOT_UTF8": "Save the file as UTF-8 and send your request again, or make this change yourself.",
     "EDIT_SOURCE_UNSEEN": "Send your request again, naming the file.",
-    "EDIT_SOURCE_CHANGED": "Send your request again so the file is read as it is now.",
+    "EDIT_SOURCE_CHANGED": "Save any unsaved changes to the file, then send your request again so the file is read as it is now.",
     "EDIT_OLD_NOT_FOUND": "Send your request again to get a new plan.",
     "EDIT_OLD_NOT_UNIQUE": "Send your request again and say which place to change.",
     "EDIT_BLOCKS_OVERLAP": "Send your request again to get a new plan.",
-    "WRITE_SOURCE_UNSEEN": "Send your request again, naming the file, or ask for a change to one part of it.",
-    "WRITE_TARGET_APPEARED": "Send your request again so the file is read as it is now.",
+    "WRITE_SOURCE_UNSEEN": (
+        "Save any unsaved changes to the file, then send your request again, naming the file, or ask for a change to one part of it."
+    ),
+    "WRITE_TARGET_APPEARED": "Save any unsaved changes to the file, then send your request again so the file is read as it is now.",
 }
 _REASONS = {
     "EDIT_TARGET_MISSING": "no file could be found at that path",
@@ -152,3 +160,65 @@ def test_the_failure_text_says_why_and_what_to_do_next_in_plain_words(code):
     prose = text.removesuffix(f"({code})")
     for jargon in ("EDIT ", "OLD block", "raw evidence", "directive"):
         assert jargon not in prose
+
+
+@pytest.mark.parametrize(
+    ("name", "present", "change_at_approval", "code"),
+    [
+        ("unseen.py", True, False, "WRITE_SOURCE_UNSEEN"),
+        ("small.py", True, True, "EDIT_SOURCE_CHANGED"),
+        ("appear.py", False, True, "WRITE_TARGET_APPEARED"),
+    ],
+)
+async def test_acp_refusals_tell_the_user_to_save_first(tmp_path, monkeypatch, name, present, change_at_approval, code):
+    target = tmp_path / name
+    source = b"old\n" * (10_000 if code == "WRITE_SOURCE_UNSEEN" else 1)
+    if present:
+        target.write_bytes(source)
+    plan = "EDIT small.py\n<<<<<<< OLD\nold\n======= NEW\nnew\n>>>>>>> END\n" if code == "EDIT_SOURCE_CHANGED" else f"WRITE {name}\nnew\n"
+    gateway = _SamePlan(plan)
+
+    class RunnerWithAnExternalChange(_RealRunner):
+        def run(self, request, **kwargs):
+            if change_at_approval and request.approval.approved:
+                target.write_bytes(b"latest\n")
+            return super().run(request, **kwargs)
+
+    monkeypatch.setattr(drive_module, "_RealRunner", RunnerWithAnExternalChange)
+    result, outbound, _runner, records = await _drive(tmp_path, gateway)
+
+    assert result["stopReason"] == "end_turn"
+    assert result["_meta"]["runStopReason"] == "EDIT_NOT_APPLICABLE"
+    final_text = _final_text(outbound)
+    assert "Save any unsaved changes to the file, then send your request again" in final_text
+    assert f"({code})" in final_text
+    [record] = records.values()
+    assert f"({code})" in record.completion_text
+    assert len(outbound.requests) == int(change_at_approval)
+    assert len(gateway.calls) == (1 if change_at_approval else 2)
+    assert target.read_bytes() == (b"latest\n" if change_at_approval else source)
+
+
+@pytest.mark.parametrize("interactive_recovery", [False, True])
+async def test_acp_turn_exhaustion_after_a_correction_read_keeps_the_original_refusal(tmp_path, interactive_recovery):
+    target = tmp_path / "large[target].py"
+    source = b"old\n" * 10_000
+    target.write_bytes(source)
+    replies = [READ_A, "WRITE large[target].py\nnew\n", "OBSERVE: reread the target\nREAD: large[target].py#bytes=0:4\n"]
+    adapter, gateway, outbound, session_id, prompt = await _start(tmp_path, replies, interactive_recovery=interactive_recovery)
+    if interactive_recovery:
+        checkin = await asyncio.wait_for(_next_request(outbound, 0), timeout=10)
+        assert checkin["params"]["_meta"]["loopCheckIn"] is True
+        outbound.respond(checkin["id"], STOP)
+
+    response = (await asyncio.wait_for(prompt, timeout=10)).response
+    assert response["result"]["stopReason"] == "end_turn"
+    assert response["result"]["_meta"]["runStopReason"] == "PLANNING_TURN_LIMIT_EXHAUSTED"
+    shown = _messages(outbound)
+    assert "Planning stopped before a final plan could be settled." in shown
+    assert r"The change was not made to large\[target\]\.py" in shown
+    assert "Save any unsaved changes to the file" in shown and "(WRITE_SOURCE_UNSEEN)" in shown
+    [record] = adapter._sessions.get(session_id).conversation.records.values()
+    assert "The change was not made to large[target].py" in record.completion_text
+    assert len(outbound.requests) == int(interactive_recovery)
+    assert gateway.calls == 3 and target.read_bytes() == source

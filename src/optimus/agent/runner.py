@@ -827,7 +827,7 @@ class AgentRunner:
         context_packer: ContextPacker | None = None,
         recovery_checkin: PlanningCheckInCallback | None = None,
     ) -> AgentRunResult:
-        from optimus.agent.planning_loop import PlanningLoopPolicy, PlanningLoopRunner
+        from optimus.agent.planning_loop import PlanningBindingRefusal, PlanningLoopPolicy, PlanningLoopRunner
 
         guard = self._guard or PreToolGuard.for_workspace(
             workspace_root=request.workspace_root,
@@ -873,6 +873,24 @@ class AgentRunner:
                 current[0] = replace(current[0], model=outcome.model_id, route=outcome.route_binder)
             return outcome
 
+        def bind_candidate(
+            text: str,
+            write: AgentWriteDirective | AgentEditDirective,
+            edit_evidence: Mapping[str, str],
+            whole_files: Mapping[str, str],
+        ) -> str | PlanningBindingRefusal:
+            reason = toolbox.planned_write_refusal(write.path, may_create_folders=not isinstance(write, AgentEditDirective))
+            if reason is not None:
+                _log_planning_write_refusal(request.run_id, reason)
+                return PlanningBindingRefusal(PLANNING_WRITE_GUARD_BLOCKED, write.path)
+            try:
+                if isinstance(write, AgentEditDirective):
+                    return _bind_edit(text, write, request.workspace_root, edit_evidence)
+                return _bind_whole_file(text, write, request.workspace_root, whole_files)
+            except EditNotApplicable as failure:
+                _log_edit(request.run_id, write.path, failure.code, base_sha256=None)
+                return PlanningBindingRefusal(failure.code, write.path)
+
         planner = PlanningLoopRunner(
             gateway_client=self._gateway_client,
             model=scope.model,
@@ -908,13 +926,41 @@ class AgentRunner:
             # Only an attached turn's planner renders history in its own section; every other
             # caller keeps its existing input (design spec 7; Fable CP3 review MINOR-8).
             conversation_envelope=request.conversation_envelope if request.selection_text is not None else "",
-            # Plan 12.11: only a turn with served memory passes it, so every other planner keeps its signature
+            bind_candidate=bind_candidate,
+            # Plan 12.11: only a turn with served memory passes its memory context.
             **({"memory_context": request.memory_context} if request.memory_context else {}),
         )
         scope = current[0]  # the plan's result names the model that produced it
+        binding_refusal = planning_result.binding_refusal
+        if binding_refusal is not None and planning_result.stop_reason in (PLANNING_WRITE_GUARD_BLOCKED, "EDIT_NOT_APPLICABLE"):
+            if binding_refusal.code == PLANNING_WRITE_GUARD_BLOCKED:
+                return self._guard_refused_result(
+                    request=request,
+                    code=binding_refusal.code,
+                    tool_calls=list(planning_result.tool_calls),
+                    mutation_count=0,
+                    total_cost_usd=planning_result.total_cost_usd,
+                    plan_hash=None,
+                    cost_complete=planning_result.cost_complete,
+                    unknown_cost_attempt_count=planning_result.unknown_cost_attempt_count,
+                )
+            return self._edit_failure_result(
+                request=request,
+                code=binding_refusal.code,
+                path=binding_refusal.path,
+                tool_calls=list(planning_result.tool_calls),
+                total_cost_usd=planning_result.total_cost_usd,
+                plan_hash=None,
+                cost_complete=planning_result.cost_complete,
+                unknown_cost_attempt_count=planning_result.unknown_cost_attempt_count,
+            )
         if planning_result.stop_reason is not None:
             status, final_state = PLANNING_STOP_SETTLEMENT.get(planning_result.stop_reason, (AgentRunStatus.TERMINATED, "TERMINATED"))
             output_text = planning_result.corrective_text or planning_result.refusal_reason or "Planning could not settle a final plan."
+            edit_failure_code = None
+            if binding_refusal is not None:
+                edit_failure_code = binding_refusal.code
+                output_text += "\n\n" + edit_failure_text(edit_failure_code, binding_refusal.path)
             return self._build_result(
                 request=request,
                 status=status,
@@ -923,6 +969,7 @@ class AgentRunner:
                 tool_calls=planning_result.tool_calls,
                 total_cost_usd=planning_result.total_cost_usd,
                 stop_reason=planning_result.stop_reason,
+                edit_failure_code=edit_failure_code,
                 cost_complete=planning_result.cost_complete,
                 unknown_cost_attempt_count=planning_result.unknown_cost_attempt_count,
             )
@@ -943,8 +990,7 @@ class AgentRunner:
             unknown_cost_attempt_count=planning_result.unknown_cost_attempt_count,
             candidate_plan_text=planning_result.plan_text,
             operation_control=operation_control,
-            edit_evidence_sha256s=planning_result.evidence_sha256s,
-            whole_file_sha256s=planning_result.whole_file_sha256s,
+            bound_plan_text=planning_result.bound_plan_text,
             dependencies=getattr(getattr(context_packer, "memory", None), "dependencies", None),
         )
 
@@ -966,8 +1012,7 @@ class AgentRunner:
         unknown_cost_attempt_count: int = 0,
         candidate_plan_text: str | None = None,
         operation_control: TurnOperationControl | None = None,
-        edit_evidence_sha256s: Mapping[str, str] | None = None,
-        whole_file_sha256s: Mapping[str, str] | None = None,
+        bound_plan_text: str | None = None,
         dependencies: Any = None,
     ) -> AgentRunResult:
         if request.execution_mode is ExecutionMode.AGENT:
@@ -986,43 +1031,10 @@ class AgentRunner:
                     unknown_cost_attempt_count=unknown_cost_attempt_count,
                     candidate_plan_text=None,
                 )
-            write = directives.write
-            refusal_reason = (
-                None
-                if write is None
-                else toolbox.planned_write_refusal(write.path, may_create_folders=not isinstance(write, AgentEditDirective))
-            )
-            if refusal_reason is not None:
-                _log_planning_write_refusal(request.run_id, refusal_reason)
-                return self._guard_refused_result(
-                    request=request,
-                    code=PLANNING_WRITE_GUARD_BLOCKED,
-                    tool_calls=tool_calls,
-                    mutation_count=0,
-                    total_cost_usd=total_cost_usd,
-                    plan_hash=None,
-                    cost_complete=cost_complete,
-                    unknown_cost_attempt_count=unknown_cost_attempt_count,
-                )
             if directives.write is not None:
-                # Bound before the plan is hashed, so approval, the stored record and replay all carry the base.
-                try:
-                    if isinstance(directives.write, AgentEditDirective):
-                        output_text = _bind_edit(output_text, directives.write, request.workspace_root, edit_evidence_sha256s or {})
-                    else:
-                        output_text = _bind_whole_file(output_text, directives.write, request.workspace_root, whole_file_sha256s or {})
-                except EditNotApplicable as failure:
-                    _log_edit(request.run_id, directives.write.path, failure.code, base_sha256=None)
-                    return self._edit_failure_result(
-                        request=request,
-                        code=failure.code,
-                        path=directives.write.path,
-                        tool_calls=tool_calls,
-                        total_cost_usd=total_cost_usd,
-                        plan_hash=None,
-                        cost_complete=cost_complete,
-                        unknown_cost_attempt_count=unknown_cost_attempt_count,
-                    )
+                # Binding finishes inside the loop; only its successful candidate is offered for approval.
+                assert bound_plan_text is not None
+                output_text = bound_plan_text
                 if candidate_plan_text is not None:
                     candidate_plan_text = output_text
             if any(parse_recipe(command) is not None for command in directives.tests):

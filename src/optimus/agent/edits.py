@@ -27,7 +27,8 @@ EDIT_FAILURE_CODES = frozenset(
     }
 )
 
-# (why the change was not made, what the person can do next). LLD v2.49 §4B.5 states this text (#576).
+# (why the change was not made, what the person can do next). LLD v2.49 §4B.5 describes the #576 baseline.
+_SAVE_AND_RETRY = "Save any unsaved changes to the file, then send your request again"
 _FAILURE_TEXT = {
     "EDIT_TARGET_MISSING": ("no file could be found at that path", "Check the path, then send your request again"),
     "EDIT_NOT_UTF8": (
@@ -38,7 +39,7 @@ _FAILURE_TEXT = {
         "the plan was not tied to a version of the file that had been read",
         "Send your request again, naming the file",
     ),
-    "EDIT_SOURCE_CHANGED": ("the file changed after it was read", "Send your request again so the file is read as it is now"),
+    "EDIT_SOURCE_CHANGED": ("the file changed after it was read", f"{_SAVE_AND_RETRY} so the file is read as it is now"),
     "EDIT_OLD_NOT_FOUND": (
         "the lines it replaces are not in the file exactly as planned",
         "Send your request again to get a new plan",
@@ -53,11 +54,11 @@ _FAILURE_TEXT = {
     ),
     "WRITE_SOURCE_UNSEEN": (
         "the plan replaces the whole file, and the file had not been read in full when the plan was made",
-        "Send your request again, naming the file, or ask for a change to one part of it",
+        f"{_SAVE_AND_RETRY}, naming the file, or ask for a change to one part of it",
     ),
     "WRITE_TARGET_APPEARED": (
         "the plan was to create it, and something is now at that path",
-        "Send your request again so the file is read as it is now",
+        f"{_SAVE_AND_RETRY} so the file is read as it is now",
     ),
 }
 assert set(_FAILURE_TEXT) == EDIT_FAILURE_CODES
