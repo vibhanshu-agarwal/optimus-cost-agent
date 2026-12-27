@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -31,7 +31,7 @@ from tests.unit.tools.test_plan12_memory_m7_evaluate import (  # noqa: F401 - re
     small_scale,
 )
 from tools.plan12_memory import m7_delivery, m7_evaluate
-from tools.plan12_memory.m7_delivery import KINDS, Measured, Product, differences, measured_product, opened, other_turns
+from tools.plan12_memory.m7_delivery import KINDS, Measured, Product, Sent, differences, measured_product, opened, other_turns
 from tools.plan12_memory.m7_search import Held, Profile, chat_request, prepare
 
 REPO = Path(__file__).resolve().parents[3]
@@ -185,8 +185,26 @@ def test_a_smaller_pack_under_another_name_is_wrong(shop: Shop, monkeypatch: pyt
 
     monkeypatch.setattr(Pack, "__init__", misnamed)
     found = _other(shop)
-    assert found["first retry"]["wrong"] == ["0: the smaller pack is not the one it is called"]
-    assert found["later retry"]["wrong"] == ["0: the smaller pack is not the one it is called"]
+    assert found["first retry"]["wrong"] == ["0: sent without-added, the measured one legacy"]
+    assert found["later retry"]["wrong"] == ["0: sent without-added-later, the measured one legacy-later"]
+
+
+def test_the_measured_product_says_which_smaller_pack_a_retry_sends(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex CP2, closing check: another smaller pack under its own right name passed, because the shipped name chose what to expect."""
+    packed = memory_session.assemble_pack
+
+    def another(**how: Any) -> Pack:
+        pack, plain = packed(**how), packed(**{**how, "extra_signature_tokens": 0})
+        if pack.legacy_text is None:
+            return pack
+        return replace(
+            pack, legacy_text=plain.text, legacy_selected=plain.selected, legacy_file_sha256s=plain.file_sha256s, fallback="without-added"
+        )
+
+    monkeypatch.setattr(memory_session, "assemble_pack", another)
+    found = _other(shop)
+    assert found["later retry"]["wrong"] == ["0: sent without-added-later, the measured one legacy-later"]
+    assert "0: sent without-added, the measured one legacy" in found["first retry"]["wrong"]
 
 
 def test_a_shipped_setting_that_is_not_the_frozen_one_is_seen_in_every_kind(shop: Shop) -> None:
@@ -228,18 +246,28 @@ def test_delivery_passes_when_every_question_is_sent_as_it_was_measured(shop: Sh
 
 
 @pytest.mark.usefixtures("small")
-def test_one_question_sent_otherwise_stops_delivery(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "said, changed",
+    [
+        ("tokens", lambda sent: replace(sent, prepared=replace(sent.prepared, tokens=1))),
+        ("requests", lambda sent: replace(sent, requests=sent.requests * 2)),
+        ("ended", lambda sent: replace(sent, ended="failed")),
+    ],
+)
+def test_one_question_sent_otherwise_stops_delivery(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, said: str, changed: Callable[[Sent], Sent]
+) -> None:
     real, calls = shop.product.send, []
 
     def once(*parts: Any, **how: Any) -> Any:
         calls.append(parts)
         sent = real(*parts, **how)
-        return replace(sent, prepared=replace(sent.prepared, tokens=1)) if len(calls) == 1 else sent
+        return changed(sent) if len(calls) == 1 else sent
 
     monkeypatch.setattr(shop.product, "send", once)
     report = m7_evaluate.deliver(shop, _questions(), prompts=EVERY, earlier=None, upgrade=[])
-    assert (report["verdict"], report["sent_otherwise"]) == ("MISS", ["java-0: tokens"])
-    assert report["rows"]["haiku"]["E"]["java-0"]["tokens"] == 1  # what was really sent is what is scored
+    assert (report["verdict"], report["sent_otherwise"]) == ("MISS", [f"java-0: {said}"])
+    assert (report["rows"]["haiku"]["E"]["java-0"]["tokens"] == 1) == (said == "tokens")  # what was really sent is what is scored
 
 
 @pytest.mark.usefixtures("small")

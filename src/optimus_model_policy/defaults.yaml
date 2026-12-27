@@ -48,7 +48,7 @@ models:
     # Plan 12.15 (ADR-049): the model-aware context budget's input target, USD 0.012288 per prepared request at this entry's input
     # price (T = 19,660 tokens with cache writes). The pack never falls below the legacy budget L = 16,384 and keeps its selection;
     # the ceiling C = 32,768 is the shipped policy's. Plan 12.22 v2 (ADR-069) then adds up to 8,192 tokens of one-line entries,
-    # never past C, so a request's whole target is USD 0.017408.
+    # never past C, so the pack's whole target is USD 0.017408.
     context_budget: {input_target_usd: "0.012288", extra_signature_tokens: 8192}
     route:
       estimator: haiku-5-5-empirical

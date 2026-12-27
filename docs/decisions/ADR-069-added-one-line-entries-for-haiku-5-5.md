@@ -24,7 +24,7 @@ ADR-068 lists what these runs do not show. The main limit: they show more of the
 
 1. Only `anthropic/claude-haiku-5.5` gets the addition, as `extra_signature_tokens: 8192` beside its existing `input_target_usd: "0.012288"`. Every other model keeps ADR-038's budget, and no other entry may set more than 8,192, the most that was measured.
 2. The pack is built as ADR-049 says, then the one-line entries are added. Nothing already picked is dropped or shortened. The whole pack still never passes ADR-049's ceiling, the smaller of 32,768 tokens and a quarter of the model's usable input.
-3. The input target for a whole request rises from USD 0.012288 to USD 0.017408 at the registry's price. That is 8,192 tokens at USD 0.625 per million, or USD 0.00512 more, with every token priced as a cache write.
+3. The pack's cost target rises from USD 0.012288 to USD 0.017408 at the registry's price. It covers the pack, not the whole request. That is 8,192 tokens at USD 0.625 per million, or USD 0.00512 more, with every token priced as a cache write.
 4. If the larger request does not fit the model, the smaller pack from the same preparation is tried once, beside the conversation as it stands. Only if that does not fit either is the conversation history shortened, which can make a paid summary call. So the added entries never cost a conversation a summary. A pack without added entries keeps today's order: the history is shortened first, then the smaller pack is tried.
 
    The smaller pack is the legacy pack of at most 16,384 tokens, which holds less than today's usual pack. Where today's pack has no legacy version to go back to, it is today's pack itself, without the added entries. That happens when nothing had been added to the legacy pack, or when the files the turn must show whole take more than 16,384 tokens by themselves. The record and `/why` name the pack really sent.
@@ -42,7 +42,7 @@ In the tests the addition averaged about 8,160 tokens by Optimus's own count. At
 
 Trying the smaller pack sends no extra request, because the choice is made before anything is sent. Shortening the history can still cost a summary call, when the smaller request does not fit either.
 
-Provider retries aside, an Agent turn sends the larger pack once. A Chat turn that searches can send it up to five times, so up to about USD 0.02 more for that turn.
+Provider retries aside, an Agent turn sends the larger pack once. A Chat turn that searches can send it up to five times, which adds an estimated USD 0.02 across the five requests at the full allowance.
 
 A launch without Auto runs on Haiku 5.5 unless another model is set, so its turns get the addition. Auto gets it only on turns it gives to Haiku 5.5. Auto's `easy` tier tries its cheapest model first, today GPT-6 Luna, whose pack does not change, and turns to Haiku 5.5 once Luna has stopped in that launch. The addition stays on Haiku 5.5: Auto moves a turn to a stronger model only in Agent mode, after planning has got stuck, and the pack goes only with a turn's first planning request.
 

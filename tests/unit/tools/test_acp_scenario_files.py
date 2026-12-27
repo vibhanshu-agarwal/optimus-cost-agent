@@ -9,6 +9,7 @@ import pytest
 
 from optimus.context.shipped_policy import attachment_limits
 from optimus_model_policy.binding import trusted_snapshot
+from tests.support.acp_memory_slot import shop_files
 from tests.support.acp_scenarios import (
     FIXTURE,
     SCENARIO_DIR,
@@ -20,6 +21,7 @@ from tests.support.acp_scenarios import (
     scenario_problems,
     unexplained,
 )
+from tests.support.acp_suite_slot import SEED_FILES
 from tools.tracked_repository_files import tracked_repository_files
 
 SOUND = {
@@ -363,6 +365,21 @@ def test_the_stub_counts_what_a_request_holds_and_names_only_what_is_wrong(conte
     assert stub.miscounted({"content": "hi"}, payload) == {}
     assert stub.miscounted({"holds": {"^two": [2, 2], "^one$": [1, 1], "three": [0, 0]}}, payload) == {}
     assert stub.miscounted({"holds": {"^two$": [2, 3], "^one$": [0, 0], "three": [0, 0]}}, payload) == {"^two$": 1, "^one$": 1}
+
+
+@pytest.mark.parametrize(("case", "name"), [("D1-c", "shop/zone_3.py"), ("R1-c", "shop/zone_3.py"), ("E1-a", "b.py")])
+def test_a_file_the_task_names_counts_only_with_every_line_of_it(case: str, name: str) -> None:
+    """Codex CP2, closing check: its header and one function passed for the whole file."""
+    stub, holds = _stub_module(), load("memory_m7")["stub"][case]["chat"][0]["holds"]
+    [whole] = [pattern for pattern in holds if pattern.startswith(f"^--- {name.replace('.', '[.]')} ---")]
+    lines = {**SEED_FILES, **shop_files()}[name].splitlines(keepends=True)
+
+    def wrong(kept: list[str]) -> dict[str, int]:
+        content = f"--- {name} ---\n{''.join(kept)}\n--- relevant symbols"
+        return stub.miscounted({"holds": {whole: [1, 1]}}, {"messages": [{"role": "user", "content": content}]})
+
+    assert wrong(lines) == {}
+    assert all(wrong(lines[:n] + lines[n + 1 :]) for n, line in enumerate(lines) if line.strip())
 
 
 def test_the_label_for_added_entries_is_the_model_the_registry_gives_them() -> None:

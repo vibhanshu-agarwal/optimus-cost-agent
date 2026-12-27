@@ -52,12 +52,12 @@ from tools.plan12_memory.m7_delivery import (
     SESSION_PARTS,
     Measured,
     Product,
-    differences,
     measured_product,
     moved_by_upgrade,
     opened,
     other_turns,
     side,
+    unlike,
 )
 from tools.plan12_memory.m7_probe import digest
 from tools.plan12_memory.m7_search import FUSED_DEPTH, Held, Prepared, Profile, dropped, explicit, prepare
@@ -720,10 +720,10 @@ def deliver(
     def ship(case: Case, tree: Tree, session: MemorySession, held: Held) -> Prepared:
         turn = past(tree).turn()
         expected = measured.request(turn, case.task, measured.prepare(turn, case.task, haiku, FROZEN.extra_signatures, held))
-        sent = bench.product.send(session.turn(), tree.root, case.task, held=held).prepared
-        if wrong := differences(expected, sent):
+        sent = bench.product.send(session.turn(), tree.root, case.task, held=held)
+        if wrong := unlike(expected, sent):
             otherwise.append(f"{case.case_id}: {', '.join(wrong)}")
-        return sent
+        return sent.prepared
 
     asked = _ask(bench, cases, ship=ship)
     others = {}

@@ -198,6 +198,11 @@ class Measured:
         nothing = pack.refused or pack.blocked is not None
         return replace(pack, text="" if nothing else chat_request(turn, task, pack.text, results=results, build=self.build))
 
+    def smaller(self, turn: Any, pack: Prepared) -> tuple[str, Prepared]:
+        """What the measured product goes back to from what `turn` just prepared: its name, and `pack` with its text."""
+        context = turn.record_fit_retry()
+        return turn.manifest.get("fit_retry", ""), replace(pack, text="" if context is None else context.text)
+
 
 def measured_product(source: Path) -> Measured:
     """Loads the product in `source`. Its modules leave `sys.modules` again, so each version only ever meets its own."""
@@ -241,10 +246,11 @@ def notes(count: int = 400) -> DependencyTurn:
     return turn
 
 
-def _otherwise(expected: Prepared, sent: Sent) -> list[str]:
-    """What the shipped turn did that the measured product does not: the names in `differences`, or more requests than one."""
+def unlike(expected: Prepared, sent: Sent) -> list[str]:
+    """What the shipped turn did that the measured product does not: the names in `differences`, more requests than one, or no answer to
+    what it sent."""
     several = ["requests"] if len(sent.requests) > 1 else []
-    return differences(expected, sent.prepared) + several
+    return differences(expected, sent.prepared) + several + (["ended"] if sent.requests and sent.ended not in ANSWERED else [])
 
 
 def other_turns(
@@ -273,8 +279,6 @@ def other_turns(
             row["sent"] += len(sent.requests)
             row["stopped"] += not sent.requests
             row["ended"][sent.ended] = row["ended"].get(sent.ended, 0) + 1
-            if sent.requests and sent.ended not in ANSWERED:
-                wrong(kind, f"ended {sent.ended}")
             return sent
 
         def compared(kind: str, task: str, **how: Any) -> Sent:
@@ -290,7 +294,7 @@ def other_turns(
             ):  # the planner's own words changed on main after the measurement (#409, #903), so there it is the pack's section
                 same = shipped.prepared.text.count(f"{WORKSPACE_FILES_HEADER}\n{pack.text}\n{WORKSPACE_FILES_FOOTER}\n") == 1
                 expected = replace(expected, text=shipped.prepared.text if same else "")
-            for what in _otherwise(expected, shipped):
+            for what in unlike(expected, shipped):
                 wrong(kind, f"not as measured: {what}")
             if before.ended != shipped.ended:
                 wrong(kind, f"today's ended {before.ended}, the shipped one {shipped.ended}")
@@ -326,31 +330,34 @@ def other_turns(
         first = send("first retry", prompt, replace(product.shipped, usable_input_tokens=room), held)
         turn = past.turn()
         retried = measured.prepare(turn, prompt, replace(larger, usable_input=room), frozen.extra_signatures, held)
-        for what in _otherwise(measured.request(turn, prompt, retried), first):
+        for what in unlike(measured.request(turn, prompt, retried), first):
             wrong("first retry", f"not as measured: {what}")
-        if first.retry not in ("legacy", "without-added"):
-            wrong("first retry", "no smaller pack was sent")
-        elif first.requests != (whole[first.retry].text,):
-            wrong("first retry", "the smaller pack is not the one it is called")
+        if first.retry != (name := measured.smaller(turn, retried)[0]):
+            wrong("first retry", f"sent {first.retry}, the measured one {name}")
 
-        # what the measured product puts before and after a search's results
-        around = {
-            name: measured.request(past.turn(), prompt, pack, results="<results>").text.split("<results>") for name, pack in packs.items()
-        }
-        start, end = around["larger"]
+        def around(pack: Prepared, prompt: str = prompt) -> list[str]:
+            """What the measured product puts before and after a search's results."""
+            return measured.request(past.turn(), prompt, pack, results="<results>").text.split("<results>")
+
+        start, end = around(packs["larger"])
         search = {"replies": ("SEARCH total",)}
         large = send("later retry", prompt, None, held, **search)
         second = large.requests[-1]  # with the larger pack; one token less and it is too large
-        later = send("later retry", prompt, replace(product.shipped, usable_input_tokens=estimate(second) - 1), held, **search)
-        name = (later.retry or "").removesuffix("-later")
-        if len(large.requests) != 2 or not (second.startswith(start) and second.endswith(end)):
+        room = estimate(second) - 1
+        later = send("later retry", prompt, replace(product.shipped, usable_input_tokens=room), held, **search)
+        turn = past.turn()
+        pack = measured.prepare(turn, prompt, replace(larger, usable_input=room), frozen.extra_signatures, held)
+        name, smaller_pack = measured.smaller(turn, pack)
+        if len(large.requests) != 2 or unlike(whole["larger"], large) != ["requests"]:
+            wrong("later retry", "not as measured: the search and its one more request")
+        elif not (second.startswith(start) and second.endswith(end)):
             wrong("later retry", "not as measured: the request after a search")
-        if name == later.retry or name not in ("legacy", "without-added") or len(later.requests) != 2:
-            wrong("later retry", "no smaller pack was sent after the search")
-        elif differences(whole["larger"], later.prepared) != ["retried"]:  # the first request went out with the larger pack
+        if later.retry != f"{name}-later":
+            wrong("later retry", f"sent {later.retry}, the measured one {name}-later")
+        elif len(later.requests) != 2 or unlike(whole["larger"], later) != ["retried", "requests"]:  # the larger pack went out first
             wrong("later retry", "the first request or its rows are not the larger pack's")
-        elif later.requests[1] != second[len(start) : len(second) - len(end)].join(around[name]):
-            wrong("later retry", "the smaller pack is not the one it is called")
+        elif later.requests[1] != second[len(start) : len(second) - len(end)].join(around(smaller_pack)):
+            wrong("later retry", "not as measured: the smaller pack after the search")
     return found
 
 
