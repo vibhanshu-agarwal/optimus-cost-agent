@@ -25,7 +25,7 @@ ADR-068 lists what these runs do not show. The main limit: they show more of the
 1. Only `anthropic/claude-haiku-5.5` gets the addition, as `extra_signature_tokens: 8192` beside its existing `input_target_usd: "0.012288"`. Every other model keeps ADR-038's budget, and no other entry may set more than 8,192, the most that was measured.
 2. The pack is built as ADR-049 says, then the one-line entries are added. Nothing already picked is dropped or shortened. The whole pack still never passes ADR-049's ceiling, the smaller of 32,768 tokens and a quarter of the model's usable input.
 3. The input target for a whole request rises from USD 0.012288 to USD 0.017408 at the registry's price. That is 8,192 tokens at USD 0.625 per million, or USD 0.00512 more, with every token priced as a cache write.
-4. If the larger request does not fit the model, two steps run before a refusal, both as today. The conversation history is shortened first, which can make a paid summary call. If that is not enough, the smaller pack from the same preparation is tried once. That is the legacy pack of at most 16,384 tokens, which holds less than today's usual pack, or the pack without the added entries when nothing else had been added to the legacy pack. The record and `/why` name the pack really sent. A larger pack makes both steps somewhat more likely in a long conversation.
+4. If the larger request does not fit the model, two steps run before a refusal, both as today. The conversation history is shortened first, which can make a paid summary call. If that is not enough, the smaller pack from the same preparation is tried once. That is the legacy pack of at most 16,384 tokens, which holds less than today's usual pack. Where today's pack has no legacy version to go back to, it is today's pack itself, without the added entries. That happens when nothing had been added to the legacy pack, or when the files the turn must show whole take more than 16,384 tokens by themselves. The record and `/why` name the pack really sent. A larger pack makes both steps somewhat more likely in a long conversation.
 5. The budget policy version changes from `m2c-v1` to `m7-v1`. Records written before the change keep their meaning. In `/why`, one phrase about a later retry now says "that pack's files" instead of "the legacy pack's files".
 
 This record replaces ADR-049's target, policy version and pinned hashes. The rest of ADR-049 stands.
@@ -38,7 +38,7 @@ In the tests the addition averaged about 8,160 tokens by Optimus's own count. Th
 
 Retries aside, an Agent turn sends the larger pack once. A Chat turn that searches can send it up to five times, so up to about USD 0.02 more for that turn.
 
-Auto is affected too, because Haiku 5.5 is its `easy` model. The addition stays on Haiku 5.5: Auto moves a turn to a stronger model only in Agent mode, after planning has got stuck, and the pack goes only with a turn's first planning request.
+A launch without Auto runs on Haiku 5.5 unless another model is set, so its turns get the addition. Auto gets it only on turns it gives to Haiku 5.5. Auto's `easy` tier tries its cheapest model first, today GPT-6 Luna, whose pack does not change, and turns to Haiku 5.5 once Luna has stopped in that launch. The addition stays on Haiku 5.5: Auto moves a turn to a stronger model only in Agent mode, after planning has got stuck, and the pack goes only with a turn's first planning request.
 
 ## Effect on launch approvals
 

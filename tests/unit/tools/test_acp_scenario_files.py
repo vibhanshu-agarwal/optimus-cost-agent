@@ -69,6 +69,8 @@ def test_a_sound_scenario_passes_and_its_files_chain_from_the_seed() -> None:
     local["steps"].append({"id": "why", "prompt": "/why", "expect": {"calls": [], "stop": ["end_turn", None], "usage": "none"}})
     assert scenario_problems("x", local) == [], "a local reply's stop has no outcome"
     assert expected_files(SOUND, {"README.md": "r"}, 1) == {"README.md": "r", "d/": "<dir>", "d/f.py": "f\n"}
+    seeded = expected_files(SOUND, {"p/q/r.py": "r"}, 1)  # the runner lists the seed's own folders too (Plan 12.22 v2, live run 1)
+    assert seeded == {"p/": "<dir>", "p/q/": "<dir>", "p/q/r.py": "r", "d/": "<dir>", "d/f.py": "f\n"}
 
 
 def _broken(change) -> dict:

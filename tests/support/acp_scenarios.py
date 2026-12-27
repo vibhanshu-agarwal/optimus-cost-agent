@@ -59,7 +59,7 @@ import importlib.util
 import json
 import re
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios"
@@ -389,7 +389,8 @@ def unexplained(steps: list[dict[str, Any]], ran: dict[str, dict[str, Any]], ind
 
 def expected_files(scenario: dict[str, Any], seed: dict[str, str], index: int) -> dict[str, Any]:
     """The workspace expected after step `index`: the seed with every step's file changes applied in order."""
-    files: dict[str, Any] = dict(seed)
+    folders = {f"{folder.as_posix()}/": DIR for path in seed for folder in PurePosixPath(path).parents if folder.name}
+    files: dict[str, Any] = {**folders, **seed}
     for step in scenario["steps"][: index + 1]:
         for path, text in step.get("expect", {}).get("files", {}).items():
             if text is None:
