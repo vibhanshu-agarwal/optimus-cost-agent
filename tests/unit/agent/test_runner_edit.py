@@ -231,7 +231,7 @@ def test_a_file_changed_while_the_model_answered_is_never_bound(tmp_path: Path) 
     gateway = _TopReadThenPlan(TOP_EDIT, before_plan=lambda: target.write_bytes(target.read_bytes() + b"x = 1\n"))
     runner = AgentRunner(gateway_client=gateway, model="glm-5.2", state_store=store)
 
-    result = runner.run(_request(tmp_path, "Add a comment line at the very top of big.py"))
+    result = runner.run(_request(tmp_path, "Add a comment line at the very top of big.py").model_copy(update={"max_planning_turns": 2}))
 
     assert result.status is AgentRunStatus.FAILED
     assert result.stop_reason == "EDIT_NOT_APPLICABLE"
@@ -244,7 +244,7 @@ def test_an_edit_without_raw_evidence_of_its_file_is_never_bound(tmp_path: Path)
     store = InMemoryAgentStateStore()
     runner = AgentRunner(gateway_client=_Plan(TOP_EDIT), model="glm-5.2", state_store=store)
 
-    result = runner.run(_request(tmp_path, "Add a comment line at the very top of big.py"))
+    result = runner.run(_request(tmp_path, "Add a comment line at the very top of big.py").model_copy(update={"max_planning_turns": 1}))
 
     assert result.stop_reason == "EDIT_NOT_APPLICABLE"
     assert "EDIT_SOURCE_UNSEEN" in result.output_text
