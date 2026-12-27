@@ -207,6 +207,27 @@ def test_the_measured_product_says_which_smaller_pack_a_retry_sends(shop: Shop, 
     assert "0: sent without-added, the measured one legacy" in found["first retry"]["wrong"]
 
 
+@pytest.mark.parametrize("floor, name", [(100, "legacy"), (200, "without-added")])
+def test_both_smaller_packs_pass_under_their_own_names(shop: Shop, monkeypatch: pytest.MonkeyPatch, floor: int, name: str) -> None:
+    """Codex CP2, closing check 2: the product that was measured called every smaller pack "legacy". With no room between the two budgets
+    today's pack has no smaller one of its own."""
+    budget = replace(FROZEN, legacy=floor)
+    shop.product.shipped = replace(shop.product.shipped, pack_budget=budget)
+    monkeypatch.setitem(globals(), "FROZEN", budget)
+    its = shop.measured.classes.MemorySession.__init__.__globals__["assemble_pack"].__globals__["Pack"]
+    made, send, retries = its.__init__, Product.send, []
+    monkeypatch.setattr(its, "__init__", lambda self, *parts, **how: made(self, *parts, **{**how, "fallback": "legacy"}))
+
+    def kept(self: Product, *parts: Any, **how: Any) -> Sent:
+        retries.append((sent := send(self, *parts, **how)).retry)
+        return sent
+
+    monkeypatch.setattr(Product, "send", kept)
+    found = _other(shop)
+    assert found["first retry"]["wrong"] == found["later retry"]["wrong"] == []
+    assert [retry for retry in retries if retry] == [name, f"{name}-later"]
+
+
 def test_a_shipped_setting_that_is_not_the_frozen_one_is_seen_in_every_kind(shop: Shop) -> None:
     shop.product.shipped = replace(shop.product.shipped, pack_budget=replace(FROZEN, extra_signatures=150))
     found = _other(shop)

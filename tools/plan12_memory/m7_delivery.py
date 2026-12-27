@@ -198,10 +198,10 @@ class Measured:
         nothing = pack.refused or pack.blocked is not None
         return replace(pack, text="" if nothing else chat_request(turn, task, pack.text, results=results, build=self.build))
 
-    def smaller(self, turn: Any, pack: Prepared) -> tuple[str, Prepared]:
-        """What the measured product goes back to from what `turn` just prepared: its name, and `pack` with its text."""
+    def smaller(self, turn: Any, pack: Prepared) -> Prepared | None:
+        """`pack` with the text the measured product goes back to from what `turn` just prepared, or None where it has nothing smaller."""
         context = turn.record_fit_retry()
-        return turn.manifest.get("fit_retry", ""), replace(pack, text="" if context is None else context.text)
+        return None if context is None else replace(pack, text=context.text)
 
 
 def measured_product(source: Path) -> Measured:
@@ -307,6 +307,10 @@ def other_turns(
             ("larger", larger, frozen.extra_signatures), ("without-added", larger, 0), ("legacy", legacy, 0)
         )}  # fmt: skip
         whole = {name: measured.request(past.turn(), prompt, pack) for name, pack in packs.items()}
+        # The measured product called every smaller pack "legacy". It is today's own smaller one, or today's pack itself where that has none.
+        turn = past.turn()
+        smaller = measured.smaller(turn, measured.prepare(turn, prompt, larger, 0, held))
+        name = "without-added" if smaller is None else "legacy"
 
         nameable: dict[str, str] = {}
         for row in packs["larger"].shown:
@@ -325,14 +329,13 @@ def other_turns(
             wrong("dependencies", "the notes are not in the request")
         compared("agent", prompt, mode=ExecutionMode.AGENT, replies=("ANSWER: done\n",))
 
-        smaller = max(estimate(whole["without-added"].text), estimate(whole["legacy"].text))
-        room = (smaller + estimate(whole["larger"].text)) // 2
+        room = (max(estimate(whole["without-added"].text), estimate(whole["legacy"].text)) + estimate(whole["larger"].text)) // 2
         first = send("first retry", prompt, replace(product.shipped, usable_input_tokens=room), held)
         turn = past.turn()
         retried = measured.prepare(turn, prompt, replace(larger, usable_input=room), frozen.extra_signatures, held)
         for what in unlike(measured.request(turn, prompt, retried), first):
             wrong("first retry", f"not as measured: {what}")
-        if first.retry != (name := measured.smaller(turn, retried)[0]):
+        if first.retry != name:
             wrong("first retry", f"sent {first.retry}, the measured one {name}")
 
         def around(pack: Prepared, prompt: str = prompt) -> list[str]:
@@ -347,7 +350,7 @@ def other_turns(
         later = send("later retry", prompt, replace(product.shipped, usable_input_tokens=room), held, **search)
         turn = past.turn()
         pack = measured.prepare(turn, prompt, replace(larger, usable_input=room), frozen.extra_signatures, held)
-        name, smaller_pack = measured.smaller(turn, pack)
+        smaller = measured.smaller(turn, pack)
         if len(large.requests) != 2 or unlike(whole["larger"], large) != ["requests"]:
             wrong("later retry", "not as measured: the search and its one more request")
         elif not (second.startswith(start) and second.endswith(end)):
@@ -356,7 +359,7 @@ def other_turns(
             wrong("later retry", f"sent {later.retry}, the measured one {name}-later")
         elif len(later.requests) != 2 or unlike(whole["larger"], later) != ["retried", "requests"]:  # the larger pack went out first
             wrong("later retry", "the first request or its rows are not the larger pack's")
-        elif later.requests[1] != second[len(start) : len(second) - len(end)].join(around(smaller_pack)):
+        elif smaller is None or later.requests[1] != second[len(start) : len(second) - len(end)].join(around(smaller)):
             wrong("later retry", "not as measured: the smaller pack after the search")
     return found
 
