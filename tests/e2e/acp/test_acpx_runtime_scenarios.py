@@ -36,6 +36,7 @@ from optimus.acp.operator_paths import WorkspaceRuntimeRootError, require_worksp
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
 from optimus.runtime.process_tree import kill_tree, popen, wait_for_empty
 from tests.support.acp_memory_slot import ledger_down, ledger_up
+from tests.support.acp_prune_workspace import archive_leftover_projects, archive_project, create_project
 from tests.support.acp_refusal import assert_wire_refusal
 from tests.support.acp_scenarios import (
     ANSWER,
@@ -66,7 +67,7 @@ SLOT_ENV = "TEST_ACP_SUITE_SLOT"
 CALL_COST = Decimal("0.00001")  # the stub's synthetic cost per delivered 200 reply, chat and System One alike
 RUNNER_SECONDS = 600
 CLEANUP_SECONDS = 15
-INPUTS = ("runner.mjs", "late_release.mjs", "stub_provider.py", "package.json", "package-lock.json")
+INPUTS = ("runner.mjs", "late_release.mjs", "stub_provider.py", "capture_agent_stderr.py", "package.json", "package-lock.json")
 FIXTURE_RECORD = "fixture-gateway.ndjson"  # the fixture Gateway's own record (tests/support/gateway_dependency_fixture.py)
 FIXTURE_READY_SECONDS = 60
 CANCEL_RECEIVED = "session/cancel notification received"  # Optimus's own debug-trace row
@@ -124,6 +125,8 @@ def _source_state(scenario: Path) -> dict[str, Any]:
     hashes[scenario.name] = hashlib.sha256(scenario.read_bytes()).hexdigest()
     hashes["acp_refusal.py"] = hashlib.sha256((REPO / "tests/support/acp_refusal.py").read_bytes()).hexdigest()
     hashes["acp_refusal_lock.py"] = hashlib.sha256((REPO / "tests/support/acp_refusal_lock.py").read_bytes()).hexdigest()
+    hashes["acp_prune_workspace.py"] = hashlib.sha256((REPO / "tests/support/acp_prune_workspace.py").read_bytes()).hexdigest()
+    hashes["acp_suite_slot.py"] = hashlib.sha256((REPO / "tests/support/acp_suite_slot.py").read_bytes()).hexdigest()
     return {"head": head, "status": git(["status", "--porcelain", "--untracked-files=no"], REPO), "sha256": hashes}
 
 
@@ -181,12 +184,21 @@ def _wait_for_stub(stub: subprocess.Popen[bytes], log: Path, port: int) -> None:
 
 
 def _drive(
-    node: str, slot: Slot, scenario: Path, launcher: Path, out: Path, manifest: dict[str, Any], seconds: float, *, refusal: bool = False
+    node: str,
+    workspace: Path,
+    scenario: Path,
+    launcher: Path,
+    out: Path,
+    manifest: dict[str, Any],
+    seconds: float,
+    *,
+    refusal: bool = False,
 ) -> None:
     """Start the runner as one job, wait, then end the whole job and confirm it is empty."""
     with (out / "runner-stdout.txt").open("wb") as stdout, (out / "runner-stderr.txt").open("wb") as stderr:
+        manifest["cleanup"] = "runner start unconfirmed"
         runner = popen(
-            [node, str(FIXTURE / "runner.mjs"), str(scenario), str(slot.workspace), str(launcher), str(out)]
+            [node, str(FIXTURE / "runner.mjs"), str(scenario), str(workspace), str(launcher), str(out)]
             + (
                 [
                     sys.executable,
@@ -356,22 +368,42 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
     if not pool:
         pytest.skip(f"no slot of {SLOT_ENV} serves needs {scenario.get('needs', [])} (tests/support/acp_memory_slot.py)")
     node = _require_acpx()
+    scripts_dir = Path(sys.executable).parent
+    prune_test_tools = name == "memory_prune"
+    if prune_test_tools and (scripts_dir.resolve() != (REPO / ".venv" / "Scripts").resolve() or not (scripts_dir / "pytest.exe").is_file()):
+        pytest.fail("memory_prune needs the locked worktree's .venv/Scripts/python.exe and pytest.exe")
     manifest: dict[str, Any] = {"runner_exit": "not started", "cleanup": "not started", "before": _source_state(scenario_path)}
     runner_seconds = max(RUNNER_SECONDS, scenario.get("timeoutMs", 0) / 1000 + 120)  # A2 waits out a run deadline (Plan 12.17)
     with lease_any(pool) as slot:
         out = slot.root / "runs" / f"{name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
         manifest["slot"] = str(slot.root)
         seed = slot.seed_files  # Plan 12.17 Task 7: a dependency slot's seed also holds its reader's files
+        workspace = slot.workspace
+        fresh_workspace: Path | None = None
         try:
             for port in (slot.gateway_port, slot.stub_port):
                 if not _port_is_free(port):
                     raise RuntimeError(f"port {port} is already in use; a stale Gateway or another process holds it")
+            if "memory_store" in slot.features:
+                manifest["recovered_project_workspaces"] = archive_leftover_projects(slot)
             if "usage_ledger" in slot.features:
                 ledger_up(slot, keyring_backend=keyring)  # the slot's own Postgres, its volume kept across runs
                 manifest["ledger"] = "up"
             slot.reset_workspace()
             out.mkdir(parents=True)
-            launcher = slot.write_launcher(out / "run-agent.cmd", Path(sys.executable).parent, out / "debug-acp.ndjson")
+            if scenario.get("fresh_project"):
+                # session/new accepts a child of the approved root. An independent Git common directory gives
+                # its lesson and episodes a separate project, so the existing memory_m6 project stays clean.
+                workspace = fresh_workspace = create_project(slot, out)
+                manifest["project_workspace"] = str(workspace)
+                seed = {}
+            launcher = slot.write_launcher(
+                out / "run-agent.cmd",
+                scripts_dir,
+                out / "debug-acp.ndjson",
+                stderr_capture=out / "agent-stderr.txt" if prune_test_tools else None,
+                prune_test_tools=prune_test_tools,
+            )
             stub = subprocess.Popen(
                 [
                     sys.executable,
@@ -387,7 +419,7 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
                 _wait_for_stub(stub, out / "stub-requests.ndjson", slot.stub_port)
                 fixture = _start_fixture(slot, scenario, out) if "dependency_fixture" in slot.features else None
                 try:
-                    _drive(node, slot, scenario_path, launcher, out, manifest, runner_seconds, refusal=refusal)
+                    _drive(node, workspace, scenario_path, launcher, out, manifest, runner_seconds, refusal=refusal)
                 finally:
                     if fixture is not None:
                         manifest["fixture"] = _stop_fixture(fixture)
@@ -408,6 +440,12 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
         except Exception as exc:
             manifest["error"] = f"{type(exc).__name__}: {exc}"
         finally:
+            if fresh_workspace is not None and manifest["cleanup"] in ("not started", "job empty"):
+                try:
+                    manifest["project_workspace_archive"] = archive_project(slot, out, manifest)
+                except (OSError, SlotError, subprocess.CalledProcessError) as exc:
+                    manifest["project_workspace_archive_error"] = str(exc)
+                    manifest.setdefault("error", "the fresh project checkout could not be archived")
             if manifest.get("ledger") == "up":
                 try:
                     ledger_down(slot)
@@ -417,7 +455,8 @@ def _run_scenario(slots: list[Slot], name: str) -> dict[str, Any]:
                     manifest.setdefault("error", f"SlotError: the ledger was not stopped: {exc}")
             manifest["after"] = _source_state(scenario_path)
             manifest["artifacts"] = {
-                n: (out / n).exists() for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson")
+                n: (out / n).exists()
+                for n in ("results.json", "wire.ndjson", "stub-requests.ndjson", "debug-acp.ndjson", "agent-stderr.txt")
             }
             out.mkdir(parents=True, exist_ok=True)
             (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -504,10 +543,18 @@ def _prompt_steps(scenario: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for step in scenario["steps"] if "prompt" in step]
 
 
-def _turn(run: dict[str, Any], step: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+def _turn(run: dict[str, Any], step: dict[str, Any], observation: int = -1) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """This prompt step's session/prompt, its reply, and the wire messages between them."""
     prompts = [m for m in run["wire"] if m["_direction"] == "outbound" and m.get("method") == "session/prompt"]
-    prompt = prompts[[s["id"] for s in _prompt_steps(run["scenario"])].index(step["id"])]
+    prior = 0
+    for candidate in _prompt_steps(run["scenario"]):
+        count = 1 + len(run["steps"][candidate["id"]].get("observations", []))
+        if candidate["id"] == step["id"]:
+            prompt = prompts[prior : prior + count][observation]
+            break
+        prior += count
+    else:
+        raise AssertionError(f"prompt for {step['id']} was not recorded")
     wire = run["wire"]
     start = next(i for i, m in enumerate(wire) if m is prompt)
     end = next(
@@ -518,17 +565,18 @@ def _turn(run: dict[str, Any], step: dict[str, Any]) -> tuple[dict[str, Any], di
     return prompt, wire[end], wire[start + 1 : end]
 
 
-def _turn_calls(run: dict[str, Any], step: dict[str, Any]) -> list[dict[str, Any]]:
+def _turn_calls(run: dict[str, Any], step: dict[str, Any], observation: int = -1) -> list[dict[str, Any]]:
     """The stub admissions made while this turn was open: after its prompt's whole send millisecond, before its reply's
     receive millisecond began. An admission inside either boundary millisecond cannot be placed in or out of the turn,
     so it fails as inconclusive rather than be counted in a turn (or in two)."""
-    prompt, reply, _ = _turn(run, step)
+    prompt, reply, _ = _turn(run, step, observation)
     (sent_from, sent_to), (reply_from, reply_to) = _wire_span(prompt), _wire_span(reply)
-    boundary = [row for row in run["stub"] if sent_from <= _when(row["at"]) < sent_to or reply_from <= _when(row["at"]) < reply_to]
+    foreground = [row for row in run["stub"] if row.get("kind") != "extract_agent"]
+    boundary = [row for row in foreground if sent_from <= _when(row["at"]) < sent_to or reply_from <= _when(row["at"]) < reply_to]
     assert boundary == [], (
         f"inconclusive: an upstream call was admitted in the same millisecond as step {step['id']}'s prompt or reply ({boundary})"
     )
-    return [row for row in run["stub"] if sent_to <= _when(row["at"]) < reply_from]
+    return [row for row in foreground if sent_to <= _when(row["at"]) < reply_from]
 
 
 def _turn_sequence(run: dict[str, Any], step: dict[str, Any]) -> list[str]:
@@ -666,13 +714,32 @@ def test_zero_paid_every_model_call_was_scripted_in_order_inside_its_turn(runs, 
     run = runs(name)
     rows = run["stub"]
     assert all(row["outcome"] == "served" for row in rows), [row for row in rows if row["outcome"] != "served"]
-    assert _call_names(rows) == [call for step in run["scenario"]["steps"] for call in model_calls_of(step)]
+    prompt_steps = _prompt_steps(run["scenario"])
+    expected = []
+    for step in prompt_steps:
+        expected.extend(model_calls_of(step))
+        if "background" in step["expect"]:
+            expected.append(step["expect"]["background"])
+    assert _call_names(rows) == expected
     for kind, case in {(row["kind"], row["case"]) for row in rows}:
         assert [row["index"] for row in rows if (row["kind"], row["case"]) == (kind, case)] == list(
             range(len([r for r in rows if (r["kind"], r["case"]) == (kind, case)]))
         ), f"{kind} {case} replies out of script order"
-    in_turns = [row for step in _prompt_steps(run["scenario"]) for row in _turn_calls(run, step)]
-    assert in_turns == rows, "every upstream call happened inside a prompt turn"
+    in_turns = [row for step in prompt_steps for row in _turn_calls(run, step)]
+    assert in_turns == [row for row in rows if row["kind"] != "extract_agent"], "every foreground call happened inside its prompt"
+    for index, step in enumerate(prompt_steps):
+        if "background" not in step["expect"]:
+            continue
+        background = next(row for row in rows if row["kind"] == "extract_agent")
+        settlement = run["settled"][_key(background)]
+        _, reply, turn = _turn(run, step)
+        last_answer = next(row for row in reversed(turn) if row["_direction"] == "outbound" and row.get("result", {}).get("outcome"))
+        assert _when(background["at"]) >= _wire_span(last_answer)[1], "extraction followed approval"
+        assert _when(settlement["writing_at"]) >= _wire_span(reply)[1], "the extraction reply followed the originating prompt reply"
+        assert settlement["status"] == 200
+        if index + 1 < len(prompt_steps):
+            next_prompt, _, _ = _turn(run, prompt_steps[index + 1], 0)
+            assert _when(settlement["at"]) < _wire_span(next_prompt)[0], "the extraction reply was delivered before the next prompt"
     in_flight = {
         _key(row)
         for step in run["scenario"]["steps"]
@@ -714,6 +781,25 @@ def test_first_turn_cancel_waits_for_the_scripted_zero_paid_reply(runs, name: st
         assert expected_calls == ["systemone D1-a", "chat D1-a"], "the first planning/answer dispatch is the cancelled call"
 
 
+def test_memory_prune_reuses_the_same_approved_check_with_a_real_failing_exit(runs) -> None:
+    run = runs("memory_prune")
+    passed = "approved-test-passes"
+    failed = "cited-test-fails"
+    commands = []
+    for name, exit_code in ((passed, 0), (failed, 1)):
+        step = next(step for step in _prompt_steps(run["scenario"]) if step["id"] == name)
+        _, _, wire = _turn(run, step)
+        updates = [row["params"]["update"] for row in wire if row.get("method") == "session/update"]
+        [card] = [update for update in updates if update.get("title") == "test_runner"]
+        assert card["status"] == "completed"
+        [output] = card["content"]
+        summary = output["content"]["text"]
+        command, _, observed_exit = summary.rpartition(" exit=")
+        assert observed_exit == str(exit_code)
+        commands.append(command)
+    assert commands[0] == commands[1]
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_the_fixture_gateway_refused_only_what_the_scenario_expects_and_nothing_left_the_machine(runs, name: str) -> None:
     """Plan 12.17 Task 6 (K1, C2): vendor sends are observed by the fixture Gateway's socket guard, not assumed."""
@@ -732,8 +818,10 @@ def test_the_fixture_gateway_refused_only_what_the_scenario_expects_and_nothing_
 
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_every_turn_ran_on_one_acp_session(runs, name: str) -> None:
-    prompts = [m for m in runs(name)["wire"] if m["_direction"] == "outbound" and m.get("method") == "session/prompt"]
-    assert len(prompts) == len(_prompt_steps(runs(name)["scenario"]))
+    run = runs(name)
+    prompts = [m for m in run["wire"] if m["_direction"] == "outbound" and m.get("method") == "session/prompt"]
+    observed = sum(1 + len(run["steps"][step["id"]].get("observations", [])) for step in _prompt_steps(run["scenario"]))
+    assert len(prompts) == observed
     assert len({prompt["params"]["sessionId"] for prompt in prompts}) == 1
 
 
@@ -813,6 +901,16 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
             part = fill(part, got.get("captured") or {})  # {{name}}: a value an earlier step captured (Plan 12.16 Task 5)
             assert part in got["text"], f"{part!r} not in the agent's text"
 
+    def observed_memory() -> None:
+        matched = fill(step["until_text"], got.get("captured") or {})
+        assert matched in got["text"], f"{matched!r} never appeared in /memory"
+        for index, observation in enumerate(got["observations"]):
+            _, _, wire = _turn(run, step, index)
+            assert not _turn_calls(run, step, index)
+            assert all(message.get("method") != "session/request_permission" for message in wire)
+            assert observation["usage"] == [] and _outcome(observation) == ("end_turn", None)
+            assert matched not in observation["text"], "the runner continued after seeing the expected text"
+
     def cancel() -> None:
         assert got["result"]["status"] == "cancelled"
         _assert_cancel_on_wire(run, step)
@@ -843,6 +941,8 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         if expect["usage"] == "unknown":
             assert cost is None, "an incomplete session cost must not be reported"
             return
+        if expect["usage"] == "settling" and cost is None:
+            return  # The verified outcome worker need not finish before the turn's usage update.
         assert isinstance(cost, dict) and cost.get("currency") == "USD", f"usage_update cost is not USD: {cost}"
         amount = cost.get("amount")
         assert isinstance(amount, (int, float)) and not isinstance(amount, bool), f"usage_update amount is not a number: {amount!r}"
@@ -871,6 +971,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "max_seconds": max_seconds,
         "usage": usage,
         "capture": capture,
+        "observed_memory": observed_memory,
     }
     present = {
         "options": "options" in expect,
@@ -883,6 +984,7 @@ def _step_checks(run: dict[str, Any], index: int, step: dict[str, Any], got: dic
         "no_trace": "no_trace" in expect,
         "wrote": "write_before_answer" in step,
         "capture": "capture" in step,
+        "observed_memory": "until_text" in step,
     }
     assert set(present) <= set(named), "a declared check that never runs"
     return {name: check for name, check in named.items() if present.get(name, True)}

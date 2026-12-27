@@ -13,6 +13,9 @@ once the reply was written in full, or "client_gone" when the caller hung up fir
 A settlement row brackets the write: it began at "writing_at" and ended before "at", so the reply reached the caller
 somewhere in that window, never outside it.
 The case is the last [s:<case>] tag in the request: in the user messages for chat, in the classifier state for System One.
+A single agent extraction can instead use an "extract_agent" reply. The extractor's frame carries no user tag. Its
+reply waits for the runner's release file and can bind {{verification}} to the one verification id in the evidence.
+A chat reply with "citation_for" binds {{lesson}} to the one served memory citation for that exact statement.
 An untagged request, an unscripted case or a used-up script gets HTTP 500 and is logged as "unexpected_case" or "exhausted",
 so a scenario never passes on a reply nobody scripted. The "start" row is written only after the port is bound: it is the
 readiness signal. A malformed script exits before that row.
@@ -30,11 +33,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PATHS = {"/api/v1/chat/completions": "chat", "/api/v1/systemone": "systemone"}
+AGENT_FRAME = "You extract at most a few optional lessons from completed work:"
+VERIFICATION = re.compile(r"(?m)^- ([A-Za-z0-9._:@/-]{1,128}) \(verification\)$")
+LESSON = re.compile(r"(?m)^- (\[memory:m-[0-9a-f]{16}@[1-9][0-9]{0,9}\]) \(agent lesson lesson\) (.+)$")
 TAG = re.compile(r"\[s:([A-Za-z0-9-]{1,16})\]")
 TIERS = {"easy", "medium", "complex"}
 PROVIDERS = {"anthropic": "Anthropic", "google": "Google", "openai": "OpenAI"}
-USAGE = {"prompt_tokens": 300, "completion_tokens": 40, "total_tokens": 340, "prompt_tokens_details": {"cached_tokens": 0},
-         "completion_tokens_details": {"reasoning_tokens": 0}, "cost": 0.00001}
+USAGE = {
+    "prompt_tokens": 300,
+    "completion_tokens": 40,
+    "total_tokens": 340,
+    "prompt_tokens_details": {"cached_tokens": 0},
+    "completion_tokens_details": {"reasoning_tokens": 0},
+    "cost": 0.00001,
+}
 
 
 def need(condition: bool, message: str) -> None:
@@ -47,17 +59,39 @@ def check_script(script: object) -> None:
     need(isinstance(script, dict) and bool(script), "the script must map cases to replies")
     for case, kinds in script.items():
         need(TAG.fullmatch(f"[s:{case}]") is not None, f"case {case!r} is not a valid tag")
-        need(isinstance(kinds, dict) and bool(kinds) and set(kinds) <= {"chat", "systemone"}, f"{case}: kinds must be chat or systemone")
+        need(
+            isinstance(kinds, dict) and bool(kinds) and set(kinds) <= {"chat", "systemone", "extract_agent"}, f"{case}: unknown reply kind"
+        )
         for kind, replies in kinds.items():
-            payload = "content" if kind == "chat" else "tier"
+            payload = "tier" if kind == "systemone" else "content"
             need(isinstance(replies, list) and bool(replies), f"{case}.{kind} must be a non-empty list")
             for reply in replies:
-                need(isinstance(reply, dict) and set(reply) <= {payload, "status", "delay"}, f"{case}.{kind}: unknown key in {reply}")
+                need(
+                    isinstance(reply, dict) and set(reply) <= {payload, "status", "delay", "citation_for"},
+                    f"{case}.{kind}: unknown key in {reply}",
+                )
                 status = reply.get("status", 200)
                 need(type(status) is int and (status == 200 or 400 <= status <= 599), f"{case}.{kind}: bad status {status!r}")
                 need((payload in reply) == (status == 200), f"{case}.{kind}: a 200 reply needs {payload!r}, an error reply none")
-                need(kind == "chat" or status != 200 or (isinstance(reply["tier"], str) and reply["tier"] in TIERS), f"{case}: tier must be one of {sorted(TIERS)}")
+                need(
+                    kind != "systemone" or status != 200 or (isinstance(reply["tier"], str) and reply["tier"] in TIERS),
+                    f"{case}: tier must be one of {sorted(TIERS)}",
+                )
                 need(kind == "systemone" or status != 200 or isinstance(reply["content"], str), f"{case}: content must be text")
+                if "citation_for" in reply:
+                    need(
+                        kind == "chat"
+                        and status == 200
+                        and isinstance(reply["citation_for"], str)
+                        and bool(reply["citation_for"])
+                        and "{{lesson}}" in reply["content"],
+                        f"{case}: citation_for needs a statement and a chat reply with {{{{lesson}}}}",
+                    )
+                if kind == "extract_agent":
+                    need(
+                        len(replies) == 1 and status == 200 and "delay" not in reply,
+                        f"{case}: extract_agent needs one successful reply, released by the runner",
+                    )
                 delay = reply.get("delay", 0)
                 need(type(delay) in (int, float) and 0 <= delay <= 600, f"{case}.{kind}: bad delay {delay!r}")
 
@@ -74,18 +108,31 @@ def record(entry: dict) -> None:
         handle.write(json.dumps(entry, sort_keys=True) + "\n")
 
 
-def case_of(kind: str, payload: dict) -> str | None:
-    if kind == "systemone":
-        text = json.dumps(payload.get("state"))
-    else:
-        parts = []
-        for message in payload.get("messages", []):
-            if message.get("role") == "user":
-                content = message.get("content")
-                parts.append(content if isinstance(content, str) else "\n".join(p.get("text", "") for p in content or [] if isinstance(p, dict)))
-        text = "\n".join(parts)
-    tags = TAG.findall(text)
-    return tags[-1] if tags else None
+def user_text(payload: dict) -> str:
+    parts = []
+    for message in payload.get("messages", []):
+        if message.get("role") == "user":
+            content = message.get("content")
+            parts.append(
+                content if isinstance(content, str) else "\n".join(p.get("text", "") for p in content or [] if isinstance(p, dict))
+            )
+    return "\n".join(parts)
+
+
+def bound_content(kind: str, text: str, reply: dict) -> str:
+    content = reply["content"]
+    if kind == "extract_agent" and "{{verification}}" in content:
+        evidence = text.partition("\nEvidence:\n")[2].partition("\nCompleted work:\n")[0]
+        refs = VERIFICATION.findall(evidence)
+        if len(refs) != 1:
+            raise ValueError("scripted extraction needs exactly one verification id")
+        content = content.replace("{{verification}}", refs[0])
+    if "citation_for" in reply:
+        refs = [reference for reference, statement in LESSON.findall(text) if statement == reply["citation_for"]]
+        if len(refs) != 1:
+            raise ValueError("scripted citation needs exactly one served lesson")
+        content = content.replace("{{lesson}}", refs[0])
+    return content
 
 
 def take(case: str | None, kind: str) -> tuple[int, dict | None, str]:
@@ -129,7 +176,15 @@ class Handler(BaseHTTPRequestHandler):
             record(entry)
             return self._send(400, {"error": {"message": "stub: invalid json", "code": 400}})
         model = payload.get("model")
-        case = case_of(kind, payload)
+        text = json.dumps(payload.get("state")) if kind == "systemone" else user_text(payload)
+        if kind == "chat" and text.startswith(AGENT_FRAME):
+            kind = "extract_agent"
+            cases = [name for name, kinds in SCRIPT.items() if kind in kinds]
+            case = cases[0] if len(cases) == 1 else None
+        else:
+            tags = TAG.findall(text)
+            case = tags[-1] if tags else None
+        content = None
         with lock:  # take the next reply and log its admission together, so the log order is the script order
             index, reply, outcome = take(case, kind)
             entry.update(kind=kind, case=case or "untagged", index=index, model=model, outcome=outcome)
@@ -137,12 +192,24 @@ class Handler(BaseHTTPRequestHandler):
                 entry["status"] = 500
             else:
                 entry.update(status=reply.get("status", 200), tier=reply.get("tier"))
+                if entry["status"] == 200 and kind != "systemone":
+                    try:
+                        content = bound_content(kind, text, reply)
+                    except ValueError:
+                        entry.update(status=422, outcome="reply_binding_failed")
                 if reply.get("delay"):
                     entry["held"] = reply["delay"]  # logged before the hold: the runner's cue to cancel in flight
             record(entry)
         if reply is None:
             return self._send(500, {"error": {"message": "stub: no scripted reply for this request", "code": 500}})
-        status = reply.get("status", 200)
+        status = entry["status"]
+        if kind == "extract_agent" and status == 200:
+            release = LOG.with_name(f"release-extract_agent-{case}")
+            deadline = time.monotonic() + 30
+            while not release.is_file() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not release.is_file():
+                status = 504
         time.sleep(reply.get("delay", 0))
         # the write happens between "writing_at" and the settlement row's "at": a reader may assume nothing in between
         settled = {"kind": kind, "case": case, "index": index, "writing_at": datetime.now(UTC).isoformat()}
@@ -150,15 +217,32 @@ class Handler(BaseHTTPRequestHandler):
             if status != 200:
                 self._send(status, {"error": {"message": f"stub: scripted status {status}", "code": status}})
             elif kind == "systemone":
-                self._send(200, {"id": f"dec-stub-s-{entry['input_sha256'][:8]}", "model": model, "provider": "TypeSafe",
-                                        "answers": {"tier": {"type": "choice", "choice": reply["tier"], "confidence": 0.95}},
-                                        "usage": {"input_tokens": 10, "output_tokens": 0, "cost": 0.00001}})
+                self._send(
+                    200,
+                    {
+                        "id": f"dec-stub-s-{entry['input_sha256'][:8]}",
+                        "model": model,
+                        "provider": "TypeSafe",
+                        "answers": {"tier": {"type": "choice", "choice": reply["tier"], "confidence": 0.95}},
+                        "usage": {"input_tokens": 10, "output_tokens": 0, "cost": 0.00001},
+                    },
+                )
             else:
                 provider = PROVIDERS.get(str(model).split("/")[0], "Stub")
-                self._send(200, {"id": f"gen-stub-s-{entry['input_sha256'][:8]}", "model": model, "usage": dict(USAGE),
-                             "choices": [{"index": 0, "message": {"role": "assistant", "content": reply["content"]}, "finish_reason": "stop"}],
-                             "openrouter_metadata": {"attempt": 1, "pipeline": [],
-                                                     "endpoints": {"available": [{"provider": provider, "model": model, "selected": True}]}}})
+                self._send(
+                    200,
+                    {
+                        "id": f"gen-stub-s-{entry['input_sha256'][:8]}",
+                        "model": model,
+                        "usage": dict(USAGE),
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                        "openrouter_metadata": {
+                            "attempt": 1,
+                            "pipeline": [],
+                            "endpoints": {"available": [{"provider": provider, "model": model, "selected": True}]},
+                        },
+                    },
+                )
         except OSError as exc:  # the caller hung up while the reply was held: abandoned, not answered
             record(settled | {"event": "client_gone", "error": type(exc).__name__})
         else:

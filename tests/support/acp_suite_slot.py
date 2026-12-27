@@ -166,12 +166,24 @@ class Slot:
         env = "".join(f'set "{name}={value}"\r\n' for name, value in self.launch_env().items())
         return "@echo off\r\n" + env + command + "\r\n"
 
-    def write_launcher(self, path: Path, scripts_dir: Path, debug_log: Path) -> Path:
+    def write_launcher(
+        self, path: Path, scripts_dir: Path, debug_log: Path, *, stderr_capture: Path | None = None, prune_test_tools: bool = False
+    ) -> Path:
         """A run's agent launcher: the slot's environment, the optimus-agent of the code under test, and a debug trace
         written to this run's own file."""
         agent = scripts_dir / "optimus-agent.exe"
         _require_safe(agent, debug_log)
         command = f'"{agent}" --workspace-root "{self.workspace}" --debug-trace --debug-log "{debug_log}"'
+        if stderr_capture is not None:
+            python = scripts_dir / "python.exe"
+            helper = Path(__file__).resolve().parents[1] / "fixtures" / "acp_scenarios" / "capture_agent_stderr.py"
+            _require_safe(python, helper, stderr_capture)
+            command = f'"{python}" -I "{helper}" "{stderr_capture}" {command}'
+        if prune_test_tools:
+            if ";" in str(scripts_dir):
+                raise SlotError("the prune Scripts directory must be a single PATH entry")
+            # The approved TEST resolves pytest from the locked worktree environment, after the slot's existing tools.
+            command = f'set "PATH=%PATH%;{scripts_dir}"\r\n{command}'
         path.write_text(self.cmd_script(command), encoding="utf-8", newline="")
         return path
 

@@ -5,6 +5,8 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
   stub_provider.py, whose own check validates them here), optional "needs": the slot features it runs on (Plan 12.16
   Task 5: "memory_store", "usage_ledger"; a run takes only a slot whose features equal them, so a scenario without needs
   never meets a memory store or ledger; Plan 12.17 Task 6 adds "context_index" and "dependency_fixture"), optional
+  "fresh_project": true  (optional, needs "memory_store") creates a distinct Git project inside the approved workspace;
+               its checkout moves to the run evidence on exit and its memory records are retained,
   "timeoutMs": acpx's request timeout for the run (default 180000; a step that waits out a run deadline needs more),
   optional "fixture" (needs "dependency_fixture"): {"controls": [control name...], "unmatched": the exact number of
   dependency requests the fixture Gateway must refuse unmatched, optional "hold": a URL substring and "hold_seconds": how
@@ -12,6 +14,8 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
   first run opened (both for an in_dependency_read cancel)}, and steps: [{"id", one of
   "prompt" | "set_mode" |
   "set_config": {"key", "value"}, and for a prompt:
+    "until_text": text  (optional, /memory only) re-read memory for up to 30 seconds until the text is visible; it may
+               contain an earlier capture, and each unsuccessful observation is retained in the run evidence,
     "answers": [optionId | "kind:<option kind>"...]  the turn's permission requests, in order; none means it must ask
                none; "kind:allow_once" picks the request's option of that kind (an option id that carries a fresh nonce),
     "capture": {name: regex}  (optional) the first group of the regex's first match in this turn's text, for later
@@ -29,9 +33,12 @@ A scenario (tests/fixtures/acp_scenarios/scenarios/<name>.json) holds:
       "calls": ["systemone <case>" | "chat <case>" | "answer", ...]  every upstream call made during this turn, and
                every permission answer the client sent ("answer", any outcome, a cancelled one included), in the order
                they happened; one "answer" per scripted answer, or one for an on_permission cancel,
+      "test_exit": 0 | 1   (optional, one approved TEST) requires a completed tool card with this exit before continuing,
+      "background": "extract_agent <case>"  (optional, once per memory scenario) reply on the extraction worker;
+               the runner releases the reply after the originating prompt returns, before the next step,
       "stop": [stopReason, _meta.outcome]  (outcome null for a reply without one, such as a local slash command),
       "usage": "reported" (one usage_update with the session's total cost) | "unknown" (one, without a cost: the
-               session's cost is incomplete) | "none",
+               session's cost is incomplete) | "settling" (one, reconciling the amount if the background work has finished) | "none",
       "files": {path: text | "<dir>" (for "name/") | null (deleted)}  changes from the previous step,
       "options": [["optionId:kind", ...] per permission request]  (optional),
       "text": a substring, or a list of substrings, of the agent's message text  (optional),
@@ -69,6 +76,7 @@ SCENARIOS = (
     "memory_m5a",
     "memory_m5a_late",
     "memory_m6",
+    "memory_prune",
     "quoted_paths",
     "slash_commands",
     "stub_sequences",
@@ -79,14 +87,29 @@ OPTION_KINDS = ("allow_once", "allow_always", "reject_once", "reject_always")
 PLACEHOLDER = re.compile(r"\{\{([a-z_]{1,32})\}\}")
 CAPTURE_NAME = re.compile(r"[a-z_]{1,32}")
 CANCELS = ("on_permission", "in_model_call", "in_dependency_read")
-USAGE = ("reported", "unknown", "none")
+USAGE = ("reported", "unknown", "settling", "none")
 GAPS = ("usage", "max_seconds")
 CALL = re.compile(r"(systemone|chat) ([A-Za-z0-9-]{1,16})")
+BACKGROUND_CALL = re.compile(r"extract_agent ([A-Za-z0-9-]{1,16})")
 ISSUE = re.compile(r"#[0-9]+")
 DIR = "<dir>"
 ANSWER = "answer"
-EXPECT_KEYS = ("calls", "stop", "usage", "files", "options", "text", "max_seconds", "gaps", "chat_models", "trace", "no_trace")
-TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture", "setup_refusal"})
+EXPECT_KEYS = (
+    "calls",
+    "stop",
+    "usage",
+    "files",
+    "options",
+    "text",
+    "max_seconds",
+    "gaps",
+    "chat_models",
+    "trace",
+    "no_trace",
+    "background",
+    "test_exit",
+)
+TOP_KEYS = frozenset({"name", "about", "stub", "steps", "needs", "timeoutMs", "fixture", "setup_refusal", "fresh_project"})
 MAX_TIMEOUT_MS = 5_400_000  # 90 minutes: A2's real wait past a 3,590-second run deadline, with margin
 CONTROL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
@@ -153,6 +176,8 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
         and len(set(needs)) == len(needs)
     ):
         return [f"needs is a non-empty list of distinct features from {FEATURES}"]
+    if "fresh_project" in scenario and (scenario["fresh_project"] is not True or "memory_store" not in needs):
+        return ["fresh_project requires memory_store and must be true"]
     timeout = scenario.get("timeoutMs", 180_000)
     if not (type(timeout) is int and 1_000 <= timeout <= MAX_TIMEOUT_MS):
         return [f"timeoutMs is a whole number of milliseconds from 1000 to {MAX_TIMEOUT_MS}"]
@@ -167,6 +192,20 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
     except SystemExit as exc:
         return [str(exc)]
     problems = []
+    if scenario.get("fresh_project"):
+        first = steps[0]
+        expect = first.get("expect")
+        if (
+            first.get("prompt") != "/memory"
+            or first.get("answers")
+            or "until_text" in first
+            or not isinstance(expect, dict)
+            or expect.get("text") != "No memory items yet in this project."
+            or expect.get("calls") != []
+            or expect.get("stop") != ["end_turn", None]
+            or expect.get("usage") != "none"
+        ):
+            problems.append("fresh_project must first read the empty catalogue with one read-only /memory prompt")
     ids = [step.get("id") for step in steps]
     if not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
         problems.append("every step needs a unique id")
@@ -191,6 +230,10 @@ def scenario_problems(name: str, scenario: Any) -> list[str]:
             continue
         problems += [f"{where}: {problem}" for problem in _prompt_problems(step, stub, called, fixture=fixture)]
         problems += [f"{where}: {problem}" for problem in _capture_problems(step, captured)]
+    if sum(count for (_case, kind), count in called.items() if kind == "extract_agent") > 1:
+        problems.append("only one background agent extraction can be attributed per scenario")
+    if any(kind == "extract_agent" for _case, kind in called) and "memory_store" not in needs:
+        problems.append("background agent extraction needs memory_store")
     scripted = Counter({(case, kind): len(replies) for case, kinds in stub.items() for kind, replies in kinds.items()})
     if called != scripted:
         problems.append(
@@ -231,6 +274,7 @@ def _capture_problems(step: dict[str, Any], captured: set[str]) -> list[str]:
     texts = [step.get("prompt", "")]
     text = step.get("expect", {}).get("text", "") if isinstance(step.get("expect"), dict) else ""
     texts += [text] if isinstance(text, str) else [t for t in text if isinstance(t, str)]
+    texts.append(step.get("until_text"))
     used = {name for t in texts if isinstance(t, str) for name in PLACEHOLDER.findall(t)}
     if used - captured:
         problems.append(f"{{{{name}}}} must name a value an earlier step captured: {sorted(used - captured)}")
@@ -266,7 +310,8 @@ def _prompt_problems(
     """One prompt step's problems; counts its calls into `called` (the script positions they take)."""
     expect = step.get("expect")
     if (
-        set(step) - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline", "write_before_answer"}
+        set(step)
+        - {"id", "prompt", "answers", "cancel", "expect", "capture", "answer_after_run_deadline", "write_before_answer", "until_text"}
         or not isinstance(step.get("prompt"), str)
         or not isinstance(expect, dict)
     ):
@@ -331,6 +376,31 @@ def _prompt_problems(
     calls = expect["calls"]
     if not isinstance(calls, list):
         return [*problems, "calls is a list"]
+    if "until_text" in step and not (
+        step["prompt"] == "/memory"
+        and isinstance(step["until_text"], str)
+        and step["until_text"]
+        and not calls
+        and not step.get("answers")
+        and "cancel" not in step
+        and "background" not in expect
+        and expect["stop"] == ["end_turn", None]
+        and expect["usage"] == "none"
+    ):
+        problems.append("until_text requires /memory with text, no calls or answers, and a local reply")
+    if "test_exit" in expect and (
+        type(expect["test_exit"]) is not int or expect["test_exit"] not in (0, 1) or step.get("answers") != ["approve"]
+    ):
+        problems.append("test_exit is 0 or 1 on an approved prompt")
+    if "background" in expect:
+        if type(expect.get("test_exit")) is not int or expect["test_exit"] != 0:
+            problems.append("background extraction requires a passing TEST")
+        background = expect["background"]
+        match = BACKGROUND_CALL.fullmatch(background) if isinstance(background, str) else None
+        if match is None or step.get("answers") != ["approve"] or "cancel" in step:
+            problems.append("background is 'extract_agent <case>' on an approved prompt")
+        else:
+            called[(match[1], "extract_agent")] += 1
     answers_due = (
         1 if step.get("cancel") == "on_permission" else len(step.get("answers", [])) if isinstance(step.get("answers", []), list) else 0
     )
