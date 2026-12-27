@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, Literal
 
 from .file_outline import build_outline
 from .pack_utility import Candidate, select
@@ -55,6 +55,8 @@ class Pack:
     )
     legacy_selected: tuple[Selected, ...] | None = None  # Plan 12.15: that selection's own manifest rows, recorded when it is the one sent
     legacy_file_sha256s: Mapping[str, str] | None = None  # and its own files
+    fallback: Literal["legacy", "without-added"] = "legacy"  # Plan 12.22 v2: which pack `legacy_text` is; today's whole one had no other
+    added_tokens: int = 0  # Plan 12.22 v2: what the added one-line entries take of `tokens`
     required_overflow: bool = False
     oversized_required: tuple[str, ...] = ()
     unreadable_required: tuple[str, ...] = ()
@@ -312,6 +314,9 @@ def assemble_pack(
     legacy_rows, legacy_files = (
         disclose({c.id for c in legacy_signatures}, {c.id for c in legacy_bodies}) if legacy_text is not None else (None, None)
     )
+    tokens = estimate(text) if text else 0
+    added_tokens = 0
+    fallback: Literal["legacy", "without-added"] = "legacy"
     if extra_signature_tokens:
         most = ceiling if target_tokens is not None else ceiling + extra_signature_tokens
 
@@ -321,7 +326,7 @@ def assemble_pack(
         more = select(
             SECTION_SIGNATURES,
             pool,
-            room=min((estimate(text) if text else 0) + extra_signature_tokens, most),
+            room=min(tokens + extra_signature_tokens, most),
             estimate=whole,
             policy="baseline",
             task_terms=(),
@@ -331,12 +336,13 @@ def assemble_pack(
         budget_tokens = min(budget_tokens + extra_signature_tokens, most)
         if len(more) > len(signatures):
             if legacy_text is None:
-                legacy_text, legacy_rows, legacy_files = text, rows, files
+                legacy_text, legacy_rows, legacy_files, fallback = text, rows, files, "without-added"
             rows, files = disclose({c.id for c in more}, shown_body)
             text = "\n".join(part for part in (required_text, _render(SECTION_SIGNATURES, more, pool), body_text) if part)
+            added_tokens = estimate(text) - tokens
     return Pack(
         text,
-        estimate(text) if text else 0,
+        tokens + added_tokens,
         budget_tokens,
         rows,
         files,
@@ -346,6 +352,8 @@ def assemble_pack(
         legacy_text,
         legacy_rows,
         legacy_files,
+        fallback=fallback,
+        added_tokens=added_tokens,
     )
 
 

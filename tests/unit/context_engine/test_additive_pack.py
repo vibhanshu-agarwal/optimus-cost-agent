@@ -207,6 +207,7 @@ def test_the_added_room_counts_the_whole_rendered_pack_with_its_joins(shape):
     )
     assert len(more.text) + 1 + shortest > len(today.text) + 900
     assert more.budget_tokens == today.budget_tokens + 900
+    assert (today.added_tokens, more.added_tokens) == (0, len(more.text) - len(today.text))
 
 
 @pytest.mark.parametrize("shape", SHIPPED)
@@ -288,7 +289,9 @@ def test_the_retry_is_todays_own_retry_pack_or_todays_pack_where_it_has_none():
         today.legacy_selected,
         today.legacy_file_sha256s,
     )
+    assert (today.fallback, more.fallback) == ("legacy", "legacy")
     more = _pack(MANY, **SHIPPED["legacy"], extra_signature_tokens=900)
     assert (more.legacy_text, more.legacy_selected, more.legacy_file_sha256s) == (legacy.text, legacy.selected, legacy.file_sha256s)
+    assert more.fallback == "without-added"  # today's own pack, whatever its budget was
     nothing_left = _pack(RANKED[:2], 6_000, extra_signature_tokens=900)  # nothing was added, so there is nothing to go back from
     assert nothing_left.legacy_text is None and nothing_left.text == _pack(RANKED[:2], 6_000).text

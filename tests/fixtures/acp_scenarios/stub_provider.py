@@ -7,7 +7,9 @@ The scenario's "stub" object scripts every reply: per case, an ordered list of S
 replies ("chat"). Each request takes the next reply of its kind for its case, so a turn can plan in several calls, fail, or
 escalate. A reply is {"content": text} (chat) or {"tier": easy|medium|complex} (systemone), with optional "status" (an HTTP
 error status: the error body carries no usage) and "delay" (seconds to hold the reply; the request's row, marked "held", is
-written before the hold, so a scenario can cancel while the call is in flight).
+written before the hold, so a scenario can cancel while the call is in flight). A chat reply may also say what its request
+"holds": {regex: [least, most]}, how often each matches in the user messages, with ^ and $ at line ends. A request that holds
+something else still gets its reply, so the rest of the scenario runs, but is logged as "not_as_scripted" with the counts found.
 Each request logs its admission row when it takes its reply (in script order, under one lock), then a settlement row: "sent"
 once the reply was written in full, or "client_gone" when the caller hung up first. A reply with neither was never delivered.
 A settlement row brackets the write: it began at "writing_at" and ended before "at", so the reply reached the caller
@@ -42,6 +44,16 @@ def need(condition: bool, message: str) -> None:
         raise SystemExit(f"stub: {message}")
 
 
+def counted(holds: object) -> bool:
+    try:
+        return isinstance(holds, dict) and bool(holds) and all(
+            re.compile(pattern) and isinstance(counts, list) and [type(n) for n in counts] == [int, int] and 0 <= counts[0] <= counts[1]
+            for pattern, counts in holds.items()
+        )
+    except re.error:
+        return False
+
+
 def check_script(script: object) -> None:
     """Refuse a script the stub would misread: every reply carries exactly its kind's payload and known options."""
     need(isinstance(script, dict) and bool(script), "the script must map cases to replies")
@@ -52,7 +64,9 @@ def check_script(script: object) -> None:
             payload = "content" if kind == "chat" else "tier"
             need(isinstance(replies, list) and bool(replies), f"{case}.{kind} must be a non-empty list")
             for reply in replies:
-                need(isinstance(reply, dict) and set(reply) <= {payload, "status", "delay"}, f"{case}.{kind}: unknown key in {reply}")
+                known = {payload, "status", "delay"} | ({"holds"} if kind == "chat" else set())
+                need(isinstance(reply, dict) and set(reply) <= known, f"{case}.{kind}: unknown key in {reply}")
+                need("holds" not in reply or counted(reply["holds"]), f"{case}.{kind}: holds maps each regex to [least, most]")
                 status = reply.get("status", 200)
                 need(type(status) is int and (status == 200 or 400 <= status <= 599), f"{case}.{kind}: bad status {status!r}")
                 need((payload in reply) == (status == 200), f"{case}.{kind}: a 200 reply needs {payload!r}, an error reply none")
@@ -74,17 +88,25 @@ def record(entry: dict) -> None:
         handle.write(json.dumps(entry, sort_keys=True) + "\n")
 
 
+def said(payload: dict) -> str:
+    """The text of a chat request's user messages."""
+    parts = []
+    for message in payload.get("messages", []):
+        if message.get("role") == "user":
+            content = message.get("content")
+            parts.append(content if isinstance(content, str) else "\n".join(p.get("text", "") for p in content or [] if isinstance(p, dict)))
+    return "\n".join(parts)
+
+
+def miscounted(reply: dict, payload: dict) -> dict[str, int]:
+    """What the request does not hold as its reply says: each such pattern and how often it matched. Never the text itself."""
+    text = said(payload)
+    found = {pattern: len(re.findall(pattern, text, re.MULTILINE)) for pattern in reply.get("holds", {})}
+    return {pattern: n for pattern, n in found.items() if not reply["holds"][pattern][0] <= n <= reply["holds"][pattern][1]}
+
+
 def case_of(kind: str, payload: dict) -> str | None:
-    if kind == "systemone":
-        text = json.dumps(payload.get("state"))
-    else:
-        parts = []
-        for message in payload.get("messages", []):
-            if message.get("role") == "user":
-                content = message.get("content")
-                parts.append(content if isinstance(content, str) else "\n".join(p.get("text", "") for p in content or [] if isinstance(p, dict)))
-        text = "\n".join(parts)
-    tags = TAG.findall(text)
+    tags = TAG.findall(json.dumps(payload.get("state")) if kind == "systemone" else said(payload))
     return tags[-1] if tags else None
 
 
@@ -137,6 +159,8 @@ class Handler(BaseHTTPRequestHandler):
                 entry["status"] = 500
             else:
                 entry.update(status=reply.get("status", 200), tier=reply.get("tier"))
+                if wrong := miscounted(reply, payload):
+                    entry.update(outcome="not_as_scripted", found=wrong)
                 if reply.get("delay"):
                     entry["held"] = reply["delay"]  # logged before the hold: the runner's cue to cancel in flight
             record(entry)

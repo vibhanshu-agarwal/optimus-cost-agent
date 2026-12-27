@@ -287,6 +287,21 @@ def test_add_dependency_refuses_a_bad_reader_and_changes_nothing(slot: Slot, tmp
     assert git(["rev-parse", "HEAD"], slot.workspace) == slot.seed_commit and Slot.load(slot.root).features == ()
 
 
+def test_add_shop_commits_more_code_than_a_pack_holds_onto_the_seed(slot: Slot) -> None:
+    """Plan 12.22 v2 Task 11: with all of it in the pack there would be nothing left to list in one line."""
+    from tests.support.acp_suite_slot import SEED_FILES, git
+
+    shop = ms.shop_files()
+    assert sum(len(text.encode("utf-8")) for text in shop.values()) > 2 * 32_768  # Haiku 5.5 counts a token per byte
+    assert all(compile(text, path, "exec") for path, text in shop.items())
+    assert ms.add_shop(slot)["seed_files"] == sorted(shop)
+    again = Slot.load(slot.root)
+    assert again.seed_commit != slot.seed_commit and again.seed_commit == git(["rev-parse", "HEAD"], again.workspace)
+    assert again.seed_files == {**SEED_FILES, **shop}
+    with pytest.raises(SlotError, match="already has files of its own"):
+        ms.add_shop(again)
+
+
 def test_add_index_writes_the_slot_s_own_index_from_a_local_artifact(slot: Slot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan 12.17 Task 7: the product's own setup, this slot's own container and port, no download, one keyring entry."""
     from optimus.acp import memory_setup

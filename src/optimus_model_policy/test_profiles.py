@@ -43,7 +43,7 @@ __all__ = [
 ]
 
 EVALUATION_HASH: Final = (
-    "74f391be759de06af5d94b22a14b82cf46c0d3ad7be19bb7b4557e877f752f8f"  # pragma: allowlist secret - registry identity, not a credential
+    "a029d1a79bfa8ed826f0cb6cb938ab019f19e231a1205740f17e847721a499c1"  # pragma: allowlist secret - registry identity, not a credential
 )
 """The Plan 12.4 evaluation profile's reviewed effective hash (test_profile_evaluation.yaml)."""
 

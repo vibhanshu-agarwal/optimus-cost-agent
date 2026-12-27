@@ -37,11 +37,15 @@ artifact is copied from a local directory the operator names and its digest is c
 is downloaded. It writes one keyring entry (the index password): run it only with the operator's release. The launch creates
 and starts the index container; the approval binds the configuration, so approve.cmd runs again afterwards.
 
+`add-shop` (Plan 12.22 v2 Task 11) commits a made-up shop onto the slot's seed, more code than a context pack holds, so an indexed
+turn has something left to list in one line. It writes no keyring entry; run it before the slot is approved.
+
 Usage: python -m tests.support.acp_memory_slot add-memory <slot-dir>
        python -m tests.support.acp_memory_slot ledger up|down <slot-dir>
        python -m tests.support.acp_memory_slot add-dependency <slot-dir> --policy F --corpus F --bodies DIR [--control F ...]
                                                                 [--reader F]
        python -m tests.support.acp_memory_slot add-index <slot-dir> --artifact DIR
+       python -m tests.support.acp_memory_slot add-shop <slot-dir>
 """
 
 from __future__ import annotations
@@ -182,6 +186,45 @@ def _reader_files(reader: Path) -> dict[str, str]:
     return files
 
 
+def _commit_seed(slot: Slot, files: dict[str, str], label: str) -> str:
+    """Files onto the seed in place: the approval binds the folder, so it is never recreated (acp_suite_slot). Returns the new seed."""
+    slot.verify_checkout()
+    slot.reset_workspace()
+    for rel, text in files.items():
+        target = slot.workspace.joinpath(*rel.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))
+    git(["add", "--", *files], slot.workspace)
+    git([*_GIT_IDENTITY, "commit", "-q", "-m", f"seed: {label}"], slot.workspace)
+    return git(["rev-parse", "HEAD"], slot.workspace)
+
+
+def shop_files() -> dict[str, str]:
+    """Eight zones of a made-up shop, twelve steps each: over 70 KB in functions that all answer one question."""
+
+    def step(zone: int, number: int) -> str:
+        lines = "".join(
+            f'    price += order["lines"][{line}]["weight"] * {zone * 100 + number * 10 + line}  # rate band {line} of zone {zone}\n'
+            for line in range(8)
+        )
+        return (
+            f"def delivery_price_zone_{zone}_step_{number}(order, price=0):\n"
+            f'    """Works out step {number} of the delivery price of an order sent to zone {zone}."""\n{lines}    return price\n'
+        )
+
+    return {f"shop/zone_{zone}.py": "\n\n".join(step(zone, number) for number in range(1, 13)) for zone in range(1, 9)}
+
+
+def add_shop(slot: Slot) -> dict[str, Any]:
+    if slot.extra_seed:
+        raise SlotError(f"{slot.root} already has files of its own on its seed")
+    files = shop_files()
+    data = json.loads((slot.root / "slot.json").read_text(encoding="utf-8"))
+    data.update(seed_commit=_commit_seed(slot, files, "shop"), seed_files=files)
+    (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return {"seed_files": sorted(files)}
+
+
 def add_dependency(
     slot: Slot, *, policy: Path, corpus: Path, bodies: Path, controls: list[Path], reader: Path | None = None
 ) -> dict[str, Any]:
@@ -215,15 +258,7 @@ def add_dependency(
     if len(named) != len(controls):
         raise SlotError("two controls share a name")
     files = _reader_files(reader) if reader is not None else {}
-    if files:  # onto the seed in place: the approval binds the folder, so it is never recreated (acp_suite_slot)
-        slot.verify_checkout()
-        slot.reset_workspace()
-        for rel, text in files.items():
-            target = slot.workspace.joinpath(*rel.split("/"))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(text.encode("utf-8"))
-        git(["add", "--", *files], slot.workspace)
-        git([*_GIT_IDENTITY, "commit", "-q", "-m", f"seed: {reader.name if reader else ''}"], slot.workspace)
+    seed = _commit_seed(slot, files, reader.name) if files and reader is not None else slot.seed_commit
     tool_redis = slot.launch_env()["OPTIMUS_REDIS_URL"]  # the slot's own database on the one Redis a launch accepts
     env_file.parent.mkdir(parents=True, exist_ok=True)
     with env_file.open("a", encoding="utf-8", newline="\n") as handle:
@@ -233,7 +268,7 @@ def add_dependency(
     data["dependency_fixture"] = {"corpus": bound(corpus), "bodies": str(bodies.resolve()), "controls": named}
     if files:
         data["dependency_fixture"]["reader"] = bound(reader)  # type: ignore[arg-type]
-        data["seed_commit"] = git(["rev-parse", "HEAD"], slot.workspace)
+        data["seed_commit"] = seed
         data["seed_files"] = files
     data["features"] = sorted({*data.get("features", []), "dependency_fixture"})
     (slot.root / "slot.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -390,8 +425,13 @@ def main(argv: list[str] | None = None) -> int:
     idx = sub.add_parser("add-index", help="Give a slot its own context index configuration (writes one keyring entry).")
     idx.add_argument("root", type=Path)
     idx.add_argument("--artifact", type=Path, required=True)
+    shop = sub.add_parser("add-shop", help="Commit more code than a context pack holds onto the slot's seed (no keyring).")
+    shop.add_argument("root", type=Path)
     args = parser.parse_args(argv)
     slot = Slot.load(args.root)
+    if args.command == "add-shop":
+        print(json.dumps(add_shop(slot), indent=2))
+        return 0
     if args.command == "add-dependency":
         result = add_dependency(slot, policy=args.policy, corpus=args.corpus, bodies=args.bodies, controls=args.control, reader=args.reader)
         print(json.dumps(result, indent=2))

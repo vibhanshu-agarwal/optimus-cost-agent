@@ -114,12 +114,13 @@ def attachment_limits(snapshot: RegistrySnapshot, model_id: str) -> AttachmentLi
             estimate_history=estimate_history,
             estimator_id=entry.route.estimator,
         )
-        target = entry.context_budget.input_target_usd if entry.context_budget is not None else None
+        budget = entry.context_budget
         pack_budget = plan_budget(
             usable,
-            input_target_usd=target,
+            input_target_usd=None if budget is None else budget.input_target_usd,
             input_usd_per_million=entry.prices.input_usd_per_million,
             cache_write=entry.route.prompt_cache in {"top_level", "prefix"},
+            extra_signatures=0 if budget is None else budget.extra_signature_tokens or 0,
         )
     except (ArithmeticError, ContractError) as exc:
         raise AttachmentLimitsError("ATTACHMENT_LIMITS_INVALID: The selected model's context limits cannot be constructed.") from exc

@@ -7,7 +7,21 @@ import json
 
 import pytest
 
-from tests.support.acp_scenarios import FIXTURE, SCENARIO_DIR, SCENARIOS, expected_files, load, named_model, scenario_problems
+from optimus.context.shipped_policy import attachment_limits
+from optimus_model_policy.binding import trusted_snapshot
+from tests.support.acp_memory_slot import shop_files
+from tests.support.acp_scenarios import (
+    FIXTURE,
+    SCENARIO_DIR,
+    SCENARIOS,
+    _stub_module,
+    expected_files,
+    load,
+    named_model,
+    scenario_problems,
+    unexplained,
+)
+from tests.support.acp_suite_slot import SEED_FILES
 from tools.tracked_repository_files import tracked_repository_files
 
 SOUND = {
@@ -60,6 +74,8 @@ def test_a_sound_scenario_passes_and_its_files_chain_from_the_seed() -> None:
     local["steps"].append({"id": "why", "prompt": "/why", "expect": {"calls": [], "stop": ["end_turn", None], "usage": "none"}})
     assert scenario_problems("x", local) == [], "a local reply's stop has no outcome"
     assert expected_files(SOUND, {"README.md": "r"}, 1) == {"README.md": "r", "d/": "<dir>", "d/f.py": "f\n"}
+    seeded = expected_files(SOUND, {"p/q/r.py": "r"}, 1)  # the runner lists the seed's own folders too (Plan 12.22 v2, live run 1)
+    assert seeded == {"p/": "<dir>", "p/q/": "<dir>", "p/q/r.py": "r", "d/": "<dir>", "d/f.py": "f\n"}
 
 
 def _broken(change) -> dict:
@@ -79,12 +95,32 @@ def _broken(change) -> dict:
         pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(colour="red"), "unknown key", id="unknown-reply-key"),
         pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(status=500), "an error reply none", id="error-reply-with-content"),
         pytest.param(lambda s: s["stub"].update(A={"systemone": [{"tier": "hard"}]}), "tier must be one of", id="unknown-tier"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={}), "holds maps", id="holds-nothing"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={"(": [1, 1]}), "holds maps", id="holds-a-broken-regex"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={"x": 1}), "holds maps", id="holds-a-bare-number"),
+        pytest.param(lambda s: s["stub"]["A"]["chat"][0].update(holds={"x": [2, 1]}), "holds maps", id="holds-an-empty-range"),
+        pytest.param(
+            lambda s: s["stub"].update(C={"systemone": [{"tier": "easy", "holds": {"x": [1, 1]}}]}), "unknown key", id="holds-on-systemone"
+        ),
         pytest.param(
             lambda s: s["steps"][0]["expect"].update(stopp=s["steps"][0]["expect"].pop("stop")),
             "expect needs calls",
             id="unknown-expect-key",
         ),
         pytest.param(lambda s: s["steps"][0]["expect"].update(files=None), "files maps", id="files-null"),
+        pytest.param(lambda s: s["steps"][0].update(pad_to=300_000), "pad_to is", id="padded-past-any-request"),
+        pytest.param(lambda s: s["steps"][0].update(pad_to=True), "pad_to is", id="pad-not-a-number"),
+        pytest.param(lambda s: s["steps"][0]["expect"].update(explained=["x"]), "explained is", id="explained-off-a-why-step"),
+        pytest.param(
+            lambda s: s["steps"][0].update(prompt="/why") or s["steps"][0]["expect"].update(explained=["("]),
+            "explained is",
+            id="explained-not-a-regex",
+        ),
+        pytest.param(
+            lambda s: s["steps"][0].update(prompt="/why") or s["steps"][0]["expect"].update(explained=[]),
+            "explained is",
+            id="explained-empty",
+        ),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"d/": None, "e/": "text"}), "files maps", id="directory-with-text"),
         pytest.param(lambda s: s["steps"][0]["expect"]["files"].update({"f.py": "<dir>"}), "files maps", id="file-as-directory"),
         pytest.param(
@@ -176,6 +212,29 @@ def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:
 )
 def test_reserved_model_labels_read_the_model_the_agent_names(text, label, model) -> None:
     assert named_model(text, label) == model
+
+
+def test_a_padded_prompt_is_sound_and_the_runner_pads_it() -> None:
+    """Plan 12.22 v2 Task 11: a prompt long enough that only the smaller pack still fits beside it."""
+    local = copy.deepcopy(SOUND)
+    local["steps"][0]["pad_to"] = 200_000
+    assert scenario_problems(local["name"], local) == []
+    assert "pad(fill(step.prompt), step.pad_to)" in (FIXTURE / "runner.mjs").read_text(encoding="utf-8")
+
+
+def test_what_why_explains_may_stand_on_any_of_the_pages_just_read_and_on_no_others() -> None:
+    """Plan 12.22 v2 Task 11: /why comes in pages of 40 lines, and a longer pack moves its budget lines to a later page."""
+    steps = [
+        {"id": "old", "prompt": "/why"},
+        {"id": "turn", "prompt": "[s:A]"},
+        {"id": "one", "prompt": "/why"},
+        {"id": "three", "prompt": "/why 3", "expect": {"explained": ["[1-9][0-9]* of them", "a[.]py: required", "- fit retry"]}},
+    ]
+    texts = {"old": "- fit retry", "turn": "7 of them", "one": "a.py: required", "three": "0 of them"}
+    ran = {name: {"text": text} for name, text in texts.items()}
+    assert unexplained(steps, ran, 3) == ["[1-9][0-9]* of them", "- fit retry"]
+    ran["three"]["text"] = "- fit retry, 5177 of them"
+    assert unexplained(steps, ran, 3) == []
 
 
 def test_every_scenario_file_is_valid_json_with_steps() -> None:
@@ -297,3 +356,32 @@ def test_a_malformed_write_or_absent_trace_is_refused(change, why) -> None:
     change(scenario)
     problems = scenario_problems("x", scenario)
     assert any(why in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("content", ["one\ntwo [s:A]\ntwo", [{"type": "text", "text": "one"}, {"type": "text", "text": "two [s:A]\ntwo"}]])
+def test_the_stub_counts_what_a_request_holds_and_names_only_what_is_wrong(content: object) -> None:
+    """Codex CP2 finding 5 (Plan 12.22): a request without the evidence it should carry was answered like any other."""
+    stub, payload = _stub_module(), {"messages": [{"role": "system", "content": "two"}, {"role": "user", "content": content}]}
+    assert stub.miscounted({"content": "hi"}, payload) == {}
+    assert stub.miscounted({"holds": {"^two": [2, 2], "^one$": [1, 1], "three": [0, 0]}}, payload) == {}
+    assert stub.miscounted({"holds": {"^two$": [2, 3], "^one$": [0, 0], "three": [0, 0]}}, payload) == {"^two$": 1, "^one$": 1}
+
+
+@pytest.mark.parametrize(("case", "name"), [("D1-c", "shop/zone_3.py"), ("R1-c", "shop/zone_3.py"), ("E1-a", "b.py")])
+def test_a_file_the_task_names_counts_only_with_every_line_of_it(case: str, name: str) -> None:
+    """Codex CP2, closing check: its header and one function passed for the whole file."""
+    stub, holds = _stub_module(), load("memory_m7")["stub"][case]["chat"][0]["holds"]
+    [whole] = [pattern for pattern in holds if pattern.startswith(f"^--- {name.replace('.', '[.]')} ---")]
+    lines = {**SEED_FILES, **shop_files()}[name].splitlines(keepends=True)
+
+    def wrong(kept: list[str]) -> dict[str, int]:
+        content = f"--- {name} ---\n{''.join(kept)}\n--- relevant symbols"
+        return stub.miscounted({"holds": {whole: [1, 1]}}, {"messages": [{"role": "user", "content": content}]})
+
+    assert wrong(lines) == {}
+    assert all(wrong(lines[:n] + lines[n + 1 :]) for n, line in enumerate(lines) if line.strip())
+
+
+def test_the_label_for_added_entries_is_the_model_the_registry_gives_them() -> None:
+    model = named_model("no model is named here", "added_entries")
+    assert model is not None and attachment_limits(trusted_snapshot(), model).pack_budget.extra_signatures > 0

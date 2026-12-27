@@ -57,14 +57,13 @@ def test_enforcement_ships_active_on_the_reviewed_attached_snapshot() -> None:
 
 
 def test_the_shipped_haiku_route_caches_the_prefix_the_paid_pair_ran_on() -> None:
-    """ADR-041 (#485): prefix caching is on by default, and the shipped defaults compose to exactly the registry the
-    released paid pair used (reports/plan12-memory-m1/prompt-cache.json, prefix_pair.registry_effective_hash)."""
+    """ADR-041 (#485): prefix caching is on by default, and the shipped defaults compose to exactly the reviewed registry (ADR-069)."""
     snapshot = trusted_snapshot()
     assert snapshot is not None
     assert snapshot.policy.models["anthropic/claude-haiku-5.5"].route.prompt_cache == "prefix"
-    assert (
-        snapshot.effective_hash == "25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"
-    )  # pragma: allowlist secret - registry identity
+    assert snapshot.effective_hash == (
+        "2b96b0f4807870f4777f3fa2bc219d74af824dfcd19fa5f3fb1cff8eab918997"  # pragma: allowlist secret - registry identity, not a credential
+    )
 
 
 def test_activation_composes_the_packaged_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
