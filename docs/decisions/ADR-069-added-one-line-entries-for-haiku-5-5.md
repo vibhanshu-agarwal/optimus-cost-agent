@@ -1,6 +1,6 @@
 # ADR-069: Haiku 5.5's context pack gains up to 8,192 tokens of one-line entries
 
-**Status.** Proposed. Draft for the operator's decision; not accepted and not in force.
+**Status.** Accepted-with-open-items. Effective on the operator-approved merge.
 
 **Date.** 2026-12-27.
 
@@ -19,6 +19,18 @@ It passed every mark. The runs are attempts 4 to 6 of [search.json](../../report
 | Peak memory, 20 known prompts per project | +3.0 MiB of the 192 allowed | Not measured |
 
 ADR-068 lists what these runs do not show. The main limit: they show more of the needed code in the request, not better answers.
+
+## Operator selection
+
+The source is Claude's M7 planning chat (Claude Code session `22052453-2e58-4a5b-af84-e76ccf4330e2`). Claude wrote the question and the offered replies. The operator's words, verbatim:
+
+- To “Approve ADR-069, the Windows suite exception, and opening the checkpoint 2 PR?”, offered with “Approve all three” and “Rerun Windows first”: “Approve all three” (2026-12-27T15:24:30Z)
+
+Claude sent the draft of this record (SHA-256 `hex:ccbc25cc3e9523471eb926373d948133542be8ac23f74e7d6563e599b23727f3`) with that question. Since then only the status line, this section and the word “Accepted” in the first option have changed.
+
+The delivery check and the live checks that acceptance depends on had passed before the question was asked: attempt 3 of [delivery.json](../../reports/plan12-memory-m7/delivery.json), and the live scenario recorded on [#940](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/940).
+
+This record does not decide the other two parts of the answer. They are the failed native Windows suite, accepted as the known problem in [#608](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/608), and the push and PR. Both are on #940.
 
 ## Decision
 
@@ -65,7 +77,7 @@ The index does not change and is not rebuilt. Removing the one setting restores 
 
 | Option | Trade-off and disposition |
 |---|---|
-| Turn it on for Haiku 5.5 | More of the needed code in each request, for an estimated USD 0.0041 more per request at the full allowance. Proposed. |
+| Turn it on for Haiku 5.5 | More of the needed code in each request, for an estimated USD 0.0041 more per request at the full allowance. Accepted. |
 | Leave it off | No added cost and no renewed approvals. The measured gain is not used, and the project map plan builds on today's search. |
 | Turn it on for every model | Only Haiku 5.5 was qualified for shipping. The other profile was tested for harm, not chosen. Not proposed. |
 | Raise `input_target_usd` instead | One number instead of two, but it would also change which files today's search picks. That was not tested. Not proposed. |
