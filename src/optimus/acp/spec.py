@@ -4836,6 +4836,9 @@ def _completion_message(result: AgentRunResult, shown: Callable[[str], str] = st
         # which escaping leaves rendering as before.
         return shown(result.output_text)
     if result.stop_reason in _PLANNING_TERMINAL_STOP_REASONS:
+        if result.edit_failure_code is not None:
+            limit, separator, refusal = result.output_text.partition("\n\n")
+            return f"{limit}{separator}{_shown_edit_failure(refusal, shown)}" if separator else shown(result.output_text)
         # A recovery stop names the repeated step, which can quote a model-authored path; the rest is fixed text. Only a
         # recovery stop: a model's refusal may hold the same words.
         head, repeated, step = result.output_text.partition(LAST_REPEATED_STEP)
