@@ -1020,7 +1020,7 @@ def _scope(now: _Map) -> list[str]:
     return [
         f"Each file behind a row was checked just now. The rows come from the scan at {now.at} of {read or 'no source files'}{large}{missed}. {git}",
         "A row is a reference written in a file or a commit. It says nothing about calls or test coverage. "
-        "Not read: names in strings, full type names in Java code and web addresses.",
+        "Not read: names in strings, full type names in Java code, web addresses, paths with backslashes and links to empty files.",
     ]
 
 
@@ -1042,20 +1042,23 @@ def _loose(now: _Map, files: Collection[str], where: str, what: str) -> tuple[se
     if out.total():
         notes.append(f"Not shown: {_count(out.total(), 'reference')} in {where} that could not be tied to one project file.")
     if back.total():
-        notes.append(f"Not shown: {_count(back.total(), 'reference')} that may mean {what}.")
+        # A reference that may mean several files of a folder is counted for each, so there is no true number to give for a folder.
+        notes.append(f"Not shown: {_count(back.total(), 'reference') if len(files) == 1 else 'references'} that may mean {what}.")
     return set(+out), set(+back), notes
 
 
-def _runs(now: _Map, path: str, rows: Collection[Link], tests: Collection[Link]) -> tuple[bool, bool, list[str]]:
+def _runs(
+    now: _Map, path: str, rows: Collection[Link], tests: Collection[Link], inside: Collection[str] = ()
+) -> tuple[bool, bool, list[str]]:
     """For a package's own file that has no such rows: whether others, and whether tests, import something else under its folder. That runs
-    this file too, so it cannot be said that none of them imports it."""
+    this file too, so it cannot be said that none of them imports it. For a folder's page, the files ``inside`` it are no others."""
     above, own = folder(path), path.endswith("/__init__.py")
     found = {
         is_test(row.source)
         for name, some in (now.links.back.items() if own else ())
         if name.startswith(f"{above}/") and name != path
         for row in some
-        if row.kind == IMPORT and not row.source.startswith(f"{above}/")
+        if row.kind == IMPORT and row.source not in inside and row.source != path
     }
     others, by_tests = False in found and not rows, True in found and not tests
     told = [f"Files under {above} are imported, which runs {path} too. That is not listed."] if others or by_tests else []
@@ -1276,7 +1279,7 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
     broken = [name for name in files if name.endswith((".py", ".java")) and ((own := now.files[name].facts) is None or not own.parsed)]
     known = not doubts and not any(name.endswith(".java") for name in broken)
     package = f"{path}/__init__.py" if f"{path}/__init__.py" in inside else ""
-    others, by_tests, told = _runs(now, package, used.values(), tests.values())
+    others, by_tests, told = _runs(now, package, used.values(), tests.values(), inside)
     aside = ", tests aside" if not only_tests and any(is_test(name) for name in files) else ""
     peer = ", or names it in its own package," if any(name.endswith(".java") for name in files) else ""
     loose, unsure, open_ = _loose(now, {path, *inside}, "its files", "it or one of its files")

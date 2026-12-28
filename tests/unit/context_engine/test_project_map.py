@@ -17,12 +17,12 @@ from concurrent.futures import Future
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 
-from context_engine import project_map
+from context_engine import project_facts, project_map
 from context_engine.project_facts import DOCUMENT, IMPORT, PACKAGE, Link, Links, is_test, link, read_facts
 from context_engine.project_map import LIMITS, Page, ProjectMap, Row
 from tools.plan12_memory.m7_map_compare import Call
@@ -156,6 +156,32 @@ def test_links_follow_a_java_import_to_the_file_of_the_enclosing_type() -> None:
     assert _rows(files, IMPORT) == {(f"{J}/b/User.java", f"{J}/a/Outer.java", 3)}
     only_wildcard = files[f"{J}/b/User.java"].replace("import com.acme.a.Outer.Inner;", "").replace("import static com.acme.a.Outer.N;", "")
     assert _rows({**files, f"{J}/b/User.java": only_wildcard}, IMPORT) == set()
+
+
+def test_a_java_file_reads_the_same_in_whatever_order_the_parser_tells_what_it_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = (
+        "package com.acme.b;\nimport com.acme.a.Outer.Inner;\nimport com.acme.a.Outer;\nimport static com.acme.a.Outer.N;\n"
+        "class User { Inner x; Near y; Near z; }\nclass Second { }\n"
+    )
+    files = {
+        f"{J}/a/Outer.java": "package com.acme.a;\nclass Outer { static class Inner { } static int N = 1; }\n",
+        f"{J}/b/User.java": text,
+    }
+    path, straight = f"{J}/b/User.java", read_facts(f"{J}/b/User.java", text.encode())
+    real, language, query = project_facts._java_tools()
+
+    class Backwards:
+        def __init__(self, asked: Any) -> None:
+            self.cursor = real.QueryCursor(asked)
+
+        def captures(self, node: Any) -> dict[str, list[Any]]:
+            found = self.cursor.captures(node)
+            return {name: sorted(nodes, key=lambda one: -one.start_byte) for name, nodes in found.items()}
+
+    tools = (SimpleNamespace(Parser=real.Parser, QueryCursor=Backwards), language, query)
+    monkeypatch.setattr(project_facts, "_java_tools", lambda: tools)
+    assert read_facts(path, text.encode()) == straight
+    assert _rows(files, IMPORT) == {(path, f"{J}/a/Outer.java", 2)}
 
 
 def test_links_to_a_java_type_need_one_owner_in_a_usual_source_folder() -> None:
@@ -700,10 +726,10 @@ def test_a_page_does_not_say_none_where_it_could_not_tell(tmp_path: Path) -> Non
             assert "imports" not in page.nothing and "relies on" not in page.nothing and "No import of a project file" not in page.text
             assert "No import of a file outside it" not in page.text
             assert "Not shown: 1 reference" in page.text and "could not be tied to one project file" in page.text
-        for target in (f"{one}/Twin.java", one):
+        for target, said in ((f"{one}/Twin.java", "2 references that may mean this file."), (one, "references that may mean it or one of")):
             page = project.lookup(target)
             assert not {"imported by", "used by", "tests", "documents"} & set(page.nothing)
-            assert "Not shown: 2 references that may mean" in page.text
+            assert f"Not shown: {said}" in page.text  # a folder's files may share one reference, so there is no number to give
         assert "names" not in project.lookup("docs/n.md").nothing
         assert "Not shown: 1 reference in docs/n.md" in project.lookup("docs/n.md").text
 
@@ -753,6 +779,8 @@ def test_a_packages_own_file_is_not_said_to_go_unimported_where_its_modules_are(
         "idle/__init__.py": "x = 1\n",
         "idle/mod.py": "y = 1\n",
         "idle/peer.py": "import idle.mod\n",
+        "own/__init__.py": "from own.mod import y\n",
+        "own/mod.py": "y = 1\n",
         "far/__init__.py": "x = 1\n",
         "far/sub/__init__.py": "z = 1\n",
         "far/sub/deep.py": "w = 1\n",
@@ -767,9 +795,13 @@ def test_a_packages_own_file_is_not_said_to_go_unimported_where_its_modules_are(
         assert "used by" not in folder.nothing and "Files under pkg are imported" in folder.text
         assert "tests" not in project.lookup("pkg").nothing and "tests" in project.lookup("pkg/sub/__init__.py").nothing
         assert set(project.lookup("far").nothing) & {"tests", "used by"} == {"used by"}
-        for target in ("idle/__init__.py", "idle"):
-            page = project.lookup(target)
-            assert {"tests", "used by" if target == "idle" else "imported by"} <= set(page.nothing) and "which runs" not in page.text
+        page = project.lookup("idle/__init__.py")
+        assert "tests" in page.nothing and "imported by" not in page.nothing  # `import idle.mod` runs it, from inside the package too
+        assert "Files under idle are imported, which runs idle/__init__.py too. That is not listed." in page.text
+        page = project.lookup("idle")
+        assert {"tests", "used by"} <= set(page.nothing) and "which runs" not in page.text
+        page = project.lookup("own/__init__.py")  # what it imports itself is no use of it
+        assert "imported by" in page.nothing and "which runs" not in page.text
 
 
 def test_a_file_that_could_not_be_read_leaves_open_who_uses_it_and_what_its_folder_needs(tmp_path: Path) -> None:
@@ -806,7 +838,8 @@ def test_a_page_says_what_it_looked_for(tmp_path: Path) -> None:
     with _plain(tmp_path, files) as project:
         python = project.lookup("src/one/a.py").text
         assert "No test that imports src/one/a.py was found in the project's 1 Python test file." in python
-        assert "Not read: names in strings, full type names in Java code and web addresses." in python
+        foot = "Not read: names in strings, full type names in Java code, web addresses, paths with backslashes and links to empty files."
+        assert foot in python
         java = project.lookup(f"{J}/a/Fine.java").text
         assert f"No test that imports {J}/a/Fine.java, or names it in its own package, was found in the project's 1 Java test file." in java
         assert "No import of a file outside it was found in src/one, tests aside." in project.lookup("src/one").text

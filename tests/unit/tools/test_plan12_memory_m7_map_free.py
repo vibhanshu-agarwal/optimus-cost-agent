@@ -315,9 +315,16 @@ def _forgets(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
     monkeypatch.setattr(m7_map_free, "_kept", lambda calls: (real(calls)[0][1:], real(calls)[1]))
 
 
-def _no_seed(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
-    real = m7_map_free.arms
-    monkeypatch.setattr(m7_map_free, "arms", lambda prompt, run, _files, related: real(prompt, run, (), related))
+def _no_seed(question: str) -> Any:
+    def fault(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
+        real = m7_map_free.arms
+
+        def without(prompt: str, run: Any, files: Any, related: Any) -> Any:
+            return real(prompt, run, () if question in prompt else files, related)
+
+        monkeypatch.setattr(m7_map_free, "arms", without)
+
+    return fault
 
 
 def _strange(_monkeypatch: pytest.MonkeyPatch, stack: Two) -> None:
@@ -335,8 +342,9 @@ def _foreign(_monkeypatch: pytest.MonkeyPatch, stack: Two) -> None:
         (_unsound, "cannot be compared"),
         (_page(late=True), "cannot be compared: 3 late"),
         (_page(withheld=1), "cannot be compared: 3 with rows left out"),
-        (_forgets, "cannot be compared: 0 of 3 all results kept"),
-        (_no_seed, "cannot be compared: 0 of 3 asked, 0 of 3 ready"),
+        (_page(state="unknown"), "cannot be compared: 0 of 3 ready"),
+        (_no_seed("Question"), "cannot be compared: no question of optimus asked the map, no question of hadoop asked the map"),
+        (_no_seed("Question 1."), "cannot be compared: no question of hadoop asked the map"),
         (_calls_out, "tried to reach another machine"),
         (_strange, "not this plan's own"),
         (_foreign, "not this plan's own"),
@@ -355,6 +363,17 @@ def test_nothing_is_opened_unless_the_practice_run_was_sound(
     stack.size, stack.own = 4096.0, "p1223-"
     assert _run(manifest, *SEALED) in (0, 1)  # nothing was opened, so the one opening is still there
     assert len(key_reads) == 2
+
+
+def test_what_the_settled_rules_may_cost_a_question_is_counted_and_stops_nothing(
+    manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _forgets(monkeypatch, stack)  # four full results are more than a turn keeps
+    _no_seed("Question 5.")(monkeypatch, stack)  # no path in the question or the results: today's fourth call stays
+    assert _run(manifest, "--practice") in (0, 1)
+    result = _attempts(manifest)[0]["result"]
+    assert result["pages"] == {"questions": 3, "asked": 2, "ready": 2, "late": 0, "with rows left out": 0, "all results kept": 0}
+    assert result["rows"][2]["map"]["tools"] == result["rows"][2]["today"]["tools"]
 
 
 def test_a_fault_after_the_opening_uses_it_up_and_is_recorded_without_the_question(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:

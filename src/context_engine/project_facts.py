@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
+from operator import attrgetter
 from pathlib import PurePosixPath
 from typing import Any, Final, NamedTuple
 from urllib.parse import unquote
@@ -205,7 +206,7 @@ def _java_tools() -> tuple[Any, Any, Any]:
 
 def _java(data: bytes) -> Facts | None:
     tree_sitter, language, query = _java_tools()
-    root = tree_sitter.Parser(language).parse(data).root_node
+    root, place = tree_sitter.Parser(language).parse(data).root_node, attrgetter("start_byte")
     if root.has_error:
         return None
     found: Mapping[str, Sequence[Any]] = tree_sitter.QueryCursor(query).captures(root)
@@ -218,7 +219,7 @@ def _java(data: bytes) -> Facts | None:
 
     imports: list[JavaImport] = []
     wide: list[str] = []
-    for node in found.get("import", ()):
+    for node in sorted(found.get("import", ()), key=place):  # the parser tells what it found in no fixed order
         name, line, inside = spelled(node), node.start_point[0] + 1, {child.type for child in node.children}
         if "asterisk" in inside:
             if "static" in inside:  # names the type itself
@@ -240,7 +241,7 @@ def _java(data: bytes) -> Facts | None:
     return Facts(
         package=None if package is None else spelled(package),
         package_line=0 if package is None else package.start_point[0] + 1,
-        types=tuple(text(node) for node in found.get("top", ())),
+        types=tuple(text(node) for node in sorted(found.get("top", ()), key=place)),
         java_imports=tuple(imports),
         wide=tuple(wide),
         uses=tuple(sorted(first.items(), key=lambda one: (one[1], one[0]))),

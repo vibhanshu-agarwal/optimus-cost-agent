@@ -289,15 +289,16 @@ def _pages(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
 
 
 def _unfit(result: Mapping[str, Any]) -> list[str]:
-    """Why the practice questions do not show that a sealed run would be sound."""
+    """Why the practice questions do not show that a sealed run would be sound. A question that leads to no path keeps today's call, and a
+    turn drops its oldest result where four are too many: the plan's rules, so both are counted and stop nothing."""
     if result["verdict"] in ("INVALID", "INCONCLUSIVE"):
         return [f"verdict {result['verdict']}", *result["missing"]]
     pages, rows = result["pages"], result["gates"]["unsafe rows"]["value"]
-    short = {name: f"{pages[name]} of {pages['questions']} {name}" for name in ("asked", "ready", "all results kept")}
+    asked = {row["repo"] for row in result["rows"] if row["page"] is not None}
     said = [f"{rows} unsafe rows"] if rows else []
-    said += [short[name] for name in ("asked", "ready") if pages[name] < pages["questions"]]
-    said += [f"{pages[name]} {name}" for name in ("late", "with rows left out") if pages[name]]
-    return said + [short[name] for name in ("all results kept",) if pages[name] < pages["questions"]]
+    said += [f"no question of {repo} asked the map" for repo in REPOSITORIES if repo not in asked]
+    said += [f"{pages['ready']} of {pages['asked']} ready"] if pages["ready"] < pages["asked"] else []
+    return said + [f"{pages[name]} {name}" for name in ("late", "with rows left out") if pages[name]]
 
 
 def _summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
