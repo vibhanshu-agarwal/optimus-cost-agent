@@ -1,9 +1,10 @@
-"""Plan 12.23 CP1, the project map's harness: `python -m tools.plan12_memory.m7_map keys --validate-manifest`, then `scale`.
+"""Plan 12.23 CP1, the project map's harness: `python -m tools.plan12_memory.m7_map keys --validate-manifest`, `scale`, then `compare`.
 
 `keys` checks the answer keys and, for their custodian, draws the sealed sets. Whoever builds the map runs it too, so it prints counts and
 digests only; what is wrong with a set goes to the file named by `--detail`, which for a sealed set is the custodian's.
 
-`scale` times the map on all of Hadoop. Every attempt stays on record in `scale.json`, beside the manifest.
+`scale` times the map on all of Hadoop. `compare` shows what a Haiku turn is given with today's tools and with the map: on the practice
+questions, or once on the sealed ones. Every attempt stays on record in `scale.json` and `free.json`, beside the manifest.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from tools.plan12_memory import m7_map_scale
+from tools.plan12_memory import m7_map_free, m7_map_scale
 from tools.plan12_memory.m7_evaluate import _git_out as git_out
 from tools.plan12_memory.m7_evaluate import _record as record
 from tools.plan12_memory.m7_evaluate import code, identity, uncommitted
@@ -129,6 +130,16 @@ def _scale(options: argparse.Namespace) -> int:
     return 0 if result["verdict"] == "PASS" else 1
 
 
+def _compare(options: argparse.Namespace) -> int:
+    if options.practice == options.sealed or options.sealed != options.once:
+        raise SystemExit("refused: ask for --practice, or for --sealed --once")
+    os.environ["GIT_NO_LAZY_FETCH"] = "1"
+    manifest = json.loads((options.repository / options.manifest).read_text(encoding="utf-8"))
+    result = m7_map_free.measure("practice" if options.practice else m7_map_free.SEALED, manifest, options.repository)
+    print(json.dumps({name: said for name, said in result.items() if name != "rows"}, indent=1))
+    return 0 if options.practice or result["verdict"] == "PASS" else 1
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="m7_map", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -149,6 +160,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
     scale.add_argument("--manifest", type=Path, default=MANIFEST)
     scale.add_argument("--repository", type=Path, default=REPOSITORY)
     scale.set_defaults(run=_scale)
+    compare = commands.add_parser("compare", help="today's tools against the same with the map, without a model")
+    for option in ("--practice", "--sealed", "--once"):
+        compare.add_argument(option, action="store_true")
+    compare.add_argument("--manifest", type=Path, default=MANIFEST)
+    compare.add_argument("--repository", type=Path, default=REPOSITORY)
+    compare.set_defaults(run=_compare)
     options = parser.parse_args(arguments)
     return int(options.run(options))
 

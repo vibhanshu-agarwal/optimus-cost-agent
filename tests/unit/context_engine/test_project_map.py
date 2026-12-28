@@ -14,7 +14,7 @@ import tracemalloc
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
@@ -201,6 +201,7 @@ DOCUMENTED = {
         ("See [the cart](https://example.invalid/src/shop/cart.py).", None),
         ("See https://example.invalid/src/shop/cart.py for it.", None),
         ("See [the cart](../../src/shop/cart.py).", None),  # leaves the project
+        (r"Matches `[.:](?:\s|$)`.", None),  # no address before the question mark, so not the folder this page is in
         ("See [the cart](src/shop/cart.py).", "src/shop/cart.py"),  # written from the root
         ("Run `src/shop/cart.py`, now.", "src/shop/cart.py"),
         ("Fails at src/shop/cart.py:12.", "src/shop/cart.py"),
@@ -423,6 +424,15 @@ def shop(_template: Path, tmp_path: Path) -> Iterator[tuple[Folder, ProjectMap]]
     project.close()
 
 
+@contextmanager
+def _map(folder: Folder, **limits: Any) -> Iterator[ProjectMap]:
+    """Another map of this folder, scanned once."""
+    with closing(ProjectMap(folder, limits=replace(LIMITS, **limits))) as project:
+        project.request_refresh()
+        assert project.wait(30)
+        yield project
+
+
 def _found(page: Page, kind: str) -> list[tuple[str, str, int]]:
     return [(row.source, row.target, row.line) for row in page.rows if row.kind == kind]
 
@@ -503,6 +513,39 @@ def test_a_code_page_shows_the_decisions_whose_records_name_it(shop: tuple[Folde
     ]
 
 
+MORE = """| ADR | Title | Status |
+|---|---|---|
+| [003](decisions/ADR-003-zones.md) | Zones. Replaces ADR-009 | Accepted |
+| [003](decisions/ADR-003-zones.md) | Zones. Replaces ADR-001 | Accepted |
+"""
+
+
+def test_a_decision_number_that_two_records_carry_belongs_to_neither(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    named = {f"docs/{place}/ADR-009-{place}.md": "# ADR-009: Nine\n\n**Status:** Accepted.\n" for place in ("old", "new")}
+    _write(folder.root, {**named, "docs/more.md": MORE})
+    with _map(folder) as project:
+        assert "ADR-001" in [row.target for row in project.lookup("docs/decisions/ADR-003-zones.md").rows if row.kind == "replaces"]
+        assert not [row for row in project.lookup("docs/decisions/ADR-003-zones.md").rows if row.target == "ADR-009"]
+
+
+def test_a_delivery_is_shown_only_from_a_page_in_git_and_for_a_commit_in_this_history(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    root, record = folder.root, "docs/decisions/ADR-001-orders.md"
+    here = _git(root, "rev-parse", "HEAD~1")
+    _git(root, "checkout", "-q", "-b", "side")
+    _write(root, {"side.md": "x\n"})
+    aside = _commit(root, "On a side branch")
+    _git(root, "checkout", "-q", "main")
+    _write(root, {"docs/state.md": f"ADR-001 was delivered in {here[:10]}.\n\nADR-001 was delivered in {aside[:10]}.\n"})
+    with _map(folder) as project:
+        assert _found(project.lookup(record), "delivered") == []  # the page itself is not in Git yet
+    _commit(root, "The state of things")
+    with _map(folder) as project:
+        page = project.lookup(record)
+        assert _found(page, "delivered") == [("ADR-001", here, 1)] and aside[:10] not in page.text
+
+
 def test_an_unknown_or_refused_name_gets_no_page(shop: tuple[Folder, ProjectMap]) -> None:
     _folder, project = shop
     for name in ("src/shop/gone.py", "secret.env", "../outside.py", "/etc/passwd", "src\\shop\\cart.py", "", "src/*"):
@@ -563,6 +606,46 @@ def test_freshness_a_new_file_of_the_same_name_makes_the_owner_doubtful(shop: tu
     assert _found(project.lookup("src/shop/cart.py"), "imports") == []
 
 
+def test_freshness_a_folder_that_is_gone_is_no_longer_linked(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    _write(folder.root, {"docs/note.md": "All of `src/idle/`.\n"})
+    with _map(folder) as project:
+        assert _found(project.lookup("docs/note.md"), "document") == [("docs/note.md", "src/idle", 1)]
+        shutil.rmtree(folder.root / "src/idle")
+        assert _found(project.lookup("docs/note.md"), "document") == []
+
+
+def test_freshness_a_changed_file_is_not_said_to_import_nothing(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(folder.root, {"src/idle/alone.py": "import shop.cart\n"})
+    nothing = project.lookup("src/idle/alone.py").nothing
+    assert "imports" not in nothing and "imported by" in nothing
+
+
+def test_freshness_a_file_that_came_while_the_scan_listed_its_folder_is_noticed(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    listed = folder.names
+
+    def names(check: Callable[[], None]) -> Sequence[str]:
+        found = listed(check)
+        _write(folder.root, {"src/web/late.py": "import idle.alone\n"})
+        return found
+
+    folder.names = names  # type: ignore[method-assign]
+    with _map(folder) as project:
+        assert project.lookup("src/idle/alone.py").nothing == ()
+
+
+def test_freshness_a_refresh_reads_an_edit_that_keeps_the_size(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    path = folder.root / "src/web/page.py"
+    path.write_bytes(path.read_bytes().replace(b"shop.cart", b"shop.card"))
+    project.request_refresh()
+    assert project.wait(30)
+    page = project.lookup("src/shop/cart.py")
+    assert (page.withheld, _found(page, "imports")) == (0, [("src/shop/order.py", "src/shop/cart.py", 1)])
+
+
 def test_freshness_nothing_found_is_not_said_once_files_came_or_went(shop: tuple[Folder, ProjectMap]) -> None:
     folder, project = shop
     _write(folder.root, {"src/web/new.py": "import idle.alone\n"})
@@ -609,6 +692,17 @@ def test_freshness_same_package_names_wait_when_any_file_of_the_package_changed(
     _write(tmp_path, {f"{J}/a/Pen.java": "package com.acme.a;\n\nclass Pen<T> { }\nclass Draw { }\n"})  # a second Draw, in another file
     assert _found(project.lookup(target), "test names") == []
     project.close()
+
+
+def test_freshness_same_package_names_wait_when_a_file_joins_the_package(tmp_path: Path) -> None:
+    _write(tmp_path, PEERS)
+    folder = Folder(tmp_path)
+    folder.head = lambda: ""  # type: ignore[method-assign]
+    target = f"{J}/a/Draw.java"
+    with _map(folder) as project:
+        assert len(_found(project.lookup(target), "test names")) == 1
+        _write(tmp_path, {f"{J}/a/Joined.java": "package com.acme.a;\n\nclass Joined { }\nclass Draw { }\n"})
+        assert _found(project.lookup(target), "test names") == []
 
 
 def test_freshness_an_old_scan_or_a_withheld_row_asks_for_a_refresh_at_most_once_a_minute(shop: tuple[Folder, ProjectMap]) -> None:
@@ -701,6 +795,7 @@ def test_threads_take_short_turns_while_the_map_reads_and_then_as_before(shop: t
     """A file call waits a whole turn beside a busy thread, 15 ms on Windows, and one file takes some forty of them."""
     folder, project = shop
     usual, seen, looked = sys.getswitchinterval(), [], []
+    assert usual > 0.001  # the scan that has already ended put it back
 
     def watch(path: str) -> None:
         seen.append(sys.getswitchinterval())
@@ -862,6 +957,47 @@ def test_map_limits_history_says_how_far_it_reaches(shop: tuple[Folder, ProjectM
     assert [row.source for row in page.rows if row.kind == "commit"] == [folder.head()]
     assert "latest 1 commit" in page.text
     short.close()
+
+
+def test_map_limits_a_history_cut_by_its_size_leaves_out_the_commit_it_was_cut_in(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    whole = subprocess.run(
+        ["git", "-C", str(folder.root), *project_map.history_arguments(folder.head(), 9)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+    ).stdout
+    record = "docs/decisions/ADR-001-orders.md"
+    with _map(folder, history_bytes=whole.index(b"docs/decisions/README.md")) as project:  # after the record, before the rest
+        page = project.lookup(record)
+        assert [row for row in page.rows if row.kind == "commit" and row.target == record] == []
+        assert "latest 1 commit" in page.text and "older ones were not read" in page.text
+
+
+def test_map_limits_a_lookup_opens_names_and_prints_no_more_than_it_may(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, _project = shop
+    target = "src/shop/cart.py"
+    with _map(folder, nodes=4) as project:
+        page = project.lookup(target)
+        assert page.rows and len({target, *(end for row in page.rows for end in (row.source, row.target))}) <= 4
+    with _map(folder, candidates=3) as project:
+        assert len(project.lookup(target).rows) == 3
+    with _map(folder, proof_bytes=300) as project:
+        folder.reads.clear()
+        assert project.lookup(target).rows
+        assert sum((folder.root / path).stat().st_size for path in folder.reads) <= 300
+    monkeypatch.setattr(project_map, "_NOTES", 0)  # nothing kept free, so what the checks leave to say does not fit
+    with _map(folder) as project:
+        _write(folder.root, {"src/idle/new.py": "x = 1\n"})
+        folder.open_files = {target}
+        for size in range(1000, 2000, 10):
+            project._limits = replace(LIMITS, page_bytes=size)
+            page = project.lookup(target)
+            assert page.rows and "New files" in page.text and "what it says itself" in page.text
+            assert len(page.text.encode()) <= size
+            assert page.omitted + len(page.rows) == 7
 
 
 def test_a_lookup_before_the_first_scan_says_so(shop: tuple[Folder, ProjectMap]) -> None:

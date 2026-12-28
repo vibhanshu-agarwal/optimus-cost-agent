@@ -1,4 +1,5 @@
 {
+ "free": "reports/plan12-memory-m7-map/free.json",
  "issue": 959,
  "keys": {
   "cp1": [
@@ -86,6 +87,15 @@
     ".py"
    ]
   }
+ },
+ "stack": {
+  "artifact_cache": "../optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+  "container": "p1223-index-test-redis",
+  "embedding_threads": 2,
+  "gateway_port": 8783,
+  "maxmemory_mb": 4096,
+  "port": 6403,
+  "volume": "p1223-index-test-data"
  },
  "work_dir": "tmp/plan12-m7-map"
 }

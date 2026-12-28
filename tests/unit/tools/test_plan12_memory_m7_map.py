@@ -748,11 +748,13 @@ def test_a_line_that_names_both_ends_and_the_relation_shows_a_fact(line: str, re
         ("src/b/y.py is imported by lib/src/a/x.py:2", "imports", "src/a/x.py", "src/b/y.py"),
         ("src/a relies on src/b/deep/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),  # a folder below it
         ("src/a relies on src/bb/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),
+        ("src/a/x.py imports src/b/y.py (line 3)", "imports", "src/a", "src/b"),  # a folder counts only between modules
         ("docs/guide.md names src/b/y.py (line 3)", "imports", "docs/guide.md", "src/b/y.py"),  # another relation
         ("docs/guide.md mentions #123 (line 4)", "refers", "docs/guide.md", "#12"),
         ("4c0481 2023-10-02 Trim the principal (#12)", "refers", HASH, "#12"),  # six characters
         ("Commits that changed files of src/a, newest first:\n" + HASH + " 2023-10-02 Trim", "commit", HASH, "src/a/x.py"),
         ('docs/decisions/README.md:4 lists the status of ADR-001 as "Proposed"', "status", "ADR-001", "Accepted"),
+        ('docs/decisions/README.md:4 lists the status of ADR-002 as "Accepted"', "status", "ADR-001", "Accepted"),
         ("ADR-002 replaces ADR-001, wholly or in part", "replaces", "ADR-001", "ADR-002"),
         ("No test that imports or names src/a/x.pyi was found", "none", "tests", "src/a/x.py"),
         ("No document that names src/a/x.py was found in the project's 9 Markdown files.", "none", "tests", "src/a/x.py"),
@@ -779,6 +781,7 @@ def test_a_rendered_proof_shows_a_fact_in_either_arm(arm: str) -> None:
         calls = [Call("SEARCH", '"shop.cart"', f"src/a/x.py:2: {text}")]
         assert shown(fact, calls if arm == "tool" else [], pack if arm == "pack" else "") is expected, text
     assert not shown(fact, [Call("SEARCH", '"shop.cart"', f"src/a/x.py:3: {long}")], "")  # another line
+    assert not shown(fact, [Call("SEARCH", '"shop.cart"', f"src/a/z.py:2: {long}")], "")  # another file
 
 
 def test_a_fact_is_named_wherever_its_answer_stands() -> None:

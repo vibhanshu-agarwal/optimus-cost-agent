@@ -1,0 +1,340 @@
+"""Plan 12.23 CP1: the free comparison run, on a small project with a stand-in index. The live test uses the real one."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from context_engine.project_map import LIMITS, Page, ProjectMap, Row
+from tests.unit.tools.test_plan12_memory_m7_evaluate import Bench, Index, root, small_scale  # noqa: F401 - the last two are fixtures
+from tests.unit.tools.test_plan12_memory_m7_map import _committed, _git
+from tools.plan12_memory import m7_evaluate, m7_map, m7_map_free
+from tools.plan12_memory.m7_map_compare import Call
+from tools.plan12_memory.m7_map_keys import SCHEMA, Key
+from tools.plan12_memory.m7_probe import digest
+
+CART, PRICING, REPORT = "src/shop/cart.py", "src/shop/pricing.py", "src/shop/report.py"
+MANY, NEAR, NOTE = "src/shop/many.py", "src/shop/near.py", "ADR-001.md"
+
+
+def _importer(relation: str, user: str, used: str, line: str) -> dict[str, Any]:
+    return {
+        "relation": relation,
+        "from": user,
+        "to": used,
+        "answer": "from",
+        "claim": "A fact.",
+        "aliases": [user],
+        "also": [],
+        "scope": "",
+        "proof": [{"path": user, "line": 1, "text": line}],
+    }
+
+
+def _question(number: int, *facts: dict[str, Any], target: str = CART) -> dict[str, Any]:
+    asks = f"Which file imports `{target}`? Question {number}."
+    head = {"id": f"q-{number}", "kind": "reverse", "library": False, "target": target, "named": True, "question": asks}
+    return {**head, "facts": list(facts), "forbidden": []}
+
+
+USES_CART = _importer("imports", REPORT, CART, "from shop.cart import checkout_total")
+USES_PRICING = _importer("imports", CART, PRICING, "from shop.pricing import discount")
+
+
+class Two(Bench):
+    """The stand-in stack: both projects are the same small tree, committed, and the store says how large it is."""
+
+    own = "p1223-"
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(folder)
+        haiku = self.profiles["haiku"]
+        self.profiles["haiku"] = replace(haiku, budget=replace(haiku.budget, extra_signatures=100))
+        self.trees: list[dict[str, Any]] = []
+        self.size = 4096.0
+
+    def store(self) -> dict[str, Any]:
+        return {"maxmemory_mb": self.size}
+
+
+@pytest.fixture
+def stack(root: Path) -> Two:  # noqa: F811 - the fixture itself
+    _committed(root)
+    return Two(root)
+
+
+@pytest.fixture
+def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A plan's records with one practice and one sealed question in each project, and the operator's release of exactly those."""
+    entries: dict[str, list[dict[str, str]]] = {}
+    for name, facts, target in (("practice", (USES_CART,), CART), ("cp1", (USES_PRICING,), PRICING)):
+        for number, repo in enumerate(m7_map_free.REPOSITORIES):
+            path = tmp_path / f"{name}-{repo}.json"
+            cases = [_question(number + (10 if name == "cp1" else 0), *facts, target=target)]
+            path.write_text(json.dumps({"schema": SCHEMA, "snapshot": "0", "cases": cases}), encoding="utf-8")
+            entries.setdefault(name, []).append({"repo": repo, "path": str(path), "sha256": digest(path)})
+    plan = m7_evaluate.digest(m7_evaluate.doc_path(m7_map_free.PLAN))
+    fixed = {"code": m7_map_free.code(), "plan_sha256": plan}
+    told = {
+        "schema": "plan12-memory-m7-map.manifest.v1",
+        "free": str(tmp_path / "free.json"),
+        "keys": entries,
+        "plan_sha256": plan,
+        "sources": {repo: {"revision": "git:0"} for repo in m7_map_free.REPOSITORIES},
+        "stack": {"container": "p1223-index", "volume": "p1223-data", "port": 1, "maxmemory_mb": 4096},
+        "frozen": fixed,
+        "release": {"cp1": [entry["sha256"] for entry in entries["cp1"]], "frozen": m7_evaluate.identity(fixed)},
+    }
+    monkeypatch.setattr(m7_map_free, "MapStack", lambda *_parts: stack)
+    monkeypatch.setattr(m7_map_free, "WANTED", {"practice": 1, "cp1": 1})
+    monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "")
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(told), encoding="utf-8")
+    return path
+
+
+def _run(manifest: Path, *options: str) -> int:
+    return m7_map.main(["compare", *options, "--manifest", str(manifest)])
+
+
+def _attempts(manifest: Path) -> list[dict[str, Any]]:
+    report = manifest.with_name("free.json")
+    return json.loads(report.read_text(encoding="utf-8"))["attempts"] if report.exists() else []
+
+
+SEALED = ("--sealed", "--once")
+
+
+# --- what a question's row holds --------------------------------------------------------------------------------------------
+
+
+def test_only_the_results_a_turn_would_still_hold_count() -> None:
+    calls = [Call("SEARCH", str(number), "x" * 8000) for number in range(5)]
+    kept, size = m7_map_free._kept(calls)
+    assert [call.argument for call in kept] == ["1", "2", "3", "4"]  # a fifth would pass 32 KiB, so the oldest goes, whole
+    assert 32_000 < size <= 32 * 1024
+
+
+def test_both_arms_get_one_pack_and_the_map_shows_who_imports_a_file(manifest: Path) -> None:
+    assert _run(manifest, "--practice") == 0
+    [attempt] = _attempts(manifest)
+    assert attempt["state"] == "complete" and "opened" not in attempt
+    result = attempt["result"]
+    assert [(row["id"], row["repo"]) for row in result["rows"]] == [("q-1", "hadoop"), ("q-0", "optimus")]
+    for row in result["rows"]:
+        assert row["pack"]["same in both"] and row["wrong rows"] == []
+        assert row["today"]["tools"] == ["SEARCH", "OUTLINE", "LIST", "OUTLINE"]
+        assert row["map"]["tools"] == ["SEARCH", "OUTLINE", "LIST", "RELATED"]
+        assert row["map"]["shown"] == [True] and row["page"]["rows"] > 0
+        assert set(row["ms"]) == {"SEARCH", "OUTLINE", "LIST", "RELATED"}
+    assert result["by project and type"]["optimus reverse"]["asked the map"] == 1
+    assert [row["today"]["shown"] for row in result["rows"]] == [[False], [False]] and result["gates"]["gain"]["value"] == 1.0
+
+
+def test_a_row_that_is_not_sound_is_told_without_saying_what_it_is_about(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = ProjectMap.lookup
+
+    def lookup(project: ProjectMap, target: str) -> Page:
+        page = real(project, target)
+        return replace(page, rows=(*page.rows, Row("commit", "0" * 40, target)))
+
+    monkeypatch.setattr(ProjectMap, "lookup", lookup)
+    monkeypatch.setattr(m7_map_free, "unsafe", lambda *_parts, **_how: [f"stale: {CART}"])
+    with pytest.raises(RuntimeError, match="cannot be compared"):
+        _run(manifest, "--practice")
+    wrong = [row["wrong rows"] for row in _attempts(manifest)[0]["practice"]["rows"]]
+    assert wrong == [["stale: in the pack", "stale: in the pack", "wrong scope: a commit that is not in this history"]] * 2
+
+
+def test_a_project_without_a_map_stops_the_run(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_free, "ProjectMap", lambda folder: ProjectMap(folder, limits=replace(LIMITS, files=1)))
+    with pytest.raises(RuntimeError, match="the map of optimus was not built"):
+        _run(manifest, "--practice")
+
+
+def test_a_run_that_would_leave_out_the_added_entries_does_not_start(manifest: Path, stack: Two) -> None:
+    haiku = stack.profiles["haiku"]
+    stack.profiles["haiku"] = replace(haiku, budget=replace(haiku.budget, extra_signatures=0))
+    with pytest.raises(RuntimeError, match="without its added entries"):
+        _run(manifest, "--practice")
+
+
+def test_a_same_package_candidate_can_be_left_out_of_the_count() -> None:
+    page = (
+        "A.java names, as same-package candidates, B.java\nA.java imports C.java\nB.java is named, as a same-package candidate, by A.java"
+    )
+    [call] = m7_map_free._strict([Call("RELATED", "A.java", page)])
+    assert call.text == "A.java imports C.java"
+
+
+@pytest.mark.parametrize(
+    ("row", "says"),
+    [
+        (Row("imports", CART, PRICING, CART, 1), []),
+        (Row("imports", CART, REPORT, CART, 1), ["stale: a imports row"]),  # the line names another file
+        (Row("imports", CART, PRICING, CART, 99), ["stale: a imports row"]),
+        (Row("relies on", "src/shop", "src/other", CART, 1, PRICING), []),  # the line names the file; the row stands for its folder
+        (Row("imports", MANY, REPORT, MANY, 1), []),  # the statement goes on below the line it starts on
+        (Row("imports", MANY, PRICING, MANY, 1), ["stale: a imports row"]),  # but not into the next one
+        (Row("imports", NEAR, "src/shop/__init__.py", NEAR, 1), []),  # its own package, which such a line never names
+        (Row("names", ".env", CART, ".env", 1), ["denied: a names row"]),
+        (Row("status", "ADR-001", CART, NOTE, 1, "Accepted (2026-01-02)"), []),  # as the page reads: a link is its words
+        (Row("status", "ADR-001", CART, NOTE, 1, "Rejected"), ["stale: a status row"]),
+        (Row("mentions", NOTE, "log.md", NOTE, 1), []),  # what a link leads to
+        (Row("mentions", NOTE, "#12", NOTE, 2), []),  # a control character ends no line
+        (Row("status", "ADR-001", CART, NOTE), []),  # the record itself, with no line to quote
+        (Row("commit", "0" * 40, CART), ["wrong scope: a commit that is not in this history"]),
+    ],
+)
+def test_each_row_of_a_page_is_checked_on_the_disk(stack: Two, row: Row, says: list[str]) -> None:
+    (stack.root / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (stack.root / NOTE).write_text("Status: **Accepted** ([`2026-01-02`](log.md))\x1c.\nSee #12.\n", encoding="utf-8")
+    (stack.root / MANY).write_text("from shop import (\n    cart,\n    report,\n)\nimport shop.pricing\n", encoding="utf-8")
+    (stack.root / NEAR).write_text("from . import cart\n", encoding="utf-8")
+    assert m7_map_free.Rows(stack.root).wrong([], Page("ready", "", (row,))) == says
+
+
+def test_a_commit_of_the_history_is_sound_and_a_quote_from_a_denied_file_is_not(stack: Two) -> None:
+    (stack.root / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    rows = m7_map_free.Rows(stack.root)
+    assert rows.wrong([], Page("ready", "", (Row("commit", _git(stack.root, "rev-parse", "HEAD"), CART),))) == []
+    assert rows.wrong([Call("SEARCH", '"SECRET"', ".env:1: SECRET=1")], None) == ["denied: a row of SEARCH"]
+
+
+# --- the command and the opening ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("options", [("--sealed",), ("--once",), ("--practice", "--once"), ()])
+def test_the_sealed_questions_are_asked_for_in_full_or_not_at_all(manifest: Path, options: Sequence[str]) -> None:
+    with pytest.raises(SystemExit):
+        _run(manifest, *options)
+    assert _attempts(manifest) == []
+
+
+@pytest.fixture
+def key_reads(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """What stood on disk each time a sealed set was read."""
+    real, reads = m7_map_free.load_keys, []
+
+    def load(path: Path, repo: str) -> list[Key]:
+        if path.name.startswith("cp1"):
+            reads.append(_attempts(manifest)[-1])
+        return real(path, repo)
+
+    monkeypatch.setattr(m7_map_free, "load_keys", load)
+    return reads
+
+
+def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once(
+    manifest: Path, key_reads: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(manifest, *SEALED) in (0, 1)
+    assert len(key_reads) == 2 and all(read["opened"] and "result" not in read and read["practice"] for read in key_reads)
+    [attempt] = _attempts(manifest)
+    assert (attempt["state"], [row["id"] for row in attempt["result"]["rows"]]) == ("complete", ["q-11", "q-10"])
+    told = manifest.with_name("free.json").read_text(encoding="utf-8") + capsys.readouterr().out
+    assert "Question 1" not in told and PRICING not in told
+    with pytest.raises(m7_evaluate.Refused, match="already opened"):
+        _run(manifest, *SEALED)
+    assert len(key_reads) == 2 and _attempts(manifest) == [attempt]
+
+
+def _differs(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
+    real, count = m7_map_free.prepare, iter(range(1000))
+    monkeypatch.setattr(m7_map_free, "prepare", lambda *parts, **how: replace(real(*parts, **how), text=f"pack {next(count)}"))
+
+
+def _calls_out(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
+    monkeypatch.setattr(m7_map_free, "loopback_only", lambda: nullcontext(["example.invalid"]))
+
+
+def _unsound(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
+    monkeypatch.setattr(m7_map_free.Rows, "wrong", lambda *_parts: ["stale: a row"])
+
+
+def _strange(_monkeypatch: pytest.MonkeyPatch, stack: Two) -> None:
+    stack.size = 512.0
+
+
+def _foreign(_monkeypatch: pytest.MonkeyPatch, stack: Two) -> None:
+    stack.own = "p1222-"  # so the container that the manifest names is another plan's
+
+
+@pytest.mark.parametrize(
+    ("fault", "says"),
+    [
+        (_differs, "cannot be compared"),
+        (_unsound, "cannot be compared"),
+        (_calls_out, "tried to reach another machine"),
+        (_strange, "not this plan's own"),
+        (_foreign, "not this plan's own"),
+    ],
+)
+def test_nothing_is_opened_unless_the_practice_run_was_sound(
+    manifest: Path, stack: Two, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, fault: Any, says: str
+) -> None:
+    with monkeypatch.context() as patched:
+        fault(patched, stack)
+        with pytest.raises(RuntimeError, match=says):
+            _run(manifest, *SEALED)
+    [attempt] = _attempts(manifest)
+    assert attempt["state"] == "failed" and says in attempt["error"] and "opened" not in attempt
+    assert key_reads == []
+    stack.size, stack.own = 4096.0, "p1223-"
+    assert _run(manifest, *SEALED) in (0, 1)  # nothing was opened, so the one opening is still there
+    assert len(key_reads) == 2
+
+
+def test_a_fault_after_the_opening_uses_it_up_and_is_recorded_without_the_question(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = m7_map_free.ask
+
+    def broken(key: Key, *parts: Any, **how: Any) -> Any:
+        if key.target == PRICING:
+            raise RuntimeError(key.question)
+        return real(key, *parts, **how)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(m7_map_free, "ask", broken)
+        with pytest.raises(RuntimeError):
+            _run(manifest, *SEALED)
+    [attempt] = _attempts(manifest)
+    assert attempt["state"] == "failed" and attempt["opened"] and "Question" not in attempt["error"]
+    with pytest.raises(m7_evaluate.Refused, match="already opened"):
+        _run(manifest, *SEALED)
+
+
+@pytest.mark.parametrize("release", [None, {"cp1": ["hex:0"], "frozen": "hex:0"}])
+def test_without_a_release_of_these_bytes_nothing_runs(manifest: Path, release: Any) -> None:
+    told = json.loads(manifest.read_text(encoding="utf-8")) | {"release": release}
+    manifest.write_text(json.dumps(told), encoding="utf-8")
+    with pytest.raises(m7_evaluate.Refused, match="not released"):
+        _run(manifest, *SEALED)
+    assert _attempts(manifest) == []
+
+
+def test_changed_code_that_is_not_committed_runs_nothing(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "tools/plan12_memory/m7_map_free.py")
+    with pytest.raises(m7_evaluate.Refused, match="changed since the commit"):
+        _run(manifest, "--practice")
+    assert _attempts(manifest) == []
+
+
+def test_a_practice_run_that_reached_out_does_not_count(manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    _calls_out(monkeypatch, stack)
+    assert _run(manifest, "--practice") == 0
+    assert _attempts(manifest)[0]["result"]["verdict"] == "INVALID"
+
+
+def test_the_command_prints_the_verdict_without_the_questions_rows_and_ends_by_it(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for verdict, code in (("PASS", 0), ("FAIL", 1), ("INVALID", 1)):
+        monkeypatch.setattr(m7_map_free, "measure", lambda *_parts, verdict=verdict: {"verdict": verdict, "rows": [{"id": "q-10"}]})
+        assert _run(manifest, *SEALED) == code
+        assert json.loads(capsys.readouterr().out) == {"verdict": verdict}

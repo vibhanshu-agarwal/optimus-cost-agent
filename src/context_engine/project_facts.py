@@ -487,10 +487,10 @@ class _Project:
         return self._qualified(bare) if one.form == "name" else None
 
     def _local(self, path: str, address: str) -> str | None:
-        if _SCHEME.match(address) or address.startswith("#"):
-            return None
         place, _, fragment = address.partition("#")
         place = unquote(place.partition("?")[0])
+        if _SCHEME.match(address) or not place:  # a heading or a query of the page itself
+            return None
         target = posixpath.normpath(posixpath.join("" if place.startswith("/") else folder(path), place.lstrip("/")))
         if target not in self.files and target not in self.folders and "/" in place:
             target = place  # from the root, as an exact path is written anywhere else

@@ -839,12 +839,14 @@ def _choose(now: _Map, limits: Limits, name: str, head: str, groups: Sequence[_G
     chosen: list[list[_Item]] = [[] for _ in groups]
     files, ends = {name} & now.files.keys(), {name}
     base = sum(len(group.none.encode()) + 1 for group in groups if not group.total) + _NOTES
+    left = limits.candidates
     for last in (False, True):
         turns = deque(number for number, group in enumerate(groups) if group.last is last)
-        while turns:
+        while turns and left:
             number = turns.popleft()
             if len(chosen[number]) == len(groups[number].items):
                 continue
+            left -= 1
             item = groups[number].items[len(chosen[number])]
             read = files | {path for path in (*item.same, *item.there) if path in now.files}
             both = ends | {item.row.source, item.row.target}

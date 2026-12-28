@@ -1,0 +1,334 @@
+{
+ "attempts": [
+  {
+   "code": {
+    "contracts.py": "hex:fb59534962722dd8c7259b0a905bc2f8580ba8d74ca42018dc0def312713c911",
+    "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
+    "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
+    "m2b_evaluate.py": "hex:93b10c4138f4e0cfbc0fc821f2f6dffcec61875c08c8d0bc0267f14dc9207594",
+    "m2b_launch.py": "hex:1d2945800f31ac3930d32a013515771feea4b139dd6ef443f97539777e960b7a",
+    "m2b_paid.py": "hex:4763ccc1f7644405e5bf3ea64756814ca690776b8d1289413a66196d192160fe",
+    "m2b_score.py": "hex:b009f8ff43771bb57e0cb7b60d1e936e8af6cf9578f1cce02fc6cc1376a0d844",
+    "m5b_measure.py": "hex:3e5fa1112d3b739fb542ded76e0304cf9222204d22d4596c89d1c63519625d36",
+    "m5b_resolver.py": "hex:3495fe24e33f64c2c8e6c036c2eada7830e5b0a936b827158090578c7d997acb",
+    "m5b_score.py": "hex:a2eb7ab7c62759011e4da6cb4268552a6873ff3c7fe0f9185976bd86bbf7ab6f",
+    "m5b_tokens.py": "hex:a2d220ac2eede9e92e37e47e767008c61ad46f2b9e801d4daf745ff87ad7b9fa",
+    "m7_delivery.py": "hex:e08b32c571483a3723efd4e790cc65daaaf1cab985998ed70df619a3faa0fe27",
+    "m7_evaluate.py": "hex:8e6d937a756c74283ad30ddf31fd2a2e8887a9760c396b4082479b685248cf77",
+    "m7_map.py": "hex:ab3cd4d98c341b375c29c2fdd6dac534ed6a076353cf4a50dbc5f5c3ac1af123",
+    "m7_map_keys.py": "hex:4cdf72691c9a0c54af056786b1c820fa9fe4a45020aeb45745d7a12ab73d5cf7",
+    "m7_map_scale.py": "hex:ae2f1e7403d628d90d48415a02cef0ca97d4f32c82782f22fc6effee0a36e21a",
+    "m7_map_workspace.py": "hex:5c4a67df8b772938aad7a147c70bcf1d76613101a23e5ea73955042797121ba9",
+    "m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
+    "m7_search.py": "hex:0f4d734df5a51cc12ba481635418899a04c55a4a632ae421b460ad4d8390d440",
+    "probes.py": "hex:65d8d53d3eb66a3abcdbb0db8b002e7244eec601467db0ff6b3003d4010ca203",
+    "src": "hex:81517203efc9fbeb06316a615a6893355af3a54f"
+   },
+   "ended": "2026-12-28T07:25:39+00:00",
+   "head": "hex:f75483b85d46463f9f6da8b54ee8ef6c0250534c",
+   "id": "2026-12-28T07:11:53.415515+00:00 54292",
+   "manifest": "hex:564943e086e7fdd896728aeddcdfd23aca0d27ba47ae80fbb6e05ee7bcfffbe1",
+   "repeats": 5,
+   "result": {
+    "control": {
+     "java": {
+      "files": 12041,
+      "lines": 2887680
+     },
+     "peak_commit_bytes": 124903424,
+     "wake": {
+      "refresh": {
+       "p99_ms": 42.4,
+       "wakes": 1488,
+       "worst_ms": 73.6
+      },
+      "start": {
+       "p99_ms": 42.3,
+       "wakes": 513,
+       "worst_ms": 48.5
+      }
+     },
+     "with_map": false
+    },
+    "file cache": "left as it was found. The parent process read no file of the tree before the runs, each side only the names and the 400 files its stand-in parses. The first start finds what the last program to read the tree left; later ones find it warm.",
+    "gates": {
+     "Java lines": {
+      "at least": 1000001,
+      "passes": true,
+      "value": 2887680
+     },
+     "history read": {
+      "at least": 1,
+      "passes": true,
+      "value": 1
+     },
+     "lookups during a scan": {
+      "at least": 20,
+      "passes": true,
+      "value": 1901
+     },
+     "memory the map adds, MiB": {
+      "at most": 384.0,
+      "passes": true,
+      "value": 163.3
+     },
+     "refreshes": {
+      "at least": 15,
+      "passes": true,
+      "value": 15
+     },
+     "slowest history, s": {
+      "at most": 180.0,
+      "passes": true,
+      "value": 89.99
+     },
+     "slowest lookup, ms": {
+      "at most": 250.0,
+      "passes": true,
+      "value": 217.5
+     },
+     "slowest refresh, s": {
+      "at most": 15.0,
+      "passes": true,
+      "value": 14.07
+     },
+     "slowest start to source map, s": {
+      "at most": 120.0,
+      "passes": true,
+      "value": 89.99
+     },
+     "starts": {
+      "at least": 5,
+      "passes": true,
+      "value": 5
+     },
+     "wake delay p99, ms": {
+      "at most": 50.0,
+      "passes": true,
+      "value": 26.3
+     },
+     "warm lookup p95, ms": {
+      "at most": 200.0,
+      "passes": true,
+      "value": 161.3
+     },
+     "warm lookups": {
+      "at least": 100,
+      "passes": true,
+      "value": 100
+     },
+     "warm lookups with the expected row": {
+      "at least": 95.0,
+      "passes": true,
+      "value": 99
+     },
+     "worst wake delay, ms": {
+      "at most": 250.0,
+      "passes": true,
+      "value": 153.4
+     }
+    },
+    "history_child": {
+     "bytes": 1929177,
+     "exit": 0,
+     "peak_commit_bytes": 17248256,
+     "seconds": 0.4
+    },
+    "machine": {
+     "filesystem": "NTFS",
+     "memory_gib": 48.0,
+     "packages": {
+      "pathspec": "1.1.1",
+      "tree-sitter": "0.26.0",
+      "tree-sitter-java": "0.23.5"
+     },
+     "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+     "processors": 12,
+     "python": "3.14.4",
+     "system": "Windows-11-10.0.26300-SP0"
+    },
+    "map": {
+     "busy": {
+      "lookups": 1901,
+      "states": {
+       "building": 1726,
+       "ready": 175
+      },
+      "worst_ms": 217.5
+     },
+     "java": {
+      "files": 12041,
+      "lines": 2887680
+     },
+     "peak_commit_bytes": 296091648,
+     "refreshes": [
+      {
+       "file": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/task/reduce/Fetcher.java",
+       "kind": "save",
+       "published_s": 12.81,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-web-proxy/src/main/java/org/apache/hadoop/yarn/server/webproxy/ProxyUtils.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/namenode/FSDirAclOp.java",
+       "kind": "save",
+       "published_s": 12.72,
+       "target": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/ha/SshFenceByTcpPort.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/datanode/erasurecode/StripedBlockChecksumReconstructor.java",
+       "kind": "save",
+       "published_s": 13.1,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-common/src/main/java/org/apache/hadoop/yarn/api/protocolrecords/impl/pb/GetClusterNodesResponsePBImpl.java"
+      },
+      {
+       "file": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/task/reduce/ShuffleClientMetrics.java",
+       "kind": "save",
+       "published_s": 13.21,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-timelineservice-hbase/hadoop-yarn-server-timelineservice-hbase-common/src/main/java/org/apache/hadoop/yarn/server/timelineservice/storage/apptoflow/AppToFlowTable.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/common/HostRestrictingAuthorizationFilter.java",
+       "kind": "save",
+       "published_s": 12.68,
+       "target": "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azurebfs/utils/CachedSASToken.java"
+      },
+      {
+       "file": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/task/reduce/Fetcher.java",
+       "kind": "add importer",
+       "published_s": 13.01,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-web-proxy/src/main/java/org/apache/hadoop/yarn/server/webproxy/ProxyUtils.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/namenode/FSDirAclOp.java",
+       "kind": "add importer",
+       "published_s": 12.91,
+       "target": "hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/ha/SshFenceByTcpPort.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/datanode/erasurecode/StripedBlockChecksumReconstructor.java",
+       "kind": "add importer",
+       "published_s": 14.07,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-common/src/main/java/org/apache/hadoop/yarn/api/protocolrecords/impl/pb/GetClusterNodesResponsePBImpl.java"
+      },
+      {
+       "file": "hadoop-mapreduce-project/hadoop-mapreduce-client/hadoop-mapreduce-client-core/src/main/java/org/apache/hadoop/mapreduce/task/reduce/ShuffleClientMetrics.java",
+       "kind": "add importer",
+       "published_s": 12.57,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-timelineservice-hbase/hadoop-yarn-server-timelineservice-hbase-common/src/main/java/org/apache/hadoop/yarn/server/timelineservice/storage/apptoflow/AppToFlowTable.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/common/HostRestrictingAuthorizationFilter.java",
+       "kind": "add importer",
+       "published_s": 13.09,
+       "target": "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azurebfs/utils/CachedSASToken.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/datanode/BlockChecksumHelper.java",
+       "kind": "rename",
+       "published_s": 13.39,
+       "target": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/datanode/erasurecode/StripedBlockChecksumReconstructor.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/datanode/web/HostRestrictingAuthorizationFilterHandler.java",
+       "kind": "rename",
+       "published_s": 13.06,
+       "target": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/common/HostRestrictingAuthorizationFilter.java"
+      },
+      {
+       "file": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-resourcemanager/src/main/java/org/apache/hadoop/yarn/server/resourcemanager/scheduler/capacity/CapacitySchedulerConfiguration.java",
+       "kind": "rename",
+       "published_s": 13.29,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-resourcemanager/src/main/java/org/apache/hadoop/yarn/server/resourcemanager/scheduler/policy/FifoOrderingPolicy.java"
+      },
+      {
+       "file": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/datanode/fsdataset/impl/FsDatasetImpl.java",
+       "kind": "rename",
+       "published_s": 12.74,
+       "target": "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/datanode/metrics/DataNodeMetricHelper.java"
+      },
+      {
+       "file": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-resourcemanager/src/main/java/org/apache/hadoop/yarn/server/resourcemanager/volume/csi/lifecycle/VolumeImpl.java",
+       "kind": "rename",
+       "published_s": 12.88,
+       "target": "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-server/hadoop-yarn-server-resourcemanager/src/main/java/org/apache/hadoop/yarn/server/resourcemanager/volume/csi/event/VolumeEventType.java"
+      }
+     ],
+     "starts": [
+      {
+       "history": "Git history read: the latest 2,000 commits, back to 2021-11-16; older ones were not read.",
+       "history_s": 89.99,
+       "source_s": 89.99
+      },
+      {
+       "history": "Git history read: the latest 2,000 commits, back to 2021-11-16; older ones were not read.",
+       "history_s": 85.6,
+       "source_s": 85.55
+      },
+      {
+       "history": "Git history read: the latest 2,000 commits, back to 2021-11-16; older ones were not read.",
+       "history_s": 88.1,
+       "source_s": 88.1
+      },
+      {
+       "history": "Git history read: the latest 2,000 commits, back to 2021-11-16; older ones were not read.",
+       "history_s": 86.33,
+       "source_s": 86.33
+      },
+      {
+       "history": "Git history read: the latest 2,000 commits, back to 2021-11-16; older ones were not read.",
+       "history_s": 84.83,
+       "source_s": 84.83
+      }
+     ],
+     "wake": {
+      "refresh": {
+       "p99_ms": 26.3,
+       "wakes": 12223,
+       "worst_ms": 98.6
+      },
+      "start": {
+       "p99_ms": 23.6,
+       "wakes": 27269,
+       "worst_ms": 153.4
+      }
+     },
+     "warm": {
+      "late": 0,
+      "lookups": 100,
+      "missing": [
+       "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azure/NativeAzureFileSystem.java"
+      ],
+      "p50_ms": 67.9,
+      "p95_ms": 161.3,
+      "with_expected": 99,
+      "worst_ms": 178.2
+     },
+     "warm_beside_the_stand_in": {
+      "late": 11,
+      "lookups": 100,
+      "missing": [
+       "hadoop-hdfs-project/hadoop-hdfs/src/main/java/org/apache/hadoop/hdfs/server/namenode/NameNode.java",
+       "hadoop-tools/hadoop-azure/src/main/java/org/apache/hadoop/fs/azure/NativeAzureFileSystem.java",
+       "hadoop-tools/hadoop-distcp/src/main/java/org/apache/hadoop/tools/DistCp.java",
+       "hadoop-hdfs-project/hadoop-hdfs-client/src/main/java/org/apache/hadoop/hdfs/protocol/HdfsConstants.java",
+       "hadoop-yarn-project/hadoop-yarn/hadoop-yarn-common/src/main/java/org/apache/hadoop/yarn/webapp/SubView.java"
+      ],
+      "p50_ms": 111.1,
+      "p95_ms": 207.2,
+      "with_expected": 95,
+      "worst_ms": 217.0
+     },
+     "with_map": true
+    },
+    "verdict": "PASS"
+   },
+   "started": "2026-12-28T07:11:53+00:00",
+   "state": "complete",
+   "tree": {
+    "revision": "git:9d50c6884666e794e45102260a4017bb31802e1b",
+    "root": "tmp/plan12-m7-map/scale/hadoop"
+   }
+  }
+ ],
+ "schema": "plan12-memory-m7.scale.v1"
+}
