@@ -104,6 +104,7 @@ class FilePolicy:
         self._root = workspace_root.resolve()
         self._max_index_file_bytes = max_index_file_bytes
         self._ignore_files: dict[tuple[str, ...], tuple[_IgnoreFile, ...] | None] = {}
+        self._folder_matches: dict[tuple[tuple[str, ...], bool], str | None] = {}
 
     @property
     def root(self) -> Path:
@@ -128,7 +129,7 @@ class FilePolicy:
         return "deny.invalid_path" if parts is None else _parts_denial(parts)
 
     def decide(self, relative_path: str, *, purpose: FilePurpose) -> FileDecision:
-        return self._evaluate(relative_path, purpose)[0]
+        return self._evaluate(relative_path, purpose, folders=self._folder_matches)[0]
 
     def read(
         self, relative_path: str, *, purpose: FilePurpose, max_bytes: int | None = None, expected_target: Path | None = None
@@ -140,6 +141,7 @@ class FilePolicy:
     def forget_ignore_files(self) -> None:
         """They are read once and then kept, so anything that lives longer than one operation says when to look at them again."""
         self._ignore_files = {}
+        self._folder_matches = {}
 
     def read_any(self, relative_path: str, *, max_bytes: int) -> bytes | None:
         """The validated bytes of any file the path rules admit, an empty or binary one included, for a byte copy of the workspace; None
@@ -196,9 +198,9 @@ class FilePolicy:
     def walk(self, *, purpose: FilePurpose) -> Iterator[FileDecision]:
         """Every file under the workspace in sorted order, with its decision (exclusions are coverage). A folder that cannot
         be listed has a decision of its own."""
-        found = {self._root.joinpath(*parts): listed for parts, listed in self._listing(_extended(str(self._root)), (), frozenset())}
+        found = {Path(*parts): listed for parts, listed in self._listing(_extended(str(self._root)), (), frozenset())}
         for path in sorted(found):
-            relative = path.relative_to(self._root).as_posix()
+            relative = path.as_posix()
             yield self.decide(relative, purpose=purpose) if found[path] else self._decision(relative, "excluded.unreadable", ())
 
     def _listing(
@@ -273,9 +275,10 @@ class FilePolicy:
             outside = outside or ("deny.secret" if target_secret(target, self._root) else "deny.outside_workspace")
             return self._decision(relative_path, outside, ())
         target_parts = tuple(identity.split("/"))
-        denial = _parts_denial(target_parts)
-        if denial is not None:
-            return self._decision(relative_path, denial, ())
+        if target_parts != parts:
+            denial = _parts_denial(target_parts)
+            if denial is not None:
+                return self._decision(relative_path, denial, ())
         chains = (parts, target_parts)
         for chain in dict.fromkeys(chains):
             ignored = self._ignored(chain, {} if folders is None else folders)
@@ -284,9 +287,15 @@ class FilePolicy:
         return path, target, identity, chains
 
     def _evaluate(
-        self, relative_path: str, purpose: FilePurpose, max_bytes: int | None = None, *, expected_target: Path | None = None
+        self,
+        relative_path: str,
+        purpose: FilePurpose,
+        max_bytes: int | None = None,
+        *,
+        expected_target: Path | None = None,
+        folders: dict[tuple[tuple[str, ...], bool], str | None] | None = None,
     ) -> tuple[FileDecision, bytes | None]:
-        gate = self._gate(relative_path)
+        gate = self._gate(relative_path, folders)
         if isinstance(gate, FileDecision):
             return gate, None
         path, target, identity, chains = gate
