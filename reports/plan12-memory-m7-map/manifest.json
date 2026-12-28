@@ -1,0 +1,56 @@
+{
+ "issue": 959,
+ "keys": {
+  "practice": [
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/practice/optimus-checked.json",
+    "repo": "optimus",
+    "sha256": "hex:b407bea6c8a0eb68907c217101d70cc3ededeb4dd760208b29eada3792db76b9"
+   },
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/practice/hadoop-checked.json",
+    "repo": "hadoop",
+    "sha256": "hex:aa478cad5e737e59b25d0ace3ed7b84d8856e7ad9ebfcc1ca5e58b26ad2814d9"
+   }
+  ]
+ },
+ "plan_sha256": "hex:abb023664e0fd33cf9c51dde0739c716a80188e5f7d3afbb6d67c19fe684406b",
+ "schema": "plan12-memory-m7-map.manifest.v1",
+ "sources": {
+  "hadoop": {
+   "paths": [
+    "/hadoop-common-project/hadoop-common/",
+    "/pom.xml",
+    "/hadoop-project/pom.xml",
+    "/hadoop-project-dist/pom.xml",
+    "/hadoop-common-project/pom.xml"
+   ],
+   "repository": "../optimus-cost-agent-wt-claude-m7/tmp/plan12-m7/hadoop",
+   "revision": "git:9d50c6884666e794e45102260a4017bb31802e1b",
+   "since": "2022-02-12",
+   "source": [
+    "hadoop-common-project/hadoop-common/src/main/java/",
+    ".java"
+   ],
+   "tests": [
+    "hadoop-common-project/hadoop-common/src/test/java/",
+    ".java"
+   ]
+  },
+  "optimus": {
+   "paths": [],
+   "repository": ".",
+   "revision": "git:cead47700cde05d120599885a14171b60f5a9ff1",
+   "since": null,
+   "source": [
+    "src/",
+    ".py"
+   ],
+   "tests": [
+    "tests/",
+    ".py"
+   ]
+  }
+ },
+ "work_dir": "tmp/plan12-m7-map"
+}

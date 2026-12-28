@@ -8985,6 +8985,46 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m7_map:_keys:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): set names, counts and digests, for whoever runs the tool; never a question, a target or an answer.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_prints_counts_and_never_a_question",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_keys:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): what is wrong with an answer key, by question id and place, written only to the file its custodian names.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_prints_counts_and_never_a_question",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:draw_sets:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): the drawn answer keys, as their authors wrote them, for the custodian's folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_draws_the_sealed_sets_and_prints_only_digests",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:draw_sets:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): the drawn answer keys, as their authors wrote them, written once to the custodian's folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_draws_the_sealed_sets_and_prints_only_digests",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map_keys:checkout:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): the path of the Git object store a pinned checkout borrows, in Git's own file for that; no content.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_keys_are_checked_against_the_pinned_project_alone",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m7_probe:_lay_out:text_file_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.22 probe): a made-up project's fixed text, in the probe's own scratch folder.",
