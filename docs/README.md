@@ -116,6 +116,7 @@ relevant records before proposing a change in their area.
 | [ADR-067: Memory M7's first plan](decisions/ADR-067-memory-m7-first-plan-scope.md) | Approves Plan 12.22 (#940) with Claude as implementer: leaves out the reranker the operator had confirmed, writes the Q&A answer keys at the start of the map plan, and keeps pack detail and size as separate decisions |
 | [ADR-068: Memory M7's search successor](decisions/ADR-068-memory-m7-search-successor-plan.md) | Approves Plan 12.22 v2 (#940): tests one larger search result under v1's pass marks; it met every mark on the known and the sealed questions, peak memory in a separate run on known prompts, and stayed off until ADR-069, which turns it on for Haiku 5.5 |
 | [ADR-069: Added one-line entries for Haiku 5.5](decisions/ADR-069-added-one-line-entries-for-haiku-5-5.md) | Up to 8,192 tokens of one-line entries after Haiku 5.5's pack; replaces ADR-049's target, policy version and pinned hashes, and every launch approval is renewed once (Plan 12.22 v2, #940, delivered by #954; Accepted-with-open-items) |
+| [ADR-070: Memory M7's second plan](decisions/ADR-070-memory-m7-project-map-plan.md) | Approves Plan 12.23 (#959) with Claude as implementer: a project map held in memory that gives Chat cited answers and a free `/map` page; a free test can stop the work, a paid test is stopped at USD 8, and saved decisions are linked without #491 |
 | [ACP launch-audit append and recovery](decisions/2026-12-05-acp-launch-audit-recovery.md) | Records the operator’s choice for undoing a verified incomplete write and the offline procedure when a torn tail survives (#849) |
 | [Memory Store timed waits that expire before the request clock](decisions/2026-11-25-memory-store-timed-wait-classification.md) | Clarifies ADR-042 and records the operator's approved early `MEMORY_TIMEOUT` classification at five #614 boundaries |
 | [Ordering/lifecycle/signals and queue decision](decisions/2026-10-27-ordering-lifecycle-signals-queue-contract.md) | Exact operator authority, accepted proposals, alternatives and scoped ADR-027 supersession |
@@ -172,6 +173,7 @@ Live plans (each listed in the backlog's live plan registry):
 | [P11-FU-6 v2: bounded early POST rejection](superpowers/plans/2026-09-05-p11-fu6-bounded-early-post-rejection_v2.md) | Gateway early-rejection correction |
 | [Local-hook UTF-8 repair](superpowers/plans/2026-09-06-local-hook-utf8-repair.md) | Pre-commit hook decoding fix |
 | [Evidence collector](superpowers/plans/evidence-handoff-evidence-collector-implementation.md) | Evidence-handoff collector |
+| [Plan 12.23: Memory M7, project map with cited answers](superpowers/plans/2026-12-28-plan-12-23-memory-m7-project-map-implementation.md) | #959; answer keys first, a free test and a Hadoop scale run, then the map built switched off, then a paid answer check; [requirements inventory](superpowers/reports/2026-12-28-plan-12-23-requirements-inventory.md); scope by ADR-070 |
 
 ## Current designs
 
