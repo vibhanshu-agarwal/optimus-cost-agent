@@ -1090,6 +1090,19 @@ See **Quick start → Install and configure** for the local auto-start Zed examp
    `optimus-trust --workspace-root <workspace> run-gateway`. No-auto-start users continue managing their
    Gateway themselves.
 
+### Zed prompt paths with parentheses
+
+If Zed cuts off a prompt containing a path like `New folder (2)/w.py`, send the
+request using just `w.py` when that filename is unique in the workspace. For
+example, type `In w.py change x to 3`. If several eligible files have that name,
+use backslashes in the exact workspace-relative path on Windows. For example,
+type `In New folder (2)\w.py change x to 3`.
+
+On Windows with Zed 1.33.0, the forward-slash path, the backslash path, and the
+unique filename all reached an external agent intact. The original report did
+not record its Zed version.
+See [issue #746](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/746).
+
 ### Zed plan-approval troubleshooting
 
 Plan 9.75 fixed the historical endless-loading defect on 2026-07-10 and verified Cancel plus
