@@ -50,7 +50,7 @@ class Index:
             record.wire()
             for path in sorted(FilePolicy(root).names()[0])
             if (data := FilePolicy(root).read(path, purpose=FilePurpose.INDEX)[1])
-            for record in parse_file(path, data).records
+            for record in parse_file(path, data, modified=int((root / path).stat().st_mtime)).records
         ]
         self.calls: list[dict[str, Any]] = []
         self.before: Callable[[dict[str, Any]], None] = lambda fields: None
@@ -148,7 +148,7 @@ def test_what_is_measured_is_the_products_own_pack(asked: tuple[MemorySession, I
     prepared = prepare(asked[0].turn(), TASK, profile, extra)
     assert prepared.text == plain.text != "" and prepared.tokens == turn.manifest["budget"]["tokens"]
     assert (prepared.epoch, prepared.retried, prepared.refused) == (EPOCH, False, False)
-    assert [item.hit.symbol for item in prepared.ranked] == FOUND
+    assert [item.hit.symbol for item in prepared.ranked] == [*FOUND, *[None] * 5]  # the files that changed last come after what was found
 
 
 @pytest.mark.parametrize("aware", [False, True])

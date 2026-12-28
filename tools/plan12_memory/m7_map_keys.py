@@ -18,7 +18,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
+from tools.plan12_memory.m7_evaluate import Refused
 from tools.plan12_memory.m7_evaluate import _is_blob as is_blob
+from tools.plan12_memory.m7_probe import digest_of
 
 SCHEMA: Final = "plan12-memory-m7-map.keys.v1"
 RELATIONS: Final = {
@@ -105,8 +107,12 @@ def _folder(path: str) -> str:
     return PurePosixPath(path).parent.as_posix()
 
 
-def load_keys(path: Path, repo: str) -> list[Key]:
-    payload = json.loads(path.read_text(encoding="utf-8"))
+def load_keys(path: Path, repo: str, recorded: str | None = None) -> list[Key]:
+    """The questions of one set. The bytes that are compared with the recorded digest are the ones that are read."""
+    data = path.read_bytes()
+    if recorded is not None and digest_of(data) != recorded:
+        raise Refused(f"refused: {path.name} is not the recorded bytes")
+    payload = json.loads(data)
     if payload.get("schema") != SCHEMA:
         raise ValueError(f"{path.name} is no set of keys")
     return [

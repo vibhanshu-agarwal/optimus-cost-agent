@@ -33,7 +33,6 @@ from tools.plan12_memory.m7_evaluate import (
     _git_out,
     _ready,
     _record,
-    _recorded,
     _redacted,
     _report,
     code,
@@ -319,27 +318,32 @@ def _again[T](tries: list[str], what: str, work: Callable[..., T], *args: Any) -
     return work(*args)
 
 
-def _due(root: Path) -> tuple[dict[str, bytes], dict[str, str]]:
-    """What the map and what the index must hold of a checkout that is the pinned one: every file that the policy admits, with its bytes' digest."""
+def _due(root: Path) -> tuple[dict[str, bytes], dict[str, tuple[str, int]]]:
+    """What the map and what the index must hold of a checkout that is the pinned one: every file that the policy admits, with its bytes' digest.
+    An index record is made of a file's path, its bytes and the time of its last change, and of nothing else."""
     policy = FilePolicy(root)
-    admits, texts = policy.admitter(), {path: Path(reachable_path(root / path)).read_bytes() for path in pinned(root, "HEAD")}
+    files = {path: Path(reachable_path(root / path)) for path in pinned(root, "HEAD")}
+    admits, texts = policy.admitter(), {path: file.read_bytes() for path, file in files.items()}
     read = {path for path, text in texts.items() if PurePosixPath(path).suffix in LANGUAGES and len(text) <= LIMITS.file}
     return (
         {path: hashlib.sha256(text).digest() if path in read else b"" for path, text in texts.items() if admits(path)},
-        {path: hashlib.sha256(text).hexdigest() for path, text in texts.items() if policy.decide(path, purpose=FilePurpose.INDEX).allowed},
+        {
+            path: (hashlib.sha256(text).hexdigest(), int(files[path].stat().st_mtime))
+            for path, text in texts.items()
+            if policy.decide(path, purpose=FilePurpose.INDEX).allowed
+        },
     )
 
 
 class Desk:
     """Each project's index, made once. All else is made anew for each round, so that nothing which went wrong in one is known in the next."""
 
-    def __init__(self, stack: Stack, manifest: Mapping[str, Any], repository: Path) -> None:
+    def __init__(self, stack: Stack, manifest: Mapping[str, Any], repository: Path, tries: list[str]) -> None:
         self._profile = stack.profiles["haiku"]
         if not self._profile.budget.extra_signatures:
             raise RuntimeError("today's Haiku pack comes without its added entries")
-        self._manifest, self._repository, self._since = manifest, repository, stack.since
+        self._manifest, self._repository, self._since, self._tries = manifest, repository, stack.since, tries
         self._trees = {repo: stack.tree(repo, manifest["sources"][repo]["revision"]) for repo in REPOSITORIES}
-        self.tries: list[str] = []
 
     def _parts(self, repo: str, cleanup: ExitStack) -> dict[str, Any]:
         """What the questions of one round are asked of, once all of it is what the pinned commit gives."""
@@ -347,7 +351,8 @@ class Desk:
         with ExitStack() as made:
             project = made.enter_context(closing(ProjectMap(SavedFolder(tree.root))))
             project.request_refresh()
-            session = _ready(tree, self._profile)
+            session = made.enter_context(closing(tree.session()))
+            _ready(replace(tree, session=lambda: session), self._profile)
             if not project.wait(900) or (told := project.progress()) is None:
                 raise RuntimeError(f"the map of {repo} was not built")
             if not _reaches(told, self._since(repo)):
@@ -359,7 +364,7 @@ class Desk:
             if {path: file.digest for path, file in project._map.files.items()} != mapped:
                 raise RuntimeError(f"the map of {repo} is not what the pinned commit gives")
             held = session._catalogue
-            if held.epoch != tree.epoch or {file.path: file.file_hash for file in held.files or ()} != indexed:
+            if held.epoch != tree.epoch or {file.path: (file.file_hash, file.modified) for file in held.files or ()} != indexed:
                 raise RuntimeError(f"the index of {repo} is not what the pinned commit gives")
             rows = Rows(tree.root)
             cleanup.enter_context(made.pop_all())
@@ -379,7 +384,7 @@ class Desk:
     def _round(self, keys: Sequence[Key], wanted: Mapping[str, int]) -> dict[str, Any]:
         family = families(keys)
         with ExitStack() as cleanup:
-            parts = {repo: _again(self.tries, repo, self._parts, repo, cleanup) for repo in REPOSITORIES}
+            parts = {repo: _again(self._tries, repo, self._parts, repo, cleanup) for repo in REPOSITORIES}
             asked = [
                 ask(key, family[key.id], profile=self._profile, **parts[key.repo])
                 for key in sorted(keys, key=lambda key: (key.repo, key.id))
@@ -538,6 +543,7 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
     if name == SEALED:
         _may_open(manifest, out, repository)
     began = datetime.now(UTC)
+    tries: list[str] = []
     attempt: dict[str, Any] = {
         "id": f"{began.isoformat()} {os.getpid()}",
         "phase": name,
@@ -548,40 +554,48 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
         "manifest": identity(manifest),
         "keys": manifest["keys"][name],
         "machine": {"platform": platform.platform(), "python": platform.python_version(), "processors": os.cpu_count()},
+        "tries": tries,
     }
     _record(out, attempt)
     started = time.perf_counter()
 
+    def load(entry: Mapping[str, Any]) -> list[Key]:
+        return load_keys(repository / entry["path"], entry["repo"], entry["sha256"])
+
     def keys(which: str) -> list[Key]:
-        return [key for entry in manifest["keys"][which] for key in load_keys(_recorded(entry, repository), entry["repo"])]
+        return [key for entry in manifest["keys"][which] for key in _again(tries, f"the questions of {entry['repo']}", load, entry)]
 
     def open_keys() -> list[Key]:
         """The one opening. A mark that this run made goes again where the opening could not be written down whole: no question was read."""
-        marks: list[Path] = []
+        marks: dict[Path, int] = {}  # each with the file's own identity on the disk
         try:
             for mark in _may_open(manifest, out, repository):
                 with mark.open("x", encoding="utf-8") as file:
-                    marks.append(mark)
+                    marks[mark] = 0  # from here on it is this run's
+                    marks[mark] = os.fstat(file.fileno()).st_ino
                     file.write(f"{attempt['id']}\n")
             attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
             _record(out, attempt)
         except BaseException:
             attempt.pop("opened", None)
-            for mark in marks:
-                mark.unlink()
+            for mark, made in marks.items():
+                try:
+                    _again(tries, "a mark", mark.unlink)
+                except OSError:  # it shuts the set, and may be taken away by hand: this attempt is on record without an opening
+                    attempt.setdefault("marks left", []).append({"mark": mark.name, "file": made})
             raise
-        return _again(desk.tries, "the questions", keys, SEALED)
+        return keys(SEALED)
 
     def still_pinned() -> None:
         for repo in REPOSITORIES:
-            _again(desk.tries, repo, checkout, manifest, repo, repository)
+            _again(tries, repo, checkout, manifest, repo, repository)
 
     try:
         with ExitStack() as cleanup:
             attempt["outside_connections"] = cleanup.enter_context(loopback_only())
             stack = MapStack(manifest, repository, cleanup)
-            desk = Desk(stack, manifest, repository)
-            attempt |= {"trees": stack.trees, "service": identity_of(stack, manifest), "tries": desk.tries}
+            desk = Desk(stack, manifest, repository, tries)
+            attempt |= {"trees": stack.trees, "service": identity_of(stack, manifest)}
             practice = keys("practice")  # as many as there are: their bytes are the recorded ones
             result = attempt["practice"] = desk.compare(practice, Counter(key.repo for key in practice))
             if unfit := _unfit(result):
@@ -594,7 +608,7 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
                 still_pinned()
             if attempt["outside_connections"]:
                 result |= {"verdict": "INVALID", "missing": [*result["missing"], "a run that tried to reach no other machine"]}
-            after = _again(desk.tries, "the store", identity_of, stack, manifest)
+            after = _again(tries, "the store", identity_of, stack, manifest)
             attempt |= {"state": "complete", "result": result, "service_after": after}
     except BaseException as error:
         attempt |= {"state": "failed", "error": _redacted(error) if "opened" in attempt else f"{type(error).__name__}: {error}"}
@@ -603,5 +617,5 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
         raise
     finally:
         attempt["seconds"] = round(time.perf_counter() - started, 1)
-        _again([], "the report", _record, out, attempt)
+        _again(tries, "the report", _record, out, attempt)
     return result
