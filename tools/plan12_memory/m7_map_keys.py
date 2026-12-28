@@ -71,6 +71,12 @@ class Key:
     forbidden: tuple[tuple[str, tuple[str, ...]], ...]
     raw: Mapping[str, Any]
 
+    @property
+    def side(self) -> str:
+        """Which way the question goes: a folder's direction, or else its kind. A library question has none."""
+        way = self.target.rpartition(" ")[2]
+        return self.kind if self.kind != "dependencies" else way if way in {"relies-on", "used-by"} else ""
+
 
 @dataclass(frozen=True)
 class Project:

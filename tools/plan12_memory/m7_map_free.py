@@ -1,7 +1,7 @@
 """Plan 12.23 CP1, the free comparison run: what a Haiku turn is shown on the real index, with today's tools and with the project map.
 
 The pack is made once more for each arm and must be the same text. No model is called. The sealed questions open once, on the operator's release,
-and no word of them is printed or recorded: a row holds the question's id, marks, sizes and times.
+and no word of them is printed or recorded: a row holds the question's id, the kinds of its facts, marks, sizes and times.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import platform
 import re
 import statistics
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import replace
@@ -50,7 +51,7 @@ from tools.plan12_memory.m7_search import Prepared, Profile, prepare
 PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation.md"
 SEALED: Final = "cp1"
 REPOSITORIES: Final = ("optimus", "hadoop")
-WANTED: Final = {"cp1": 40, "practice": 4}  # questions in each project
+WANTED: Final = 40  # sealed questions in each project
 _SAME_PACKAGE: Final = ("names, as same-package candidates,", "is named, as a same-package candidate, by")
 _STATED: Final = {"mentions", "status", "replaces", "delivered"}
 _ANSWERED: Final = "This exact request was already answered earlier in this turn."
@@ -85,6 +86,7 @@ class Rows:
 
     def __init__(self, root: Path) -> None:
         self._policy = FilePolicy(root)
+        self._admits = self._policy.admitter()
         self._commits = set(git(root, "rev-list", "HEAD").split())
         self._lines: dict[str, list[str] | None] = {}
 
@@ -104,6 +106,8 @@ class Rows:
         for row in page.rows if page is not None else ():
             if row.kind == "commit":
                 found += [] if row.source in self._commits else ["wrong scope: a commit that is not in this history"]
+            elif row.kind == "member":
+                found += [] if self._admits(row.target) else ["denied: a member row"]
             elif row.path:
                 lines = self._read(row.path)
                 if lines is None:
@@ -167,13 +171,14 @@ def ask(
 
     both: Arms = arms(key.question, run, files, related)
     marks: dict[str, tuple[bool, ...]] = {}
-    row: dict[str, Any] = {"id": key.id, "repo": key.repo, "type": key.kind, "family": family}
+    relations = [fact.relation for fact in key.facts]
+    row: dict[str, Any] = {"id": key.id, "repo": key.repo, "type": key.kind, "family": family, "relations": relations}
     for name, calls, pack in (("today", both.today, packs[0]), ("map", both.map, packs[1])):
         kept, size = _kept(calls)
-        marks[name] = tuple(shown(fact, kept, pack.text) for fact in key.facts)
+        marks[name] = tuple(shown(fact, kept, pack.text, key.side) for fact in key.facts)
         row[name] = {
             "shown": list(marks[name]),
-            "shown without same-package rows": [shown(fact, _strict(kept), pack.text) for fact in key.facts],
+            "shown without same-package rows": [shown(fact, _strict(kept), pack.text, key.side) for fact in key.facts],
             "named somewhere": sum(named(fact, kept, pack.text) for fact in key.facts),
             "tools": [call.tool for call in calls],
             "results kept": len(kept),
@@ -220,7 +225,7 @@ class Desk:
             files = frozenset(file.path for file in catalogue) & frozenset(session.listing())
             self._open[repo] = {"session": session, "tree": tree, "project": project, "files": files, "rows": Rows(tree.root)}
 
-    def compare(self, keys: Sequence[Key], wanted: int) -> dict[str, Any]:
+    def compare(self, keys: Sequence[Key], wanted: Mapping[str, int]) -> dict[str, Any]:
         family = families(keys)
         asked = [
             ask(key, family[key.id], profile=self._profile, **self._open[key.repo])
@@ -239,9 +244,60 @@ class Desk:
         return {
             **result,
             "gain without same-package rows": judge(strict, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
+            "gain without none, member and commit": _gain(rows, lambda relation: relation not in {"none", "member", "commit"}),
+            "gain by relation": _by_relation(rows),
+            "pages": _pages(rows),
             "by project and type": _summary(rows),
             "rows": rows,
         }
+
+
+def _gain(rows: Sequence[Mapping[str, Any]], counts: Callable[[str], bool]) -> float:
+    """The gain over these relations alone, among the questions that ask for one. Each project weighs half, and one without any gains nothing."""
+    changes: dict[str, list[float]] = {repo: [] for repo in REPOSITORIES}
+    for row in rows:
+        pairs = zip(row["relations"], row["today"]["shown"], row["map"]["shown"], strict=True)
+        if some := [after - before for relation, before, after in pairs if counts(relation)]:
+            changes[row["repo"]].append(statistics.fmean(some))
+    return round(statistics.fmean(statistics.fmean(some) if some else 0.0 for some in changes.values()), 6)
+
+
+def _by_relation(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    facts = [fact for row in rows for fact in zip(row["relations"], row["today"]["shown"], row["map"]["shown"], strict=True)]
+    return {
+        relation: {
+            "facts": sum(one == relation for one, _before, _after in facts),
+            "shown today": sum(before for one, before, _after in facts if one == relation),
+            "shown with the map": sum(after for one, _before, after in facts if one == relation),
+            "gain": _gain(rows, relation.__eq__),
+        }
+        for relation in sorted({one for one, _before, _after in facts})
+    }
+
+
+def _pages(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """How the map's own call went. A late or an unknown page costs only the map's arm, so it is counted."""
+    pages = [row["page"] for row in rows if row["page"] is not None]
+    return {
+        "questions": len(rows),
+        "asked": len(pages),
+        "ready": sum(page["state"] == "ready" for page in pages),
+        "late": sum(page["late"] for page in pages),
+        "with rows left out": sum(page["withheld"] > 0 for page in pages),
+        "all results kept": sum(row["map"]["results kept"] == len(row["map"]["tools"]) for row in rows),
+    }
+
+
+def _unfit(result: Mapping[str, Any]) -> list[str]:
+    """Why the practice questions do not show that a sealed run would be sound."""
+    if result["verdict"] in ("INVALID", "INCONCLUSIVE"):
+        return [f"verdict {result['verdict']}", *result["missing"]]
+    pages, rows = result["pages"], result["gates"]["unsafe rows"]["value"]
+    short = {name: f"{pages[name]} of {pages['questions']} {name}" for name in ("asked", "ready", "all results kept")}
+    said = [f"{rows} unsafe rows"] if rows else []
+    said += [short[name] for name in ("asked", "ready") if pages[name] < pages["questions"]]
+    said += [f"{pages[name]} {name}" for name in ("late", "with rows left out") if pages[name]]
+    return said + [short[name] for name in ("all results kept",) if pages[name] < pages["questions"]]
 
 
 def _summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -274,14 +330,23 @@ def identity_of(stack: Stack, manifest: Mapping[str, Any]) -> dict[str, Any]:
     return {**store, "container": config["container"], "port": config["port"]}
 
 
+def _may_open(manifest: Mapping[str, Any], out: Path, repository: Path) -> list[Path]:
+    """The marks to leave beside the sealed sets, so that no other checkout opens them again. Refuses where a set was opened."""
+    may_confirm(manifest, _report(out)["attempts"], repository, name=SEALED, plan=PLAN)
+    marks = [repository / f"{entry['path']}.opened" for entry in manifest["keys"][SEALED]]
+    if any(mark.exists() for mark in marks):
+        raise Refused("refused: the sealed questions were already opened")
+    return marks
+
+
 def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[str, Any]:
     """One attempt, on record before it starts and whatever becomes of it. The practice questions run first every time: the sealed ones stay
-    shut unless both arms got one pack, every row was sound, and the store was this plan's own."""
+    shut unless both arms got one pack, every row was sound, every page was there whole and in time, and the store was this plan's own."""
     if uncommitted(repository):
         raise Refused("refused: src or tools changed since the commit")
     out = repository / manifest["free"]
     if name == SEALED:
-        may_confirm(manifest, _report(out)["attempts"], repository, name=SEALED, plan=PLAN)
+        _may_open(manifest, out, repository)
     began = datetime.now(UTC)
     attempt: dict[str, Any] = {
         "id": f"{began.isoformat()} {os.getpid()}",
@@ -306,16 +371,19 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
             stack = MapStack(manifest, repository, cleanup)
             desk = Desk(stack, {repo: manifest["sources"][repo]["revision"] for repo in REPOSITORIES}, cleanup)
             attempt |= {"trees": stack.trees, "service": identity_of(stack, manifest)}
-            result = attempt["practice"] = desk.compare(keys("practice"), WANTED["practice"])
-            if result["verdict"] in ("INVALID", "INCONCLUSIVE") or result["gates"]["unsafe rows"]["value"]:
-                raise RuntimeError("the practice questions show that the two arms cannot be compared")
+            practice = keys("practice")  # as many as there are: their bytes are the recorded ones
+            result = attempt["practice"] = desk.compare(practice, Counter(key.repo for key in practice))
+            if unfit := _unfit(result):
+                raise RuntimeError(f"the practice questions show that the two arms cannot be compared: {', '.join(unfit)}")
             if name == SEALED:
                 if attempt["outside_connections"]:
                     raise RuntimeError("something here tried to reach another machine")
-                may_confirm(manifest, _report(out)["attempts"], repository, name=SEALED, plan=PLAN)
+                for mark in _may_open(manifest, out, repository):
+                    with mark.open("x", encoding="utf-8") as file:
+                        file.write(f"{attempt['id']}\n")
                 attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
                 _record(out, attempt)
-                result = desk.compare(keys(SEALED), WANTED[SEALED])
+                result = desk.compare(keys(SEALED), dict.fromkeys(REPOSITORIES, WANTED))
             if attempt["outside_connections"]:
                 result |= {"verdict": "INVALID", "missing": [*result["missing"], "a run that tried to reach no other machine"]}
             attempt |= {"state": "complete", "result": result, "service_after": identity_of(stack, manifest)}

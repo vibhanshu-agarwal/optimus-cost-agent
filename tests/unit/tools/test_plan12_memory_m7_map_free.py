@@ -45,6 +45,7 @@ def _question(number: int, *facts: dict[str, Any], target: str = CART) -> dict[s
 
 USES_CART = _importer("imports", REPORT, CART, "from shop.cart import checkout_total")
 USES_PRICING = _importer("imports", CART, PRICING, "from shop.pricing import discount")
+UNTESTED = {**_importer("none", "tests", PRICING, ""), "answer": "none", "aliases": [], "scope": "all tests", "proof": []}
 
 
 class Two(Bench):
@@ -75,10 +76,12 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
     patient = replace(LIMITS, lookup_seconds=30.0)  # a busy test machine may take longer than a lookup is given
     monkeypatch.setattr(m7_map_free, "ProjectMap", lambda folder: ProjectMap(folder, limits=patient))
     entries: dict[str, list[dict[str, str]]] = {}
-    for name, facts, target in (("practice", (USES_CART,), CART), ("cp1", (USES_PRICING,), PRICING)):
+    for name, facts, target in (("practice", (USES_CART,), CART), ("cp1", (USES_PRICING, UNTESTED), PRICING)):
         for number, repo in enumerate(m7_map_free.REPOSITORIES):
             path = tmp_path / f"{name}-{repo}.json"
             cases = [_question(number + (10 if name == "cp1" else 0), *facts, target=target)]
+            if (name, repo) == ("practice", "optimus"):  # the practice sets are not of one size
+                cases.append(_question(5, *facts, target=target))
             path.write_text(json.dumps({"schema": SCHEMA, "snapshot": "0", "cases": cases}), encoding="utf-8")
             entries.setdefault(name, []).append({"repo": repo, "path": str(path), "sha256": digest(path)})
     plan = m7_evaluate.digest(m7_evaluate.doc_path(m7_map_free.PLAN))
@@ -94,7 +97,7 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
         "release": {"cp1": [entry["sha256"] for entry in entries["cp1"]], "frozen": m7_evaluate.identity(fixed)},
     }
     monkeypatch.setattr(m7_map_free, "MapStack", lambda *_parts: stack)
-    monkeypatch.setattr(m7_map_free, "WANTED", {"practice": 1, "cp1": 1})
+    monkeypatch.setattr(m7_map_free, "WANTED", 1)
     monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "")
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(told), encoding="utf-8")
@@ -128,15 +131,19 @@ def test_both_arms_get_one_pack_and_the_map_shows_who_imports_a_file(manifest: P
     [attempt] = _attempts(manifest)
     assert attempt["state"] == "complete" and "opened" not in attempt
     result = attempt["result"]
-    assert [(row["id"], row["repo"]) for row in result["rows"]] == [("q-1", "hadoop"), ("q-0", "optimus")]
+    assert result["verdict"] == "PASS" and result["missing"] == []
+    assert [(row["id"], row["repo"]) for row in result["rows"]] == [("q-1", "hadoop"), ("q-0", "optimus"), ("q-5", "optimus")]
     for row in result["rows"]:
         assert row["pack"]["same in both"] and row["wrong rows"] == []
         assert row["today"]["tools"] == ["SEARCH", "OUTLINE", "LIST", "OUTLINE"]
         assert row["map"]["tools"] == ["SEARCH", "OUTLINE", "LIST", "RELATED"]
         assert row["map"]["shown"] == [True] and row["page"]["rows"] > 0
         assert set(row["ms"]) == {"SEARCH", "OUTLINE", "LIST", "RELATED"}
-    assert result["by project and type"]["optimus reverse"]["asked the map"] == 1
-    assert [row["today"]["shown"] for row in result["rows"]] == [[False], [False]] and result["gates"]["gain"]["value"] == 1.0
+    assert result["by project and type"]["optimus reverse"]["asked the map"] == 2
+    assert [row["today"]["shown"] for row in result["rows"]] == [[False]] * 3 and result["gates"]["gain"]["value"] == 1.0
+    assert result["pages"] == {"questions": 3, "asked": 3, "ready": 3, "late": 0, "with rows left out": 0, "all results kept": 3}
+    assert result["gain by relation"] == {"imports": {"facts": 3, "shown today": 0, "shown with the map": 3, "gain": 1.0}}
+    assert result["gain without none, member and commit"] == 1.0
 
 
 def test_a_row_that_is_not_sound_is_told_without_saying_what_it_is_about(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,7 +158,25 @@ def test_a_row_that_is_not_sound_is_told_without_saying_what_it_is_about(manifes
     with pytest.raises(RuntimeError, match="cannot be compared"):
         _run(manifest, "--practice")
     wrong = [row["wrong rows"] for row in _attempts(manifest)[0]["practice"]["rows"]]
-    assert wrong == [["stale: in the pack", "stale: in the pack", "wrong scope: a commit that is not in this history"]] * 2
+    assert wrong == [["stale: in the pack", "stale: in the pack", "wrong scope: a commit that is not in this history"]] * 3
+
+
+def test_the_gain_is_told_by_relation_and_without_what_todays_tools_cannot_show() -> None:
+    def row(repo: str, relations: str, today: str, with_map: str) -> dict[str, Any]:
+        arms = {name: {"shown": [mark == "+" for mark in marks]} for name, marks in (("today", today), ("map", with_map))}
+        return {"repo": repo, "relations": relations.split(), **arms}
+
+    rows = [
+        row("optimus", "imports none", "--", "++"),
+        row("optimus", "imports imports", "+-", "+-"),
+        row("optimus", "member", "-", "+"),
+        row("hadoop", "imports commit none", "---", "-++"),
+    ]
+    told = m7_map_free._by_relation(rows)
+    assert told["imports"] == {"facts": 4, "shown today": 1, "shown with the map": 2, "gain": 0.25}  # (1 + 0) / 2 and 0, a half each
+    assert told["none"] == {"facts": 2, "shown today": 0, "shown with the map": 2, "gain": 1.0}
+    assert told["member"]["gain"] == 0.5  # nothing in Hadoop asks for one, which counts as no gain there
+    assert m7_map_free._gain(rows, lambda relation: relation not in {"none", "member", "commit"}) == 0.25
 
 
 def test_a_project_without_a_map_stops_the_run(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -192,6 +217,9 @@ def test_a_same_package_candidate_can_be_left_out_of_the_count() -> None:
         (Row("mentions", NOTE, "#12", NOTE, 2), []),  # a control character ends no line
         (Row("status", "ADR-001", CART, NOTE), []),  # the record itself, with no line to quote
         (Row("commit", "0" * 40, CART), ["wrong scope: a commit that is not in this history"]),
+        (Row("member", "src/shop", CART), []),
+        (Row("member", "src/shop", "src/shop/logo.png"), []),  # admitted, though it is no text
+        (Row("member", ".", ".env"), ["denied: a member row"]),
     ],
 )
 def test_each_row_of_a_page_is_checked_on_the_disk(stack: Two, row: Row, says: list[str]) -> None:
@@ -199,6 +227,7 @@ def test_each_row_of_a_page_is_checked_on_the_disk(stack: Two, row: Row, says: l
     (stack.root / NOTE).write_text("Status: **Accepted** ([`2026-01-02`](log.md))\x1c.\nSee #12.\n", encoding="utf-8")
     (stack.root / MANY).write_text("from shop import (\n    cart,\n    report,\n)\nimport shop.pricing\n", encoding="utf-8")
     (stack.root / NEAR).write_text("from . import cart\n", encoding="utf-8")
+    (stack.root / "src/shop/logo.png").write_bytes(b"\0\0")
     assert m7_map_free.Rows(stack.root).wrong([], Page("ready", "", (row,))) == says
 
 
@@ -240,11 +269,24 @@ def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_onc
     assert len(key_reads) == 2 and all(read["opened"] and "result" not in read and read["practice"] for read in key_reads)
     [attempt] = _attempts(manifest)
     assert (attempt["state"], [row["id"] for row in attempt["result"]["rows"]]) == ("complete", ["q-11", "q-10"])
+    assert [row["map"]["shown"] for row in attempt["result"]["rows"]] == [[True, True]] * 2  # who imports it, and that no test does
     told = manifest.with_name("free.json").read_text(encoding="utf-8") + capsys.readouterr().out
     assert "Question 1" not in told and PRICING not in told
+    marks = {
+        mark: mark.read_text(encoding="utf-8") for repo in ("hadoop", "optimus") if (mark := manifest.with_name(f"cp1-{repo}.json.opened"))
+    }
+    assert set(marks.values()) == {f"{attempt['id']}\n"}
+    for mark in marks:
+        mark.unlink()  # the report alone is enough
     with pytest.raises(m7_evaluate.Refused, match="already opened"):
         _run(manifest, *SEALED)
     assert len(key_reads) == 2 and _attempts(manifest) == [attempt]
+    for mark, text in marks.items():
+        mark.write_text(text, encoding="utf-8")
+    manifest.with_name("free.json").unlink()  # another checkout has no such report, but the sets are the same files
+    with pytest.raises(m7_evaluate.Refused, match="already opened"):
+        _run(manifest, *SEALED)
+    assert len(key_reads) == 2 and _attempts(manifest) == []
 
 
 def _differs(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
@@ -260,6 +302,24 @@ def _unsound(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
     monkeypatch.setattr(m7_map_free.Rows, "wrong", lambda *_parts: ["stale: a row"])
 
 
+def _page(**change: Any) -> Any:
+    def fault(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
+        real = ProjectMap.lookup
+        monkeypatch.setattr(ProjectMap, "lookup", lambda project, target: replace(real(project, target), **change))
+
+    return fault
+
+
+def _forgets(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
+    real = m7_map_free._kept
+    monkeypatch.setattr(m7_map_free, "_kept", lambda calls: (real(calls)[0][1:], real(calls)[1]))
+
+
+def _no_seed(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
+    real = m7_map_free.arms
+    monkeypatch.setattr(m7_map_free, "arms", lambda prompt, run, _files, related: real(prompt, run, (), related))
+
+
 def _strange(_monkeypatch: pytest.MonkeyPatch, stack: Two) -> None:
     stack.size = 512.0
 
@@ -273,6 +333,10 @@ def _foreign(_monkeypatch: pytest.MonkeyPatch, stack: Two) -> None:
     [
         (_differs, "cannot be compared"),
         (_unsound, "cannot be compared"),
+        (_page(late=True), "cannot be compared: 3 late"),
+        (_page(withheld=1), "cannot be compared: 3 with rows left out"),
+        (_forgets, "cannot be compared: 0 of 3 all results kept"),
+        (_no_seed, "cannot be compared: 0 of 3 asked, 0 of 3 ready"),
         (_calls_out, "tried to reach another machine"),
         (_strange, "not this plan's own"),
         (_foreign, "not this plan's own"),

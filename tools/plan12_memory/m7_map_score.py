@@ -9,7 +9,7 @@ import random
 import re
 import statistics
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -54,7 +54,9 @@ class Outcome:
 
 
 def tool_parts(tool: str, argument: str, text: str) -> tuple[Part, ...]:
-    """The lines of files that one of today's tools quoted. What it says about its scope or its limits quotes nothing."""
+    """The lines of files that one of today's tools quoted. What it says about its scope or its limits quotes nothing, nor does a map's page."""
+    if tool == "RELATED":
+        return ()
     literal = tool == "SEARCH" and len(argument) >= 2 and argument[0] == argument[-1] == '"'
     form = _ENTRY if tool == "OUTLINE" else _LINE if literal else _RANGE
     found = (form.fullmatch(line) for line in text.splitlines())
@@ -140,10 +142,14 @@ def _by_repo(outcomes: Sequence[Outcome]) -> dict[str, list[Outcome]]:
     return {repo: [outcome for outcome in outcomes if outcome.repo == repo] for repo in ("optimus", "hadoop")}
 
 
-def judge(outcomes: Sequence[Outcome], *, unsafe: Sequence[str], wanted: int) -> dict[str, Any]:
+def judge(outcomes: Sequence[Outcome], *, unsafe: Sequence[str], wanted: Mapping[str, int]) -> dict[str, Any]:
     """Each pass mark by itself, then one verdict. A question that is missing makes the run inconclusive, never a pass or a miss."""
     projects = _by_repo(outcomes)
-    missing = [f"{len({o.id for o in group})} of {wanted} questions in {repo}" for repo, group in projects.items() if len(group) != wanted]
+    missing = [
+        f"{len({o.id for o in group})} of {wanted[repo]} questions in {repo}"
+        for repo, group in projects.items()
+        if len(group) != wanted[repo]
+    ]
     if not all(projects.values()):
         return {"verdict": "INCONCLUSIVE", "missing": missing, "gates": {}}
     means = {repo: statistics.fmean(outcome.change for outcome in group) for repo, group in projects.items()}

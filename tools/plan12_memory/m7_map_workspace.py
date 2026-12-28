@@ -15,6 +15,7 @@ from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_pa
 class Rules:
     def __init__(self, root: Path) -> None:
         self._policy = FilePolicy(root)
+        self.admits = self._policy.admitter()
 
     def names(self, check: Callable[[], None]) -> Sequence[str]:
         return self._policy.names(check)[0]

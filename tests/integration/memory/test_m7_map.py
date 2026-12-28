@@ -49,7 +49,6 @@ def test_the_practice_comparison_runs_on_the_real_index(tmp_path: Path, monkeypa
         "sources": sources,
     }
     (tmp_path / "manifest.json").write_text(json.dumps(told), encoding="utf-8")
-    monkeypatch.setattr(m7_map_free, "WANTED", {"practice": 1})
     monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "")
     assert m7_map.main(["compare", "--practice", "--manifest", str(tmp_path / "manifest.json")]) == 0
     [attempt] = json.loads((tmp_path / "free.json").read_text(encoding="utf-8"))["attempts"]

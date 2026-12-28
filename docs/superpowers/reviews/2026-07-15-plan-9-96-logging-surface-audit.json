@@ -9089,6 +9089,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m7_map_free:measure:file_open",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 free comparison): the mark that a sealed answer set was opened, written once beside the set; it holds the run's own id and nothing of a question.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map_free.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map_free:measure:text_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 free comparison): the mark that a sealed answer set was opened, written once beside the set; it holds the run's own id and nothing of a question.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map_free.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m7_map_scale:parsing:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.23 scale run): threading.Event.set tells the stand-in parsing thread to stop; nothing is written anywhere.",

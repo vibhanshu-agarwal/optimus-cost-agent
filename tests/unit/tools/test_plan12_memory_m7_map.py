@@ -509,7 +509,7 @@ def _outcomes(before: float, after: float, *, repo: str = "optimus", number: int
 
 
 def _judged(*outcomes: Outcome, unsafe: int = 0) -> tuple[str, dict[str, bool]]:
-    result = judge(outcomes, unsafe=["a row"] * unsafe, wanted=40)
+    result = judge(outcomes, unsafe=["a row"] * unsafe, wanted={"optimus": 40, "hadoop": 40})
     return result["verdict"], {name: gate["passes"] for name, gate in result["gates"].items()}
 
 
@@ -732,8 +732,8 @@ def _asked(relation: str, start: str, end: str, *proof: Line, also: tuple[str, .
         ('ADR-002 replaces ADR-001, wholly or in part: "replaces 001" (docs/decisions/README.md:5)', "replaces", "ADR-002", "ADR-001"),
         (f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Trim", "commit", HASH, "src/a/x.py"),
         ("src/a holds src/a/x.py", "member", "src/a/x.py", "src/a"),
-        ("No test that imports or names src/a/x.py was found in the project's 9 Python test files.", "none", "tests", "src/a/x.py"),
-        ("No statement that ADR-001 replaces a decision or is replaced was found.", "none", "replaces", "ADR-001"),
+        ('ADR-001 names src/a/x.py at docs/a.md:3. Its status in docs/b.md:4 is "Accepted"', "status", "ADR-001", "Accepted"),
+        ('The record itself says, at docs/decisions/ADR-001-carts.md:3: "Accepted; ADR-002 later"', "status", "ADR-001", "Accepted"),
     ],
 )
 def test_a_line_that_names_both_ends_and_the_relation_shows_a_fact(line: str, relation: str, start: str, end: str) -> None:
@@ -756,13 +756,83 @@ def test_a_line_that_names_both_ends_and_the_relation_shows_a_fact(line: str, re
         ('docs/decisions/README.md:4 lists the status of ADR-001 as "Proposed"', "status", "ADR-001", "Accepted"),
         ('docs/decisions/README.md:4 lists the status of ADR-002 as "Accepted"', "status", "ADR-001", "Accepted"),
         ("ADR-002 replaces ADR-001, wholly or in part", "replaces", "ADR-001", "ADR-002"),
-        ("No test that imports or names src/a/x.pyi was found", "none", "tests", "src/a/x.py"),
-        ("No document that names src/a/x.py was found in the project's 9 Markdown files.", "none", "tests", "src/a/x.py"),
-        ("", "none", "tests", "src/a/x.py"),  # silence says nothing
+        # what is said of one decision says nothing of another that it names
+        ('docs/decisions/README.md:4 lists the status of ADR-002 as "Accepted; replaces ADR-001"', "status", "ADR-001", "Accepted"),
+        (
+            'ADR-002 names src/a/x.py at docs/a.md:3. Its status in docs/b.md:4 is "Accepted, after ADR-001"',
+            "status",
+            "ADR-001",
+            "Accepted",
+        ),
+        ('The record itself says, at docs/decisions/ADR-002-x.md:3: "Accepted; replaces ADR-001"', "status", "ADR-001", "Accepted"),
     ],
 )
 def test_a_line_that_says_something_else_does_not_show_a_fact(line: str, relation: str, start: str, end: str) -> None:
     assert not shown(_asked(relation, start, end), [Call("RELATED", "", line)], "")
+
+
+# What a page says where it found nothing, by the way the question goes and the relation that is missing.
+ABSENT = [
+    ("structure", "imports", "src/a/x.py", "No import of a project file was found in src/a/x.py."),
+    ("reverse", "imports", "src/a/x.py", "No import of src/a/x.py was found outside tests in the project's 9 Python files."),
+    ("reverse", "tests", "src/a/x.py", "No test that imports src/a/x.py was found in the project's 9 Python test files."),
+    ("reverse", "tests", "p/A.java", "No test that imports p/A.java, or names it in its own package, was found in the project's 9 files."),
+    ("relies-on", "depends", "src/a relies-on", "No import of a file outside it was found in src/a."),
+    ("relies-on", "depends", "src/a relies-on", "No import of a file outside it was found in src/a, tests aside."),
+    ("relies-on", "imports", "src/a relies-on", "No import of a file outside it was found in src/a."),
+    ("used-by", "depends", "src/a used-by", "No import of a file in src/a was found outside it, tests aside."),
+    ("used-by", "tests", "src/a used-by", "No test that imports a file of src/a was found."),
+    ("used-by", "tests", "p/a used-by", "No test that imports a file of p/a, or names it in its own package, was found."),
+    ("structure", "names", "src/a/x.py", "No document that names src/a/x.py was found in the project's 9 Markdown files."),
+    ("history", "names", "src/a/x.py", "No document that names src/a/x.py was found in the project's 9 Markdown files."),
+    ("history", "commit", "src/a/x.py", "No commit that changed src/a/x.py was found in all 9 commits."),
+    ("history", "status", "ADR-001", "No status was found for ADR-001."),
+    ("history", "replaces", "ADR-001", "No statement that ADR-001 replaces a decision or is replaced was found."),
+    ("history", "refers", "ADR-001", "No commit subject that names ADR-001 was found."),
+]
+
+
+@pytest.mark.parametrize(("side", "relation", "end", "said"), ABSENT)
+def test_an_absence_is_shown_only_by_the_sentence_that_answers_the_question(side: str, relation: str, end: str, said: str) -> None:
+    def holds(line: str, side: str = side, relation: str = relation) -> bool:
+        return shown(_asked("none", relation, end), [Call("RELATED", "", line)], "", side)
+
+    assert holds(said)
+    target = end.partition(" ")[0]
+    same = {line.replace(name.partition(" ")[0], target) for way, missing, name, line in ABSENT if (way, missing) == (side, relation)}
+    others = {line.replace(name.partition(" ")[0], target) for _way, _missing, name, line in ABSENT} - same
+    asked_there = (
+        {"No document that names"} if relation == "names" else {"No import of a file outside it"} if side == "relies-on" else set()
+    )
+    assert not [line for line in others if holds(line) and not any(line.startswith(start) for start in asked_there)]
+    assert not holds(said.replace(target, f"{target}x")) and not holds(said.replace(target, f"lib/{target}"))
+    assert not holds("") and not holds(said, side="") and not holds(said, relation="member")
+    assert not holds(f"docs/a.md:3 {said}")  # a heading that a page quotes says nothing of its own
+
+
+def test_a_question_says_which_way_it_goes(tmp_path: Path) -> None:
+    path = tmp_path / "keys.json"
+    cases = [_folder(), {**_folder(), "id": "x", "target": "src/shop relies-on"}, _reverse(), _library()]
+    path.write_text(json.dumps({"schema": "plan12-memory-m7-map.keys.v1", "cases": cases}), encoding="utf-8")
+    assert [key.side for key in load_keys(path, "optimus")] == ["used-by", "relies-on", "reverse", ""]
+
+
+def test_a_page_of_the_map_quotes_no_lines_of_a_file() -> None:
+    """A heading or a subject that looks like a tool's row is the page's own text."""
+    line = "src/a/x.py:2-2 import shop.cart"
+    assert tool_parts("SEARCH", "shop cart", line) and tool_parts("RELATED", "docs/a.md", line) == ()
+    assert not shown(
+        _asked("imports", "src/a/x.py", "src/b/y.py", Line("src/a/x.py", 2, "import shop.cart")), [Call("RELATED", "", line)], ""
+    )
+
+
+def test_the_workspace_tells_a_file_it_cannot_read_from_one_it_refuses(tmp_path: Path) -> None:
+    _put(tmp_path, "a.py", "x = 1\n")
+    _put(tmp_path, ".env", "KEY=1\n")
+    (tmp_path / "paper.pdf").write_bytes(b"%PDF\0\0")
+    rules = SavedFolder(tmp_path).reader()
+    assert (rules.read("paper.pdf", 100), rules.read("a.py", 2), rules.read(".env", 100)) == (None, None, None)
+    assert [rules.admits(name) for name in ("paper.pdf", "a.py", ".env", "gone.py", "../a.py")] == [True, True, False, False, False]
 
 
 def test_a_commit_block_ends_with_its_last_commit() -> None:
@@ -851,7 +921,7 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_
     before = _bytes(tmp_path)
     found = m7_map_scale.Schedule(workspace, corpus, with_map=True).run(2)
     assert [one["kind"] for one in found["refreshes"]] == ["save", "save", "add importer", "add importer", "rename", "rename"]
-    assert all(one["published_s"] < 15 for one in found["refreshes"]), found["refreshes"]
+    assert all(one["published_s"] < 15 and one["lookup_ms"] > 0 for one in found["refreshes"]), found["refreshes"]
     assert len(found["starts"]) == 2 and all(one["source_s"] <= one["history_s"] for one in found["starts"])
     assert (found["warm"]["lookups"], found["warm"]["with_expected"], found["warm"]["late"]) == (5, 5, 0)
     assert found["warm_beside_the_stand_in"]["lookups"] == 5
@@ -865,7 +935,7 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_
 def _measured(**change: Any) -> dict[str, Any]:
     run = {
         "starts": [{"source_s": 60.0, "history_s": 61.0}] * 5,
-        "refreshes": [{"published_s": 8.0}] * 15,
+        "refreshes": [{"published_s": 8.0, "lookup_ms": 250.0}] * 15,
         "warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.0, "worst_ms": 240.0},
         "warm_beside_the_stand_in": {"p95_ms": 249.0, "worst_ms": 250.0},
         "busy": {"lookups": 20, "worst_ms": 250.0},
@@ -893,7 +963,8 @@ def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
         ),
         ({"starts": [{"source_s": 60.0, "history_s": 180.1}] * 5}, "slowest history, s"),
         ({"starts": [{"source_s": 60.0, "history_s": 61.0}] * 4}, "starts"),
-        ({"refreshes": [{"published_s": 8.0}] * 14 + [{"not_shown": []}]}, "slowest refresh, s"),
+        ({"refreshes": [{"published_s": 8.0, "lookup_ms": 1.0}] * 14 + [{"not_shown": [], "lookup_ms": 1.0}]}, "slowest refresh, s"),
+        ({"refreshes": [{"published_s": 8.0, "lookup_ms": 1.0}] * 14 + [{"published_s": 8.0, "lookup_ms": 250.1}]}, "slowest lookup, ms"),
         ({"warm": {"lookups": 100, "with_expected": 94, "p95_ms": 1.0, "worst_ms": 1.0}}, "warm lookups with the expected row"),
         ({"warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.1, "worst_ms": 201.0}}, "warm lookup p95, ms"),
         ({"busy": {"lookups": 20, "worst_ms": 250.1}}, "slowest lookup, ms"),

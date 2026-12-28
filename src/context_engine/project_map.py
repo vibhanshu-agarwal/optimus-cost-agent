@@ -89,6 +89,9 @@ class Reader(Protocol):
     def read(self, path: str, max_bytes: int) -> bytes | None:
         """An admitted text file's bytes, or None where it is refused, larger, or changed while it was read."""
 
+    def admits(self, path: str) -> bool:
+        """Whether a file is there and admitted by its name and place, whatever it holds."""
+
 
 class Workspace(Protocol):
     def place(self, path: str) -> str:
@@ -189,7 +192,7 @@ class _Item(NamedTuple):
     piece: str
     same: tuple[str, ...] = ()  # files that must read as they did in the scan
     there: tuple[str, ...] = ()  # files and folders that must still be there and shared
-    doubt: str = ""  # a new file of this name could be what was meant
+    doubt: tuple[str, ...] = ()  # a new file of one of these names could be what was meant
     package: str = ""  # a Java package none of whose files may have changed
     commit: bool = False  # it holds only while HEAD has not moved
 
@@ -454,7 +457,8 @@ class ProjectMap:
             history = None if head else _History("", True, "this folder is not in a Git repository")
         later = self._start_history(head) if history is None else None
         reader = workspace.reader()
-        names = [name for name in reader.names(check) if name.isprintable()]
+        listed = reader.names(check)
+        names = [name for name in listed if name.isprintable()]
         if len(names) > limits.files:
             raise too_large(f"{_count(len(names), 'file')}; limit {limits.files:,}")
         inside: dict[str, set[str]] = {"": set()}
@@ -527,7 +531,7 @@ class ProjectMap:
             tests=tests,
             large=large,
             limit=limits.file,
-            missed=len(names) - len(files),
+            missed=len(listed) - len(files),
             history=history,
         )
         self._map, self._refused = now, ""
@@ -682,7 +686,10 @@ class ProjectMap:
             if item.package and not (peers[item.package] and new.folders.isdisjoint(folder(path) for path in now.packages[item.package])):
                 return False
             return (
-                set(files) <= {"same"} and item.doubt not in new.names and new.gone.isdisjoint(item.there) and not (item.commit and moved)
+                set(files) <= {"same"}
+                and new.names.isdisjoint(item.doubt)
+                and new.gone.isdisjoint(item.there)
+                and not (item.commit and moved)
             )
 
         verdicts = Counter(holds(item) for item in items)
@@ -755,10 +762,10 @@ def _result[T](future: Future[T], deadline: float) -> T | None:
 
 
 def _state(held: _File, reader: Reader, path: str, most: int) -> str:
+    if not held.digest:  # the scan did not read it either, so nothing here rests on what it holds
+        return "same" if reader.admits(path) else "refused"
     data = reader.read(path, most)
-    if data is None:
-        return "refused"
-    return "same" if not held.digest or hashlib.sha256(data).digest() == held.digest else "changed"
+    return "refused" if data is None else "same" if hashlib.sha256(data).digest() == held.digest else "changed"
 
 
 def _new(folders: Sequence[tuple[str, _Folder]], deadline: float) -> tuple[set[str], set[str], set[str]] | None:
@@ -850,7 +857,8 @@ def _choose(now: _Map, limits: Limits, name: str, head: str, groups: Sequence[_G
             item = groups[number].items[len(chosen[number])]
             read = files | {path for path in (*item.same, *item.there) if path in now.files}
             both = ends | {item.row.source, item.row.target}
-            if len(read) > limits.reads or len(both) > limits.nodes or sum(now.files[path].size for path in read) > limits.proof_bytes:
+            proof = sum(now.files[path].size for path in read if now.files[path].digest)
+            if len(read) > limits.reads or len(both) > limits.nodes or proof > limits.proof_bytes:
                 continue
             chosen[number].append(item)
             if len(_text(head, groups, chosen, ()).encode()) + base > limits.page_bytes:
@@ -870,13 +878,14 @@ def _linked(now: _Map, row: Link, kind: str, lead: str, piece: str, *, source: s
     """A row for one link. ``source`` and ``target`` name what it stands for where that is not the two files."""
     facts = now.files[row.target].facts if row.target in now.files else None
     renamed = facts is not None and row.target.endswith((".java", *MARKDOWN))  # what it calls itself is part of the link
+    also = (row.also,) if row.also else ()
     return _Item(
-        Row(kind, source or row.source, target or row.target, row.source, row.line, words),
+        Row(kind, source or row.source, target or row.target, row.source, row.line, words, also),
         lead,
         piece,
-        same=(row.source, row.target) if renamed else (row.source,),
+        same=(row.source, *((row.target,) if renamed else ()), *(one for one in also if one in now.files)),
         there=(row.target,),
-        doubt=_called(row.target),
+        doubt=(_called(row.target), *(_called(one) for one in also if one not in now.files)),
         package=facts.package or "" if row.kind == PACKAGE and facts is not None else "",
     )
 
@@ -907,7 +916,7 @@ def _status(now: _Map, record: str) -> list[tuple[str, State]]:
     return list({one[1].words: one for one in reversed(listed)}.values())[::-1] if listed else list(states)
 
 
-def _decisions(now: _Map, about: str, files: Collection[str], links: Iterable[Link], numbers: Sequence[int]) -> _Group:
+def _decisions(now: _Map, about: str, files: Collection[str], links: Iterable[Link], numbers: Sequence[int], *, unsure: bool) -> _Group:
     """The decisions a file or folder is tied to: a record names it, or a commit that changed it names the decision."""
     records = now.records
     found: dict[str, tuple[str, tuple[str, ...], bool]] = {}
@@ -930,7 +939,7 @@ def _decisions(now: _Map, about: str, files: Collection[str], links: Iterable[Li
             items.append(_Item(Row("status", name, about, where, state.line, state.words), "", text, tuple({*same, where}), commit=commit))
         if not states:
             items.append(_Item(Row("status", name, about, record), "", f"{name} {how}. No status was found for it", same, commit=commit))
-    none = f"No decision record that names {about} was found among {_count(len(records.ids), 'record')}."
+    none = "" if unsure else f"No decision record that names {about} was found among {_count(len(records.ids), 'record')}."
     if not records.ids:
         none = f"No decision records were found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}."
     return _group(_NODES, "decisions", items, unit="status", none=none)
@@ -1010,7 +1019,8 @@ def _scope(now: _Map) -> list[str]:
         git = f"{'Git history read' if now.history.commits else 'No Git history'}: {now.history.reach}."
     return [
         f"Each file behind a row was checked just now. The rows come from the scan at {now.at} of {read or 'no source files'}{large}{missed}. {git}",
-        "A row is a reference written in a file or a commit. It says nothing about calls or test coverage.",
+        "A row is a reference written in a file or a commit. It says nothing about calls or test coverage. "
+        "Not read: names in strings, full type names in Java code and web addresses.",
     ]
 
 
@@ -1032,8 +1042,24 @@ def _loose(now: _Map, files: Collection[str], where: str, what: str) -> tuple[se
     if out.total():
         notes.append(f"Not shown: {_count(out.total(), 'reference')} in {where} that could not be tied to one project file.")
     if back.total():
-        notes.append(f"Not shown: {_count(back.total(), 'reference')} that could mean {what} or another file.")
+        notes.append(f"Not shown: {_count(back.total(), 'reference')} that may mean {what}.")
     return set(+out), set(+back), notes
+
+
+def _runs(now: _Map, path: str, rows: Collection[Link], tests: Collection[Link]) -> tuple[bool, bool, list[str]]:
+    """For a package's own file that has no such rows: whether others, and whether tests, import something else under its folder. That runs
+    this file too, so it cannot be said that none of them imports it."""
+    above, own = folder(path), path.endswith("/__init__.py")
+    found = {
+        is_test(row.source)
+        for name, some in (now.links.back.items() if own else ())
+        if name.startswith(f"{above}/") and name != path
+        for row in some
+        if row.kind == IMPORT and not row.source.startswith(f"{above}/")
+    }
+    others, by_tests = False in found and not rows, True in found and not tests
+    told = [f"Files under {above} are imported, which runs {path} too. That is not listed."] if others or by_tests else []
+    return others, by_tests, told
 
 
 def _words(now: _Map, path: str) -> frozenset[str]:
@@ -1054,7 +1080,7 @@ def _build(now: _Map, path: str) -> str | None:
 def _module(now: _Map, path: str) -> str:
     """The dotted name of a Python file whose folders are all packages up to the root or `src`."""
     parts = list(PurePosixPath(path).with_suffix("").parts)
-    if parts[0] == "src":
+    if parts[0] == "src" and len(parts) > 1:
         del parts[0]
     above = folder(path)
     for _ in parts[:-1]:
@@ -1084,6 +1110,9 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         importers = [row for row in back if row.kind == IMPORT and not is_test(row.source)]
         tests = [row for row in back if row.kind != DOCUMENT and is_test(row.source)]
         peers = [row for row in back if row.kind == PACKAGE and not is_test(row.source)]
+        others, by_tests, told = _runs(now, path, importers, tests)
+        known = not doubts and (parsed or language == "Python")  # what a Java file declares is known only from inside it
+        peer = ", or names it in its own package," if language == "Java" else ""
         ways = {
             IMPORT: ("test imports", f"{path} is imported by the tests"),
             PACKAGE: ("test names", f"{path} is named, as a same-package candidate, by the tests"),
@@ -1100,15 +1129,17 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 _NODES,
                 "imported by",
                 (_linked(now, row, "imports", f"{path} is imported by", f"{row.source}:{row.line}") for row in importers),
-                none="" if doubts or IMPORT in unsure else f"No import of {path} was found outside tests in the project's {count}.",
+                none=f"No import of {path} was found outside tests in the project's {count}."
+                if known and not others and IMPORT not in unsure
+                else "",
             ),
             _group(
                 _NODES,
                 "tests",
                 (_linked(now, row, *ways[row.kind], f"{row.source}:{row.line}") for row in tests),
-                none=""
-                if doubts or unsure & {IMPORT, PACKAGE}
-                else f"No test that imports or names {path} was found in the project's {_count(now.tests.get(language, 0), f'{language} test file')}.",
+                none=f"No test that imports {path}{peer} was found in the project's {_count(now.tests.get(language, 0), f'{language} test file')}."
+                if known and not by_tests and unsure.isdisjoint({IMPORT, PACKAGE})
+                else "",
             ),
         ]
         if language == "Java":
@@ -1131,9 +1162,9 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                     ),
                 ),
             ]
-        notes += doubts
+        notes += [*doubts, *told]
         if not parsed:
-            notes.append(f"{path} was not parsed, so what it imports is not known.")
+            notes.append(f"{path} was not parsed, so what it imports{' and who uses it' if language == 'Java' else ''} is not known.")
     history = now.history
     numbers = history.paths.get(path, ()) if history is not None else ()
     if path in now.records.ids:
@@ -1179,7 +1210,7 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         )
     )
     if path not in now.records.ids:
-        groups.append(_decisions(now, path, {path}, documents, numbers))
+        groups.append(_decisions(now, path, {path}, documents, numbers, unsure=DOCUMENT in unsure))
     groups += _commits(now, "commits", f"Commits that changed {path}, newest first", numbers, path, _no_commit(now, path))
     return head, groups, [*notes, *_scope(now)]
 
@@ -1242,8 +1273,13 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         if any(name.endswith((".py", ".java")) for name in files)
         else []
     )
-    broken = [name for name in now.links.unread if name in inside]
-    loose, unsure, open_ = _loose(now, inside, "its files", "one of its files")
+    broken = [name for name in files if name.endswith((".py", ".java")) and ((own := now.files[name].facts) is None or not own.parsed)]
+    known = not doubts and not any(name.endswith(".java") for name in broken)
+    package = f"{path}/__init__.py" if f"{path}/__init__.py" in inside else ""
+    others, by_tests, told = _runs(now, package, used.values(), tests.values())
+    aside = ", tests aside" if not only_tests and any(is_test(name) for name in files) else ""
+    peer = ", or names it in its own package," if any(name.endswith(".java") for name in files) else ""
+    loose, unsure, open_ = _loose(now, {path, *inside}, "its files", "it or one of its files")
     numbers = (
         sorted({number for name, some in now.history.paths.items() if _is_in(name, path, inside, module) for number in some})
         if now.history is not None
@@ -1267,7 +1303,7 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 for one, row in sorted(relies.items())
             ),
             unit="module" if module else "folder",
-            none="" if broken or IMPORT in loose else f"No import of a file outside it was found in {path}.",
+            none="" if broken or IMPORT in loose else f"No import of a file outside it was found in {path}{aside}.",
         ),
         _group(
             _NODES,
@@ -1286,7 +1322,9 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 for one, row in sorted(used.items())
             ),
             unit="module" if module else "folder",
-            none="" if doubts or IMPORT in unsure else f"No import of a file in {path} was found outside it, tests aside.",
+            none=f"No import of a file in {path} was found outside it, tests aside."
+            if known and not others and IMPORT not in unsure
+            else "",
         ),
         _group(
             _NODES,
@@ -1301,7 +1339,9 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 )
                 for _source, row in sorted(tests.items())
             ),
-            none="" if doubts or unsure & {IMPORT, PACKAGE} else f"No test that imports or names a file of {path} was found.",
+            none=f"No test that imports a file of {path}{peer} was found."
+            if known and not by_tests and unsure.isdisjoint({IMPORT, PACKAGE})
+            else "",
         ),
         _group(
             _NODES,
@@ -1316,19 +1356,14 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
             if DOCUMENT in unsure
             else f"No document that names {path} or a file in it was found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}.",
         ),
-        _decisions(now, path, inside, documents.values(), numbers),
+        _decisions(now, path, inside, documents.values(), numbers, unsure=DOCUMENT in unsure),
         *_commits(now, "commits", f"Commits that changed files of {path}, newest first", numbers, path, _no_commit(now, path)),
         _group(_MEMBERS, "members", (_Item(Row("member", path, name), f"{path} holds", name, there=(name,)) for name in files), last=True),
     ]
-    notes = (
-        open_
-        + doubts
-        + (
-            [f"{', '.join(broken[:2])}{' and others' if len(broken) > 2 else ''} does not parse, so all it relies on is not known."]
-            if broken
-            else []
-        )
-    )
+    notes = [*open_, *doubts, *told]
+    if broken:
+        more = f" and {len(broken) - 2} more" if len(broken) > 2 else ""
+        notes.append(f"Not parsed: {', '.join(broken[:2])}{more}, so rows may be missing.")
     return f"{path}: {what}, {_count(len(files), 'file')}", groups, [*notes, *_scope(now)]
 
 

@@ -239,7 +239,7 @@ class Schedule:
 
     def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
         """One change, from the moment it is on the disk to the first page that shows it."""
-        said: dict[str, Any] = {"kind": kind, "file": file, "target": target}
+        said: dict[str, Any] = {"kind": kind, "file": file, "target": target, "lookup_ms": 0.0}
         shown, gone, back = change(self._corpus, kind, file, target)
 
         def work() -> None:
@@ -250,7 +250,8 @@ class Schedule:
                 self._map.request_refresh()
                 while not self._map.wait(1.0):
                     self._look()
-                page = self.lookup(target)[1]
+                took, page = self.lookup(target)
+                said["lookup_ms"] = max(said["lookup_ms"], _ms(took))
                 if _shows(page, shown, target) and not (gone and _shows(page, gone, target)):
                     said["published_s"] = round(time.perf_counter() - began, 2)
                     return
@@ -345,12 +346,14 @@ def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Map
     peaks = run["peak_commit_bytes"], control["peak_commit_bytes"]
     grown = (peaks[0] - peaks[1]) / (1 << 20) if None not in peaks else float("inf")
     wakes = [*run["wake"].values()]
+    lookups = [run[some]["worst_ms"] for some in ("warm", "warm_beside_the_stand_in", "busy")]
+    lookups += [one.get("lookup_ms", float("inf")) for one in run["refreshes"]]
     marks: dict[str, tuple[float, float]] = {
         "slowest start to source map, s": (max(one["source_s"] for one in run["starts"]), 120.0),
         "slowest history, s": (max(one["history_s"] for one in run["starts"]), 180.0),
         "slowest refresh, s": (max(published), 15.0),
         "warm lookup p95, ms": (run["warm"]["p95_ms"], 200.0),
-        "slowest lookup, ms": (max(run[some]["worst_ms"] for some in ("warm", "warm_beside_the_stand_in", "busy")), 250.0),
+        "slowest lookup, ms": (max(lookups), 250.0),
         "wake delay p99, ms": (max(one["p99_ms"] for one in wakes), 50.0),
         "worst wake delay, ms": (max(one["worst_ms"] for one in wakes), 250.0),
         "memory the map adds, MiB": (round(grown, 1), 384.0),

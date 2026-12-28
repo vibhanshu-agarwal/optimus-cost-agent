@@ -7,10 +7,11 @@ says the relation. Both arms are read the same way. See `round-189-p1223-cp1/key
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
+from context_engine.project_facts import DECISION
 from tools.plan12_memory.m7_map_compare import Call
 from tools.plan12_memory.m7_map_keys import Fact, read_through
 from tools.plan12_memory.m7_map_score import pack_parts, tool_parts
@@ -46,15 +47,26 @@ _WAYS: Final = (
     _way(r"(.+?) is named in (.+)", "names refers", forward=False),
     _way(r"(.+?) replaces (.+)", "replaces", forward=True),
 )
-# What a page says when it found nothing, by the relation a question may ask about.
-_NOTHING: Final = {
-    "imports": ("No import of a project file was found in {}.", "No import of {} was found outside tests"),
-    "tests": ("No test that imports or names {} was found", "No test that imports or names a file of {} was found"),
-    "depends": ("No import of a file outside it was found in {}.", "No import of a file in {} was found outside it"),
-    "names": ("No document that names {} was found", "No document that names {} or a file in it was found"),
-    "commit": ("No commit that changed {} was found",),
-    "status": ("No status was found for {}.",),
-    "replaces": ("No statement that {} replaces a decision or is replaced was found.",),
+_PEERS: Final = ", or names it in its own package,"
+_UNNAMED: Final = ("No document that names {} was found",)
+_NEEDS: Final = ("No import of a file outside it was found in {}.", "No import of a file outside it was found in {}, tests aside.")
+_USED: Final = ("No import of a file in {} was found outside it",)
+# What a page says when it found nothing, by the way the question goes and the relation that is missing.
+_NOTHING: Final[Mapping[tuple[str, str], tuple[str, ...]]] = {
+    ("structure", "imports"): ("No import of a project file was found in {}.",),
+    ("structure", "names"): _UNNAMED,
+    ("reverse", "imports"): ("No import of {} was found outside tests",),
+    ("reverse", "tests"): ("No test that imports {} was found", f"No test that imports {{}}{_PEERS} was found"),
+    ("relies-on", "depends"): _NEEDS,
+    ("relies-on", "imports"): _NEEDS,
+    ("used-by", "depends"): _USED,
+    ("used-by", "imports"): _USED,
+    ("used-by", "tests"): ("No test that imports a file of {} was found", f"No test that imports a file of {{}}{_PEERS} was found"),
+    ("history", "names"): _UNNAMED,
+    ("history", "commit"): ("No commit that changed {} was found",),
+    ("history", "status"): ("No status was found for {}.",),
+    ("history", "replaces"): ("No statement that {} replaces a decision or is replaced was found.",),
+    ("history", "refers"): ("No commit subject that names {} was found.",),
 }
 
 
@@ -93,11 +105,18 @@ def _prints(line: str, commits: Sequence[str]) -> bool:
     return any(commit.startswith(printed) for printed in _HASH.findall(line) for commit in commits)
 
 
-def _stated(fact: Fact, text: str) -> bool:
+def _about(line: str, decision: str) -> bool:
+    """Whether the line speaks of this decision, and not of another whose words name it."""
+    first = DECISION.search(line)
+    return _holds(line, decision) and (first is None or first[0] in DECISION.findall(decision))
+
+
+def _stated(fact: Fact, text: str, side: str) -> bool:
     lines = text.splitlines()
     match fact.relation:
         case "none":
-            return any(form.format(fact.end) in line for form in _NOTHING.get(fact.start, ()) for line in lines)
+            said = tuple(form.format(fact.end.removesuffix(f" {side}")) for form in _NOTHING.get((side, fact.start), ()))
+            return any(line.startswith(said) for line in lines)
         case "member":
             return _holds(text, fact.start)
         case "commit":
@@ -108,22 +127,21 @@ def _stated(fact: Fact, text: str) -> bool:
             return any(_prints(line, (fact.start,)) and _holds(line, fact.end) for line, _file in _commits(text))
         case "status":
             words = fact.end.casefold()
-            return any("status" in line and _holds(line, fact.start) and words in read_through(line).casefold() for line in lines) or any(
-                line.startswith("The record itself says") and fact.start in line and words in read_through(line).casefold()
-                for line in lines
-            )
+            told = [line for line in lines if "status" in line or line.startswith("The record itself says")]
+            return any(_about(line, fact.start) and words in read_through(line).casefold() for line in told)
         case _:
             return any(_said(fact, line) for line in lines)
 
 
-def shown(fact: Fact, calls: Sequence[Call], pack: str) -> bool:
+def shown(fact: Fact, calls: Sequence[Call], pack: str, side: str = "") -> bool:
+    """``side`` is the way the question goes, `Key.side`: an absence is shown only by the sentence that answers it."""
     parts = [*pack_parts(pack), *(part for call in calls for part in tool_parts(call.tool, call.argument, call.text))]
     proved = any(
         part.path == line.path and part.start <= line.line <= part.end and line.text[:_SPOKEN] in part.text
         for line in fact.proof
         for part in parts
     )
-    return proved or any(_stated(fact, text) for text in (pack, *(call.text for call in calls)))
+    return proved or any(_stated(fact, text, side) for text in (pack, *(call.text for call in calls)))
 
 
 def named(fact: Fact, calls: Sequence[Call], pack: str) -> bool:

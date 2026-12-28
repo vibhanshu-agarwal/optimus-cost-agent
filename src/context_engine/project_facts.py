@@ -44,6 +44,7 @@ _WORD: Final = re.compile(r"[A-Za-z_]\w*")
 _PATH: Final = re.compile(r"(?<![\w./\\:-])[\w.@+-]++(?:/[\w.@+-]++)*+/?(?![\w\\/])")
 _LINK: Final = re.compile(r"\]\(\s*(<[^<>\n]*>|[^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
 _REFERENCE: Final = re.compile(r"^ {0,3}\[[^\]]+\]:\s+(<[^<>\n]*>|\S+)")
+_UPWARD: Final = re.compile(r"^(?:\.\.?/)+")
 _SCHEME: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
 _DOTTED: Final = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 _HEADING: Final = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
@@ -144,6 +145,7 @@ class Link(NamedTuple):
     source: str
     target: str
     line: int
+    also: str = ""  # the package file, there or not, that does not give the name another meaning
 
 
 @dataclass(frozen=True)
@@ -151,7 +153,7 @@ class Links:
     all: tuple[Link, ...] = ()
     forward: Mapping[str, tuple[Link, ...]] = field(default_factory=dict)
     back: Mapping[str, tuple[Link, ...]] = field(default_factory=dict)
-    unsure: Mapping[tuple[str, str], int] = field(default_factory=dict)  # by kind and file: references that could mean it or another one
+    unsure: Mapping[tuple[str, str], int] = field(default_factory=dict)  # by kind and file or folder: references that may mean it
     open: Mapping[tuple[str, str], int] = field(
         default_factory=dict
     )  # by kind and file: those in it that mean the project, but not one file
@@ -397,7 +399,7 @@ class _Project:
 
     def __init__(self, files: Mapping[str, Facts | None]) -> None:
         self.files = files
-        self.kind = IMPORT  # of the references now being placed
+        self.path, self.kind = "", IMPORT  # of the references now being placed
         self.unsure: Counter[tuple[str, str]] = Counter()
         self.folders = {parent.as_posix() for path in files for parent in PurePosixPath(path).parents} - {"."}
         python = [path for path in files if path.endswith(".py")]
@@ -407,9 +409,9 @@ class _Project:
         for package in self.packages:
             if folder(package) not in self.packages:
                 self.tops[package.rpartition("/")[2]].add(folder(package))
-        self.named: dict[str, list[str]] = defaultdict(list)
-        for path in files:
-            self.named[path.rpartition("/")[2]].append(path)
+        self.tails: dict[str, list[str]] = defaultdict(list)  # files and folders by their last name
+        for path in (*files, *self.folders):
+            self.tails[path.rpartition("/")[2]].append(path)
         self.types: dict[str, set[str]] = defaultdict(set)
         self.unreadable: set[str] = set()
         for path, facts in files.items():
@@ -419,15 +421,22 @@ class _Project:
                 for name in facts.types:
                     self.types[f"{facts.package}.{name}" if facts.package else name].add(path)
 
+    def doubtful(self, meant: Iterable[str]) -> str:
+        """Each of these is told that a reference may have meant it."""
+        self.unsure.update((self.kind, one) for one in meant if one != self.path)
+        return ""
+
     def one_of(self, found: Sequence[str]) -> str | None:
-        """The only owner. Where there are several, each is told that a reference may have meant it."""
-        if len(found) > 1:
-            self.unsure.update((self.kind, one) for one in found)
-        return None if not found else found[0] if len(found) == 1 else ""
+        """The only owner, if there is one."""
+        return None if not found else found[0] if len(found) == 1 else self.doubtful(found)
+
+    def near(self, bases: Iterable[str], parts: Sequence[str], names: Sequence[str] = ()) -> list[str]:
+        """The files that an import of this module, or of these names in it, could mean from any of the folders."""
+        stems = ["/".join(filter(None, (base, *parts, name))) for base in bases for name in ("", *names)]
+        return [path for stem in stems for path in (f"{stem}.py", f"{stem}/__init__.py") if path in self.files]
 
     def module(self, base: str, parts: Sequence[str]) -> str | None:
-        stem = "/".join(filter(None, (base, *parts)))
-        return self.one_of([path for path in (f"{stem}.py", f"{stem}/__init__.py") if path in self.files])
+        return self.one_of(self.near([base], parts))
 
     def bases(self, top: str, beside: str | None) -> set[str]:
         """Where a package or module of this name begins."""
@@ -444,7 +453,7 @@ class _Project:
         """The one that counts: the root or `src`, or the folder of a script that imports a file beside it."""
         return next(iter(bases)) if len(bases) == 1 and bases <= {"", "src", beside} else None
 
-    def python(self, path: str, facts: Facts) -> Iterator[tuple[str, int]]:
+    def python(self, path: str, facts: Facts) -> Iterator[tuple[str, int, str]]:
         here = folder(path)
         for level, module, names, line in facts.imports:
             parts = module.split(".") if module else []
@@ -454,15 +463,16 @@ class _Project:
                 for _ in range(level - 1):
                     chain.append(folder(chain[-1]))
                 base = chain[-1] if self.packages.issuperset(chain) else None
+                bases = {chain[-1]}
             else:
                 base = self.base_of(bases, here)
             if base is None:
-                if level or bases:
-                    yield "", line
+                if bases:
+                    yield self.doubtful(self.near(bases, parts, names)), line, ""
                 continue
             target = self.module(base, parts)
             if target is not None:
-                yield target, line
+                yield target, line, ""
             within = "/".join(filter(None, (base, *parts)))
             own = self.files.get(f"{within}/__init__.py")
             if target is not None and target != f"{within}/__init__.py":
@@ -471,18 +481,20 @@ class _Project:
                 if target is None or (own is not None and own.parsed and name not in own.binds and "*" not in own.binds):
                     submodule = self.module(within, [name])
                     if submodule is not None:
-                        yield submodule, line
+                        yield submodule, line, f"{within}/__init__.py"
 
     def java_owner(self, name: str) -> str | None:
         while name:
+            owners = self.types.get(name, ())
             if name.rpartition(".")[2] in self.unreadable:
-                return ""  # that file may declare this type too
-            if name in self.types:
-                owner = self.one_of(sorted(self.types[name]))
-                usual, facts = _JAVA_FOLDER.search(folder(owner or "")), self.files.get(owner or "")
-                return (
-                    owner if usual is not None and facts is not None and (usual[1] or "").replace("/", ".") == (facts.package or "") else ""
+                return self.doubtful(owners)  # that file may declare this type too
+            if owners:
+                [owner, *others] = owners
+                usual, facts = _JAVA_FOLDER.search(folder(owner)), self.files[owner]
+                alone = (
+                    not others and usual is not None and facts is not None and (usual[1] or "").replace("/", ".") == (facts.package or "")
                 )
+                return owner if alone else self.doubtful(owners)
             name = name.rpartition(".")[0]  # a nested type belongs to its enclosing type's file
         return None
 
@@ -497,11 +509,20 @@ class _Project:
         if one.form == "link":
             return self._local(path, one.text)
         bare = one.text.rstrip("/")
-        if "/" in bare or one.text.endswith("/"):
-            return bare if bare in self.files or bare in self.folders else None
+        if "/" in one.text:
+            return bare if bare in self.files or bare in self.folders else self.like(bare)
         if bare in self.files:
-            return self.one_of(self.named[bare])
-        return self._qualified(bare) if one.form == "name" else None
+            return self.one_of(self.tails[bare])
+        meant = self._qualified(bare) if one.form == "name" else None
+        return self.like(bare) if meant is None else meant
+
+    def like(self, words: str) -> str | None:
+        """What a path that leads nowhere from the project's folder may mean: whatever has it as the end of its own path, or else the one
+        file of that name."""
+        tail = _UPWARD.sub("", words)
+        owners = self.tails.get(tail.rpartition("/")[2], [])
+        meant = [one for one in owners if one.endswith(f"/{tail}")] or (owners if len(owners) == 1 and owners[0] in self.files else [])
+        return self.doubtful(meant) if meant else None
 
     def _local(self, path: str, address: str) -> str | None:
         place, _, fragment = address.partition("#")
@@ -511,23 +532,32 @@ class _Project:
         target = posixpath.normpath(posixpath.join("" if place.startswith("/") else folder(path), place.lstrip("/")))
         if target not in self.files and target not in self.folders and "/" in place:
             target = place  # from the root, as an exact path is written anywhere else
-        if target not in self.files:
-            return target if target in self.folders and not fragment else None
+        if target not in self.files and target not in self.folders:
+            return self.like(place)
         if not fragment:
             return target
-        facts = self.files[target]
-        if facts is None:
-            return None
-        if target.endswith(MARKDOWN):
-            return target if unquote(fragment).lower() in _anchors(facts.headings) else ""
-        lines = _LINES.fullmatch(fragment)
-        return target if lines is not None and 0 < int(lines[1]) <= int(lines[2] or lines[1]) <= facts.lines else ""
+        facts, lines = self.files.get(target), _LINES.fullmatch(fragment)
+        if facts is not None and target.endswith(MARKDOWN):
+            there = unquote(fragment).lower() in _anchors(facts.headings)
+        else:
+            there = facts is not None and lines is not None and 0 < int(lines[1]) <= int(lines[2] or lines[1]) <= facts.lines
+        return target if there else self.doubtful([target])
 
     def _qualified(self, name: str) -> str | None:
         parts = name.split(".")
-        base = self.base_of(self.bases(parts[0], None), None)
-        for size in range(len(parts), 0, -1) if base is not None else ():
-            target = self.module(base or "", parts[:size])
+        bases = self.bases(parts[0], None)
+        base = self.base_of(bases, None)
+        if base is not None:
+            meant = self._member(base, parts)
+        else:
+            some = [one for place in bases if (one := self._member(place, parts))]
+            meant = self.doubtful(some) if some else None
+        return self.java_owner(name) if meant is None else meant
+
+    def _member(self, base: str, parts: Sequence[str]) -> str | None:
+        """The module of a dotted name that may go on to something in it."""
+        for size in range(len(parts), 0, -1):
+            target = self.module(base, parts[:size])
             if target is None:
                 continue
             if not target:
@@ -535,36 +565,37 @@ class _Project:
             facts, rest = self.files[target], parts[size:]
             known = facts is not None and bool(rest) and rest[0] in facts.binds
             return target if not rest or known or (size > 1 and not target.endswith("/__init__.py")) else None
-        return self.java_owner(name)
+        return None
 
 
 def link(files: Mapping[str, Facts | None], check: Callable[[], None] = lambda: None, most: int | None = None) -> Links:
     """Every link that has one meaning, each pair once per kind, at the first line that says it. ``check`` runs for every file and may raise
     to stop. More than ``most`` links are an `OverflowError`."""
     project = _Project(files)
-    found: dict[tuple[str, str, str], int] = {}
+    found: dict[tuple[str, str, str], tuple[int, str]] = {}
     open_: Counter[tuple[str, str]] = Counter()
 
-    def keep(kind: str, source: str, target: str | None, line: int) -> None:
+    def keep(kind: str, source: str, target: str | None, line: int, also: str = "") -> None:
         facts = files.get(target or "")
         if target == "":
             open_[kind, source] += 1
         elif target is not None and target != source and (facts is None or facts.lines):  # nothing in an empty file can be shown
-            found.setdefault((kind, source, target), line)
+            found.setdefault((kind, source, target), (line, also))
             if most is not None and len(found) > most:
                 raise OverflowError(most)
 
     unread = []
     for path, facts in files.items():
         check()
+        project.path = path
         if facts is None:
             continue
         if not facts.parsed:
             unread.append(path)
         elif path.endswith(".py"):
             project.kind = IMPORT
-            for target, line in project.python(path, facts):
-                keep(IMPORT, path, target, line)
+            for target, line, also in project.python(path, facts):
+                keep(IMPORT, path, target, line, also)
         elif path.endswith(".java"):
             project.kind = IMPORT
             for one in facts.java_imports:
@@ -588,7 +619,7 @@ def link(files: Mapping[str, Facts | None], check: Callable[[], None] = lambda: 
                 keep(DOCUMENT, path, project.document(path, written), written.line)
     rows = tuple(
         sorted(
-            (Link(kind, source, target, line) for (kind, source, target), line in found.items()),
+            (Link(*ends, *proof) for ends, proof in found.items()),
             key=lambda row: (row[1], row[3], row[2], row[0]),
         )
     )

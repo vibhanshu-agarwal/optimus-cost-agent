@@ -172,14 +172,15 @@ JAVA = {
     f"{J}/c/Rate.java": "package com.acme.c;\nclass Rate { }\n",
     f"{J}/a/Rate.java": "package com.acme.a;\npublic class Rate { }\n",
     "old/src/main/java/com/acme/z/Twin.java": "package com.acme.z;\nclass Twin { }\n",
+    "core/generated/com/acme/g/Gen.java": "package com.acme.g;\nclass Gen { }\n",
 }
 TWINS = {**JAVA, "new/src/main/java/com/acme/z/Twin.java": "package com.acme.z;\nclass Twin { }\n"}
 PYTHON = {
     "src/shop/__init__.py": "",
     "src/shop/cart.py": "",
-    "lib/tool/__init__.py": "",
-    "src/web.py": "",
-    "web.py": "",
+    "lib/tool/__init__.py": "use = 1\n",
+    "src/web.py": "def run(): ...\n",
+    "web.py": "def run(): ...\n",
     "bare/one.py": "",
     "bare/two.py": "",
 }
@@ -201,9 +202,12 @@ PYTHON = {
         (f"{J}/b/U.java", "import com.acme.a.*;\nimport org.other.Rate;\nclass U { Rate r; }", IMPORT, 0, set()),
         (f"{J}/c/U.java", "import com.acme.a.*;\nclass U { Rate r; }", IMPORT, 0, set()),  # its own package's type wins
         (f"{J}/b/U.java", "import java.util.List;\nimport java.util.*;\nclass U { List l; Map m; }", IMPORT, 0, set()),
-        ("src/x.py", "import web\n", IMPORT, 1, set()),  # in the root and in src
-        ("src/x.py", "import tool\n", IMPORT, 1, set()),  # a package in an unusual folder
-        ("bare/x.py", "from .one import y\n", IMPORT, 1, set()),  # no package chain
+        (f"{J}/b/U.java", "import com.acme.g.Gen;\nclass U { }", IMPORT, 1, {"core/generated/com/acme/g/Gen.java"}),  # an unusual folder
+        ("src/x.py", "import web\n", IMPORT, 1, {"web.py", "src/web.py"}),  # in the root and in src
+        ("src/x.py", "import tool\n", IMPORT, 1, {"lib/tool/__init__.py"}),  # a package in an unusual folder
+        ("src/x.py", "from tool import gone\n", IMPORT, 1, {"lib/tool/__init__.py"}),
+        ("bare/x.py", "from .one import y\n", IMPORT, 1, {"bare/one.py"}),  # no package chain
+        ("bare/x.py", "from . import two\n", IMPORT, 1, {"bare/two.py"}),
         ("src/x.py", "import os, shop.gone\nfrom shop import nothing\n", IMPORT, 0, set()),
         (
             "docs/n.md",
@@ -212,7 +216,15 @@ PYTHON = {
             2,
             {"web.py", "src/web.py", "old/src/main/java/com/acme/z/Twin.java", "new/src/main/java/com/acme/z/Twin.java"},
         ),
-        ("docs/n.md", "See [the cart](../src/shop/cart.py#L99).", DOCUMENT, 1, set()),
+        ("docs/n.md", "See [the cart](../src/shop/cart.py#L99).", DOCUMENT, 1, {"src/shop/cart.py"}),
+        ("docs/n.md", "See web.run.", DOCUMENT, 1, {"web.py", "src/web.py"}),
+        ("docs/n.md", "See tool.use, tool.gone and lib.gone.", DOCUMENT, 1, {"lib/tool/__init__.py"}),
+        ("docs/n.md", "See cart.py.", DOCUMENT, 1, {"src/shop/cart.py"}),  # a file's name is no path
+        ("docs/n.md", "See Twin.java.", DOCUMENT, 1, set(TWINS) - set(JAVA) | {"old/src/main/java/com/acme/z/Twin.java"}),
+        ("docs/n.md", "See shop/cart.py.", DOCUMENT, 1, {"src/shop/cart.py"}),  # the end of its path
+        ("docs/n.md", "See [it](gone/cart.py).", DOCUMENT, 1, {"src/shop/cart.py"}),  # no other file has that name
+        ("docs/n.md", "See gone/Twin.java and [it](gone/__init__.py).", DOCUMENT, 0, set()),  # several do
+        ("docs/n.md", "See src/tool/ and tool/.", DOCUMENT, 1, {"lib/tool"}),
         ("docs/n.md", "See [the site](https://example.invalid/a), `os.path` and [gone](gone.md).", DOCUMENT, 0, set()),
     ],
 )
@@ -223,6 +235,14 @@ def test_a_reference_to_the_project_that_cannot_be_tied_to_one_file_is_counted(
     found = _links({**TWINS, **PYTHON, path: package + text})
     assert found.open.get((kind, path), 0) == open_
     assert {target for one, target in found.unsure if one == kind} == unsure
+
+
+def test_a_type_that_a_broken_file_may_declare_too_is_in_doubt_where_it_is_declared() -> None:
+    user = "package com.acme.b;\nimport com.acme.a.Circle;\nclass User { }\n"
+    shapes = "package com.acme.a;\nclass Circle { }\nclass Square { }\n"
+    found = _links({f"{J}/a/Shapes.java": shapes, "other/Circle.java": "class Circle {{{", f"{J}/b/User.java": user})
+    assert found.all == ()
+    assert found.open == {(IMPORT, f"{J}/b/User.java"): 1} and found.unsure == {(IMPORT, f"{J}/a/Shapes.java"): 1}
 
 
 PEERS = {
@@ -488,7 +508,10 @@ class Folder:
             data = (self.root / path).read_bytes()
         except OSError:
             return None
-        return data if path not in self.refused and len(data) <= max_bytes else None
+        return data if path not in self.refused and len(data) <= max_bytes and b"\0" not in data else None
+
+    def admits(self, path: str) -> bool:
+        return path not in self.refused and (self.root / path).is_file()
 
     def head(self) -> str:
         return _git(self.root, "rev-parse", "HEAD")
@@ -680,9 +703,148 @@ def test_a_page_does_not_say_none_where_it_could_not_tell(tmp_path: Path) -> Non
         for target in (f"{one}/Twin.java", one):
             page = project.lookup(target)
             assert not {"imported by", "used by", "tests", "documents"} & set(page.nothing)
-            assert "Not shown: 2 references" in page.text and "could mean" in page.text
+            assert "Not shown: 2 references that may mean" in page.text
         assert "names" not in project.lookup("docs/n.md").nothing
         assert "Not shown: 1 reference in docs/n.md" in project.lookup("docs/n.md").text
+
+
+@contextmanager
+def _plain(root: Path, files: Mapping[str, str], **limits: Any) -> Iterator[ProjectMap]:
+    """The map of a folder outside Git."""
+    _write(root, files)
+    folder = Folder(root)
+    folder.head = lambda: ""  # type: ignore[method-assign]
+    with _map(folder, **limits) as project:
+        yield project
+
+
+def test_a_file_named_only_by_its_name_is_not_said_to_go_unnamed(tmp_path: Path) -> None:
+    record = "# ADR-001: One\n\n**Status:** Accepted.\n\nWe keep cart.py.\n"
+    with _plain(tmp_path, {"src/shop/cart.py": "x = 1\n", "src/shop/order.py": "x = 1\n", "docs/ADR-001-one.md": record}) as project:
+        page = project.lookup("src/shop/cart.py")
+        assert not {"documents", "decisions"} & set(page.nothing) and page.rows == ()
+        assert "Not shown: 1 reference that may mean this file." in page.text
+        assert "documents" not in project.lookup("src/shop").nothing
+        assert {"documents", "decisions"} <= set(project.lookup("src/shop/order.py").nothing)
+
+
+def test_the_end_of_a_path_may_mean_only_what_ends_with_it(tmp_path: Path) -> None:
+    files = {
+        "src/shop/cart.py": "x = 1\n",
+        "src/workshop/cart.py": "x = 1\n",
+        "src/lib/tool/run.py": "x = 1\n",
+        "docs/notes.md": "# Notes\n\nnotes.md speaks of ../shop/cart.py and the folder tool/.\n",
+    }
+    with _plain(tmp_path, files) as project:
+        said = {
+            target
+            for target in ("src/shop/cart.py", "src/workshop/cart.py", "docs/notes.md", "src/lib/tool", "src/workshop")
+            if "documents" in project.lookup(target).nothing
+        }
+        assert said == {"src/workshop/cart.py", "docs/notes.md", "src/workshop"}
+
+
+def test_a_packages_own_file_is_not_said_to_go_unimported_where_its_modules_are(tmp_path: Path) -> None:
+    files = {
+        "pkg/__init__.py": "x = 1\n",
+        "pkg/mod.py": "y = 1\n",
+        "pkg/sub/__init__.py": "z = 1\n",
+        "pkg/sub/deep.py": "w = 1\n",
+        "idle/__init__.py": "x = 1\n",
+        "idle/mod.py": "y = 1\n",
+        "idle/peer.py": "import idle.mod\n",
+        "far/__init__.py": "x = 1\n",
+        "far/sub/__init__.py": "z = 1\n",
+        "far/sub/deep.py": "w = 1\n",
+        "app.py": "from pkg.sub.deep import w\n",
+        "tests/test_mod.py": "import pkg.mod\nimport far.sub.deep\n",
+    }
+    with _plain(tmp_path, files) as project:
+        page = project.lookup("pkg/__init__.py")
+        assert not {"imported by", "tests"} & set(page.nothing)
+        assert "Files under pkg are imported, which runs pkg/__init__.py too. That is not listed." in page.text
+        folder = project.lookup("pkg")
+        assert "used by" not in folder.nothing and "Files under pkg are imported" in folder.text
+        assert "tests" not in project.lookup("pkg").nothing and "tests" in project.lookup("pkg/sub/__init__.py").nothing
+        assert set(project.lookup("far").nothing) & {"tests", "used by"} == {"used by"}
+        for target in ("idle/__init__.py", "idle"):
+            page = project.lookup(target)
+            assert {"tests", "used by" if target == "idle" else "imported by"} <= set(page.nothing) and "which runs" not in page.text
+
+
+def test_a_file_that_could_not_be_read_leaves_open_who_uses_it_and_what_its_folder_needs(tmp_path: Path) -> None:
+    broken, large = f"{J}/a/Broken.java", "big/large.py"
+    files = {
+        broken: "package com.acme.a;\nclass Broken {{{\n",
+        f"{J}/a/Fine.java": "package com.acme.a;\nclass Fine { }\n",
+        f"{J}/a/User.java": "package com.acme.a;\nclass User { Broken b; }\n",
+        "small.py": "x = 1\n",
+        large: "import small\n" + "y = 1\n" * 100,
+    }
+    with _plain(tmp_path, files, file=300) as project:
+        for target in (broken, f"{J}/a"):
+            page = project.lookup(target)
+            assert not {"imported by", "used by", "tests", "imports", "relies on"} & set(page.nothing), target
+        assert f"{broken} was not parsed, so what it imports and who uses it is not known." in project.lookup(broken).text
+        assert f"Not parsed: {broken}, so rows may be missing." in project.lookup(f"{J}/a").text
+        assert {"imported by", "tests"} <= set(project.lookup(large).nothing)  # a Python file goes by its path
+        folder = project.lookup("big")
+        assert "relies on" not in folder.nothing and "Not parsed: big/large.py, so" in folder.text
+
+
+def test_a_page_says_what_it_looked_for(tmp_path: Path) -> None:
+    files = {
+        "src/one/a.py": "x = 1\n",
+        "src/one/test_a.py": "import two.b\n",
+        "src/two/__init__.py": "y = 1\n",
+        "src/two/b.py": "y = 1\n",
+        f"{J}/a/Fine.java": "package com.acme.a;\nclass Fine { }\n",
+        f"{J}/a/Other.java": "package com.acme.a;\nclass Other { }\n",
+        f"{JT}/a/TestOther.java": "package com.acme.a;\nclass TestOther { Other o; }\n",
+        f"{J}/c/Lone.java": "package com.acme.c;\nclass Lone { }\n",
+    }
+    with _plain(tmp_path, files) as project:
+        python = project.lookup("src/one/a.py").text
+        assert "No test that imports src/one/a.py was found in the project's 1 Python test file." in python
+        assert "Not read: names in strings, full type names in Java code and web addresses." in python
+        java = project.lookup(f"{J}/a/Fine.java").text
+        assert f"No test that imports {J}/a/Fine.java, or names it in its own package, was found in the project's 1 Java test file." in java
+        assert "No import of a file outside it was found in src/one, tests aside." in project.lookup("src/one").text
+        assert "No test that imports a file of src/one was found." in project.lookup("src/one").text
+        assert "No import of a file outside it was found in src/two.\n" in project.lookup("src/two").text
+        assert f"No test that imports a file of {J}/c, or names it in its own package, was found." in project.lookup(f"{J}/c").text
+
+
+def test_a_file_the_map_never_reads_still_has_its_page_and_its_rows(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/paper.pdf").write_bytes(b"%PDF\0\0")
+    (tmp_path / "docs/large.txt").write_bytes(b"x" * 400)
+    with _plain(tmp_path, {"docs/n.md": "See [it](paper.pdf) and [that](large.txt).\n"}, file=300, proof_bytes=300) as project:
+        folder = project._workspace
+        for name in ("docs/paper.pdf", "docs/large.txt"):
+            page = project.lookup(name)
+            assert (page.state, page.withheld, _found(page, "document")) == ("ready", 0, [("docs/n.md", name, 1)])
+        assert len(_found(project.lookup("docs/n.md"), "document")) == 2
+        assert isinstance(folder, Folder) and folder.reads.count("docs/paper.pdf") == 0
+        folder.refused.add("docs/paper.pdf")
+        assert project.lookup("docs/paper.pdf").state == "unknown"
+        page = project.lookup("docs/n.md")
+        assert (page.withheld, _found(page, "document")) == (1, [("docs/n.md", "docs/large.txt", 1)])
+
+
+def test_a_file_named_as_the_source_folder_has_a_page(tmp_path: Path) -> None:
+    with _plain(tmp_path, {"src.py": "x = 1\n"}) as project:
+        assert project.lookup("src.py").text.startswith("src.py: a saved Python file in the project folder, module src\n")
+
+
+def test_a_name_that_cannot_be_printed_is_counted_as_not_read(tmp_path: Path) -> None:
+    _write(tmp_path, {"a.py": "x = 1\n"})
+    folder = Folder(tmp_path)
+    folder.head = lambda: ""  # type: ignore[method-assign]
+    listed = folder.names
+    folder.names = lambda check: [*listed(check), "bad\x07name.py"]  # type: ignore[method-assign]
+    with _map(folder) as project:
+        assert "; 1 file could not be read" in project.lookup("a.py").text
 
 
 def test_a_project_inside_a_repository_has_pages_for_its_own_part(tmp_path: Path) -> None:
@@ -784,6 +946,18 @@ def test_freshness_a_folder_that_is_gone_is_no_longer_linked(shop: tuple[Folder,
         assert _found(project.lookup("docs/note.md"), "document") == [("docs/note.md", "src/idle", 1)]
         shutil.rmtree(folder.root / "src/idle")
         assert _found(project.lookup("docs/note.md"), "document") == []
+
+
+@pytest.mark.parametrize("own", ["", None])
+def test_freshness_a_submodules_row_rests_on_what_its_package_binds(tmp_path: Path, own: str | None) -> None:
+    files = {"shop/cart.py": "x = 1\n", "web.py": "from shop import cart\n"} | ({} if own is None else {"shop/__init__.py": own})
+    with _plain(tmp_path, files) as project:
+        page = project.lookup("shop/cart.py")
+        assert _found(page, "imports") == [("web.py", "shop/cart.py", 1)]
+        assert page.rows[0].also == ("shop/__init__.py",)
+        _write(tmp_path, {"shop/__init__.py": "cart = 1\n"})  # now the name means this
+        page = project.lookup("shop/cart.py")
+        assert (_found(page, "imports"), page.withheld) == ([], 1)
 
 
 def test_freshness_a_changed_file_is_not_said_to_import_nothing(shop: tuple[Folder, ProjectMap]) -> None:
@@ -1330,6 +1504,40 @@ def test_every_row_a_page_shows_counts_as_shown_in_the_free_comparison(shop: tup
                 assert shown(fact, [Call("RELATED", target, page.text)], ""), (target, row)
                 seen.add(relation)
     assert seen >= {"imports", "tests", "depends", "names", "commit", "member", "status", "replaces", "refers"}
+
+
+def test_every_absence_a_page_states_counts_as_shown_in_the_free_comparison(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(
+        folder.root, {f"{J}/a/Fine.java": "package com.acme.a;\nclass Fine { }\n", "docs/decisions/ADR-004-none.md": "# ADR-004: None\n"}
+    )
+    project.request_refresh()
+    assert project.wait(30)
+    file = {
+        "imports": ("structure", "imports"),
+        "imported by": ("reverse", "imports"),
+        "tests": ("reverse", "tests"),
+        "documents": ("history", "names"),
+        "commits": ("history", "commit"),
+    }
+    folder_ = {"relies on": ("relies-on", "depends"), "used by": ("used-by", "depends"), "tests": ("used-by", "tests")}
+    record = {label: ("history", label) for label in ("status", "replaces")} | {"commits that name it": ("history", "refers")}
+    seen = set()
+    for target, asks, name in (
+        ("src/idle/alone.py", file, "src/idle/alone.py"),
+        (f"{J}/a/Fine.java", file, f"{J}/a/Fine.java"),
+        ("src/idle", folder_, "src/idle"),
+        (f"{J}/a", folder_, f"{J}/a"),
+        ("docs/decisions/ADR-004-none.md", record, "ADR-004"),
+    ):
+        page = project.lookup(target)
+        for label in set(page.nothing) & asks.keys():
+            side, relation = asks[label]
+            end = f"{name} {side}" if asks is folder_ else name
+            fact = Fact("none", relation, end, "", (), (), "", ())
+            assert shown(fact, [Call("RELATED", target, page.text)], "", side), (target, label)
+            seen.add((target.endswith(".java") or "/java/" in target, label))
+    assert {label for _java, label in seen} == file.keys() | folder_.keys() | record.keys() and (True, "tests") in seen
 
 
 def _facts(row: Row) -> list[tuple[str, str, str]]:
