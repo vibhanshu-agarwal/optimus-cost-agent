@@ -18,9 +18,10 @@ import pytest
 from context_engine.context_pack import assemble_pack
 from context_engine.retrieval import Hit, Ranked
 from tools.plan12_memory import m7_map, m7_map_scale
-from tools.plan12_memory.m7_map_compare import Arms, arms
-from tools.plan12_memory.m7_map_keys import Project, check_keys, draw, load_keys, lot, open_project
+from tools.plan12_memory.m7_map_compare import Arms, Call, arms
+from tools.plan12_memory.m7_map_keys import Fact, Line, Project, check_keys, draw, load_keys, lot, open_project
 from tools.plan12_memory.m7_map_score import Outcome, Part, families, judge, pack_parts, tool_parts
+from tools.plan12_memory.m7_map_shown import named, shown
 
 
 def _name(pattern: str, first: str, second: str = "0", third: str = "0") -> str:
@@ -696,3 +697,89 @@ def test_the_stand_in_parses_until_it_is_told_to_stop(tmp_path: Path) -> None:
     assert done >= 4  # more than once round
     time.sleep(0.05)
     assert parsed() == done
+
+
+# --- whether an arm showed a fact -------------------------------------------------------------------------------------------------------
+
+HASH = "4c04818d" * 5
+
+
+def _asked(relation: str, start: str, end: str, *proof: Line, also: tuple[str, ...] = (), aliases: tuple[str, ...] = ()) -> Fact:
+    return Fact(relation, start, end, "from", aliases, also, "", proof)
+
+
+@pytest.mark.parametrize(
+    ("line", "relation", "start", "end"),
+    [
+        ("src/a/x.py imports src/b/y.py (line 3), src/b/z.py (line 4)", "imports", "src/a/x.py", "src/b/z.py"),
+        ("src/b/y.py is imported by src/a/w.py:1, src/a/x.py:2", "imports", "src/a/x.py", "src/b/y.py"),
+        ("src/b/y.py is imported by the tests tests/test_y.py:2", "tests", "tests/test_y.py", "src/b/y.py"),
+        ("p/Two.java names, as same-package candidates, p/One.java (line 9)", "imports", "p/Two.java", "p/One.java"),
+        ("p/One.java is named, as a same-package candidate, by the tests p/TestOne.java:7", "tests", "p/TestOne.java", "p/One.java"),
+        ("src/a relies on src/b/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),
+        ("src/b is used by src/a/x.py:3 (imports y.py)", "depends", "src/a", "src/b"),
+        ("src/a/x.py imports src/b/y.py (line 3)", "depends", "src/a", "src/b"),
+        ('src/b/y.py is named in docs/guide.md:3 under "Use"', "names", "docs/guide.md", "src/b/y.py"),
+        ("docs/guide.md names src/b/y.py (line 3)", "names", "docs/guide.md", "src/b/y.py"),
+        ("docs/guide.md names docs/decisions/ADR-001-carts.md (line 3)", "names", "docs/guide.md", "ADR-001"),
+        ("docs/guide.md mentions #12 (line 4), Plan 12.3 (line 9)", "refers", "docs/guide.md", "Plan 12.3"),
+        (f"{HASH} 2023-10-02 Trim the principal (#12)", "refers", HASH, "#12"),
+        ('docs/decisions/README.md:4 lists the status of ADR-001 as "**Accepted** 2026-01-02"', "status", "ADR-001", "accepted"),
+        ('ADR-002 replaces ADR-001, wholly or in part: "replaces 001" (docs/decisions/README.md:5)', "replaces", "ADR-002", "ADR-001"),
+        (f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Trim", "commit", HASH, "src/a/x.py"),
+        ("src/a holds src/a/x.py", "member", "src/a/x.py", "src/a"),
+        ("No test that imports or names src/a/x.py was found in the project's 9 Python test files.", "none", "tests", "src/a/x.py"),
+        ("No statement that ADR-001 replaces a decision or is replaced was found.", "none", "replaces", "ADR-001"),
+    ],
+)
+def test_a_line_that_names_both_ends_and_the_relation_shows_a_fact(line: str, relation: str, start: str, end: str) -> None:
+    assert shown(_asked(relation, start, end), [Call("RELATED", "", line)], "")
+
+
+@pytest.mark.parametrize(
+    ("line", "relation", "start", "end"),
+    [
+        ("src/b/y.py imports src/a/x.py (line 3)", "imports", "src/a/x.py", "src/b/y.py"),  # the other way round
+        ("src/b/y.py is imported by src/a/x.py.old:2", "imports", "src/a/x.py", "src/b/y.py"),  # another file
+        ("src/b/y.py is imported by lib/src/a/x.py:2", "imports", "src/a/x.py", "src/b/y.py"),
+        ("src/a relies on src/b/deep/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),  # a folder below it
+        ("src/a relies on src/bb/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),
+        ("docs/guide.md names src/b/y.py (line 3)", "imports", "docs/guide.md", "src/b/y.py"),  # another relation
+        ("docs/guide.md mentions #123 (line 4)", "refers", "docs/guide.md", "#12"),
+        ("4c0481 2023-10-02 Trim the principal (#12)", "refers", HASH, "#12"),  # six characters
+        ("Commits that changed files of src/a, newest first:\n" + HASH + " 2023-10-02 Trim", "commit", HASH, "src/a/x.py"),
+        ('docs/decisions/README.md:4 lists the status of ADR-001 as "Proposed"', "status", "ADR-001", "Accepted"),
+        ("ADR-002 replaces ADR-001, wholly or in part", "replaces", "ADR-001", "ADR-002"),
+        ("No test that imports or names src/a/x.pyi was found", "none", "tests", "src/a/x.py"),
+        ("No document that names src/a/x.py was found in the project's 9 Markdown files.", "none", "tests", "src/a/x.py"),
+        ("", "none", "tests", "src/a/x.py"),  # silence says nothing
+    ],
+)
+def test_a_line_that_says_something_else_does_not_show_a_fact(line: str, relation: str, start: str, end: str) -> None:
+    assert not shown(_asked(relation, start, end), [Call("RELATED", "", line)], "")
+
+
+def test_a_commit_block_ends_with_its_last_commit() -> None:
+    text = f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Trim\nNo document that names src/a/x.py was found.\n{COMMITS[0]} 2023-10-01 Other"
+    assert shown(_asked("commit", HASH[:40], "src/a/x.py"), [Call("RELATED", "", text)], "")
+    assert not shown(_asked("commit", COMMITS[0], "src/a/x.py"), [Call("RELATED", "", text)], "")
+    assert shown(_asked("commit", COMMITS[1], "src/a/x.py", also=(HASH,)), [Call("RELATED", "", text)], "")  # a commit inside the merge
+
+
+@pytest.mark.parametrize("arm", ["pack", "tool"])
+def test_a_rendered_proof_shows_a_fact_in_either_arm(arm: str) -> None:
+    long = "import shop.cart  # " + "x" * 300
+    fact = _asked("imports", "src/a/x.py", "src/b/y.py", Line("src/a/x.py", 2, long))
+    for text, expected in ((long, True), (long[:200], True), (long[:199], False), ("import other", False)):
+        pack = f"--- src/a/x.py:1-2 ---\nimport os\n{text}"
+        calls = [Call("SEARCH", '"shop.cart"', f"src/a/x.py:2: {text}")]
+        assert shown(fact, calls if arm == "tool" else [], pack if arm == "pack" else "") is expected, text
+    assert not shown(fact, [Call("SEARCH", '"shop.cart"', f"src/a/x.py:3: {long}")], "")  # another line
+
+
+def test_a_fact_is_named_wherever_its_answer_stands() -> None:
+    fact = _asked("imports", "src/a/x.py", "src/b/y.py", aliases=("x.py", "a.x"))
+    assert named(fact, [Call("LIST", "src/a", "src/a/X.PY")], "")
+    assert named(fact, [], "see a.x")
+    assert not named(fact, [Call("LIST", "src/b", "src/b/y.py")], "")
+    assert not named(_asked("none", "tests", "src/a/x.py"), [Call("LIST", "src/a", "src/a/x.py")], "")

@@ -1,0 +1,1283 @@
+"""The project map: one page of checked links around a file or a folder (Plan 12.23).
+
+A background thread reads every admitted file's facts (`project_facts`) and the local Git history, keeps them in memory and publishes one
+whole map at a time. A lookup picks a page's rows from it, then looks again at every folder and at each file behind a row, through fresh
+rules and inside a fixed time. What changed, is no longer admitted or was not checked in time is left out and counted.
+"""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+import traceback
+from bisect import bisect_right
+from collections import Counter, defaultdict, deque
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
+from posixpath import join, normpath
+from typing import Any, Final, NamedTuple, Protocol
+
+from context_engine.project_facts import (
+    DECISION,
+    DOCUMENT,
+    IMPORT,
+    LANGUAGES,
+    MARKDOWN,
+    PACKAGE,
+    Delivered,
+    Facts,
+    Link,
+    Links,
+    Replaced,
+    State,
+    folder,
+    is_test,
+    link,
+    read_facts,
+)
+
+THREAD: Final = "optimus-project-map"
+_LOG = logging.getLogger(__name__)
+_BUILDS: Final = ("pom.xml", "build.gradle", "build.gradle.kts")
+_LINE_BYTES: Final = 1500  # where a line that lists several files starts again, with what it is about
+_MEMBERS: Final = 12  # a folder page's own files; LIST names the rest
+_NOTES: Final = 700  # kept free on a page for what the checks leave to say
+_RACE: Final = 50_000_000  # ns before a scan in which a folder's change may not have been listed yet
+
+
+@dataclass(frozen=True)
+class Limits:
+    files: int = 50_000
+    folders: int = 12_000
+    links: int = 400_000
+    text: int = 512 << 20
+    file: int = 2 << 20
+    build_seconds: float = 600.0
+    refresh_seconds: float = 60.0
+    commits: int = 2_000
+    history_bytes: int = 16 << 20
+    history_seconds: float = 180.0
+    nodes: int = 64
+    candidates: int = 256
+    reads: int = 48
+    proof_bytes: int = 8 << 20
+    page_bytes: int = 8 << 10
+    lookup_seconds: float = 0.25
+    age_seconds: float = 60.0
+
+
+LIMITS: Final = Limits()
+_NODES: Final = LIMITS.nodes  # more rows of one group could never be shown
+
+
+class Reader(Protocol):
+    """The host's file rules as they are now. Several threads may read at once."""
+
+    def names(self, check: Callable[[], None]) -> Sequence[str]:
+        """Every admitted file. ``check`` runs often and may raise to stop."""
+
+    def read(self, path: str, max_bytes: int) -> bytes | None:
+        """An admitted text file's bytes, or None where it is refused, larger, or changed while it was read."""
+
+
+class Workspace(Protocol):
+    def place(self, path: str) -> str:
+        """Where the operating system finds a file or folder of the project; "" is the project's own folder."""
+
+    def reader(self) -> Reader: ...
+
+    def head(self) -> str:
+        """The commit HEAD names, or "" outside Git."""
+
+    def unsaved(self) -> Collection[str]:
+        """Files with edits the editor has not saved."""
+
+
+class Row(NamedTuple):
+    """One thing a page says, and what proves it."""
+
+    kind: str
+    source: str
+    target: str
+    path: str = ""  # the file whose line proves it; "" for a commit
+    line: int = 0
+    words: str = ""
+    also: tuple[str, ...] = ()  # other files it rests on
+
+
+@dataclass(frozen=True)
+class Page:
+    state: str  # ready, building, unavailable, unknown, cancelled
+    text: str
+    rows: tuple[Row, ...] = ()
+    nothing: tuple[str, ...] = ()  # what was searched for and not found
+    withheld: int = 0
+    omitted: int = 0
+    late: bool = False
+
+
+class _File(NamedTuple):
+    size: int
+    changed: int
+    digest: bytes  # b"" for a file whose kind is not read
+    facts: Facts | None
+
+
+class _Folder(NamedTuple):
+    place: str
+    changed: int
+    names: frozenset[str]
+
+
+class _Commit(NamedTuple):
+    id: str
+    date: str
+    subject: str
+
+
+@dataclass(frozen=True)
+class _History:
+    head: str
+    whole: bool  # nothing went wrong, though a limit may have ended it
+    reach: str  # how far back it goes, in words
+    commits: tuple[_Commit, ...] = ()
+    paths: Mapping[str, tuple[int, ...]] = field(default_factory=dict)  # newest first
+    names: Mapping[str, tuple[int, ...]] = field(default_factory=dict)  # by the decision a subject names
+
+
+@dataclass(frozen=True)
+class _Records:
+    ids: Mapping[str, str]  # each decision record's ID, or ""
+    owner: Mapping[str, str]  # the one record of an ID
+    states: Mapping[str, tuple[tuple[str, State], ...]]  # by record: where it is said, tables first
+    replaced: Mapping[str, tuple[tuple[str, str, str, Replaced], ...]]  # by record: where, newer, older
+
+
+@dataclass(frozen=True)
+class _Map:
+    at: str
+    head: str
+    files: Mapping[str, _File]
+    folders: Mapping[str, _Folder]
+    links: Links
+    packages: Mapping[str, tuple[str, ...]]
+    records: _Records
+    read: Mapping[str, int]  # files read, by language
+    tests: Mapping[str, int]
+    large: int
+    limit: int  # what a file may hold to be read
+    missed: int  # refused for what they hold, or gone or changed as the scan reached them
+    history: _History | None = None  # None while it is being read
+    delivered: Mapping[str, tuple[tuple[str, Delivered, str], ...]] = field(default_factory=dict)
+
+
+class _Item(NamedTuple):
+    """A row, how it reads, and what must still hold for it to be shown."""
+
+    row: Row
+    lead: str  # rows with one lead share a line, or the list under it
+    piece: str
+    same: tuple[str, ...] = ()  # files that must read as they did in the scan
+    there: tuple[str, ...] = ()  # files and folders that must still be there and shared
+    doubt: str = ""  # a new file of this name could be what was meant
+    package: str = ""  # a Java package none of whose files may have changed
+    commit: bool = False  # it holds only while HEAD has not moved
+
+
+@dataclass(frozen=True)
+class _Group:
+    label: str
+    items: tuple[_Item, ...] = ()
+    total: int = 0
+    unit: str = "file"
+    none: str = ""  # what to say when there is nothing
+    own: bool = False  # that rests on the page's own file
+    commits: bool = False  # that rests on the history
+    listed: bool = False  # one piece to a line
+    last: bool = False  # it takes only the room others leave
+
+
+@dataclass(frozen=True)
+class _New:
+    """What came or went in the project's folders since the scan."""
+
+    names: frozenset[str] = frozenset()  # what new files and folders are called, as an import would
+    folders: frozenset[str] = frozenset()  # where they are
+    gone: frozenset[str] = frozenset()
+
+
+class _Stopped(Exception):
+    pass
+
+
+class _Refused(Exception):
+    """Why there is no map, in words for the person."""
+
+
+def _count(number: int, unit: str) -> str:
+    return f"{number:,} {unit}{'' if number == 1 else 'es' if unit.endswith('s') else 's'}"
+
+
+def _said(text: str, most: int) -> str:
+    """Words from the project, on one line and without anything that could change how the line reads."""
+    text = " ".join("".join(char if char.isprintable() else " " for char in text).split())
+    return text if len(text) <= most else f"{text[: most - 1].rstrip()}…"
+
+
+def _groups(items: Iterable[tuple[str, int]]) -> dict[str, tuple[int, ...]]:
+    found: dict[str, list[int]] = defaultdict(list)
+    for name, number in items:
+        found[name].append(number)
+    return {name: tuple(numbers) for name, numbers in found.items()}
+
+
+@functools.cache
+def _working_git() -> str | None:
+    """On Windows the Git on PATH may be a launcher: killing it leaves the Git it started running, with the pipe still open."""
+    git = shutil.which("git")
+    if git is None or os.name != "nt":
+        return git
+    try:
+        said = subprocess.run([git, "--exec-path"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
+    except OSError, subprocess.TimeoutExpired:
+        return git
+    return shutil.which("git", path=said.stdout.decode("utf-8", "replace").strip()) or git
+
+
+def git_command(folder: str, *args: str) -> list[str]:
+    """One Git command on this folder that takes no lock and follows no replaced object; [] without Git."""
+    git = _working_git()
+    settings = ("--no-optional-locks", "--no-replace-objects", "-c", "core.longpaths=true", "-c", "log.showRoot=true")
+    return [git, *settings, "-C", folder, *args] if git else []
+
+
+def history_arguments(head: str, commits: int) -> tuple[str, ...]:
+    """The last commits on the way to this one, newest first, and one more to tell whether there are others."""
+    shape = ("--first-parent", "-m", "--no-renames", "--name-status", "-z", "--relative", "--format=%x01%H%x02%P%x02%cI%x02%s")
+    return ("log", *shape, "-n", str(commits + 1), "--end-of-options", head)
+
+
+def _history(head: str, data: bytes, whole: bool, shallow: bool, limit: int) -> _History:
+    """Read `git log --name-status -z`: a header, then a status and a path for each file. A cut listing loses its last commit."""
+    commits: list[_Commit] = []
+    touched: list[tuple[str, int]] = []
+    named: list[tuple[str, int]] = []
+    kept = True
+    tokens = iter(data.decode("utf-8", "replace").split("\0"))
+    for token in tokens:
+        token = token.lstrip("\n")
+        if token.startswith("\x01"):
+            fields = token[1:].split("\x02", 3)
+            if len(fields) < 4:
+                break
+            kept = bool(fields[1]) or not shallow  # a shallow clone's oldest commit seems to add every file
+            commits.append(_Commit(fields[0], fields[2][:10], fields[3]))
+            named += [(name, len(commits) - 1) for name in dict.fromkeys(DECISION.findall(fields[3]))]
+        elif token and commits:
+            path = next(tokens, "")
+            if kept and path:
+                touched.append((path, len(commits) - 1))
+    if not whole and commits:
+        last = len(commits) - 1
+        commits.pop()
+        touched, named = ([one for one in some if one[1] < last] for some in (touched, named))
+    if len(commits) > limit:
+        touched, named = ([one for one in some if one[1] < limit] for some in (touched, named))
+    more = len(commits) > limit or shallow or not whole
+    del commits[limit:]
+    if commits and not touched and not shallow:
+        return _History(head, whole, "the repository around this folder does not hold it")
+    if not commits:
+        reach = "no commit could be read"
+    elif more:
+        reach = f"the latest {_count(len(commits), 'commit')}, back to {commits[-1].date}; older ones were not read"
+    else:
+        reach = f"all {_count(len(commits), 'commit')}"
+    return _History(head, whole, reach, tuple(commits), _groups(touched), _groups(named))
+
+
+def _records(files: Mapping[str, _File]) -> _Records:
+    pages = {path: one.facts for path, one in files.items() if one.facts is not None and path.endswith(MARKDOWN)}
+
+    def linked(path: str, record: str) -> str:
+        found = normpath(join(folder(path), record))
+        return found if found in pages else ""
+
+    listed: dict[str, list[tuple[str, State]]] = defaultdict(list)
+    ids: dict[str, str] = {}
+    for path, facts in pages.items():
+        for state in facts.states:
+            if state.record and (record := linked(path, state.record)):
+                listed[record].append((path, state))
+                ids[record] = state.name or ids.get(record, "")
+    known = set(ids.values())
+    ids |= {path: facts.name for path, facts in pages.items() if facts.name and path not in ids and facts.name not in known}
+    owners = defaultdict(list)
+    for path, name in ids.items():
+        owners[name].append(path)
+    owner = {name: paths[0] for name, paths in owners.items() if name and len(paths) == 1}
+    states = {path: (*listed.get(path, ()), *((path, state) for state in pages[path].states if not state.record)) for path in ids}
+    replaced: dict[str, list[tuple[str, str, str, Replaced]]] = defaultdict(list)
+    for path, facts in pages.items():
+        for one in facts.replaced:
+            newer, older = (owner.get(name) or linked(path, name) for name in (one.newer, one.older))
+            if newer and older and newer != older:
+                for end in (newer, older):
+                    replaced[end].append((path, ids.get(newer) or newer, ids.get(older) or older, one))
+    return _Records(ids, owner, states, {path: tuple(some) for path, some in replaced.items()})
+
+
+class ProjectMap:
+    """One project folder's map. Every method may be called from any thread; only `lookup` and `wait` take time."""
+
+    def __init__(self, workspace: Workspace, *, limits: Limits = LIMITS, clock: Callable[[], float] = time.monotonic) -> None:
+        self._workspace = workspace
+        self._limits = limits
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._idle = threading.Event()
+        self._idle.set()
+        self._wanted = False
+        self._thread: threading.Thread | None = None
+        self._children: set[subprocess.Popen[bytes]] = set()
+        self._pool = ThreadPoolExecutor(8, thread_name_prefix=f"{THREAD}-check")
+        self._map: _Map | None = None
+        self._refused = ""
+        self._ended: float | None = None
+        self.scans = 0
+
+    # --- the background scan
+
+    def request_refresh(self) -> None:
+        """Scan soon. Requests made while one runs become one more."""
+        with self._lock:
+            if self._stop.is_set():
+                return
+            self._wanted = True
+            if self._thread is None:
+                self._idle.clear()
+                self._thread = threading.Thread(target=self._work, name=THREAD, daemon=True)
+                self._thread.start()
+
+    def wait(self, seconds: float) -> bool:
+        """True once no scan is wanted or running."""
+        return self._idle.wait(seconds)
+
+    def close(self) -> None:
+        self._stop.set()
+        with self._lock:
+            for child in self._children:
+                child.kill()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _work(self) -> None:
+        while True:
+            with self._lock:
+                if not self._wanted or self._stop.is_set():
+                    self._thread = None
+                    self._idle.set()
+                    return
+                self._wanted = False
+            try:
+                self._scan()
+            except _Stopped:
+                pass
+            except _Refused as exc:
+                _LOG.warning("project map: %s", exc)
+                self._refused = str(exc)
+            except Exception as exc:  # the map is optional; the next request tries again
+                # What failed and where; never its words, which may hold a path or a file's text.
+                where = " < ".join(f"{frame.name}:{frame.lineno}" for frame in reversed(traceback.extract_tb(exc.__traceback__)))
+                _LOG.warning("project map: the scan failed: %s %s at %s", type(exc).__name__, getattr(exc, "errno", None) or "", where)
+                self._refused = "the scan failed; the log says why"
+            with self._lock:
+                self.scans += 1
+                self._ended = self._clock()
+
+    def _scan(self) -> None:
+        limits, workspace, before = self._limits, self._workspace, self._map
+        seconds = limits.build_seconds if before is None else limits.refresh_seconds
+        end = time.perf_counter() + seconds
+
+        def check() -> None:
+            if self._stop.is_set():
+                raise _Stopped
+            if time.perf_counter() > end:
+                raise _Refused(f"the scan was stopped after {seconds:g} seconds")
+
+        def too_large(what: str) -> _Refused:
+            self._map = None
+            return _Refused(f"this project is too large for the map ({what})")
+
+        began = time.time_ns() - _RACE
+        head = workspace.head()
+        history = before.history if before is not None and before.history is not None and before.history.whole else None
+        if history is None or history.head != head:
+            history = None if head else _History("", True, "this folder is not in a Git repository")
+        later = self._start_history(head) if history is None else None
+        reader = workspace.reader()
+        names = [name for name in reader.names(check) if name.isprintable()]
+        if len(names) > limits.files:
+            raise too_large(f"{_count(len(names), 'file')}; limit {limits.files:,}")
+        inside: dict[str, set[str]] = {"": set()}
+        for name in names:
+            path = name
+            while path:
+                above, _, last = path.rpartition("/")
+                known = above in inside
+                inside.setdefault(above, set()).add(last)
+                if known:
+                    break
+                path = above
+        if len(inside) > limits.folders:
+            raise too_large(f"{_count(len(inside), 'folder')}; limit {limits.folders:,}")
+        folders = {}
+        for path, admitted in inside.items():
+            check()
+            folders[path] = self._folder(path, admitted, began)
+        found: dict[str, _File] = {}
+        unread: dict[str, os.stat_result] = {}
+        text = 0
+        for name in names:
+            check()
+            try:
+                stat = os.stat(workspace.place(name))
+            except OSError:
+                continue  # gone since it was listed
+            readable = PurePosixPath(name).suffix in LANGUAGES and stat.st_size <= limits.file
+            text += stat.st_size if readable else 0
+            if text > limits.text:
+                raise too_large(f"more than {limits.text:,} bytes of text")
+            old = before.files.get(name) if before is not None else None
+            if old is not None and (old.size, old.changed) == (stat.st_size, stat.st_mtime_ns):
+                found[name] = old
+            elif readable:
+                unread[name] = stat
+            else:
+                found[name] = _File(stat.st_size, stat.st_mtime_ns, b"", None)
+        for name, data in _read(reader, unread, limits.file, check):
+            if data is not None:
+                stat = unread[name]
+                found[name] = _File(stat.st_size, stat.st_mtime_ns, hashlib.sha256(data).digest(), read_facts(name, data))
+        files = {name: found[name] for name in names if name in found}
+        try:
+            links = link({path: one.facts for path, one in files.items()}, check, limits.links)
+        except OverflowError:
+            raise too_large(f"more than {limits.links:,} links") from None
+        packages = defaultdict(list)
+        read, tests = Counter[str](), Counter[str]()
+        large = 0
+        for path, one in files.items():
+            language = LANGUAGES.get(PurePosixPath(path).suffix, "")
+            if one.facts is None:
+                large += bool(language)
+                continue
+            read[language] += 1
+            tests[language] += is_test(path)
+            if one.facts.package:
+                packages[one.facts.package].append(path)
+        check()
+        now = _Map(
+            at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%SZ"),
+            head=head,
+            files=files,
+            folders=folders,
+            links=links,
+            packages={name: tuple(paths) for name, paths in packages.items()},
+            records=_records(files),
+            read=read,
+            tests=tests,
+            large=large,
+            limit=limits.file,
+            missed=len(names) - len(files),
+            history=history,
+        )
+        self._map, self._refused = now, ""
+        if later is not None:
+            now = replace(now, history=later())
+        if head:
+            now = replace(now, delivered=self._delivered(now))
+        if not self._stop.is_set():
+            self._map = now
+
+    def _folder(self, path: str, admitted: Collection[str], began: int) -> _Folder:
+        place = self._workspace.place(path)
+        try:
+            changed = os.stat(place).st_mtime_ns
+            if changed < began:
+                return _Folder(place, changed, frozenset(os.listdir(place)))
+        except OSError:
+            pass
+        return _Folder(place, -1, frozenset(admitted))  # it changed as this scan began, so a lookup lists it again
+
+    # --- Git
+
+    def _git(self, seconds: float, most: int, *args: str) -> tuple[bytes, bool]:
+        """The output of one Git command that only reads, and whether it is whole."""
+        command = git_command(self._workspace.place(""), *args)
+        if not command:
+            return b"", False
+        with self._lock:
+            if self._stop.is_set():
+                return b"", False
+            try:
+                # Never the host's stdin: on Windows a child inheriting a pipe with a read pending blocks until the next ACP message.
+                child = subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                return b"", False
+            self._children.add(child)
+        timer = threading.Timer(seconds, child.kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            assert child.stdout is not None
+            with child.stdout as output:
+                data = output.read(most + 1)
+            if len(data) > most:
+                child.kill()
+            code = child.wait()
+        finally:
+            timer.cancel()
+            with self._lock:
+                self._children.discard(child)
+        return data[:most], len(data) <= most and code == 0
+
+    def _start_history(self, head: str) -> Callable[[], _History]:
+        """Git runs while the files are read. The call that is returned waits for it, no longer than its time."""
+        limits = self._limits
+        found: list[_History] = []
+
+        def run() -> None:
+            shallow = self._git(10.0, 100, "rev-parse", "--is-shallow-repository")[0].strip() == b"true"
+            listing = self._git(limits.history_seconds, limits.history_bytes, *history_arguments(head, limits.commits))
+            found.append(_history(head, *listing, shallow, limits.commits))
+
+        thread = threading.Thread(target=run, name=f"{THREAD}-history", daemon=True)
+        end = time.perf_counter() + limits.history_seconds
+        thread.start()
+
+        def result() -> _History:
+            while thread.is_alive() and time.perf_counter() < end and not self._stop.is_set():
+                thread.join(0.2)
+            return found[0] if found else _History(head, False, "no commit could be read in time")
+
+        return result
+
+    def _delivered(self, now: _Map) -> dict[str, tuple[tuple[str, Delivered, str], ...]]:
+        """The sentences that record a delivery, where the page is in Git and the commit is an ancestor of HEAD."""
+        found: dict[str, list[tuple[str, Delivered, str]]] = defaultdict(list)
+        said = [(path, one) for path, file in now.files.items() if file.facts is not None for one in file.facts.delivered]
+        for path, one in said[: self._limits.nodes]:
+            if one.name in now.records.owner and self._git(10.0, 4096, "ls-files", "--error-unmatch", "-z", "--", f":(literal){path}")[1]:
+                commit, known = self._git(10.0, 100, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{one.commit}^{{commit}}")
+                full = commit.decode("ascii", "replace").strip()
+                if known and self._git(10.0, 100, "merge-base", "--is-ancestor", full, now.head)[1]:
+                    found[one.name].append((path, one, full))
+        return {name: tuple(some) for name, some in found.items()}
+
+    # --- a page
+
+    def lookup(self, target: str, *, cancelled: Callable[[], bool] = lambda: False) -> Page:
+        """The page for one saved file or folder, checked now. It ends within its time, whatever the disk does."""
+        deadline = time.perf_counter() + self._limits.lookup_seconds
+        now, ended = self._map, self._ended
+        if ended is not None and self._clock() - ended > self._limits.age_seconds:
+            self.request_refresh()
+        if now is None and self._refused:
+            return Page("unavailable", f"There is no project map: {self._refused}. Search still works.")
+        if now is None:
+            return Page("building", "The project map is being built. Try again soon.")
+        name = target.removesuffix("/")
+        if name in now.files:
+            head, groups, notes = _file_page(now, name)
+        elif name and name in now.folders:
+            head, groups, notes = _folder_page(now, name)
+        else:
+            return _unknown(target)
+        workspace, size = self._workspace, len(now.folders) // 8 + 1
+        folders, reader = list(now.folders.items()), workspace.reader()
+        chosen = _choose(now, self._limits, name, head, groups)
+        items = [item for some in chosen for item in some]
+        wanted = {path for item in items for path in (*item.same, *item.there) if path in now.files} | ({name} & now.files.keys())
+        states: dict[str, str] = {}
+
+        def read(paths: Sequence[str]) -> None:
+            for path in paths:
+                if time.perf_counter() < deadline:
+                    states[path] = _state(now.files[path], reader, path, self._limits.file)
+
+        paths = sorted(wanted)
+        first = self._pool.submit(read, paths[:1])  # it loads the rules that the others share
+        looks = [self._pool.submit(_new, folders[at : at + size], deadline) for at in range(0, len(folders), size)]
+        _result(first, deadline)
+        some = (len(paths) + 6) // 8 or 1  # neighbours together: they share more rules
+        reads = [self._pool.submit(read, paths[at : at + some]) for at in range(1, len(paths), some)]
+        packages = {item.package: self._pool.submit(_peers, self._workspace, now, item.package, deadline) for item in items if item.package}
+        moved, unsaved = workspace.head() != now.head, workspace.unsaved()
+        for one in reads:
+            _result(one, deadline)
+        checked = {path: "changed" if path in unsaved else states.get(path) for path in paths}  # None where time ran out
+        peers = {package: _result(look, deadline) for package, look in packages.items()}
+        parts = [_result(look, deadline) for look in looks]
+        new = _New(*(frozenset().union(*some) for some in zip(*parts, strict=True))) if None not in parts else None
+        if cancelled():
+            return Page("cancelled", "Cancelled.")
+        if name in now.files and checked[name] == "refused":
+            return _unknown(target)
+
+        def holds(item: _Item) -> bool | None:
+            """None where that was not learned in time."""
+            files = [checked[path] for path in item.same]
+            files += ["same" if checked[path] == "changed" else checked[path] for path in item.there if path in checked]
+            if new is None or None in files or (item.package and peers[item.package] is None):
+                return None
+            if item.package and not (peers[item.package] and new.folders.isdisjoint(folder(path) for path in now.packages[item.package])):
+                return False
+            return (
+                set(files) <= {"same"} and item.doubt not in new.names and new.gone.isdisjoint(item.there) and not (item.commit and moved)
+            )
+
+        verdicts = Counter(holds(item) for item in items)
+        shown = [[item for item in some if holds(item)] for some in chosen]
+        omitted = sum(group.total - len(some) for group, some in zip(groups, chosen, strict=True))
+        nothing = []
+        said = []
+        for group in groups:
+            if group.total or not group.none or (group.commits and moved):
+                continue
+            if group.own and checked[name] != "same":
+                continue
+            if new is None or (new.names and not group.commits):
+                continue
+            nothing.append(group.label)
+            said.append(group.none)
+        notes = [*said, *notes]
+        if new is not None and new.names:
+            notes.append("New files or folders have appeared since the scan, so what is not listed here is not known.")
+        if name in now.files and checked[name] == "changed":
+            notes.append(f"{name} changed since the scan, so what it says itself is not listed.")
+        if moved:
+            notes.append("HEAD has moved since the scan, so commits are not listed.")
+        if verdicts[False]:
+            notes.append(f"{_count(verdicts[False], 'row')} left out: something behind them changed since the scan.")
+        late = new is None or None in checked.values() or verdicts[None] > 0
+        if late:
+            notes.append(f"{_count(verdicts[None], 'row')} left out: not checked in time.")
+        while len((text := _text(head, groups, shown, notes)).encode()) > self._limits.page_bytes and any(shown):
+            max(shown, key=len).pop()
+            omitted += 1
+        rows = tuple(item.row for some in shown for item in some)
+        return Page("ready", text, rows, tuple(nothing), verdicts[False], omitted, late)
+
+
+def _read(reader: Reader, names: Iterable[str], most: int, check: Callable[[], None]) -> Iterator[tuple[str, bytes | None]]:
+    """The files' bytes in order. A few threads read a little ahead: opening a file through the rules takes longer than parsing it."""
+    pool = ThreadPoolExecutor(4, thread_name_prefix=f"{THREAD}-read")
+    ahead: deque[tuple[str, Future[bytes | None]]] = deque()
+
+    def first() -> tuple[str, bytes | None]:
+        name, future = ahead.popleft()
+        while not future.done():
+            check()
+            wait([future], 0.2)
+        return name, future.result()
+
+    try:
+        for name in names:
+            check()
+            ahead.append((name, pool.submit(reader.read, name, most)))
+            if len(ahead) == 16:
+                yield first()
+        while ahead:
+            yield first()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _unknown(target: str) -> Page:
+    return Page("unknown", f"No saved file or folder of this project has the path {_said(target, 300)}")
+
+
+def _result[T](future: Future[T], deadline: float) -> T | None:
+    try:
+        return future.result(max(0.0, deadline - time.perf_counter()))
+    except TimeoutError, CancelledError:
+        future.cancel()
+        return None
+
+
+def _state(held: _File, reader: Reader, path: str, most: int) -> str:
+    data = reader.read(path, most)
+    if data is None:
+        return "refused"
+    return "same" if not held.digest or hashlib.sha256(data).digest() == held.digest else "changed"
+
+
+def _new(folders: Sequence[tuple[str, _Folder]], deadline: float) -> tuple[set[str], set[str], set[str]] | None:
+    """What these folders hold that they did not in the scan, or None where time ran out."""
+    names: set[str] = set()
+    places: set[str] = set()
+    gone: set[str] = set()
+    for path, held in folders:
+        if time.perf_counter() > deadline:
+            return None
+        try:
+            if os.stat(held.place).st_mtime_ns == held.changed:
+                continue
+            with os.scandir(held.place) as entries:
+                came = [(entry.name, entry.is_dir()) for entry in entries if entry.name not in held.names]
+        except OSError:
+            gone.add(path)
+            continue
+        for name, is_folder in came:
+            if name.startswith(".") or name == "__pycache__":
+                continue
+            if is_folder or PurePosixPath(name).suffix in LANGUAGES:
+                names.add(name if is_folder else _called(f"{path}/{name}"))
+                places.add(path)
+    return names, places, gone
+
+
+def _peers(workspace: Workspace, now: _Map, package: str, deadline: float) -> bool | None:
+    """Whether every file of a Java package has the size and time it had: another one could now declare the type."""
+    for path in now.packages[package]:
+        if time.perf_counter() > deadline:
+            return None
+        try:
+            stat = os.stat(workspace.place(path))
+        except OSError:
+            return False
+        if (stat.st_size, stat.st_mtime_ns) != now.files[path][:2]:
+            return False
+    return True
+
+
+def _called(path: str) -> str:
+    """The name an import gives a file."""
+    stem = PurePosixPath(path).stem
+    return folder(path).rpartition("/")[2] if stem == "__init__" else stem
+
+
+def _lines(group: _Group, items: Sequence[_Item]) -> list[str]:
+    lines: list[str] = []
+    lead = None
+    for item in items:
+        if not item.lead:
+            lines.append(item.piece)
+        elif group.listed:
+            lines += [item.piece] if item.lead == lead else [f"{item.lead}:", item.piece]
+        elif item.lead == lead and len(lines[-1]) + len(item.piece) < _LINE_BYTES:
+            lines[-1] += f", {item.piece}"
+        else:
+            lines.append(f"{item.lead} {item.piece}")
+        lead = item.lead
+    return lines
+
+
+def _text(head: str, groups: Sequence[_Group], shown: Sequence[Sequence[_Item]], notes: Sequence[str]) -> str:
+    lines = [head]
+    parts = []
+    for group, items in zip(groups, shown, strict=True):
+        lines += _lines(group, items)
+        if len(items) < group.total:
+            parts.append(f"{group.label} {len(items)} of {_count(group.total, group.unit)}")
+    if parts:
+        lines.append(f"Shown in part: {', '.join(parts)}.")
+    return "\n".join((*lines, *notes))
+
+
+def _choose(now: _Map, limits: Limits, name: str, head: str, groups: Sequence[_Group]) -> list[list[_Item]]:
+    """Each group's first rows in turn, as long as they fit the page and what a lookup may read."""
+    chosen: list[list[_Item]] = [[] for _ in groups]
+    files, ends = {name} & now.files.keys(), {name}
+    base = sum(len(group.none.encode()) + 1 for group in groups if not group.total) + _NOTES
+    for last in (False, True):
+        turns = deque(number for number, group in enumerate(groups) if group.last is last)
+        while turns:
+            number = turns.popleft()
+            if len(chosen[number]) == len(groups[number].items):
+                continue
+            item = groups[number].items[len(chosen[number])]
+            read = files | {path for path in (*item.same, *item.there) if path in now.files}
+            both = ends | {item.row.source, item.row.target}
+            if len(read) > limits.reads or len(both) > limits.nodes or sum(now.files[path].size for path in read) > limits.proof_bytes:
+                continue
+            chosen[number].append(item)
+            if len(_text(head, groups, chosen, ()).encode()) + base > limits.page_bytes:
+                chosen[number].pop()
+                continue
+            files, ends = read, both
+            turns.append(number)
+    return chosen
+
+
+def _group(limit: int, label: str, items: Iterable[_Item], **more: Any) -> _Group:
+    some = list(items)
+    return _Group(label, tuple(some[:limit]), len(some), **more)
+
+
+def _linked(now: _Map, row: Link, kind: str, lead: str, piece: str, *, source: str = "", target: str = "", words: str = "") -> _Item:
+    """A row for one link. ``source`` and ``target`` name what it stands for where that is not the two files."""
+    facts = now.files[row.target].facts if row.target in now.files else None
+    renamed = facts is not None and row.target.endswith((".java", *MARKDOWN))  # what it calls itself is part of the link
+    return _Item(
+        Row(kind, source or row.source, target or row.target, row.source, row.line, words),
+        lead,
+        piece,
+        same=(row.source, row.target) if renamed else (row.source,),
+        there=(row.target,),
+        doubt=_called(row.target),
+        package=facts.package or "" if row.kind == PACKAGE and facts is not None else "",
+    )
+
+
+def _under(now: _Map, path: str, line: int) -> str:
+    """The heading a document's line stands under."""
+    facts = now.files[path].facts
+    headings = facts.headings if facts is not None else ()
+    at = bisect_right(headings, line, key=lambda one: one[0])
+    return f' under "{_said(headings[at - 1][1], 80)}"' if at else ""
+
+
+def _commits(now: _Map, label: str, lead: str, numbers: Sequence[int], target: str, none: str) -> list[_Group]:
+    if now.history is None or not now.history.commits:
+        return []
+    items = []
+    for number in numbers[:_NODES]:
+        one = now.history.commits[number]
+        subject = _said(one.subject, 160)
+        items.append(_Item(Row("commit", one.id, target, words=one.subject), lead, f"{one.id} {one.date} {subject}", commit=True))
+    return [_Group(label, tuple(items), len(numbers), "commit", none, commits=True, listed=True)]
+
+
+def _status(now: _Map, record: str) -> list[tuple[str, State]]:
+    """What the tables say of a decision, or its own head where none lists it. Tables that differ are all given."""
+    states = now.records.states.get(record, ())
+    listed = [one for one in states if one[1].record]
+    return list({one[1].words: one for one in reversed(listed)}.values())[::-1] if listed else list(states)
+
+
+def _decisions(now: _Map, about: str, files: Collection[str], links: Iterable[Link], numbers: Sequence[int]) -> _Group:
+    """The decisions a file or folder is tied to: a record names it, or a commit that changed it names the decision."""
+    records = now.records
+    found: dict[str, tuple[str, tuple[str, ...], bool]] = {}
+    for row in links:
+        if row.source in records.ids and row.source not in files:
+            found.setdefault(row.source, (f"names {row.target} at {row.source}:{row.line}", (row.source,), False))
+    history = now.history
+    for number in numbers if history is not None else ():
+        assert history is not None
+        for name in dict.fromkeys(DECISION.findall(history.commits[number].subject)):
+            record = records.owner.get(name)
+            if record is not None and record not in files:
+                found.setdefault(record, (f"is named by commit {history.commits[number].id}, which changed {about}", (record,), True))
+    items = []
+    for record, (how, same, commit) in found.items():
+        name = records.ids[record] or record
+        states = _status(now, record)
+        for where, state in states:
+            text = f'{name} {how}. Its status in {where}:{state.line} is "{_said(state.words, 200)}"'
+            items.append(_Item(Row("status", name, about, where, state.line, state.words), "", text, tuple({*same, where}), commit=commit))
+        if not states:
+            items.append(_Item(Row("status", name, about, record), "", f"{name} {how}. No status was found for it", same, commit=commit))
+    none = f"No decision record that names {about} was found among {_count(len(records.ids), 'record')}."
+    if not records.ids:
+        none = f"No decision records were found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}."
+    return _group(_NODES, "decisions", items, unit="status", none=none)
+
+
+def _record(now: _Map, path: str) -> list[_Group]:
+    """What is said about a decision, on its record's own page."""
+    records = now.records
+    name = records.ids[path] or path
+    states = [
+        _Item(
+            Row("status", name, path, where, state.line, state.words),
+            "",
+            f'{where}:{state.line} lists the status of {name} as "{_said(state.words, 500)}"'
+            if state.record
+            else f'The record itself says, at {where}:{state.line}: "{_said(state.words, 500)}"',
+            (where,),
+        )
+        for where, state in records.states.get(path, ())
+    ]
+    replaced = [
+        _Item(
+            Row("replaces", newer, older, where, one.line, one.words),
+            "",
+            f'{newer} replaces {older}, wholly or in part: "{_said(one.words, 300)}" ({where}:{one.line})',
+            (where,),
+        )
+        for where, newer, older, one in records.replaced.get(path, ())
+    ]
+    delivered = [
+        _Item(
+            Row("delivered", name, commit, where, one.line, one.words),
+            "",
+            f'{name} is recorded as delivered in {where}:{one.line}, commit {commit}: "{_said(one.words, 200)}"',
+            (where,),
+            commit=True,
+        )
+        for where, one, commit in now.delivered.get(name, ())
+    ]
+    return [
+        _group(_NODES, "status", states, unit="statement", none=f"No status was found for {name}."),
+        _group(
+            _NODES, "replaces", replaced, unit="statement", none=f"No statement that {name} replaces a decision or is replaced was found."
+        ),
+        _group(
+            _NODES,
+            "delivery",
+            delivered,
+            unit="statement",
+            none=f"{name}: implementation not verified. No sentence records its delivery at a commit in this history."
+            if now.history is not None
+            else "",
+            commits=True,
+        ),
+        *(
+            _commits(
+                now,
+                "commits that name it",
+                f"Commits whose subject names {name}, newest first",
+                now.history.names.get(name, ()) if now.history is not None else (),
+                name,
+                f"No commit subject that names {name} was found.",
+            )
+            if records.ids[path]
+            else ()
+        ),
+    ]
+
+
+def _scope(now: _Map) -> list[str]:
+    """What the scan read, for the foot of a page."""
+    read = ", ".join(_count(number, f"{language} file") for language, number in sorted(now.read.items(), reverse=True))
+    large = f"; {_count(now.large, 'file')} larger than {now.limit:,} bytes not read" if now.large else ""
+    missed = f"; {_count(now.missed, 'file')} could not be read" if now.missed else ""
+    git = "Git history is still being read."
+    if now.history is not None:
+        git = f"{'Git history read' if now.history.commits else 'No Git history'}: {now.history.reach}."
+    return [
+        f"Each file behind a row was checked just now. The rows come from the scan at {now.at} of {read or 'no source files'}{large}{missed}. {git}",
+        "A row is a reference written in a file or a commit. It says nothing about calls or test coverage.",
+    ]
+
+
+def _doubts(now: _Map, words: Collection[str], suffix: str, files: Collection[str]) -> list[str]:
+    """Files that do not parse and hold the name, so whether they refer to it is not known."""
+    unread = [path for path in now.links.unread if path.endswith(suffix) and path not in files and not _words(now, path).isdisjoint(words)]
+    return (
+        [f"Not known: {', '.join(unread[:2])}{f' and {len(unread) - 2} more' if len(unread) > 2 else ''} has the name but does not parse."]
+        if unread
+        else []
+    )
+
+
+def _words(now: _Map, path: str) -> frozenset[str]:
+    facts = now.files[path].facts
+    return facts.words if facts is not None else frozenset()
+
+
+def _build(now: _Map, path: str) -> str | None:
+    """The Maven or Gradle module a file or folder is in: the nearest folder with a build file."""
+    while True:
+        if any(f"{path}/{name}".lstrip("/") in now.files for name in _BUILDS):
+            return path
+        if not path:
+            return None
+        path = folder(path)
+
+
+def _module(now: _Map, path: str) -> str:
+    """The dotted name of a Python file whose folders are all packages up to the root or `src`."""
+    parts = list(PurePosixPath(path).with_suffix("").parts)
+    if parts[0] == "src":
+        del parts[0]
+    above = folder(path)
+    for _ in parts[:-1]:
+        if f"{above}/__init__.py" not in now.files:
+            return ""
+        above = folder(above)
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
+    facts, language = now.files[path].facts, LANGUAGES.get(PurePosixPath(path).suffix, "")
+    out, back = now.links.forward.get(path, ()), now.links.back.get(path, ())
+    head = f"{path}: a saved {f'{language} ' if language else ''}file in {folder(path) or 'the project folder'}"
+    if language == "Python" and (module := _module(now, path)):
+        head += f", module {module}"
+    if facts is not None and facts.package:
+        head += f", declares package {facts.package} (line {facts.package_line})"
+    if language == "Java" and (build := _build(now, folder(path))) is not None:
+        head += f", in the Maven or Gradle module {build or 'at the project folder'}"
+    code, count = language in {"Python", "Java"}, _count(now.read.get(language, 0), f"{language} file")
+    groups: list[_Group] = []
+    notes: list[str] = []
+    if code:
+        kind = "test imports" if is_test(path) else "imports"
+        parsed = facts is not None and facts.parsed
+        doubts = _doubts(now, {_called(path)}, PurePosixPath(path).suffix, {path})
+        importers = [row for row in back if row.kind == IMPORT and not is_test(row.source)]
+        tests = [row for row in back if row.kind != DOCUMENT and is_test(row.source)]
+        peers = [row for row in back if row.kind == PACKAGE and not is_test(row.source)]
+        ways = {
+            IMPORT: ("test imports", f"{path} is imported by the tests"),
+            PACKAGE: ("test names", f"{path} is named, as a same-package candidate, by the tests"),
+        }
+        groups += [
+            _group(
+                _NODES,
+                "imports",
+                (_linked(now, row, kind, f"{path} imports", f"{row.target} (line {row.line})") for row in out if row.kind == IMPORT),
+                none=f"No import of a project file was found in {path}." if parsed else "",
+                own=True,
+            ),
+            _group(
+                _NODES,
+                "imported by",
+                (_linked(now, row, "imports", f"{path} is imported by", f"{row.source}:{row.line}") for row in importers),
+                none="" if doubts else f"No import of {path} was found outside tests in the project's {count}.",
+            ),
+            _group(
+                _NODES,
+                "tests",
+                (_linked(now, row, *ways[row.kind], f"{row.source}:{row.line}") for row in tests),
+                none=""
+                if doubts
+                else f"No test that imports or names {path} was found in the project's {_count(now.tests.get(language, 0), f'{language} test file')}.",
+            ),
+        ]
+        if language == "Java":
+            groups += [
+                _group(
+                    _NODES,
+                    "names",
+                    (
+                        _linked(now, row, "names", f"{path} names, as same-package candidates,", f"{row.target} (line {row.line})")
+                        for row in out
+                        if row.kind == PACKAGE
+                    ),
+                ),
+                _group(
+                    _NODES,
+                    "named by",
+                    (
+                        _linked(now, row, "names", f"{path} is named, as a same-package candidate, by", f"{row.source}:{row.line}")
+                        for row in peers
+                    ),
+                ),
+            ]
+        notes += doubts
+        if not parsed:
+            notes.append(f"{path} was not parsed, so what it imports is not known.")
+        if unsure := now.links.unsure.get(path, 0):
+            notes.append(f"{_count(unsure, 'reference')} could mean this file or another one and are not shown.")
+    history = now.history
+    numbers = history.paths.get(path, ()) if history is not None else ()
+    if path in now.records.ids:
+        groups += _record(now, path)
+    if language == "Markdown" and facts is not None:
+        own = now.records.ids.get(path, "")
+        leads = {one.subject.partition("-")[0] for one in history.commits} if history is not None else set()
+        said = [
+            (what, line)
+            for what, line in facts.mentions
+            if what != own and (what[0] in "#hP" or DECISION.match(what) or what.partition("-")[0] in leads)
+        ]
+        groups += [
+            _group(
+                _NODES,
+                "names",
+                (_linked(now, row, "document", f"{path} names", f"{row.target} (line {row.line})") for row in out),
+                none=f"No name of a project file was found in {path}.",
+                own=True,
+            ),
+            _group(
+                _NODES,
+                "mentions",
+                (
+                    _Item(Row("mentions", path, what, path, line), f"{path} mentions", f"{what} (line {line})", (path,))
+                    for what, line in said
+                ),
+                unit="reference",
+            ),
+        ]
+    documents = [row for row in back if row.kind == DOCUMENT]
+    groups.append(
+        _group(
+            _NODES,
+            "documents",
+            (
+                _linked(now, row, "document", f"{path} is named in", f"{row.source}:{row.line}{_under(now, row.source, row.line)}")
+                for row in documents
+            ),
+            none=f"No document that names {path} was found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}.",
+        )
+    )
+    if path not in now.records.ids:
+        groups.append(_decisions(now, path, {path}, documents, numbers))
+    groups += _commits(now, "commits", f"Commits that changed {path}, newest first", numbers, path, _no_commit(now, path))
+    return head, groups, [*notes, *_scope(now)]
+
+
+def _no_commit(now: _Map, path: str) -> str:
+    return f"No commit that changed {path} was found in {now.history.reach}." if now.history is not None else ""
+
+
+def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
+    """A Maven or Gradle module with all it holds, a package with its own files, or else everything under a folder."""
+    under = [name for name in now.files if name.startswith(f"{path}/")]
+    direct = [name for name in under if folder(name) == path]
+    builds: dict[str, str | None] = {}
+
+    def unit(name: str) -> str:
+        above = folder(name)
+        if not module:
+            return above
+        if above not in builds:
+            builds[above] = _build(now, above)
+        found = builds[above]
+        return above if found is None else found
+
+    module = any(f"{path}/{name}" in now.files for name in _BUILDS)
+    if module:
+        files, what = [name for name in under if unit(name) == path], "a Maven or Gradle module"
+    elif any(name.endswith((".py", ".java")) for name in direct):
+        packages = {facts.package for name in direct if (facts := now.files[name].facts) is not None and facts.package}
+        kind = "a Python package" if f"{path}/__init__.py" in now.files else "a folder"
+        files, what = direct, f"the Java package {next(iter(packages))}" if len(packages) == 1 else kind
+    else:
+        files, what = under, "a folder, with everything under it"
+    inside, only_tests = set(files), all(is_test(name) for name in files)
+    relies: dict[str, Link] = {}
+    used: dict[str, Link] = {}
+    tests: dict[str, Link] = {}
+    documents: dict[str, Link] = {row.source: row for row in now.links.back.get(path, ()) if row.source not in inside}
+    for name in files:
+        if only_tests or not is_test(name):
+            for row in now.links.forward.get(name, ()):
+                if row.kind == IMPORT and row.target not in inside:
+                    relies.setdefault(unit(row.target), row)
+        for row in now.links.back.get(name, ()):
+            if row.kind == DOCUMENT:
+                if row.source not in inside:
+                    documents.setdefault(row.source, row)
+            elif is_test(row.source):
+                if not is_test(name) or row.source not in inside:
+                    tests.setdefault(row.source, row)
+            elif row.kind == IMPORT and row.source not in inside:
+                used.setdefault(unit(row.source), row)
+
+    def near(name: str) -> str:
+        return name.removeprefix(f"{path}/") if name != path else "the folder"
+
+    kinds = {IMPORT: "test imports", PACKAGE: "test names"}
+    named = {_called(name) for name in files if name.endswith((".py", ".java"))}
+    doubts = (
+        [*_doubts(now, named, ".py", inside), *_doubts(now, named, ".java", inside)]
+        if any(name.endswith((".py", ".java")) for name in files)
+        else []
+    )
+    broken = [name for name in now.links.unread if name in inside]
+    numbers = (
+        sorted({number for name, some in now.history.paths.items() if _is_in(name, path, inside, module) for number in some})
+        if now.history is not None
+        else []
+    )
+    groups = [
+        _group(
+            _NODES,
+            "relies on",
+            (
+                _linked(
+                    now,
+                    row,
+                    "relies on",
+                    f"{path} relies on",
+                    f"{f'{one}: ' if module else ''}{row.target} (imported at {near(row.source)}:{row.line})",
+                    source=path,
+                    target=one,
+                    words=row.target,
+                )
+                for one, row in sorted(relies.items())
+            ),
+            unit="module" if module else "folder",
+            none="" if broken else f"No import of a file outside it was found in {path}.",
+        ),
+        _group(
+            _NODES,
+            "used by",
+            (
+                _linked(
+                    now,
+                    row,
+                    "used by",
+                    f"{path} is used by",
+                    f"{f'{one}: ' if module else ''}{row.source}:{row.line} (imports {near(row.target)})",
+                    source=one,
+                    target=path,
+                    words=row.target,
+                )
+                for one, row in sorted(used.items())
+            ),
+            unit="module" if module else "folder",
+            none="" if doubts else f"No import of a file in {path} was found outside it, tests aside.",
+        ),
+        _group(
+            _NODES,
+            "tests",
+            (
+                _linked(
+                    now,
+                    row,
+                    kinds[row.kind],
+                    f"Files of {path} are imported or named by the tests",
+                    f"{row.source}:{row.line} ({near(row.target)})",
+                )
+                for _source, row in sorted(tests.items())
+            ),
+            none="" if doubts else f"No test that imports or names a file of {path} was found.",
+        ),
+        _group(
+            _NODES,
+            "documents",
+            (
+                _linked(
+                    now, row, "document", f"{path} is named in", f"{source}:{row.line} ({near(row.target)}){_under(now, source, row.line)}"
+                )
+                for source, row in sorted(documents.items())
+            ),
+            none=f"No document that names {path} or a file in it was found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}.",
+        ),
+        _decisions(now, path, inside, documents.values(), numbers),
+        *_commits(now, "commits", f"Commits that changed files of {path}, newest first", numbers, path, _no_commit(now, path)),
+        _group(_MEMBERS, "members", (_Item(Row("member", path, name), f"{path} holds", name, there=(name,)) for name in files), last=True),
+    ]
+    notes = doubts + (
+        [f"{', '.join(broken[:2])}{' and others' if len(broken) > 2 else ''} does not parse, so all it relies on is not known."]
+        if broken
+        else []
+    )
+    return f"{path}: {what}, {_count(len(files), 'file')}", groups, [*notes, *_scope(now)]
+
+
+def _is_in(name: str, path: str, inside: Collection[str], module: bool) -> bool:
+    """Whether a changed path, which may be gone now, belongs to a folder's page."""
+    return name in inside or (not module and folder(name) == path)

@@ -1,6 +1,46 @@
 {
   "surfaces": [
     {
+      "key": "context_engine.project_map:ProjectMap.__init__:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_page_with_nothing_says_where_it_looked",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap._work:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence with counts and limits, or an exception's type name, error number and the functions and line numbers it passed; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_reader_that_fails_ends_the_scan_with_a_reason",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap._work:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence with counts and limits, or an exception's type name, error number and the functions and line numbers it passed; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_reader_that_fails_ends_the_scan_with_a_reason",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap._work:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_reader_that_fails_ends_the_scan_with_a_reason",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap.close:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_map_limits_a_cancelled_lookup_stops",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.tools.regular_file:read_regular_file_bytes:file_open",
       "policy": "safe-by-construction",
       "rationale": "Opens an already selected workspace file read-only and returns its bytes for functional planning reads and hash verification; this site does not persist or export diagnostic bodies.",

@@ -714,6 +714,7 @@ paths = [
   "tests/unit/context/test_memory_import.py",
   "tests/unit/context/test_memory_recovery.py",
   "tests/unit/context/test_memory_workspace.py",
+  "tests/unit/context_engine/test_project_map.py",
   "tests/unit/evidence/test_private_files.py",
   "tests/unit/file_lock/test_file_lock.py",
   "tests/unit/guardrails/test_ci_parity.py",

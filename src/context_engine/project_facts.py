@@ -1,0 +1,576 @@
+"""What one saved file says about the project's other files, and the links between files that follow (Plan 12.23).
+
+A file is read once into facts: names and line numbers, never its text. Links are then resolved from the facts of all files, so a refresh
+reads again only what changed. A link is a reference written in a file. It says nothing about calls or test coverage, and a name that could
+mean two files gives no link. Python is read with `ast`, Java with the memory packages' tree-sitter, imported only when a Java file is read.
+"""
+
+from __future__ import annotations
+
+import ast
+import posixpath
+import re
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import cache
+from pathlib import PurePosixPath
+from typing import Any, Final, NamedTuple
+from urllib.parse import unquote
+
+IMPORT: Final = "imports"
+PACKAGE: Final = "names"  # a type of its own Java package, which needs no import
+DOCUMENT: Final = "document"
+MARKDOWN: Final = (".md", ".markdown")
+LANGUAGES: Final = {".py": "Python", ".java": "Java", **dict.fromkeys(MARKDOWN, "Markdown")}
+
+_JAVA_FOLDER: Final = re.compile(r"(?:^|/)src/(?:main|test)/java(?:/(.*))?$")
+_JAVA_QUERY: Final = """
+(program (package_declaration) @package)
+(program (import_declaration) @import)
+(program [(class_declaration name: (identifier) @top) (interface_declaration name: (identifier) @top) (enum_declaration name: (identifier) @top)
+          (record_declaration name: (identifier) @top) (annotation_type_declaration name: (identifier) @top)])
+[(class_declaration name: (identifier) @own) (interface_declaration name: (identifier) @own) (enum_declaration name: (identifier) @own)
+ (record_declaration name: (identifier) @own) (annotation_type_declaration name: (identifier) @own)
+ (type_parameter (type_identifier) @own)]
+[(variable_declarator name: (identifier) @variable) (formal_parameter name: (identifier) @variable) (enum_constant name: (identifier) @variable)]
+(type_identifier) @use
+(scoped_type_identifier (_) (type_identifier) @inner)
+[(marker_annotation name: (identifier) @use) (annotation name: (identifier) @use)]
+[(method_invocation object: (identifier) @value) (field_access object: (identifier) @value) (method_reference . (identifier) @value)]
+"""
+_WORD: Final = re.compile(r"[A-Za-z_]\w*")
+_PATH: Final = re.compile(r"(?<![\w./\\:-])[\w.@+-]++(?:/[\w.@+-]++)*+/?(?![\w\\/])")
+_LINK: Final = re.compile(r"\]\(\s*(<[^<>\n]*>|[^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
+_REFERENCE: Final = re.compile(r"^ {0,3}\[[^\]]+\]:\s+(<[^<>\n]*>|\S+)")
+_SCHEME: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
+_DOTTED: Final = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
+_HEADING: Final = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+_FENCE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_LINES: Final = re.compile(r"L(\d+)(?:-L?(\d+))?")
+_SPELLED_LINK: Final = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_MENTION: Final = re.compile(
+    r"https?://[^\s()<>\"'`|]+/(?:issues|pull|browse)/[\w-]+|(?<![\w&#/.-])#\d{1,7}\b|\bPlan \d+(?:\.\d+)*|(?<![\w/.-])[A-Z][A-Z0-9]+-\d+\b"
+)
+DECISION: Final = re.compile(r"\bADR-\d+\b")
+_CELL: Final = re.compile(r"(?<!\\)\|")
+_RULE: Final = re.compile(r"\|?(?:\s*:?-+:?\s*\|)+\s*(?::?-+:?\s*)?")
+_STATUS: Final = re.compile(
+    r"\s{0,3}(?:[-*]\s+)?(?:\*\*[^*]+\*\*.*?\s)?(?:\*\*Status(?:[:.]\*\*|\*\*:)|Status:)\s+(\S.*?)(?:\s+\*\*[^*]+\*\*.*)?"
+)
+_STOP: Final = re.compile(r"(?<=[.!?])\s+")
+_CLAUSE: Final = re.compile(r"(?<=[.!?;])\s+")
+_DELIVERY: Final = re.compile(r"(ADR-\d+) (?:is|was) (?:implemented|delivered|shipped) (?:at|in) (?:commit )?([0-9a-f]{7,64})[.!]?")
+_REPLACES: Final = re.compile(r"\b(?:supersed|replac)(?:(es|ing)|(ed) by)\b", re.IGNORECASE)
+_DOUBT: Final = re.compile(
+    r"\b(?:not|never|no|nor|neither|cannot|without|will|would|may|might|could|should|shall|if|unless|until)\b|n't\b", re.IGNORECASE
+)
+_HOW_FAR: Final = r"(?:(?:also|only|partly|partially|narrowly|fully|now|wholly|entirely)\s+)*"
+_SUBJECT: Final = re.compile(rf"(ADR-\d+),?\s+(?:which\s+)?{_HOW_FAR}$", re.IGNORECASE)
+_OWNED: Final = re.compile(rf"(ADR-\d+)(?:'s\s[^,]*?)?\s+(?:is|are|was|were|has been|have been)\s+{_HOW_FAR}$", re.IGNORECASE)
+_UNSAID: Final = re.compile(rf"(?:^|[,:(]\s*|\band\s+){_HOW_FAR}$", re.IGNORECASE)
+_NAMED: Final = re.compile(r"[^,;]*?(ADR-\d+(?:(?:,| and|, and| &)\s+ADR-\d+)*)")
+
+
+class PythonImport(NamedTuple):
+    level: int
+    module: str
+    names: tuple[str, ...]  # what `from` takes; empty for a plain import
+    line: int
+
+
+class JavaImport(NamedTuple):
+    name: str  # the type it names, or a type nested in it
+    line: int
+    hides: str  # the simple name it gives a meaning in the file
+
+
+class Written(NamedTuple):
+    """A reference in a document, as it is written."""
+
+    form: str  # "link", "path" or "name"
+    text: str
+    line: int
+
+
+class State(NamedTuple):
+    """The status a table or a record's own head gives a decision, in its words."""
+
+    name: str  # its ID, or "" where it has none
+    record: str  # the record a table links to, as written; "" for the page itself
+    words: str
+    line: int
+
+
+class Replaced(NamedTuple):
+    newer: str  # an ID, or the record a table links to where that has none
+    older: str
+    words: str
+    line: int
+
+
+class Delivered(NamedTuple):
+    name: str
+    commit: str
+    words: str
+    line: int
+
+
+@dataclass(frozen=True, slots=True)
+class Facts:
+    lines: int = 0
+    parsed: bool = True
+    words: frozenset[str] = frozenset()  # every word of a file that does not parse, which can then still be ruled out
+    imports: tuple[PythonImport, ...] = ()
+    binds: frozenset[str] = frozenset()  # the names a package's own code gives a meaning
+    package: str | None = None
+    package_line: int = 0
+    types: tuple[str, ...] = ()
+    java_imports: tuple[JavaImport, ...] = ()
+    uses: tuple[tuple[str, int], ...] = ()  # the simple type names nothing in the file explains
+    headings: tuple[tuple[int, str], ...] = ()
+    written: tuple[Written, ...] = ()
+    name: str = ""  # the decision its first heading names
+    states: tuple[State, ...] = ()
+    replaced: tuple[Replaced, ...] = ()
+    delivered: tuple[Delivered, ...] = ()
+    mentions: tuple[tuple[str, int], ...] = ()
+
+
+class Link(NamedTuple):
+    kind: str
+    source: str
+    target: str
+    line: int
+
+
+@dataclass(frozen=True)
+class Links:
+    all: tuple[Link, ...] = ()
+    forward: Mapping[str, tuple[Link, ...]] = field(default_factory=dict)
+    back: Mapping[str, tuple[Link, ...]] = field(default_factory=dict)
+    unsure: Mapping[str, int] = field(default_factory=dict)  # references that could mean this file or another one
+    unread: tuple[str, ...] = ()  # files that do not parse
+
+
+def folder(path: str) -> str:
+    return path.rpartition("/")[0]
+
+
+def is_test(path: str) -> bool:
+    """By where a file is and what it is called, as its language's usual test tools find it."""
+    *folders, name = path.split("/")
+    stem = name.partition(".")[0]
+    if name.endswith(".py"):
+        return stem.startswith("test_") or stem.endswith("_test") or not {"test", "tests"}.isdisjoint(folders)
+    if name.endswith(".java"):
+        return stem.startswith("Test") or stem.endswith("Test") or "/src/test/java/" in f"/{path}"
+    return False
+
+
+def _python(data: bytes) -> Facts:
+    tree = ast.parse(data)
+    imports: list[PythonImport] = []
+    binds: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports += [PythonImport(0, alias.name, (), node.lineno) for alias in node.names]
+            binds |= {alias.asname or alias.name.partition(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imports.append(PythonImport(node.level, node.module or "", tuple(alias.name for alias in node.names), node.lineno))
+            binds |= {alias.asname or alias.name for alias in node.names}
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Store):
+                binds.add(node.id)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            binds.add(node.name)
+    return Facts(imports=tuple(sorted(imports, key=lambda one: one.line)), binds=frozenset(binds))
+
+
+@cache
+def _java_tools() -> tuple[Any, Any, Any]:
+    import tree_sitter  # noqa: PLC0415 - the optional memory packages, needed only for a Java file
+    import tree_sitter_java  # noqa: PLC0415
+
+    language = tree_sitter.Language(tree_sitter_java.language())
+    return tree_sitter, language, tree_sitter.Query(language, _JAVA_QUERY)
+
+
+def _java(data: bytes) -> Facts | None:
+    tree_sitter, language, query = _java_tools()
+    root = tree_sitter.Parser(language).parse(data).root_node
+    if root.has_error:
+        return None
+    found: Mapping[str, Sequence[Any]] = tree_sitter.QueryCursor(query).captures(root)
+
+    def text(node: Any) -> str:
+        return data[node.start_byte : node.end_byte].decode()
+
+    def spelled(node: Any) -> str:
+        return "".join(text(next(child for child in node.named_children if child.type in {"scoped_identifier", "identifier"})).split())
+
+    imports: list[JavaImport] = []
+    for node in found.get("import", ()):
+        name, line, inside = spelled(node), node.start_point[0] + 1, {child.type for child in node.children}
+        if "asterisk" in inside:
+            if "static" in inside:  # names the type itself
+                imports.append(JavaImport(name, line, ""))
+        else:  # a static import names a type's member, which may be a type too
+            imports.append(JavaImport(name.rpartition(".")[0] if "static" in inside else name, line, name.rpartition(".")[2]))
+    hidden = {text(node) for node in found.get("own", ())} | {one.hides for one in imports}
+    variables = {text(node) for node in found.get("variable", ())}
+    inner = {node.start_byte for node in found.get("inner", ())}
+    first: dict[str, int] = {}
+    for capture, taken in (("use", hidden), ("value", hidden | variables)):
+        for node in found.get(capture, ()):
+            name = text(node)
+            if name[:1].isupper() and name not in taken and node.start_byte not in inner:
+                first[name] = min(node.start_point[0] + 1, first.get(name, node.start_point[0] + 1))
+    package = next(iter(found.get("package", ())), None)
+    return Facts(
+        package=None if package is None else spelled(package),
+        package_line=0 if package is None else package.start_point[0] + 1,
+        types=tuple(text(node) for node in found.get("top", ())),
+        java_imports=tuple(imports),
+        uses=tuple(sorted(first.items(), key=lambda one: (one[1], one[0]))),
+    )
+
+
+def reads_as(text: str) -> str:
+    """Markdown as it reads: a link is its words, and emphasis and code marks are gone."""
+    return re.sub(r"[*`]+", "", _SPELLED_LINK.sub(r"\1", text)).strip()
+
+
+def _replaced(owner: str, sentence: str, line: int) -> Iterator[Replaced]:
+    """Who replaces whom in one clause. ``owner`` is the decision it is about where it names no other. A clause that could be read two ways
+    says nothing."""
+    verbs = list(_REPLACES.finditer(sentence))
+    for number, verb in enumerate(verbs):
+        before = sentence[verbs[number - 1].end() if number else 0 : verb.start()]
+        after = sentence[verb.end() : verbs[number + 1].start() if number + 1 < len(verbs) else None]
+        if _DOUBT.search(before):
+            continue
+        named = _NAMED.match(after)
+        others = DECISION.findall(named[1]) if named is not None else []
+        subject = (_OWNED if verb[2] else _SUBJECT).search(before)
+        plain = subject is None and DECISION.search(before) is None and (verb[2] or _UNSAID.search(before) is not None)
+        one = subject[1] if subject is not None else owner if plain else ""
+        if not others and not verb[2] and subject is not None and re.match(r"\s+its\b", after):
+            others = [owner]  # "ADR-9 replaces its target", said about the owner
+        for other in others:
+            if one and other and one != other:
+                newer, older = (other, one) if verb[2] else (one, other)
+                yield Replaced(newer, older, sentence, line)
+
+
+def _sayings(lines: Sequence[str], first: int, stop: re.Pattern[str]) -> Iterator[tuple[str, int]]:
+    """Each sentence of a paragraph as it reads, with the line it begins on."""
+    begins: list[int] = []
+    text = ""
+    for line in lines:
+        begins.append(len(text))
+        text += reads_as(line) + " "
+    at = 0
+    for sentence in stop.split(text.rstrip()):
+        at = text.index(sentence, at)
+        yield sentence.strip(), first + bisect_right(begins, at) - 1
+        at += len(sentence)
+
+
+def _decisions(lines: Sequence[str], headings: Sequence[tuple[int, str]]) -> dict[str, Any]:
+    title = next((words for _line, words in headings), "")
+    named = DECISION.match(title)
+    name = named[0] if named is not None else ""
+    body = next((line for line, _words in headings[1:]), len(lines) + 1)  # a record's head ends at its second heading
+    states: list[State] = []
+    replaced: list[Replaced] = []
+    delivered: list[Delivered] = []
+    columns: tuple[int, int] | None = None
+    number = 1
+    while number <= len(lines):
+        line = lines[number - 1]
+        first = number
+        number += 1
+        if line.lstrip().startswith("|"):
+            cells = [cell.strip() for cell in _CELL.split(line.strip().strip("|"))]
+            if number <= len(lines) and _RULE.fullmatch(lines[number - 1].strip()):
+                header = [reads_as(cell) for cell in cells]
+                key = next((one for one in ("ADR", "Decision") if one in header), None)
+                columns = (header.index(key), header.index("Status")) if key is not None and "Status" in header else None
+                continue
+            record = _LINK.search(cells[columns[0]]) if columns is not None and len(cells) > max(columns) else None
+            if columns is not None and record is not None and not _SCHEME.match(record[1]):
+                file = record[1].strip("<>").partition("#")[0]
+                own = DECISION.match(file.rpartition("/")[2]) or DECISION.match(reads_as(cells[columns[0]]))
+                states.append(State(own[0] if own is not None else "", file, reads_as(cells[columns[1]]), first))
+                for cell in cells:
+                    for sentence, _line in _sayings([cell], first, _CLAUSE):
+                        replaced += _replaced(own[0] if own is not None else file, sentence.rstrip(".;"), first)
+            for cell in cells:
+                sayings = _sayings([cell], first, _STOP)
+                delivered += [
+                    Delivered(said[1], said[2], one, first) for one, _line in sayings if (said := _DELIVERY.fullmatch(one)) is not None
+                ]
+            continue
+        columns = None
+        if not line.strip():
+            continue
+        if first < body and not states and (status := _STATUS.fullmatch(line)) is not None:
+            states.append(State(name, "", reads_as(status[1]), first))
+        while number <= len(lines) and lines[number - 1].strip() and not lines[number - 1].lstrip().startswith(("|", "#", "- ", "* ")):
+            number += 1  # the rest of the paragraph
+        paragraph = lines[first - 1 : number - 1]
+        if first < body and name and not line.startswith("#"):
+            for sentence, at in _sayings(paragraph, first, _CLAUSE):
+                replaced += _replaced(name, sentence.rstrip(".;"), at)
+        sayings = _sayings(paragraph, first, _STOP)
+        delivered += [Delivered(said[1], said[2], one, at) for one, at in sayings if (said := _DELIVERY.fullmatch(one)) is not None]
+    return {"name": name, "states": tuple(states), "replaced": tuple(dict.fromkeys(replaced)), "delivered": tuple(delivered)}
+
+
+def _markdown(text: str) -> Facts:
+    headings: list[tuple[int, str]] = []
+    written: list[Written] = []
+    mentions: dict[str, int] = {}
+    fence = ""
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    for number, line in enumerate(lines, start=1):
+        for match in _MENTION.finditer(line):
+            mentions.setdefault(match[0], number)
+        if (mark := _FENCE.match(line)) is not None and (not fence or mark[1].startswith(fence)):
+            fence = "" if fence else mark[1]
+        elif not fence and (heading := _HEADING.match(line)) is not None:
+            headings.append((number, reads_as(heading[2])))
+        links = [match for pattern in (_LINK, _REFERENCE) for match in pattern.finditer(line)]
+        written += [Written("link", match[1].strip("<>"), number) for match in links]
+        for match in links:  # a link's address is not a path from the root as well
+            line = f"{line[: match.start(1)]}{' ' * len(match[1])}{line[match.end(1) :]}"
+        for match in _PATH.finditer(line):
+            word = match[0].rstrip(".")
+            if "/" in word or "." in word:
+                written.append(Written("name" if _DOTTED.fullmatch(word) else "path", word.removeprefix("./"), number))
+    return Facts(
+        headings=tuple(headings), written=tuple(dict.fromkeys(written)), mentions=tuple(mentions.items()), **_decisions(lines, headings)
+    )
+
+
+def read_facts(path: str, data: bytes) -> Facts | None:
+    """What the file says of others, or None where its kind has no reader. Whatever it holds, reading it raises nothing."""
+    suffix = PurePosixPath(path).suffix
+    if suffix not in LANGUAGES:
+        return None
+    if suffix == ".java":
+        _java_tools()  # a missing package or a broken query is no fault of the file's
+    try:
+        text = data.decode("utf-8")
+        facts = _python(data) if suffix == ".py" else _java(data) if suffix == ".java" else _markdown(text)
+    except SyntaxError, ValueError, RecursionError, MemoryError:
+        text, facts = data.decode("utf-8", "replace"), None
+    if facts is None:
+        facts = Facts(parsed=False, words=frozenset(_WORD.findall(text)))
+    lines = data.count(b"\n") + (not data.endswith(b"\n") and bool(data))
+    return Facts(**{name: getattr(facts, name) for name in Facts.__slots__} | {"lines": lines})
+
+
+def _anchors(headings: Iterable[tuple[int, str]]) -> frozenset[str]:
+    """The fragments a Markdown page gives its headings, the way GitHub spells them."""
+    seen: Counter[str] = Counter()
+    found = set()
+    for _line, words in headings:
+        slug = re.sub(r"[^\w\- ]", "", words.lower()).replace(" ", "-")
+        found.add(f"{slug}-{seen[slug]}" if seen[slug] else slug)
+        seen[slug] += 1
+    return frozenset(found)
+
+
+def mentions(text: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(match[0] for match in _MENTION.finditer(text)))
+
+
+class _Project:
+    """Who owns which name, from every file's facts."""
+
+    def __init__(self, files: Mapping[str, Facts | None]) -> None:
+        self.files = files
+        self.unsure: Counter[str] = Counter()
+        self.folders = {parent.as_posix() for path in files for parent in PurePosixPath(path).parents} - {"."}
+        python = [path for path in files if path.endswith(".py")]
+        self.python_folders = {parent.as_posix() for path in python for parent in PurePosixPath(path).parents} - {"."}
+        self.packages = {folder(path) for path in python if path.rpartition("/")[2] == "__init__.py"}
+        self.tops: dict[str, set[str]] = defaultdict(set)  # where a package of this name begins
+        for package in self.packages:
+            if folder(package) not in self.packages:
+                self.tops[package.rpartition("/")[2]].add(folder(package))
+        self.named = Counter(path.rpartition("/")[2] for path in files)
+        self.types: dict[str, set[str]] = defaultdict(set)
+        self.unreadable: set[str] = set()
+        for path, facts in files.items():
+            if facts is not None and path.endswith(".java"):
+                if not facts.parsed:
+                    self.unreadable.add(PurePosixPath(path).stem)
+                for name in facts.types:
+                    self.types[f"{facts.package}.{name}" if facts.package else name].add(path)
+
+    def one_of(self, found: Sequence[str]) -> str | None:
+        """The only owner. Where there are several, each is told that a reference may have meant it."""
+        if len(found) > 1:
+            self.unsure.update(found)
+        return found[0] if len(found) == 1 else None
+
+    def module(self, base: str, parts: Sequence[str]) -> str | None:
+        stem = "/".join(filter(None, (base, *parts)))
+        return self.one_of([path for path in (f"{stem}.py", f"{stem}/__init__.py") if path in self.files])
+
+    def base_of(self, top: str, beside: str | None) -> str | None:
+        """Where the package or module of this name begins: the root or `src`, or the folder of a script that imports a file beside it."""
+        bases = set(self.tops.get(top, ()))
+        for base in ("", "src"):
+            stem = "/".join(filter(None, (base, top)))
+            if f"{stem}.py" in self.files or stem in self.python_folders:
+                bases.add(base)
+        if beside is not None and beside not in self.packages and "/".join(filter(None, (beside, f"{top}.py"))) in self.files:
+            bases.add(beside)
+        return next(iter(bases)) if len(bases) == 1 and bases <= {"", "src", beside} else None
+
+    def python(self, path: str, facts: Facts) -> Iterator[tuple[str, int]]:
+        here = folder(path)
+        for level, module, names, line in facts.imports:
+            parts = module.split(".") if module else []
+            if level:
+                chain = [here]
+                for _ in range(level - 1):
+                    chain.append(folder(chain[-1]))
+                base = chain[-1] if self.packages.issuperset(chain) else None
+            else:
+                base = self.base_of(parts[0], here)
+            if base is None:
+                continue
+            target = self.module(base, parts)
+            if target is not None:
+                yield target, line
+            within = "/".join(filter(None, (base, *parts)))
+            own = self.files.get(f"{within}/__init__.py")
+            if (target is None and within in self.packages) or (target is not None and target != f"{within}/__init__.py"):
+                continue  # two files of that name, or a module, which holds no others
+            for name in names:
+                if target is None or (own is not None and own.parsed and name not in own.binds and "*" not in own.binds):
+                    submodule = self.module(within, [name])
+                    if submodule is not None:
+                        yield submodule, line
+
+    def java_owner(self, name: str) -> str | None:
+        while name:
+            if name.rpartition(".")[2] in self.unreadable:
+                return None  # that file may declare this type too
+            if name in self.types:
+                owner = self.one_of(sorted(self.types[name]))
+                usual = None if owner is None else _JAVA_FOLDER.search(folder(owner))
+                facts = None if owner is None else self.files[owner]
+                assert owner is None or facts is not None
+                return (
+                    owner
+                    if usual is not None and facts is not None and (usual[1] or "").replace("/", ".") == (facts.package or "")
+                    else None
+                )
+            name = name.rpartition(".")[0]  # a nested type belongs to its enclosing type's file
+        return None
+
+    def document(self, path: str, one: Written) -> str | None:
+        if one.form == "link":
+            return self._local(path, one.text)
+        bare = one.text.rstrip("/")
+        if "/" in bare or one.text.endswith("/"):
+            return bare if bare in self.files or bare in self.folders else None
+        if bare in self.files:
+            return bare if self.named[bare] == 1 else None
+        return self._qualified(bare) if one.form == "name" else None
+
+    def _local(self, path: str, address: str) -> str | None:
+        if _SCHEME.match(address) or address.startswith("#"):
+            return None
+        place, _, fragment = address.partition("#")
+        place = unquote(place.partition("?")[0])
+        target = posixpath.normpath(posixpath.join("" if place.startswith("/") else folder(path), place.lstrip("/")))
+        if target not in self.files and target not in self.folders and "/" in place:
+            target = place  # from the root, as an exact path is written anywhere else
+        if target not in self.files:
+            return target if target in self.folders and not fragment else None
+        if not fragment:
+            return target
+        facts = self.files[target]
+        if facts is None:
+            return None
+        if target.endswith(MARKDOWN):
+            return target if unquote(fragment).lower() in _anchors(facts.headings) else None
+        lines = _LINES.fullmatch(fragment)
+        return target if lines is not None and 0 < int(lines[1]) <= int(lines[2] or lines[1]) <= facts.lines else None
+
+    def _qualified(self, name: str) -> str | None:
+        parts = name.split(".")
+        base = self.base_of(parts[0], None)
+        for size in range(len(parts), 0, -1) if base is not None else ():
+            target = self.module(base or "", parts[:size])
+            if target is None:
+                continue
+            facts, rest = self.files[target], parts[size:]
+            known = facts is not None and bool(rest) and rest[0] in facts.binds
+            return target if not rest or known or (size > 1 and not target.endswith("/__init__.py")) else None
+        return self.java_owner(name)
+
+
+def link(files: Mapping[str, Facts | None], check: Callable[[], None] = lambda: None, most: int | None = None) -> Links:
+    """Every link that has one meaning, each pair once per kind, at the first line that says it. ``check`` runs for every file and may raise
+    to stop. More than ``most`` links are an `OverflowError`."""
+    project = _Project(files)
+    found: dict[tuple[str, str, str], int] = {}
+
+    def keep(kind: str, source: str, target: str | None, line: int) -> None:
+        facts = files.get(target or "")
+        if target is not None and target != source and (facts is None or facts.lines):  # nothing in an empty file can be shown
+            found.setdefault((kind, source, target), line)
+            if most is not None and len(found) > most:
+                raise OverflowError(most)
+
+    unread = []
+    for path, facts in files.items():
+        check()
+        if facts is None:
+            continue
+        if not facts.parsed:
+            unread.append(path)
+        elif path.endswith(".py"):
+            for target, line in project.python(path, facts):
+                keep(IMPORT, path, target, line)
+        elif path.endswith(".java"):
+            for one in facts.java_imports:
+                keep(IMPORT, path, project.java_owner(one.name), one.line)
+            if facts.package:
+                for name, line in facts.uses:
+                    keep(
+                        PACKAGE,
+                        path,
+                        project.java_owner(f"{facts.package}.{name}") if f"{facts.package}.{name}" in project.types else None,
+                        line,
+                    )
+        else:
+            for written in facts.written:
+                keep(DOCUMENT, path, project.document(path, written), written.line)
+    rows = tuple(
+        sorted(
+            (Link(kind, source, target, line) for (kind, source, target), line in found.items()),
+            key=lambda row: (row[1], row[3], row[2], row[0]),
+        )
+    )
+    forward, back = defaultdict(list), defaultdict(list)
+    for row in rows:
+        check()
+        forward[row.source].append(row)
+        back[row.target].append(row)
+    return Links(
+        rows,
+        {path: tuple(some) for path, some in forward.items()},
+        {path: tuple(some) for path, some in back.items()},
+        dict(project.unsure),
+        tuple(unread),
+    )

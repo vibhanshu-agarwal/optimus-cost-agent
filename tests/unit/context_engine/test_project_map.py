@@ -1,0 +1,960 @@
+"""Plan 12.23 CP1: the project map's links, history, decisions, refresh and pages."""
+
+from __future__ import annotations
+
+import gc
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from context_engine import project_map
+from context_engine.project_facts import DOCUMENT, IMPORT, PACKAGE, Link, Links, link, read_facts
+from context_engine.project_map import LIMITS, Page, ProjectMap, Row
+from tools.plan12_memory.m7_map_compare import Call
+from tools.plan12_memory.m7_map_keys import Fact
+from tools.plan12_memory.m7_map_shown import shown
+
+_PROBE = Path(__file__).resolve().parents[2] / "fixtures" / "plan12_memory_m7"
+
+
+def _links(files: Mapping[str, str]) -> Links:
+    return link({path: read_facts(path, text.encode()) for path, text in files.items()})
+
+
+def _rows(files: Mapping[str, str], kind: str | None = None) -> set[tuple[str, str, int]]:
+    return {(row.source, row.target, row.line) for row in _links(files).all if kind in (None, row.kind)}
+
+
+# --- links: the probe's checked projects, with every awkward change it found ---------------------------------------------------
+
+
+def _probe_cases() -> Iterable[Any]:
+    for language in ("python", "java"):
+        project = json.loads((_PROBE / f"{language}.json").read_text(encoding="utf-8"))
+        for control in ({"name": "as it is"}, *project["controls"]):
+            yield pytest.param(project, control, id=f"{language}-{control['name'].replace(' ', '-')}")
+
+
+def _wanted(edges: Iterable[Any]) -> set[tuple[str, ...]]:
+    kinds = {"import": IMPORT, "doc-path": DOCUMENT}
+    return {(kinds[kind], source, target, str(line)) for kind, source, target, _path, line in edges if kind in kinds}
+
+
+@pytest.mark.parametrize(("project", "control"), [*_probe_cases()])
+def test_links_match_the_probes_checked_projects(project: Mapping[str, Any], control: Mapping[str, Any]) -> None:
+    refused = {"src/shop/private_rates.py", "pricing/src/main/java/com/acme/internal/InternalRates.java"} | set(
+        control.get("write", {}).get(".gitignore", ())
+    )
+    files = {path: lines for path, lines in {**project["files"], **control.get("write", {})}.items() if path not in refused}
+    files = {path: "\n".join(lines) for path, lines in files.items() if path not in control.get("delete", ())}
+    known = {path for path, text in files.items() if "\0" not in text and not path.startswith(".env")}
+    found = link({path: read_facts(path, text.encode()) for path, text in files.items() if path in known})
+    wanted = _wanted(project["edges"]) - _wanted(control.get("removed", ())) | _wanted(control.get("added", ()))
+    gaps = control.get("gaps", project.get("gaps", ()))
+    assert sorted(found.unread) == sorted(gaps)
+    # The probe linked nothing to a file that does not parse. A path that names one still names it, so the map does. The map also reads
+    # full dotted names in documents, and the Java page holds one, inside a sentence that tries to give orders.
+    rows = {(row.kind, row.source, row.target, str(row.line)) for row in found.all if row.kind != PACKAGE and row.target not in gaps}
+    dotted = (DOCUMENT, "docs/checkout.md", "app/src/main/java/com/acme/web/CheckoutEndpoint.java", "7")
+    assert rows - {dotted} == wanted
+    assert (dotted in rows) is (dotted[2] in known and dotted[1] in known and dotted[2] not in gaps)
+
+
+# --- links: Python -------------------------------------------------------------------------------------------------------------
+
+
+def test_links_reach_folders_without_an_initializer() -> None:
+    files = {"tools/plan/run.py": "x = 1\n", "tools/plan/__init__.py": "z = 1\n", "tests/helpers/fake.py": "y = 1\n"}
+    caller = "from tools.plan import run\nfrom tests.helpers import fake\nfrom tests.helpers.fake import y\n"
+    assert _rows({**files, "tests/test_run.py": caller}) == {
+        ("tests/test_run.py", "tools/plan/__init__.py", 1),
+        ("tests/test_run.py", "tools/plan/run.py", 1),
+        ("tests/test_run.py", "tests/helpers/fake.py", 2),
+    }
+
+
+def test_links_are_withheld_where_a_name_has_two_owners_and_both_are_told() -> None:
+    files = {"src/shop/__init__.py": "", "src/shop/cart.py": "", "src/shop/cart/__init__.py": "", "src/web.py": "import shop.cart\n"}
+    found = _links(files)
+    assert found.all == ()
+    assert found.unsure == {"src/shop/cart.py": 1, "src/shop/cart/__init__.py": 1}
+
+
+def test_links_from_a_relative_import_need_the_package_chain() -> None:
+    files = {"src/shop/cart.py": "total = 1\n", "src/shop/order.py": "from .cart import total\n"}
+    assert _rows(files) == set()
+    assert _rows({**files, "src/shop/__init__.py": ""}) == {("src/shop/order.py", "src/shop/cart.py", 1)}
+
+
+def test_links_keep_the_first_line_of_a_repeated_import_and_never_link_a_file_to_itself() -> None:
+    text = "import shop.order\nfrom shop import cart\n\n\ndef late():\n    from shop.cart import total\n"
+    files = {"src/shop/__init__.py": "", "src/shop/cart.py": "total = 1\n", "src/shop/order.py": text}
+    assert _rows(files) == {("src/shop/order.py", "src/shop/cart.py", 2)}
+
+
+# --- links: Java ---------------------------------------------------------------------------------------------------------------
+
+J = "core/src/main/java/com/acme"
+JT = "core/src/test/java/com/acme"
+
+
+def test_links_follow_a_java_import_to_the_file_of_the_enclosing_type() -> None:
+    files = {
+        f"{J}/a/Outer.java": "package com.acme.a;\npublic class Outer { public static class Inner { } public static int N = 1; }\n",
+        f"{J}/b/User.java": "package com.acme.b;\n\nimport com.acme.a.Outer.Inner;\nimport static com.acme.a.Outer.N;\nimport com.acme.a.*;\n\nclass User { Inner x; }\n",
+    }
+    assert _rows(files, IMPORT) == {(f"{J}/b/User.java", f"{J}/a/Outer.java", 3)}
+    only_wildcard = files[f"{J}/b/User.java"].replace("import com.acme.a.Outer.Inner;", "").replace("import static com.acme.a.Outer.N;", "")
+    assert _rows({**files, f"{J}/b/User.java": only_wildcard}, IMPORT) == set()
+
+
+def test_links_to_a_java_type_need_one_owner_in_a_usual_source_folder() -> None:
+    user = {f"{J}/b/User.java": "package com.acme.b;\nimport com.acme.a.Rate;\nclass User { }\n"}
+    rate = "package com.acme.a;\npublic class Rate { }\n"
+    assert _rows({**user, f"{J}/a/Rate.java": rate}) == {(f"{J}/b/User.java", f"{J}/a/Rate.java", 2)}
+    assert _rows({**user, "core/generated/com/acme/a/Rate.java": rate}) == set()  # an unusual layout
+    assert _rows({**user, f"{J}/other/Rate.java": rate}) == set()  # not where its package says
+    twice = _links({**user, f"{J}/a/Rate.java": rate, "old/src/main/java/com/acme/a/Rate.java": rate})
+    assert twice.all == () and set(twice.unsure) == {f"{J}/a/Rate.java", "old/src/main/java/com/acme/a/Rate.java"}
+
+
+PEERS = {
+    f"{J}/a/Shapes.java": "package com.acme.a;\n\nclass Circle { }\nclass Square { }\nenum Colour { RED }\n",
+    f"{J}/a/Draw.java": 'package com.acme.a;\n\nclass Draw extends Pen<Circle> {\n  Square s = Colour.valueOf("x") == null ? null : new Square();\n}\n',
+    f"{J}/a/Pen.java": "package com.acme.a;\n\nabstract class Pen<T> { T held; }\n",
+    f"{JT}/a/TestDraw.java": "package com.acme.a;\n\npublic class TestDraw {\n  void draws() { new Draw(); }\n}\n",
+}
+
+
+def test_links_name_the_same_packages_types_wherever_they_are_declared() -> None:
+    assert _rows(PEERS, PACKAGE) == {
+        (f"{J}/a/Draw.java", f"{J}/a/Shapes.java", 3),
+        (f"{J}/a/Draw.java", f"{J}/a/Pen.java", 3),
+        (f"{JT}/a/TestDraw.java", f"{J}/a/Draw.java", 4),
+    }
+
+
+@pytest.mark.parametrize(
+    ("body", "linked"),
+    [
+        ("import com.acme.z.Circle;\nclass Use { Circle c; }", False),  # another package's type of that name
+        ("import com.acme.z.Outer.Circle;\nclass Use { Circle c; }", False),
+        ("import static com.acme.z.Outer.Circle;\nclass Use { Circle c; }", False),
+        ("import com.acme.z.*;\nclass Use { Circle c; }", True),  # JLS 6.4.1: a wildcard never hides the package's own type
+        ("class Use { Circle c; static class Circle { } }", False),
+        ("class Use<Circle> { Circle c; }", False),
+        ("class Use { <Circle> void m(Circle c) { } }", False),
+        ("class Use { com.acme.z.Circle c; }", False),  # spelled out: the package's own type is not meant
+        ("class Use { Circle.Part c; }", True),
+        ("class Use { int Circle = 1; int m() { return Circle.x; } }", False),  # JLS 6.4.2: a variable wins over a type
+        ("class Use { @Circle void m() { } }", True),
+        ('class Use { /* Circle */ String c = "Circle"; }', False),
+        ("class Use { Object c = Circle.class; }", True),
+        ("class Use { java.util.function.Supplier<Object> c = Circle::new; }", True),
+    ],
+)
+def test_links_to_a_same_package_type_are_withheld_where_the_name_may_mean_another(body: str, linked: bool) -> None:
+    files = {f"{J}/a/Shapes.java": PEERS[f"{J}/a/Shapes.java"], f"{J}/a/Use.java": f"package com.acme.a;\n{body}\n"}
+    assert (f"{J}/a/Use.java", f"{J}/a/Shapes.java") in {(source, target) for source, target, _line in _rows(files, PACKAGE)} or not linked
+    assert bool(_rows(files, PACKAGE)) is linked
+
+
+# --- links: documents ----------------------------------------------------------------------------------------------------------
+
+DOCUMENTED = {
+    "src/shop/__init__.py": "from .cart import total\n",
+    "src/shop/cart.py": "def total(): ...\n",
+    "docs/guide.md": "# The guide\n\n## Paying, twice\n\ntext\n\n## Paying, twice\n",
+    f"{J}/a/Rate.java": "package com.acme.a;\npublic class Rate { }\n",
+    "README.md": "",
+    "pyproject.toml": "[project]\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("line", "target"),
+    [
+        ("See [the cart](../src/shop/cart.py).", "src/shop/cart.py"),
+        ("See [the cart](/src/shop/cart.py 'why').", "src/shop/cart.py"),
+        ("See [the cart](<../src/shop/cart.py>).", "src/shop/cart.py"),
+        ("[cart]: ../src/shop/cart.py", "src/shop/cart.py"),
+        ("See [pay](guide.md#paying-twice).", "docs/guide.md"),
+        ("See [pay](guide.md#paying-twice-1).", "docs/guide.md"),
+        ("See [pay](guide.md#paying-thrice).", None),  # no such heading
+        ("See [the cart](../src/shop/cart.py#L1).", "src/shop/cart.py"),
+        ("See [the cart](../src/shop/cart.py#L9-L12).", None),  # no such lines
+        ("See [the cart](https://example.invalid/src/shop/cart.py).", None),
+        ("See https://example.invalid/src/shop/cart.py for it.", None),
+        ("See [the cart](../../src/shop/cart.py).", None),  # leaves the project
+        ("See [the cart](src/shop/cart.py).", "src/shop/cart.py"),  # written from the root
+        ("Run `src/shop/cart.py`, now.", "src/shop/cart.py"),
+        ("Fails at src/shop/cart.py:12.", "src/shop/cart.py"),
+        ("Fails at `src/shop/cart.py::total`.", "src/shop/cart.py"),
+        ("Not xsrc/shop/cart.py nor src/shop/cart.pyc.", None),
+        ("Not C:\\src/shop/cart.py either.", None),
+        ("Everything in `src/shop/`.", "src/shop"),
+        ("Call `shop.cart.total`.", "src/shop/cart.py"),
+        ("Call shop.cart.", "src/shop/cart.py"),
+        ("Call `shop.total`.", "src/shop/__init__.py"),
+        ("Call `shop.refund`.", None),  # nothing of that name
+        ("Uses `com.acme.a.Rate`.", f"{J}/a/Rate.java"),
+        ("Uses `com.acme.a.Rate.of`.", f"{J}/a/Rate.java"),
+        ("Uses `com.acme.a`.", None),
+        ("Edit `cart.py`.", None),  # a bare file name is no path
+        ("Edit `pyproject.toml`.", "pyproject.toml"),  # but at the root it is
+    ],
+)
+def test_links_from_a_document(line: str, target: str | None) -> None:
+    found = _rows({**DOCUMENTED, "docs/note.md": f"# Note\n\n{line}\n"}, DOCUMENT)
+    assert {row for row in found if row[0] == "docs/note.md"} == ({("docs/note.md", target, 3)} if target else set())
+
+
+def test_links_from_a_root_level_name_need_it_to_be_the_only_one() -> None:
+    files = {**DOCUMENTED, "docs/note.md": "Edit `pyproject.toml`.\n", "sub/pyproject.toml": ""}
+    assert _rows(files, DOCUMENT) == set()
+
+
+def test_links_can_be_asked_from_either_end() -> None:
+    found = _links(DOCUMENTED | {"docs/note.md": "`src/shop/cart.py`\n"})
+    row = Link(DOCUMENT, "docs/note.md", "src/shop/cart.py", 1)
+    assert found.forward["docs/note.md"] == (row,)
+    assert row in found.back["src/shop/cart.py"]
+
+
+# --- decisions -----------------------------------------------------------------------------------------------------------------
+
+INDEX = """# Decisions
+
+| ADR | Title | Status | Date |
+|---|---|---|---|
+| [001](ADR-001-orders.md) | Orders are kept | Accepted | 2026-01-01 |
+| [002](ADR-002-order-times.md) | Order times | Accepted; the zone rule is superseded by [ADR-003](ADR-003-zones.md) | 2026-01-02 |
+| [003](ADR-003-zones.md) | Zones. Replaces [ADR-002](ADR-002-order-times.md)'s zone rule, does not replace ADR-001; amends ADR-001 | Accepted-with-open-items: item 1 | 2026-01-03 |
+| [Dated record](2026-01-04-dated.md) | A record without a number | Proposed | 2026-01-04 |
+
+| Name | Status |
+|---|---|
+| [not a decision](guide.md) | Done |
+"""
+
+
+def test_decisions_come_from_the_tables_that_list_records() -> None:
+    facts = read_facts("docs/decisions/README.md", INDEX.encode())
+    assert facts is not None
+    assert [(one.name, one.record, one.words, one.line) for one in facts.states] == [
+        ("ADR-001", "ADR-001-orders.md", "Accepted", 5),
+        ("ADR-002", "ADR-002-order-times.md", "Accepted; the zone rule is superseded by ADR-003", 6),
+        ("ADR-003", "ADR-003-zones.md", "Accepted-with-open-items: item 1", 7),
+        ("", "2026-01-04-dated.md", "Proposed", 8),
+    ]
+    assert [(one.newer, one.older, one.words, one.line) for one in facts.replaced] == [
+        ("ADR-003", "ADR-002", "the zone rule is superseded by ADR-003", 6),
+        ("ADR-003", "ADR-002", "Replaces ADR-002's zone rule, does not replace ADR-001", 7),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "words"),
+    [
+        ("**Status:** Accepted.", "Accepted."),
+        ("**Status.** Accepted-with-open-items. Effective on merge.", "Accepted-with-open-items. Effective on merge."),
+        ("Status: Proposed", "Proposed"),
+        ("- **Status**: Superseded by [ADR-9](ADR-9-x.md)", "Superseded by ADR-9"),
+        ("**Status:** Accepted. **Decider:** Operator.", "Accepted."),
+        ("**Date:** 2026-12-23. **Decider:** the operator. **Status:** Accepted for Plan 9.", "Accepted for Plan 9."),
+        ("The Status: is unclear", None),
+        ("**Status at drafting (2026-10-13):** Proposed", None),  # a dated note, not the state it has now
+    ],
+)
+def test_a_record_says_its_own_status_near_its_top(line: str, words: str | None) -> None:
+    facts = read_facts("docs/ADR-007-x.md", f"# ADR-007: X\n\n{line}\n\n## Context\n\nStatus: other\n".encode())
+    assert facts is not None
+    assert [(one.name, one.record, one.words, one.line) for one in facts.states] == ([("ADR-007", "", words, 3)] if words else [])
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("ADR-029 is implemented at `5977155`.", True),
+        ("Text before. **ADR-029** was delivered in 5977155abc! Text after.", True),
+        ("| x | ADR-029 was shipped in 5977155 |", True),
+        ("ADR-029 is not implemented at 5977155.", False),
+        ("ADR-029 will be implemented at 5977155.", False),
+        ("ADR-029 is merged at 5977155.", False),
+        ("ADR-029's rung 2 is implemented at 5977155.", False),
+        ("ADR-029 is implemented.", False),
+    ],
+)
+def test_a_delivery_needs_the_whole_sentence(line: str, found: bool) -> None:
+    facts = read_facts("docs/state.md", f"{line}\n".encode())
+    assert facts is not None
+    assert [(one.name, one.commit[:7], one.line) for one in facts.delivered] == ([("ADR-029", "5977155", 1)] if found else [])
+
+
+def test_a_document_mentions_issues_plans_and_decisions_as_it_writes_them() -> None:
+    text = "See #12, #12 and HADOOP-3.\nhttps://github.com/acme/shop/issues/7 and Plan 12.23 (ADR-004), not a#5, &#160; or UTF-8.\n"
+    facts = read_facts("docs/x.md", text.encode())
+    assert facts is not None
+    assert facts.mentions == (
+        ("#12", 1),
+        ("HADOOP-3", 1),
+        ("https://github.com/acme/shop/issues/7", 2),
+        ("Plan 12.23", 2),
+        ("ADR-004", 2),
+        ("UTF-8", 2),
+    )
+
+
+# --- a map of a real folder with real Git ------------------------------------------------------------------------------------------
+
+SHOP = {
+    "src/shop/__init__.py": '"""Shop."""\n',
+    "src/shop/cart.py": "def total():\n    return 1\n",
+    "src/shop/order.py": "from shop.cart import total\n",
+    "src/web/__init__.py": '"""Web."""\n',
+    "src/web/page.py": "from shop.cart import total\nfrom shop.order import total as other\n",
+    "src/idle/__init__.py": '"""Idle."""\n',
+    "src/idle/alone.py": "x = 1\n",
+    "tests/unit/test_cart.py": "from shop.cart import total\n",
+    "docs/guide.md": "# Guide\n\n## Paying\n\nSee `src/shop/cart.py`, asked for in #12.\n",
+    "docs/decisions/README.md": INDEX,
+    "docs/decisions/ADR-001-orders.md": "# ADR-001: Orders\n\n**Status:** Accepted.\n\n## Decision\n\nUse `src/shop/order.py`.\n",
+    "docs/decisions/ADR-002-order-times.md": "# ADR-002: Times\n\n**Status:** Accepted.\n",
+    "docs/decisions/ADR-003-zones.md": "# ADR-003: Zones\n\n**Status:** Proposed.\n",
+    "secret.env": "KEY=1\n",
+}
+
+
+class Folder:
+    """A project folder as its host gives it to the map. The rules are a set of refused paths; everything else is the real disk and Git."""
+
+    def __init__(self, root: Path, refused: Iterable[str] = ("secret.env",)) -> None:
+        self.root = root
+        self.refused = set(refused)
+        self.open_files: set[str] = set()
+        self.reads: list[str] = []
+        self.slow: Callable[[str], None] = lambda _path: None
+
+    def place(self, path: str) -> str:
+        return str(self.root / path)
+
+    def reader(self) -> Folder:
+        return self
+
+    def names(self, check: Callable[[], None]) -> Sequence[str]:
+        found = []
+        for path in sorted(self.root.rglob("*")):
+            check()
+            name = path.relative_to(self.root).as_posix()
+            if path.is_file() and not name.startswith(".git/") and name not in self.refused:
+                found.append(name)
+        return found
+
+    def read(self, path: str, max_bytes: int) -> bytes | None:
+        self.reads.append(path)
+        self.slow(path)
+        try:
+            data = (self.root / path).read_bytes()
+        except OSError:
+            return None
+        return data if path not in self.refused and len(data) <= max_bytes else None
+
+    def head(self) -> str:
+        return _git(self.root, "rev-parse", "HEAD")
+
+    def unsaved(self) -> set[str]:
+        return self.open_files
+
+
+def _git(root: Path, *args: str) -> str:
+    settings = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
+    done = subprocess.run(["git", *settings, "-C", str(root), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def _write(root: Path, files: Mapping[str, str]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _commit(root: Path, subject: str) -> str:
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", subject)
+    return _git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture(scope="module")
+def _template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("template") / "shop"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main", "--template=")
+    _write(root, SHOP)
+    _commit(root, "SHOP-1. Open the shop")
+    _write(root, {"src/shop/cart.py": "def total():\n    return 2\n"})
+    _commit(root, "Count twice (#12), as ADR-001 says")
+    return root
+
+
+@pytest.fixture
+def shop(_template: Path, tmp_path: Path) -> Iterator[tuple[Folder, ProjectMap]]:
+    shutil.copytree(_template, tmp_path / "shop")
+    folder = Folder(tmp_path / "shop")
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    yield folder, project
+    project.close()
+
+
+def _found(page: Page, kind: str) -> list[tuple[str, str, int]]:
+    return [(row.source, row.target, row.line) for row in page.rows if row.kind == kind]
+
+
+def test_a_files_page_says_what_it_rests_on_and_what_rests_on_it(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    page = project.lookup("src/shop/cart.py")
+    head = folder.head()
+    first = _git(folder.root, "rev-parse", "HEAD~1")
+    assert page.state == "ready"
+    assert _found(page, "imports") == [("src/shop/order.py", "src/shop/cart.py", 1), ("src/web/page.py", "src/shop/cart.py", 1)]
+    assert _found(page, "test imports") == [("tests/unit/test_cart.py", "src/shop/cart.py", 1)]
+    assert _found(page, "document") == [("docs/guide.md", "src/shop/cart.py", 5)]
+    assert [(row.source, row.words) for row in page.rows if row.kind == "commit"] == [
+        (head, "Count twice (#12), as ADR-001 says"),
+        (first, "SHOP-1. Open the shop"),
+    ]
+    assert page.nothing == ("imports",)  # it imports nothing of the project, and the page says so
+    for said in ("src/shop/order.py:1", "tests/unit/test_cart.py:1", 'docs/guide.md:5 under "Paying"', head, first, "Count twice"):
+        assert said in page.text
+    assert len(page.text.encode()) <= 8192
+
+
+def test_every_shown_link_is_one_line_that_names_both_its_ends(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    for target in ("src/shop/cart.py", "src/web/page.py", "src/shop", "docs/decisions/ADR-003-zones.md"):
+        page = project.lookup(target)
+        lines = page.text.splitlines()
+        assert page.rows
+        for row in page.rows:
+            if row.kind in {"imports", "test imports", "document", "names", "test names"}:
+                short = row.target.removeprefix(f"{target}/")  # a folder's page names its own files from that folder
+                assert any(row.source in line and (row.target in line or (target in line and short in line)) for line in lines), row
+
+
+def test_a_page_with_nothing_says_where_it_looked(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    page = project.lookup("src/idle/alone.py")
+    assert set(page.nothing) == {"imports", "imported by", "tests", "documents", "decisions"}
+    assert "8 Python files" in page.text and "5 Markdown files" in page.text
+
+
+def test_a_folders_page_gives_one_proof_for_each_folder_it_uses_or_is_used_by(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    page = project.lookup("src/shop")
+    assert _found(page, "used by") == [("src/web", "src/shop", 1)]
+    assert "src/shop is used by src/web/page.py:1 (imports cart.py)" in page.text
+    assert _found(page, "test imports") == [("tests/unit/test_cart.py", "src/shop/cart.py", 1)]
+    assert "relies on" in page.nothing
+    assert _found(project.lookup("src/web"), "relies on") == [("src/web", "src/shop", 1)]
+    assert "src/web relies on src/shop/cart.py (imported at page.py:1)" in project.lookup("src/web").text
+
+
+def test_a_decisions_page_gives_the_index_the_record_and_what_replaced_it(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    page = project.lookup("docs/decisions/ADR-002-order-times.md")
+    index = "docs/decisions/README.md"
+    assert [(row.words, row.path, row.line) for row in page.rows if row.kind == "status"] == [
+        ("Accepted; the zone rule is superseded by ADR-003", index, 6),
+        ("Accepted.", "docs/decisions/ADR-002-order-times.md", 3),
+    ]
+    assert [(row.source, row.target, row.line) for row in page.rows if row.kind == "replaces"] == [
+        ("ADR-003", "ADR-002", 6),
+        ("ADR-003", "ADR-002", 7),
+    ]
+    assert "ADR-003 replaces ADR-002" in page.text
+    assert "implementation not verified" in page.text
+    first = project.lookup("docs/decisions/ADR-001-orders.md")
+    assert [row.source for row in first.rows if row.kind == "commit" and row.target == "ADR-001"] == [folder.head()]
+    assert "replaces" in first.nothing
+
+
+def test_a_code_page_shows_the_decisions_whose_records_name_it(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    page = project.lookup("src/shop/order.py")
+    assert [(row.source, row.target, row.words) for row in page.rows if row.kind == "status"] == [
+        ("ADR-001", "src/shop/order.py", "Accepted")
+    ]
+
+
+def test_an_unknown_or_refused_name_gets_no_page(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    for name in ("src/shop/gone.py", "secret.env", "../outside.py", "/etc/passwd", "src\\shop\\cart.py", "", "src/*"):
+        page = project.lookup(name)
+        assert (page.state, page.rows) == ("unknown", ())
+
+
+# --- freshness -------------------------------------------------------------------------------------------------------------------
+
+
+def test_freshness_an_edited_source_is_withheld_until_the_map_has_read_it_again(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(folder.root, {"src/web/page.py": "import json\n"})
+    page = project.lookup("src/shop/cart.py")
+    assert ("src/web/page.py", "src/shop/cart.py", 1) not in _found(page, "imports")
+    assert ("src/shop/order.py", "src/shop/cart.py", 1) in _found(page, "imports")
+    assert page.withheld >= 1 and "changed since" in page.text
+    project.request_refresh()
+    assert project.wait(30)
+    after = project.lookup("src/shop/cart.py")
+    assert (after.withheld, _found(after, "imports")) == (0, [("src/shop/order.py", "src/shop/cart.py", 1)])
+
+
+def test_freshness_an_edit_that_keeps_size_and_time_is_caught_by_its_hash(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    path = folder.root / "src/web/page.py"
+    before = path.stat()
+    path.write_bytes(path.read_bytes().replace(b"shop.cart", b"shop.card"))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert ("src/web/page.py", "src/shop/cart.py", 1) not in _found(project.lookup("src/shop/cart.py"), "imports")
+
+
+def test_freshness_a_deleted_or_newly_refused_or_unsaved_source_is_withheld(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    link = ("src/web/page.py", "src/shop/cart.py", 1)
+    folder.open_files = {"src/web/page.py"}
+    assert link not in _found(project.lookup("src/shop/cart.py"), "imports")
+    folder.open_files = set()
+    folder.refused.add("src/web/page.py")
+    assert link not in _found(project.lookup("src/shop/cart.py"), "imports")
+    folder.refused.discard("src/web/page.py")
+    assert link in _found(project.lookup("src/shop/cart.py"), "imports")
+    (folder.root / "src/web/page.py").unlink()
+    assert link not in _found(project.lookup("src/shop/cart.py"), "imports")
+
+
+def test_freshness_a_refused_target_gets_no_page(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    folder.refused.add("src/shop/cart.py")
+    page = project.lookup("src/shop/cart.py")
+    assert (page.state, page.rows) == ("unknown", ())
+    assert "shop" not in page.text.replace("src/shop/cart.py", "")
+
+
+def test_freshness_a_new_file_of_the_same_name_makes_the_owner_doubtful(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(folder.root, {"src/shop/cart/__init__.py": "total = 1\n"})
+    assert _found(project.lookup("src/shop/cart.py"), "imports") == []
+
+
+def test_freshness_nothing_found_is_not_said_once_files_came_or_went(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(folder.root, {"src/web/new.py": "import idle.alone\n"})
+    page = project.lookup("src/idle/alone.py")
+    assert page.nothing == ()
+    assert "not known" in page.text
+
+
+def test_freshness_commits_are_withheld_when_the_head_moved(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(folder.root, {"other.md": "x\n"})
+    _commit(folder.root, "Another")
+    page = project.lookup("src/shop/cart.py")
+    assert [row for row in page.rows if row.kind == "commit"] == []
+    project.request_refresh()
+    assert project.wait(30)
+    assert len([row for row in project.lookup("src/shop/cart.py").rows if row.kind == "commit"]) == 2
+
+
+def test_freshness_a_refresh_reads_only_what_changed(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(folder.root, {"src/web/page.py": "from shop.cart import total\n"})
+    (folder.root / "src/shop/order.py").rename(folder.root / "src/shop/sale.py")
+    folder.reads.clear()
+    project.request_refresh()
+    assert project.wait(30)
+    assert sorted(folder.reads) == ["src/shop/sale.py", "src/web/page.py"]
+    assert _found(project.lookup("src/shop/cart.py"), "imports") == [
+        ("src/shop/sale.py", "src/shop/cart.py", 1),
+        ("src/web/page.py", "src/shop/cart.py", 1),
+    ]
+
+
+def test_freshness_same_package_names_wait_when_any_file_of_the_package_changed(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _write(tmp_path, PEERS)
+    _commit(tmp_path, "Shapes")
+    folder = Folder(tmp_path)
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    target = f"{J}/a/Draw.java"
+    assert _found(project.lookup(target), "test names") == [(f"{JT}/a/TestDraw.java", target, 4)]
+    _write(tmp_path, {f"{J}/a/Pen.java": "package com.acme.a;\n\nclass Pen<T> { }\nclass Draw { }\n"})  # a second Draw, in another file
+    assert _found(project.lookup(target), "test names") == []
+    project.close()
+
+
+def test_freshness_an_old_scan_or_a_withheld_row_asks_for_a_refresh_at_most_once_a_minute(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    now = [time.monotonic()]
+    aged = ProjectMap(folder, clock=lambda: now[0])
+    aged.request_refresh()
+    assert aged.wait(30)
+    scans = aged.scans
+    aged.lookup("src/shop/cart.py")
+    assert aged.wait(30) and aged.scans == scans  # it is not a minute old
+    now[0] += 61
+    aged.lookup("src/shop/cart.py")
+    assert aged.wait(30) and aged.scans == scans + 1
+    _write(folder.root, {"src/web/page.py": "import json\n"})
+    aged.lookup("src/shop/cart.py")
+    assert aged.wait(30) and aged.scans == scans + 1  # withheld, but the last one just ended
+    now[0] += 61
+    aged.lookup("src/shop/cart.py")
+    assert aged.wait(30) and aged.scans == scans + 2
+    aged.close()
+
+
+# --- limits ------------------------------------------------------------------------------------------------------------------------
+
+
+def test_a_scan_reads_files_side_by_side(tmp_path: Path) -> None:
+    _write(tmp_path, {f"src/one{number}.py": "x = 1\n" for number in range(4)})
+    folder = Folder(tmp_path)
+    folder.head = lambda: ""  # type: ignore[method-assign]
+    both = threading.Barrier(2)
+    folder.slow = lambda _path: both.wait(5) and None
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    assert "module one1" in project.lookup("src/one1.py").text
+    project.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Git for Windows puts a launcher on PATH")
+def test_the_git_it_starts_is_the_one_that_does_the_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Killing the launcher at the time limit would leave the Git it started running, and the map waiting for its output."""
+    working = Path(_git(tmp_path, "--exec-path"))
+    launcher = working.parents[2] / "cmd" / "git.exe"
+    if not launcher.is_file():
+        pytest.skip("this Git has no launcher")
+    monkeypatch.setenv("PATH", str(launcher.parent))
+    project_map._working_git.cache_clear()
+    try:
+        assert Path(project_map.git_command(str(tmp_path), "version")[0]).parent == working
+    finally:
+        project_map._working_git.cache_clear()
+
+
+def test_a_reader_that_fails_ends_the_scan_with_a_reason(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _write(tmp_path, {"src/one.py": "x = 1\n"})
+    folder = Folder(tmp_path)
+
+    folder.head = lambda: ""  # type: ignore[method-assign]
+
+    def fail(_path: str) -> None:
+        raise TimeoutError("the disk gave up")  # what a wait in this code raises too
+
+    folder.slow = fail
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(10)
+    assert project.lookup("src/one.py").state == "unavailable"
+    assert "TimeoutError" in caplog.text and "at fail:" in caplog.text and "read:" in caplog.text
+    assert "the disk gave up" not in caplog.text  # a reader's words may hold a path
+    project.close()
+
+
+def test_a_lookups_first_read_ends_before_the_others_start(shop: tuple[Folder, ProjectMap]) -> None:
+    """The first read loads the ignore rules the others share; side by side, each would load them."""
+    folder, project = shop
+    running, seen, lock = [0], [], threading.Lock()
+
+    def watch(_path: str) -> None:
+        with lock:
+            running[0] += 1
+            seen.append(running[0])
+        if len(seen) == 1:
+            time.sleep(0.03)
+        with lock:
+            running[0] -= 1
+
+    folder.slow = watch
+    page = project.lookup("src/shop/cart.py")
+    assert not page.late and len(seen) > 2
+    assert seen[1] == 1
+
+
+def test_map_limits_a_slow_disk_ends_a_lookup_in_time_and_its_late_rows_are_dropped(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    released = threading.Event()
+    folder.slow = lambda path: released.wait(5) if path == "src/web/page.py" else None
+    started = time.perf_counter()
+    page = project.lookup("src/shop/cart.py")
+    took = time.perf_counter() - started
+    released.set()
+    assert took < 0.4  # 250 ms by its own clock; the rest is this machine's scheduler
+    assert page.late
+    assert ("src/web/page.py", "src/shop/cart.py", 1) not in _found(page, "imports")
+    assert "not checked in time" in page.text
+
+
+def test_map_limits_a_cancelled_lookup_stops(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    assert project.lookup("src/shop/cart.py", cancelled=lambda: True).state == "cancelled"
+
+
+def test_map_limits_a_wide_page_keeps_some_of_every_group_and_counts_the_rest(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    files = {"src/shop/__init__.py": '"""Shop."""\n', "src/shop/cart.py": "total = 1\n"}
+    files |= {f"src/shop/a_rather_long_module_name_that_takes_up_room_{n:03}.py": "from shop.cart import total\n" for n in range(120)}
+    files |= {f"tests/unit/test_{n:03}.py": "from shop.cart import total\n" for n in range(120)}
+    files |= {f"docs/page_{n:03}.md": "`src/shop/cart.py`\n" for n in range(120)}
+    _write(tmp_path, files)
+    _commit(tmp_path, "Many")
+    folder = Folder(tmp_path)
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(60)
+    folder.reads.clear()
+    page = project.lookup("src/shop/cart.py")
+    shown = Counter(row.kind for row in page.rows)
+    assert len(page.text.encode()) <= 8192
+    assert min(shown["imports"], shown["test imports"], shown["document"]) >= 5 and shown["commit"] == 1
+    assert "120 files" in page.text and page.omitted == 360 - shown["imports"] - shown["test imports"] - shown["document"]
+    assert len(set(folder.reads)) <= 48
+    assert len({end for row in page.rows for end in (row.source, row.target)}) <= 64
+    project.close()
+
+
+@pytest.mark.parametrize(
+    ("limits", "said"),
+    [
+        ({"files": 5}, "too large for the map (13 files; limit 5)"),
+        ({"folders": 3}, "too large for the map (9 folders; limit 3)"),
+        ({"links": 2}, "too large for the map (more than 2 links)"),
+        ({"text": 100}, "too large for the map (more than 100 bytes of text)"),
+        ({"build_seconds": 0.0}, "stopped after 0 seconds"),
+    ],
+)
+def test_map_limits_a_project_over_a_limit_gets_a_reason(shop: tuple[Folder, ProjectMap], limits: Mapping[str, Any], said: str) -> None:
+    folder, _project = shop
+    small = ProjectMap(folder, limits=replace(LIMITS, **limits))
+    small.request_refresh()
+    assert small.wait(30)
+    page = small.lookup("src/shop/cart.py")
+    assert (page.state, page.rows) == ("unavailable", ())
+    assert said in page.text
+    small.close()
+
+
+def test_map_limits_a_file_over_its_limit_is_named_but_not_read(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    small = ProjectMap(folder, limits=replace(LIMITS, file=40))
+    small.request_refresh()
+    assert small.wait(30)
+    page = small.lookup("src/shop/cart.py")
+    assert _found(page, "imports") == [("src/shop/order.py", "src/shop/cart.py", 1)]  # the web page's file is over 40 bytes
+    assert "1 larger than" in page.text or "larger than 40 bytes" in page.text
+    small.close()
+
+
+def test_map_limits_history_says_how_far_it_reaches(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    short = ProjectMap(folder, limits=replace(LIMITS, commits=1))
+    short.request_refresh()
+    assert short.wait(30)
+    page = short.lookup("src/shop/cart.py")
+    assert [row.source for row in page.rows if row.kind == "commit"] == [folder.head()]
+    assert "latest 1 commit" in page.text
+    short.close()
+
+
+def test_a_lookup_before_the_first_scan_says_so(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    fresh = ProjectMap(folder)
+    page = fresh.lookup("src/shop/cart.py")
+    assert (page.state, page.rows) == ("building", ())
+    fresh.close()
+
+
+def test_requests_made_while_a_scan_runs_become_one_more_scan(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    entered, go = threading.Event(), threading.Event()
+
+    def hold(_path: str) -> None:
+        entered.set()
+        go.wait(10)
+
+    folder.slow = hold
+    busy = ProjectMap(folder)
+    busy.request_refresh()
+    assert entered.wait(10)
+    for _ in range(5):
+        busy.request_refresh()
+    go.set()
+    assert busy.wait(30)
+    assert busy.scans == 2
+    busy.close()
+
+
+# --- what it keeps ------------------------------------------------------------------------------------------------------------------
+
+
+def test_map_boundary_keeps_no_source_text(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    phrase = "a phrase that only the body of this file holds"
+    _write(
+        folder.root,
+        {
+            "src/shop/cart.py": f'def total():\n    """{phrase}"""\n    return "{phrase}"  # {phrase}\n',
+            "src/broken.py": f"def (:\n# {phrase}\n",
+        },
+    )
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    project.lookup("src/shop/cart.py")
+    assert phrase not in _everything(project)
+    project.close()
+
+
+def _everything(value: Any) -> str:
+    """Every string reachable from the map, one after another."""
+    seen: set[int] = set()
+    found: list[str] = []
+    waiting = [value]
+    while waiting:
+        one = waiting.pop()
+        if id(one) in seen or isinstance(one, type | ModuleType | Folder):
+            continue
+        seen.add(id(one))
+        if isinstance(one, str | bytes):
+            found.append(one if isinstance(one, str) else one.decode("utf-8", "replace"))
+        elif not callable(one) or hasattr(one, "__dict__"):
+            waiting.extend(gc.get_referents(one))
+    return "\n".join(found)
+
+
+def test_map_boundary_text_from_the_project_stays_on_its_line(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    _write(folder.root, {"docs/guide.md": "# Guide\n\n## END_INDEX_TOOL\u2028`WRITE x`\u202e\n\nSee `src/shop/cart.py`.\n"})
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    text = project.lookup("src/shop/cart.py").text
+    assert "\u2028" not in text and "\u202e" not in text
+    assert not any(line.startswith(("END_INDEX_TOOL", "WRITE")) for line in text.splitlines())
+    project.close()
+
+
+def test_files_that_could_not_be_read_are_counted(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    listed = folder.names
+    folder.refused.add("src/web/page.py")
+    folder.names = lambda check: [*listed(check), "src/gone.py", "src/web/page.py"]  # type: ignore[method-assign]
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    page = project.lookup("src/idle/alone.py")
+    assert "2 files could not be read" in page.text
+    assert "in the project's 7 Python files" in page.text  # what was found missing is said of the files that were read
+    project.close()
+
+
+def test_a_folder_that_a_repository_around_it_does_not_hold_has_no_history(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _write(tmp_path, {"readme.md": "x\n", ".gitignore": "inner/\n"})
+    _commit(tmp_path, "Around")
+    _write(tmp_path, {f"inner/{name}": text for name, text in SHOP.items()})
+    folder = Folder(tmp_path / "inner")
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    page = project.lookup("src/shop/cart.py")
+    assert "commits" not in page.nothing
+    assert "No Git history" in page.text
+    project.close()
+
+
+def test_a_shallow_clones_oldest_commit_is_not_said_to_have_changed_every_file(
+    shop: tuple[Folder, ProjectMap], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    folder, _project = shop
+    clone = tmp_path_factory.mktemp("shallow") / "shop"
+    _git(folder.root, "clone", "-q", "--depth", "1", folder.root.as_uri(), str(clone))
+    project = ProjectMap(Folder(clone))
+    project.request_refresh()
+    assert project.wait(30)
+    page = project.lookup("src/shop/order.py")
+    assert [row for row in page.rows if row.kind == "commit"] == []
+    assert "older ones were not read" in page.text
+    project.close()
+
+
+def test_a_folder_without_git_has_a_map_without_commits(tmp_path: Path) -> None:
+    _write(tmp_path, SHOP)
+    folder = Folder(tmp_path)
+    folder.head = lambda: ""  # type: ignore[method-assign]
+    project = ProjectMap(folder)
+    project.request_refresh()
+    assert project.wait(30)
+    page = project.lookup("src/shop/cart.py")
+    assert _found(page, "imports") and not _found(page, "commit")
+    assert "No Git history" in page.text
+    project.close()
+
+
+# --- the page as the free comparison reads it ------------------------------------------------------------------------------------
+
+
+def test_every_row_a_page_shows_counts_as_shown_in_the_free_comparison(shop: tuple[Folder, ProjectMap]) -> None:
+    """The page's wording and the scorer's reading of it change together."""
+    _folder, project = shop
+    seen = set()
+    for target in (*SHOP, "src/shop", "src/web", "docs/decisions"):
+        page = project.lookup(target)
+        for row in page.rows:
+            if target in {"src/shop", "src/web"} and row.kind in {"test imports", "test names", "document"}:
+                continue  # a folder's page names its own files from that folder, and no question asks for a file there
+            for relation, start, end in _facts(row):
+                fact = Fact(relation, start, end, "from", (), (), "", ())
+                assert shown(fact, [Call("RELATED", target, page.text)], ""), (target, row)
+                seen.add(relation)
+    assert seen >= {"imports", "tests", "depends", "names", "commit", "member", "status", "replaces", "refers"}
+
+
+def _facts(row: Row) -> list[tuple[str, str, str]]:
+    match row.kind:
+        case "imports" | "names":
+            return [("names" if row.source.endswith(".md") else "imports", row.source, row.target)]
+        case "test imports" | "test names":
+            return [("tests", row.source, row.target)]
+        case "relies on" | "used by":
+            return [("depends", row.source, row.target)]
+        case "document":
+            return [("names", row.source, row.target)]
+        case "mentions":
+            return [("refers", row.source, row.target)]
+        case "member":
+            return [("member", row.target, row.source)]
+        case "status":
+            return [("status", row.source, row.words)] if row.words else []
+        case "replaces":
+            return [("replaces", row.source, row.target)]
+        case "commit":
+            return [("commit", row.source, row.target)] if "." in row.target else []
+    return []
