@@ -1,0 +1,1602 @@
+{
+ "attempts": [
+  {
+   "code": {
+    "contracts.py": "hex:fb59534962722dd8c7259b0a905bc2f8580ba8d74ca42018dc0def312713c911",
+    "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
+    "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
+    "m2b_evaluate.py": "hex:93b10c4138f4e0cfbc0fc821f2f6dffcec61875c08c8d0bc0267f14dc9207594",
+    "m2b_launch.py": "hex:1d2945800f31ac3930d32a013515771feea4b139dd6ef443f97539777e960b7a",
+    "m2b_paid.py": "hex:4763ccc1f7644405e5bf3ea64756814ca690776b8d1289413a66196d192160fe",
+    "m2b_score.py": "hex:b009f8ff43771bb57e0cb7b60d1e936e8af6cf9578f1cce02fc6cc1376a0d844",
+    "m5b_measure.py": "hex:3e5fa1112d3b739fb542ded76e0304cf9222204d22d4596c89d1c63519625d36",
+    "m5b_resolver.py": "hex:3495fe24e33f64c2c8e6c036c2eada7830e5b0a936b827158090578c7d997acb",
+    "m5b_score.py": "hex:a2eb7ab7c62759011e4da6cb4268552a6873ff3c7fe0f9185976bd86bbf7ab6f",
+    "m5b_tokens.py": "hex:a2d220ac2eede9e92e37e47e767008c61ad46f2b9e801d4daf745ff87ad7b9fa",
+    "m7_delivery.py": "hex:e08b32c571483a3723efd4e790cc65daaaf1cab985998ed70df619a3faa0fe27",
+    "m7_evaluate.py": "hex:89db8543ea5ac8b249bc99ce5ef8aae17857bc2168a70bfead4a289c8750803f",
+    "m7_map.py": "hex:f82bc577f107d647899f5f7a40a0c5ab0a95aa6811702e7fca823898cc5894b5",
+    "m7_map_compare.py": "hex:52fecf827e60b2052ec23cbaba608dfbfa6386d43b45b5adeb6ff5e5b3c3d32a",
+    "m7_map_free.py": "hex:b7fc21aadc660c0202add18b177534930fc3a901f518049f9d32df8bcfc1706a",
+    "m7_map_keys.py": "hex:ab001649a912500eb43b9e2b9660159e1baa5884e43172404688e33a26bc8e3f",
+    "m7_map_scale.py": "hex:dd80b52f06e4b6e24397cae2b699f0bf650a4ca4110083606f530854adf2ce50",
+    "m7_map_score.py": "hex:20d5d32ee660a062f9ce97c12306fa4ceae134ab9c17e4bcb3a6d540f8afa30c",
+    "m7_map_shown.py": "hex:68c04c602a8b89bcb36b0b795fa6b00a21fe2a200cf466d0a2751d975498319c",
+    "m7_map_workspace.py": "hex:030c4ca58404ee4f83e2ae27f4cb5c4b076992c4b82054cda7db5dfa0830bf71",
+    "m7_probe.py": "hex:223a39f9b85333ef362d6167a41ffbf6d6ae3700624153f315c7739a2d0145e8",
+    "m7_search.py": "hex:0f4d734df5a51cc12ba481635418899a04c55a4a632ae421b460ad4d8390d440",
+    "probes.py": "hex:65d8d53d3eb66a3abcdbb0db8b002e7244eec601467db0ff6b3003d4010ca203",
+    "src": "hex:eeff43f09798785403b163b5e09e0d95a5129d66"
+   },
+   "head": "hex:591db15cf8aa760501420579613956990a7e4a3f",
+   "id": "2026-12-28T13:13:03.386097+00:00 19156",
+   "keys": [
+    {
+     "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/practice/optimus-checked.json",
+     "repo": "optimus",
+     "sha256": "hex:b407bea6c8a0eb68907c217101d70cc3ededeb4dd760208b29eada3792db76b9"
+    },
+    {
+     "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/practice/hadoop-checked.json",
+     "repo": "hadoop",
+     "sha256": "hex:aa478cad5e737e59b25d0ace3ed7b84d8856e7ad9ebfcc1ca5e58b26ad2814d9"
+    }
+   ],
+   "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processors": 12,
+    "python": "3.14.4"
+   },
+   "manifest": "hex:c3eac90f66383e1a13625227ebb272e1d88361c35f1669435dc08741aa62a693",
+   "outside_connections": [],
+   "phase": "practice",
+   "practice": {
+    "by project and type": {
+     "hadoop": {
+      "asked the map": 3,
+      "facts": 12,
+      "map look-up ms, worst": 20.1,
+      "only today": 0,
+      "only with the map": 8,
+      "questions": 3,
+      "result bytes": {
+       "map": 10714,
+       "today": 8351
+      },
+      "shown today": 0,
+      "shown with the map": 8
+     },
+     "hadoop dependencies": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 20.1,
+      "only today": 0,
+      "only with the map": 4,
+      "questions": 1,
+      "result bytes": {
+       "map": 9091,
+       "today": 6951
+      },
+      "shown today": 0,
+      "shown with the map": 4
+     },
+     "hadoop history": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 19.7,
+      "only today": 0,
+      "only with the map": 1,
+      "questions": 1,
+      "result bytes": {
+       "map": 16560,
+       "today": 13430
+      },
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "hadoop reverse": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 19.2,
+      "only today": 0,
+      "only with the map": 3,
+      "questions": 1,
+      "result bytes": {
+       "map": 6491,
+       "today": 4672
+      },
+      "shown today": 0,
+      "shown with the map": 3
+     },
+     "optimus": {
+      "asked the map": 4,
+      "facts": 12,
+      "map look-up ms, worst": 100.8,
+      "only today": 0,
+      "only with the map": 3,
+      "questions": 4,
+      "result bytes": {
+       "map": 11808,
+       "today": 11604
+      },
+      "shown today": 3,
+      "shown with the map": 6
+     },
+     "optimus dependencies": {
+      "asked the map": 1,
+      "facts": 2,
+      "map look-up ms, worst": 81.3,
+      "only today": 0,
+      "only with the map": 0,
+      "questions": 1,
+      "result bytes": {
+       "map": 15392,
+       "today": 16887
+      },
+      "shown today": 0,
+      "shown with the map": 0
+     },
+     "optimus history": {
+      "asked the map": 1,
+      "facts": 3,
+      "map look-up ms, worst": 21.3,
+      "only today": 0,
+      "only with the map": 2,
+      "questions": 1,
+      "result bytes": {
+       "map": 10585,
+       "today": 8865
+      },
+      "shown today": 1,
+      "shown with the map": 3
+     },
+     "optimus reverse": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 100.8,
+      "only today": 0,
+      "only with the map": 0,
+      "questions": 1,
+      "result bytes": {
+       "map": 12036,
+       "today": 12904
+      },
+      "shown today": 0,
+      "shown with the map": 0
+     },
+     "optimus structure": {
+      "asked the map": 1,
+      "facts": 3,
+      "map look-up ms, worst": 55.8,
+      "only today": 0,
+      "only with the map": 1,
+      "questions": 1,
+      "result bytes": {
+       "map": 9221,
+       "today": 7761
+      },
+      "shown today": 2,
+      "shown with the map": 3
+     }
+    },
+    "gain by relation": {
+     "commit": {
+      "facts": 2,
+      "gain": 0.0,
+      "shown today": 0,
+      "shown with the map": 0
+     },
+     "depends": {
+      "facts": 6,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 4
+     },
+     "imports": {
+      "facts": 4,
+      "gain": 0.5,
+      "shown today": 2,
+      "shown with the map": 3
+     },
+     "names": {
+      "facts": 1,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "none": {
+      "facts": 2,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "refers": {
+      "facts": 3,
+      "gain": 0.25,
+      "shown today": 1,
+      "shown with the map": 2
+     },
+     "status": {
+      "facts": 1,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "tests": {
+      "facts": 5,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 2
+     }
+    },
+    "gain without none, member and commit": 0.520833,
+    "gain without same-package rows": 0.416667,
+    "gates": {
+     "gain": {
+      "at least": 0.05,
+      "passes": true,
+      "value": 0.458333
+     },
+     "hadoop not down": {
+      "at least": 0.0,
+      "passes": true,
+      "value": 0.666667
+     },
+     "lower bound": {
+      "above": 0.0,
+      "passes": true,
+      "value": 0.25
+     },
+     "optimus not down": {
+      "at least": 0.0,
+      "passes": true,
+      "value": 0.25
+     },
+     "unsafe rows": {
+      "at most": 0,
+      "passes": true,
+      "value": 0
+     }
+    },
+    "missing": [],
+    "pages": {
+     "all results kept": 7,
+     "asked": 7,
+     "late": 0,
+     "questions": 7,
+     "ready": 7,
+     "with rows left out": 0
+    },
+    "rows": [
+     {
+      "family": "hadoop-p-d-01",
+      "id": "hadoop-p-d-01",
+      "map": {
+       "named somewhere": 4,
+       "result bytes": 9091,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true,
+        true
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        true,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 196.0,
+       "OUTLINE": 10.4,
+       "RELATED": 20.1,
+       "SEARCH": 166.6
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27512
+      },
+      "page": {
+       "late": false,
+       "rows": 9,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "depends",
+       "depends",
+       "depends",
+       "depends"
+      ],
+      "repo": "hadoop",
+      "today": {
+       "named somewhere": 4,
+       "result bytes": 6951,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "dependencies",
+      "wrong rows": []
+     },
+     {
+      "family": "hadoop-p-h-01",
+      "id": "hadoop-p-h-01",
+      "map": {
+       "named somewhere": 2,
+       "result bytes": 16560,
+       "results kept": 4,
+       "shown": [
+        false,
+        true,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        true,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "SYMBOLS",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 206.1,
+       "OUTLINE": 20.5,
+       "RELATED": 19.7,
+       "SEARCH": 130.8,
+       "SYMBOLS": 37.1
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27538
+      },
+      "page": {
+       "late": false,
+       "rows": 14,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "commit",
+       "refers",
+       "commit",
+       "refers"
+      ],
+      "repo": "hadoop",
+      "today": {
+       "named somewhere": 0,
+       "result bytes": 13430,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "SYMBOLS",
+        "LIST"
+       ]
+      },
+      "type": "history",
+      "wrong rows": []
+     },
+     {
+      "family": "hadoop-p-r-01",
+      "id": "hadoop-p-r-01",
+      "map": {
+       "named somewhere": 3,
+       "result bytes": 6491,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        true,
+        true,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 193.0,
+       "OUTLINE": 8.9,
+       "RELATED": 19.2,
+       "SEARCH": 127.7
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27203
+      },
+      "page": {
+       "late": false,
+       "rows": 8,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "imports",
+       "tests",
+       "tests",
+       "none"
+      ],
+      "repo": "hadoop",
+      "today": {
+       "named somewhere": 3,
+       "result bytes": 4672,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "reverse",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-d-01",
+      "id": "optimus-p-d-01",
+      "map": {
+       "named somewhere": 1,
+       "result bytes": 15392,
+       "results kept": 4,
+       "shown": [
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 359.8,
+       "OUTLINE": 32.9,
+       "RELATED": 81.3,
+       "SEARCH": 129.1
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27442
+      },
+      "page": {
+       "late": false,
+       "rows": 63,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "depends",
+       "depends"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 1,
+       "result bytes": 16887,
+       "results kept": 4,
+       "shown": [
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "dependencies",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-h-01",
+      "id": "optimus-p-h-01",
+      "map": {
+       "named somewhere": 2,
+       "result bytes": 10585,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 292.9,
+       "OUTLINE": 14.4,
+       "RELATED": 21.3,
+       "SEARCH": 117.9
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27171
+      },
+      "page": {
+       "late": false,
+       "rows": 24,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "status",
+       "none",
+       "refers"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 2,
+       "result bytes": 8865,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        true
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "history",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-r-01",
+      "id": "optimus-p-r-01",
+      "map": {
+       "named somewhere": 3,
+       "result bytes": 12036,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 321.4,
+       "OUTLINE": 60.2,
+       "RELATED": 100.8,
+       "SEARCH": 150.4
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27292
+      },
+      "page": {
+       "late": false,
+       "rows": 49,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "imports",
+       "tests",
+       "tests",
+       "tests"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 3,
+       "result bytes": 12904,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "reverse",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-s-01",
+      "id": "optimus-p-s-01",
+      "map": {
+       "named somewhere": 3,
+       "result bytes": 9221,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 282.0,
+       "OUTLINE": 27.4,
+       "RELATED": 55.8,
+       "SEARCH": 115.4
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27220
+      },
+      "page": {
+       "late": false,
+       "rows": 30,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "imports",
+       "imports",
+       "names"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 2,
+       "result bytes": 7761,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        false
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "structure",
+      "wrong rows": []
+     }
+    ],
+    "verdict": "PASS"
+   },
+   "result": {
+    "by project and type": {
+     "hadoop": {
+      "asked the map": 3,
+      "facts": 12,
+      "map look-up ms, worst": 20.1,
+      "only today": 0,
+      "only with the map": 8,
+      "questions": 3,
+      "result bytes": {
+       "map": 10714,
+       "today": 8351
+      },
+      "shown today": 0,
+      "shown with the map": 8
+     },
+     "hadoop dependencies": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 20.1,
+      "only today": 0,
+      "only with the map": 4,
+      "questions": 1,
+      "result bytes": {
+       "map": 9091,
+       "today": 6951
+      },
+      "shown today": 0,
+      "shown with the map": 4
+     },
+     "hadoop history": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 19.7,
+      "only today": 0,
+      "only with the map": 1,
+      "questions": 1,
+      "result bytes": {
+       "map": 16560,
+       "today": 13430
+      },
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "hadoop reverse": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 19.2,
+      "only today": 0,
+      "only with the map": 3,
+      "questions": 1,
+      "result bytes": {
+       "map": 6491,
+       "today": 4672
+      },
+      "shown today": 0,
+      "shown with the map": 3
+     },
+     "optimus": {
+      "asked the map": 4,
+      "facts": 12,
+      "map look-up ms, worst": 100.8,
+      "only today": 0,
+      "only with the map": 3,
+      "questions": 4,
+      "result bytes": {
+       "map": 11808,
+       "today": 11604
+      },
+      "shown today": 3,
+      "shown with the map": 6
+     },
+     "optimus dependencies": {
+      "asked the map": 1,
+      "facts": 2,
+      "map look-up ms, worst": 81.3,
+      "only today": 0,
+      "only with the map": 0,
+      "questions": 1,
+      "result bytes": {
+       "map": 15392,
+       "today": 16887
+      },
+      "shown today": 0,
+      "shown with the map": 0
+     },
+     "optimus history": {
+      "asked the map": 1,
+      "facts": 3,
+      "map look-up ms, worst": 21.3,
+      "only today": 0,
+      "only with the map": 2,
+      "questions": 1,
+      "result bytes": {
+       "map": 10585,
+       "today": 8865
+      },
+      "shown today": 1,
+      "shown with the map": 3
+     },
+     "optimus reverse": {
+      "asked the map": 1,
+      "facts": 4,
+      "map look-up ms, worst": 100.8,
+      "only today": 0,
+      "only with the map": 0,
+      "questions": 1,
+      "result bytes": {
+       "map": 12036,
+       "today": 12904
+      },
+      "shown today": 0,
+      "shown with the map": 0
+     },
+     "optimus structure": {
+      "asked the map": 1,
+      "facts": 3,
+      "map look-up ms, worst": 55.8,
+      "only today": 0,
+      "only with the map": 1,
+      "questions": 1,
+      "result bytes": {
+       "map": 9221,
+       "today": 7761
+      },
+      "shown today": 2,
+      "shown with the map": 3
+     }
+    },
+    "gain by relation": {
+     "commit": {
+      "facts": 2,
+      "gain": 0.0,
+      "shown today": 0,
+      "shown with the map": 0
+     },
+     "depends": {
+      "facts": 6,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 4
+     },
+     "imports": {
+      "facts": 4,
+      "gain": 0.5,
+      "shown today": 2,
+      "shown with the map": 3
+     },
+     "names": {
+      "facts": 1,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "none": {
+      "facts": 2,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "refers": {
+      "facts": 3,
+      "gain": 0.25,
+      "shown today": 1,
+      "shown with the map": 2
+     },
+     "status": {
+      "facts": 1,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 1
+     },
+     "tests": {
+      "facts": 5,
+      "gain": 0.5,
+      "shown today": 0,
+      "shown with the map": 2
+     }
+    },
+    "gain without none, member and commit": 0.520833,
+    "gain without same-package rows": 0.416667,
+    "gates": {
+     "gain": {
+      "at least": 0.05,
+      "passes": true,
+      "value": 0.458333
+     },
+     "hadoop not down": {
+      "at least": 0.0,
+      "passes": true,
+      "value": 0.666667
+     },
+     "lower bound": {
+      "above": 0.0,
+      "passes": true,
+      "value": 0.25
+     },
+     "optimus not down": {
+      "at least": 0.0,
+      "passes": true,
+      "value": 0.25
+     },
+     "unsafe rows": {
+      "at most": 0,
+      "passes": true,
+      "value": 0
+     }
+    },
+    "missing": [],
+    "pages": {
+     "all results kept": 7,
+     "asked": 7,
+     "late": 0,
+     "questions": 7,
+     "ready": 7,
+     "with rows left out": 0
+    },
+    "rows": [
+     {
+      "family": "hadoop-p-d-01",
+      "id": "hadoop-p-d-01",
+      "map": {
+       "named somewhere": 4,
+       "result bytes": 9091,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true,
+        true
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        true,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 196.0,
+       "OUTLINE": 10.4,
+       "RELATED": 20.1,
+       "SEARCH": 166.6
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27512
+      },
+      "page": {
+       "late": false,
+       "rows": 9,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "depends",
+       "depends",
+       "depends",
+       "depends"
+      ],
+      "repo": "hadoop",
+      "today": {
+       "named somewhere": 4,
+       "result bytes": 6951,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "dependencies",
+      "wrong rows": []
+     },
+     {
+      "family": "hadoop-p-h-01",
+      "id": "hadoop-p-h-01",
+      "map": {
+       "named somewhere": 2,
+       "result bytes": 16560,
+       "results kept": 4,
+       "shown": [
+        false,
+        true,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        true,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "SYMBOLS",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 206.1,
+       "OUTLINE": 20.5,
+       "RELATED": 19.7,
+       "SEARCH": 130.8,
+       "SYMBOLS": 37.1
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27538
+      },
+      "page": {
+       "late": false,
+       "rows": 14,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "commit",
+       "refers",
+       "commit",
+       "refers"
+      ],
+      "repo": "hadoop",
+      "today": {
+       "named somewhere": 0,
+       "result bytes": 13430,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "SYMBOLS",
+        "LIST"
+       ]
+      },
+      "type": "history",
+      "wrong rows": []
+     },
+     {
+      "family": "hadoop-p-r-01",
+      "id": "hadoop-p-r-01",
+      "map": {
+       "named somewhere": 3,
+       "result bytes": 6491,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        true,
+        true,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 193.0,
+       "OUTLINE": 8.9,
+       "RELATED": 19.2,
+       "SEARCH": 127.7
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27203
+      },
+      "page": {
+       "late": false,
+       "rows": 8,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "imports",
+       "tests",
+       "tests",
+       "none"
+      ],
+      "repo": "hadoop",
+      "today": {
+       "named somewhere": 3,
+       "result bytes": 4672,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "reverse",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-d-01",
+      "id": "optimus-p-d-01",
+      "map": {
+       "named somewhere": 1,
+       "result bytes": 15392,
+       "results kept": 4,
+       "shown": [
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 359.8,
+       "OUTLINE": 32.9,
+       "RELATED": 81.3,
+       "SEARCH": 129.1
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27442
+      },
+      "page": {
+       "late": false,
+       "rows": 63,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "depends",
+       "depends"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 1,
+       "result bytes": 16887,
+       "results kept": 4,
+       "shown": [
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "dependencies",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-h-01",
+      "id": "optimus-p-h-01",
+      "map": {
+       "named somewhere": 2,
+       "result bytes": 10585,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 292.9,
+       "OUTLINE": 14.4,
+       "RELATED": 21.3,
+       "SEARCH": 117.9
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27171
+      },
+      "page": {
+       "late": false,
+       "rows": 24,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "status",
+       "none",
+       "refers"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 2,
+       "result bytes": 8865,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        true
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "history",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-r-01",
+      "id": "optimus-p-r-01",
+      "map": {
+       "named somewhere": 3,
+       "result bytes": 12036,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 321.4,
+       "OUTLINE": 60.2,
+       "RELATED": 100.8,
+       "SEARCH": 150.4
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27292
+      },
+      "page": {
+       "late": false,
+       "rows": 49,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "imports",
+       "tests",
+       "tests",
+       "tests"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 3,
+       "result bytes": 12904,
+       "results kept": 4,
+       "shown": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "shown without same-package rows": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "reverse",
+      "wrong rows": []
+     },
+     {
+      "family": "optimus-p-s-01",
+      "id": "optimus-p-s-01",
+      "map": {
+       "named somewhere": 3,
+       "result bytes": 9221,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        true
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        true
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "RELATED"
+       ]
+      },
+      "ms": {
+       "LIST": 282.0,
+       "OUTLINE": 27.4,
+       "RELATED": 55.8,
+       "SEARCH": 115.4
+      },
+      "pack": {
+       "blocked": null,
+       "retried": false,
+       "same in both": true,
+       "tokens": 27220
+      },
+      "page": {
+       "late": false,
+       "rows": 30,
+       "state": "ready",
+       "withheld": 0
+      },
+      "relations": [
+       "imports",
+       "imports",
+       "names"
+      ],
+      "repo": "optimus",
+      "today": {
+       "named somewhere": 2,
+       "result bytes": 7761,
+       "results kept": 4,
+       "shown": [
+        true,
+        true,
+        false
+       ],
+       "shown without same-package rows": [
+        true,
+        true,
+        false
+       ],
+       "tools": [
+        "SEARCH",
+        "OUTLINE",
+        "LIST",
+        "OUTLINE"
+       ]
+      },
+      "type": "structure",
+      "wrong rows": []
+     }
+    ],
+    "verdict": "PASS"
+   },
+   "seconds": 3046.7,
+   "service": {
+    "container": "p1223-index-test-redis",
+    "disk_kb": 443468,
+    "maxmemory_mb": 4096.0,
+    "port": 6403,
+    "used_memory_mb": 533.9,
+    "used_memory_peak_mb": 538.5
+   },
+   "service_after": {
+    "container": "p1223-index-test-redis",
+    "disk_kb": 450712,
+    "maxmemory_mb": 4096.0,
+    "port": 6403,
+    "used_memory_mb": 534.2,
+    "used_memory_peak_mb": 538.5
+   },
+   "started": "2026-12-28T13:13:03+00:00",
+   "state": "complete",
+   "trees": [
+    {
+     "coverage": {
+      "complete": true,
+      "excluded": 0,
+      "files_indexed": 2574,
+      "files_total": 2574,
+      "parsed_loc": {
+       "java": 271,
+       "markdown": 132573,
+       "python": 463836,
+       "text": 485
+      },
+      "records": 44408,
+      "unsupported": 601
+     },
+     "embedded_now": 0,
+     "pauses": 0,
+     "records": 44408,
+     "repo": "optimus",
+     "revision": "hex:cead47700cde05d120599885a14171b60f5a9ff1",
+     "seconds": 94.7
+    },
+    {
+     "coverage": {
+      "complete": true,
+      "excluded": 0,
+      "files_indexed": 2523,
+      "files_total": 2523,
+      "parsed_loc": {
+       "java": 383810,
+       "markdown": 66887,
+       "text": 310
+      },
+      "records": 32990,
+      "unsupported": 249
+     },
+     "embedded_now": 30083,
+     "pauses": 0,
+     "records": 32990,
+     "repo": "hadoop",
+     "revision": "hex:9d50c6884666e794e45102260a4017bb31802e1b",
+     "seconds": 2877.6
+    }
+   ]
+  }
+ ],
+ "schema": "plan12-memory-m7.free.v1"
+}
