@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import traceback
-from collections import Counter
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import replace
@@ -17,12 +17,15 @@ from typing import Any
 
 import pytest
 
+from context_engine import project_map
 from context_engine.index_worker import StorageRefusedError, StorageUnavailableError
 from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row
 from context_engine.retrieval import Retrieval, Retriever
 from optimus.context.index_tools import IndexTools
+from optimus.context.memory_session import MemorySession
 from optimus.guardrails import file_policy
 from tests.unit.tools.test_plan12_memory_m7_evaluate import (  # noqa: F401 - the last two are fixtures
+    FOUND,
     Bench,
     Index,
     _prepared,
@@ -82,6 +85,14 @@ class Two(Bench):
     def since(self, _repo: str) -> str | None:
         return None  # the questions may ask about any change
 
+    def add(self, subject: str, **files: bytes) -> None:
+        """Files under `src` that both projects have from now on, committed and in the index."""
+        for name, data in files.items():
+            (self.root / "src" / name.replace("_", ".")).write_bytes(data)
+        _git(self.root, "add", "-A")
+        _git(self.root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", subject)
+        self.index = Index(self.root, {"lexical": FOUND})
+
 
 @pytest.fixture
 def stack(root: Path) -> Two:  # noqa: F811 - the fixture itself
@@ -121,6 +132,7 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
     monkeypatch.setattr(m7_map_free, "MapStack", lambda *_parts: stack)
     monkeypatch.setattr(m7_map_free, "checkout", lambda *_parts: stack.root)
     monkeypatch.setattr(m7_map_free, "WANTED", 1)
+    monkeypatch.setattr(m7_map_free, "PAUSES", (0, 0))
     monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "")
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(told), encoding="utf-8")
@@ -174,7 +186,9 @@ def test_both_arms_get_one_pack_and_the_map_shows_who_imports_a_file(manifest: P
     [attempt] = _attempts(manifest)
     assert attempt["state"] == "complete" and "opened" not in attempt
     result = attempt["result"]
-    assert result["verdict"] == "PASS" and result["missing"] == []
+    assert result["verdict"] == "PASS" and result["missing"] == [] and attempt["tries"] == []
+    assert result["judged otherwise"] == [] and result["second round"]["verdict"] == "PASS"
+    assert [row["id"] for row in result["second round"]["rows"]] == [row["id"] for row in result["rows"]]
     assert [(row["id"], row["repo"]) for row in result["rows"]] == [("q-1", "hadoop"), ("q-0", "optimus"), ("q-5", "optimus")]
     for row in result["rows"]:
         assert row["pack"]["same in both"] and row["wrong rows"] == []
@@ -516,26 +530,32 @@ def test_a_question_on_which_a_tool_did_not_answer_voids_the_run(manifest: Path,
     assert [row["did not answer"] for row in result["rows"]] == [["OUTLINE", "OUTLINE"]] * 3
 
 
-def test_one_answer_that_failed_once_voids_the_run(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    real, asked = m7_map_free.ask, Counter[str]()
+@pytest.mark.parametrize(
+    ("which", "missing"),
+    [
+        (0, ["an answer from every tool on 1 questions", "one verdict in both rounds: INVALID, PASS"]),
+        (4, ["one verdict in both rounds: PASS, INVALID"]),
+    ],
+)
+def test_one_answer_that_failed_once_voids_the_run(manifest: Path, monkeypatch: pytest.MonkeyPatch, which: int, missing: list[str]) -> None:
+    real, asked = m7_map_free.ask, list[str]()
 
     def shaky(key: Key, *parts: Any, **how: Any) -> Any:
         outcome, row = real(key, *parts, **how)
-        asked[key.id] += 1
-        return outcome, row | {"did not answer": ["SEARCH"] * (asked.total() == 1)}
+        asked.append(key.id)
+        return outcome, row | {"did not answer": ["SEARCH"] * (len(asked) == which + 1)}
 
     monkeypatch.setattr(m7_map_free, "ask", shaky)
-    with pytest.raises(RuntimeError, match="verdict INVALID, an answer from every tool on 1 questions"):
+    with pytest.raises(RuntimeError, match="verdict INVALID"):
         _run(manifest, "--practice")
-    assert [*asked.values()] == [1, 1, 1]  # and no question is asked twice
+    assert asked == ["q-1", "q-0", "q-5"] * 2  # each round asks a question once, and there is no third
+    assert _attempts(manifest)[0]["practice"]["missing"] == missing
 
 
 def test_a_question_that_stops_a_turn_before_the_index_is_asked_voids_nothing(
     manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (stack.root / "src/cart.py").write_text("x = 1\n", encoding="utf-8")
-    _git(stack.root, "add", "-A")
-    _git(stack.root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Another file of that name")
+    stack.add("Another file of that name", cart_py=b"x = 1\n")
     real = m7_map_free.ask
 
     def short(key: Key, *parts: Any, **how: Any) -> Any:
@@ -553,9 +573,7 @@ def test_a_question_stopped_by_a_large_file_voids_the_run_only_where_the_search_
     manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The product's older pack, which it falls back on, stops at such a file too, and looks the same."""
-    (stack.root / "src/large.py").write_text("x = 1\n" * 4000, encoding="utf-8")
-    _git(stack.root, "add", "-A")
-    _git(stack.root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "A large file")
+    stack.add("A large file", large_py=b"x = 1\n" * 4000)
     real, retrieve, fails = m7_map_free.ask, Retriever.retrieve, False
 
     def long(key: Key, *parts: Any, **how: Any) -> Any:
@@ -600,17 +618,33 @@ def test_one_pack_made_without_the_index_is_told_too(manifest: Path, monkeypatch
         return replace(real(*parts), search=Retrieval("unavailable")) if next(made) == which else real(*parts)
 
     monkeypatch.setattr(m7_map_free, "prepare", one_fails)
-    with pytest.raises(RuntimeError, match="verdict INVALID, an answer from every tool on 1 questions"):
+    with pytest.raises(RuntimeError, match="verdict INVALID, an answer from every tool on 1 questions, one verdict in both rounds"):
         _run(manifest, "--practice")
     assert [row["did not answer"] for row in _attempts(manifest)[0]["practice"]["rows"]] == [["the pack"], [], []]
 
 
-@pytest.mark.parametrize("part", ["prepare", "unsafe"])  # while a pack is made, or while its rows are checked
-def test_a_file_that_is_there_and_could_not_be_read_voids_the_run(manifest: Path, monkeypatch: pytest.MonkeyPatch, part: str) -> None:
-    read, real, busy, times = file_policy._read_validated, getattr(m7_map_free, part), [False], count()
+# --- two rounds, each made anew -------------------------------------------------------------------------------------------------
 
-    def held(path: Path, *more: Any) -> tuple[str, bytes | None]:
-        return ("excluded.not_found", None) if busy[0] and path.name == "cart.py" else read(path, *more)
+
+def _busy(monkeypatch: pytest.MonkeyPatch, name: str) -> list[bool]:
+    """While the first of these is set, the file is there and cannot be read."""
+    read, busy = file_policy._read_validated, [False]
+    monkeypatch.setattr(
+        file_policy,
+        "_read_validated",
+        lambda path, *more: ("excluded.not_found", None) if busy[0] and path.name == name else read(path, *more),
+    )
+    return busy
+
+
+@pytest.mark.parametrize(
+    "part", ["prepare", "unsafe", "Rows.wrong"]
+)  # while a pack is made, while its rows are checked, or the tools' and the map's
+def test_a_file_that_could_not_be_read_for_a_moment_spoils_one_round_and_with_it_the_run(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch, part: str
+) -> None:
+    owner, name = (m7_map_free.Rows, "wrong") if part == "Rows.wrong" else (m7_map_free, part)
+    real, busy, times = getattr(owner, name), _busy(monkeypatch, "cart.py"), count()
 
     def once(*parts: Any, **how: Any) -> Any:
         busy[0] = next(times) == 0
@@ -619,67 +653,226 @@ def test_a_file_that_is_there_and_could_not_be_read_voids_the_run(manifest: Path
         finally:
             busy[0] = False
 
-    monkeypatch.setattr(file_policy, "_read_validated", held)
-    monkeypatch.setattr(m7_map_free, part, once)
-    with pytest.raises(RuntimeError, match="verdict INVALID, .*reads of a file that is there"):
+    monkeypatch.setattr(owner, name, once)
+    with pytest.raises(RuntimeError, match="cannot be compared: .*judged otherwise"):
         _run(manifest, "--practice")
-    assert _attempts(manifest)[0]["practice"]["failed reads"].keys() == {"excluded.not_found"}
+    result = _attempts(manifest)[0]["practice"]
+    first, second = result["rows"], result["second round"]["rows"]
+    assert first[0]["wrong rows"] or not first[0]["pack"]["same in both"]  # the first question of the first round
+    assert result["judged otherwise"] == ["q-1"] and result["second round"]["verdict"] == "PASS"
+    assert all(row["wrong rows"] == [] and row["pack"]["same in both"] for row in (*first[1:], *second))
+
+
+def test_no_round_uses_a_part_of_the_one_before(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, used = m7_map_free.ask, []
+
+    def ask(key: Key, *parts: Any, **how: Any) -> Any:
+        used.append((key.repo, how["session"], how["project"], how["rows"]))
+        return real(key, *parts, **how)
+
+    monkeypatch.setattr(m7_map_free, "ask", ask)
+    assert _run(manifest, "--practice") == 0
+    first, second = used[:3], used[3:]
+    assert all(one is other for one, other in zip(first[1], first[2], strict=True))  # two questions of one project
+    assert [one[0] for one in first] == [one[0] for one in second] == ["hadoop", "optimus", "optimus"]
+    assert not any(
+        one is other for before, after in zip(first, second, strict=True) for one, other in zip(before[1:], after[1:], strict=True)
+    )
+    for _repo, _session, project, _rows in used:
+        with pytest.raises(RuntimeError, match="after shutdown"):  # each map was closed with its round
+            project.lookup(CART)
+
+
+def _thin_list(monkeypatch: pytest.MonkeyPatch, _stack: Two, wrong: Any) -> None:
+    real = file_policy.FilePolicy.names
+
+    def names(self: Any, *parts: Any) -> Any:
+        listed, unlisted = real(self, *parts)
+        return [path for path in listed if path != CART or not wrong()], unlisted
+
+    monkeypatch.setattr(file_policy.FilePolicy, "names", names)
+
+
+def _thin_listing(monkeypatch: pytest.MonkeyPatch, _stack: Two, wrong: Any) -> None:
+    real = MemorySession.listing
+    monkeypatch.setattr(MemorySession, "listing", lambda self, **how: [path for path in real(self, **how) if path != CART or not wrong()])
+
+
+def _thin_map(monkeypatch: pytest.MonkeyPatch, _stack: Two, wrong: Any) -> None:
+    real = project_map._read
+    monkeypatch.setattr(
+        project_map, "_read", lambda *parts: ((path, None if path == CART and wrong() else data) for path, data in real(*parts))
+    )
+
+
+def _other_bytes(monkeypatch: pytest.MonkeyPatch, _stack: Two, wrong: Any) -> None:
+    real = project_map._read
+    monkeypatch.setattr(
+        project_map, "_read", lambda *parts: ((path, b"x = 1\n" if path == CART and wrong() else data) for path, data in real(*parts))
+    )
+
+
+def _catalogue(**change: Any) -> Any:
+    def fault(monkeypatch: pytest.MonkeyPatch, stack: Two, wrong: Any) -> None:
+        real = Index.call
+
+        def call(self: Index, op: str, **fields: Any) -> dict[str, Any]:
+            told = real(self, op, **fields)
+            if op != "catalogue" or not wrong():
+                return told
+            files = [file for file in told["files"] if file["path"] != CART]
+            one = next(file for file in told["files"] if file["path"] == CART)
+            return {**told, "files": [*files, *([one | change] if change else [])]}
+
+        monkeypatch.setattr(Index, "call", call)
+
+    return fault
+
+
+FAULTS = [
+    (_thin_list, "the file list of hadoop|the map of hadoop"),
+    (_thin_listing, "the file list of hadoop"),
+    (_thin_map, "the map of hadoop"),
+    (_other_bytes, "the map of hadoop"),
+    (_catalogue(), "the index of hadoop"),
+    (_catalogue(file_hash="0" * 64), "the index of hadoop"),
+]
+
+
+@pytest.mark.parametrize(("fault", "says"), FAULTS)
+def test_no_question_is_asked_of_an_inventory_that_is_not_the_pinned_commits(
+    manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch, fault: Any, says: str
+) -> None:
+    fault(monkeypatch, stack, lambda: True)
+    monkeypatch.setattr(m7_map_free, "REPOSITORIES", ("hadoop",))
+    monkeypatch.setattr(m7_map_free, "ask", None)
+    with pytest.raises(RuntimeError, match=f"(?:{says}) is not what the pinned commit gives"):
+        _run(manifest, "--practice")
+    [attempt] = _attempts(manifest)
+    assert [re.fullmatch(r"hadoop: RuntimeError in m7_map_free\.py:\d+", one) is not None for one in attempt["tries"]] == [True, True]
+
+
+@pytest.mark.parametrize("fault", [fault for fault, _says in FAULTS])
+def test_an_inventory_that_went_wrong_once_is_made_again_and_thins_no_round(
+    manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch, fault: Any
+) -> None:
+    assert _run(manifest, "--practice") == 0
+    real, failed = m7_map_free._redacted, list[BaseException]()
+    monkeypatch.setattr(m7_map_free, "_redacted", lambda error: failed.append(error) or real(error))
+    fault(monkeypatch, stack, lambda: not failed)  # for all of the first try, and never again
+    assert _run(manifest, "--practice") == 0
+    sound, shaken = _attempts(manifest)
+    assert sound["tries"] == [] and len(shaken["tries"]) == len(failed) == 1
+    for one in (shaken["result"], shaken["result"]["second round"]):
+        assert [m7_map_free._judged(row) for row in one["rows"]] == [m7_map_free._judged(row) for row in sound["result"]["rows"]]
+
+
+def test_an_index_of_another_generation_is_not_the_pinned_one(manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = Two.tree
+    monkeypatch.setattr(Two, "tree", lambda self, *parts: replace(real(self, *parts), epoch=99))
+    with pytest.raises(RuntimeError, match="the index of .* is not what the pinned commit gives"):
+        _run(manifest, "--practice")
+
+
+def _otherwise(monkeypatch: pytest.MonkeyPatch, *which: str, **change: Any) -> None:
+    """The second round judges these questions in another way."""
+    real, seen = m7_map_free.ask, set[str]()
+
+    def ask(key: Key, *parts: Any, **how: Any) -> Any:
+        outcome, row = real(key, *parts, **how)
+        if key.id not in which or key.id not in seen:
+            seen.add(key.id)
+            return outcome, row
+        return replace(outcome, **change), row | {"map": {**row["map"], "results kept": 0}}
+
+    monkeypatch.setattr(m7_map_free, "ask", ask)
+
+
+def test_a_practice_question_that_is_judged_otherwise_the_second_time_opens_nothing(
+    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _otherwise(monkeypatch, "q-5")
+    with pytest.raises(RuntimeError, match="cannot be compared: 1 questions judged otherwise in the second round$"):
+        _run(manifest, *SEALED)
+    assert key_reads == [] and _attempts(manifest)[0]["practice"]["verdict"] == "PASS"
+
+
+def test_a_sealed_question_that_is_judged_otherwise_is_told_and_changes_nothing(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _otherwise(monkeypatch, "q-11")
+    assert _run(manifest, *SEALED) == 0
+    result = _attempts(manifest)[0]["result"]
+    assert (result["verdict"], result["judged otherwise"]) == ("PASS", ["q-11"])
+    assert result["rows"][0]["map"]["results kept"] == 4  # the first round's figures are the result
+    assert result["second round"]["rows"][0]["map"]["results kept"] == 0
+
+
+def test_two_rounds_that_disagree_give_no_verdict(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _otherwise(monkeypatch, "q-10", "q-11", after=(False, False))
+    assert _run(manifest, *SEALED) == 1
+    [attempt] = _attempts(manifest)
+    result = attempt["result"]
+    assert (attempt["state"], result["verdict"], result["second round"]["verdict"]) == ("complete", "INVALID", "MISS")
+    assert result["missing"] == ["one verdict in both rounds: PASS, MISS"]
+    assert "second round" not in json.loads(capsys.readouterr().out)
+    with pytest.raises(m7_evaluate.Refused, match="already opened"):
+        _run(manifest, *SEALED)
 
 
 @pytest.mark.parametrize(
     "asks",
-    ["What does the package shop.key rely on?", "Who names `src/shop/empty.py`?", "Who names `src/shop/logo.png`?", "And `src/no.py`?"],
+    ["What does the package shop.key rely on?", "Who names `src/empty.py`?", "Who names `src/logo.png`?", "And `src/no.py`?"],
 )
 def test_a_question_whose_own_words_name_no_readable_file_voids_nothing(
     manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch, asks: str
 ) -> None:
-    (stack.root / "src/shop/empty.py").write_bytes(b"")
-    (stack.root / "src/shop/logo.png").write_bytes(b"\0\0")
-    _git(stack.root, "add", "-A")
-    _git(stack.root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Two files")
+    more = {"_env": b"KEY=1\n", "large_py": b"#" * (LIMITS.file + 1)}  # and one that no one may name, and one that the map does not read
+    stack.add("Four files", empty_py=b"", logo_png=b"\0\0", **more)
     real = m7_map_free.ask
     monkeypatch.setattr(m7_map_free, "ask", lambda key, *parts, **how: real(replace(key, question=asks), *parts, **how))
     assert _run(manifest, "--practice") == 0
-    result = _attempts(manifest)[0]["result"]
-    assert "failed reads" not in result and [row["did not answer"] for row in result["rows"]] == [[]] * 3
+    assert [row["did not answer"] for row in _attempts(manifest)[0]["result"]["rows"]] == [[]] * 3
 
 
-@pytest.mark.parametrize(
-    ("reason", "path", "failed"),
-    [
-        ("deny.identity_changed", CART, True),
-        ("deny.ignore_unavailable", CART, True),
-        ("deny.unresolvable", CART, True),
-        ("deny.unverifiable", CART, True),
-        *((reason, CART, False) for reason in ("excluded.empty", "excluded.binary", "excluded.too_large", "deny.secret", "allowed")),
-        ("excluded.not_found", CART, True),
-        ("excluded.not_found", "src/no.py", False),
-        ("excluded.not_found", "src/shop", False),
-    ],
-)
-def test_a_read_failed_where_the_file_is_there_and_nothing_rules_it_out(
-    stack: Two, monkeypatch: pytest.MonkeyPatch, reason: str, path: str, failed: bool
-) -> None:
-    monkeypatch.setattr(file_policy.FilePolicy, "_evaluate", lambda self, path, *_more, **_how: (self._decision(path, reason, ()), None))
-    policy = file_policy.FilePolicy(stack.root)
-    with m7_map_free.failed_reads() as why:
-        assert policy.read(path, purpose=file_policy.FilePurpose.AUTOMATIC)[0].reason == reason
-    policy.read(path, purpose=file_policy.FilePurpose.AUTOMATIC)  # and afterwards nobody listens
-    assert why == [reason] * failed
-
-
-@pytest.mark.parametrize("opened", [False, True])
+# The checkout is looked at before each round, and after the last question of the practice and of the sealed set: in each project every time.
+@pytest.mark.parametrize(("first", "marks"), [(0, 0), (2, 0), (4, 0), (6, 2), (8, 2), (10, 2)])
 def test_a_tree_that_changes_while_the_questions_are_asked_gives_no_verdict(
-    manifest: Path, monkeypatch: pytest.MonkeyPatch, opened: bool
+    manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch, first: int, marks: int
 ) -> None:
-    def moved(*_parts: Any) -> None:
-        if len(_marks(manifest)) == 2 * opened:
+    looked, for_good = count(), True
+
+    def moved(*_parts: Any) -> Path:
+        at = next(looked)
+        if at == first or (for_good and at > first):
             raise ValueError("is not the pinned tree")
+        return stack.root
 
     monkeypatch.setattr(m7_map_free, "checkout", moved)
-    with pytest.raises(m7_evaluate.Refused if opened else ValueError):
-        _run(manifest, "--sealed", "--once")
-    assert (_attempts(manifest)[-1]["state"], len(_marks(manifest))) == ("failed", 2 * opened)
+    with pytest.raises(m7_evaluate.Refused if marks else ValueError):
+        _run(manifest, *SEALED)
+    [attempt] = _attempts(manifest)
+    assert (attempt["state"], len(_marks(manifest)), next(looked)) == ("failed", marks, first + 3)
+    if not marks:
+        looked, for_good = count(), False  # what was wrong for a moment is looked at again
+        assert _run(manifest, *SEALED) == 0
+        assert len(_attempts(manifest)[-1]["tries"]) == 1 and next(looked) == 13
+
+
+@pytest.mark.parametrize("part", ["identity_of", "load_keys", "_record"])
+def test_what_asks_no_question_may_fail_once_after_the_opening(manifest: Path, monkeypatch: pytest.MonkeyPatch, part: str) -> None:
+    real, failed = getattr(m7_map_free, part), []
+
+    def once(*parts: Any) -> Any:
+        if not failed and len(_marks(manifest)) == 2 and _attempts(manifest)[-1].get("opened"):
+            failed.append(part)
+            raise OSError("busy")
+        return real(*parts)
+
+    monkeypatch.setattr(m7_map_free, part, once)
+    assert _run(manifest, *SEALED) == 0
+    [attempt] = _attempts(manifest)
+    assert failed == [part] and (attempt["state"], attempt["result"]["verdict"]) == ("complete", "PASS")
 
 
 def test_a_pack_of_another_generation_is_unsafe(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -769,6 +962,66 @@ def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_onc
     with pytest.raises(m7_evaluate.Refused, match="already opened"):
         _run(manifest, *SEALED)
     assert len(key_reads) == 2 and _attempts(manifest) == []
+
+
+@pytest.mark.parametrize("which", ["first mark", "second mark", "words of the second mark", "record"])
+def test_an_opening_that_cannot_be_written_whole_opens_nothing(
+    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    opens, record, tried = Path.open, m7_map_free._record, count()
+
+    class Full:
+        def __init__(self, file: Any) -> None:
+            self.file = file
+
+        def __enter__(self) -> Full:
+            return self
+
+        def __exit__(self, *_error: object) -> None:
+            self.file.close()
+
+        def write(self, _text: str) -> None:
+            raise OSError("no space left on device")
+
+    def full_disk(path: Path, *mode: Any, **how: Any) -> Any:
+        at = next(tried) if path.name.endswith(".opened") else -1
+        if (which, at) in (("first mark", 0), ("second mark", 1)):
+            raise OSError("no space left on device")
+        file = opens(path, *mode, **how)
+        return Full(file) if (which, at) == ("words of the second mark", 1) else file
+
+    def refuses(out: Path, attempt: dict[str, Any]) -> None:
+        if which == "record" and "opened" in attempt:
+            raise OSError("no space left on device")
+        record(out, attempt)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", full_disk)
+        patched.setattr(m7_map_free, "_record", refuses)
+        with pytest.raises(OSError, match="no space left"):
+            _run(manifest, *SEALED)
+    [attempt] = _attempts(manifest)
+    assert attempt["state"] == "failed" and "opened" not in attempt and "no space left" in attempt["error"]
+    assert key_reads == [] and _marks(manifest) == []
+    assert _run(manifest, *SEALED) == 0  # the one opening is still there
+    assert len(key_reads) == 2
+
+
+def test_a_set_that_another_run_opened_meanwhile_keeps_its_mark(
+    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = m7_map_free._may_open
+
+    def late(*parts: Any) -> list[Path]:
+        marks = real(*parts)
+        if _attempts(manifest):  # the second look, right before the marks are written
+            marks[1].write_text("another run\n", encoding="utf-8")
+        return marks
+
+    monkeypatch.setattr(m7_map_free, "_may_open", late)
+    with pytest.raises(FileExistsError):
+        _run(manifest, *SEALED)
+    assert key_reads == [] and [mark.read_text(encoding="utf-8") for mark in _marks(manifest)] == ["another run\n"]
 
 
 def _differs(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:
@@ -875,6 +1128,7 @@ def test_a_fault_after_the_opening_uses_it_up_and_is_told_without_the_question(
             _run(manifest, *SEALED)
     [attempt] = _attempts(manifest)
     assert attempt["state"] == "failed" and attempt["opened"] and "Question" not in attempt["error"]
+    assert [mark.name for mark in _marks(manifest)] == ["cp1-hadoop.json.opened", "cp1-optimus.json.opened"]
     said = "".join(traceback.format_exception(caught.value)) + "".join(capfd.readouterr())  # what the command would leave on the screen
     assert "Question" not in said and PRICING not in said
     with pytest.raises(m7_evaluate.Refused, match="already opened"):
@@ -951,6 +1205,8 @@ def test_the_command_prints_the_verdict_without_the_questions_rows_and_ends_by_i
     manifest: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for verdict, code in (("PASS", 0), ("FAIL", 1), ("INVALID", 1)):
-        monkeypatch.setattr(m7_map_free, "measure", lambda *_parts, verdict=verdict: {"verdict": verdict, "rows": [{"id": "q-10"}]})
+        monkeypatch.setattr(
+            m7_map_free, "measure", lambda *_parts, verdict=verdict: {"verdict": verdict, "rows": [{"id": "q-10"}], "second round": {}}
+        )
         assert _run(manifest, *SEALED) == code
         assert json.loads(capsys.readouterr().out) == {"verdict": verdict}

@@ -134,7 +134,6 @@ _INDEX_LISTINGS = {
     "tools/plan12_memory/m1_scale.py": "a manually run Plan 12.10 measurement tool; it lists the tracked files it copies into its own corpus, so the index it reads changes the sample, never a verdict about the commit",
     "tools/plan12_memory/m5a_evaluate.py": "the Plan 12.17 qualification driver lists the qualified checkout's tracked files (interpreter_faults) to refuse a product module imported from outside it; a manually released qualification, never the commit hook, so the index it reads is that checkout's own",
     "tools/plan12_memory/m3_evaluate.py": "the Plan 12.11 qualification driver lists each case's own fresh workspace repository (_new_repo) to find saved file text, never the repository being committed",
-    "tools/plan12_memory/m7_map_keys.py": "the manually run Plan 12.23 comparison lists its own pinned checkout under its ignored work folder (checkout), to refuse one that holds other files than its sparse rules give; never the repository being committed",
     "tests/unit/guardrails/test_ci_parity.py": "its listing programs run in per-test fixture repositories, never the repository being committed",
     "src/optimus/context/memory_recovery.py": "product code (Plan 12.11 recovery copy): it lists the user's own workspace index to refuse writing plaintext into a location Git tracks; it never judges this repository's commit",
     "tests/unit/guardrails/test_file_policy.py": "lists a per-test temporary repository's ignored files to compare with the policy, never the repository being committed",

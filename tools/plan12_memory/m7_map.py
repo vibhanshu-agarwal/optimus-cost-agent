@@ -136,7 +136,7 @@ def _compare(options: argparse.Namespace) -> int:
     os.environ["GIT_NO_LAZY_FETCH"] = "1"
     manifest = json.loads((options.repository / options.manifest).read_text(encoding="utf-8"))
     result = m7_map_free.measure("practice" if options.practice else m7_map_free.SEALED, manifest, options.repository)
-    print(json.dumps({name: said for name, said in result.items() if name != "rows"}, indent=1))
+    print(json.dumps({name: said for name, said in result.items() if name not in ("rows", "second round")}, indent=1))
     return 0 if options.practice or result["verdict"] == "PASS" else 1
 
 

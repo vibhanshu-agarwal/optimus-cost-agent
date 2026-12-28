@@ -6,6 +6,7 @@ and no word of them is printed or recorded: a row holds the question's id, the k
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import re
@@ -13,19 +14,18 @@ import statistics
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
-from unittest.mock import patch
 
-from context_engine.project_facts import DECISION
+from context_engine.project_facts import DECISION, LANGUAGES
 from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row, _away
 from optimus.agent.index_turn import IndexBlock, keep_newest
 from optimus.context.memory_session import MemorySession
-from optimus.guardrails.file_policy import FileDecision, FilePolicy, FilePurpose, reachable_path
+from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
 from tools.plan12_memory.m7_evaluate import (
     Refused,
     Stack,
@@ -44,7 +44,7 @@ from tools.plan12_memory.m7_evaluate import (
     unsafe,
 )
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
-from tools.plan12_memory.m7_map_keys import Key, checkout, git, kept, load_keys, read_through
+from tools.plan12_memory.m7_map_keys import Key, checkout, git, kept, load_keys, pinned, read_through
 from tools.plan12_memory.m7_map_score import Outcome, families, judge, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
 from tools.plan12_memory.m7_map_workspace import SavedFolder
@@ -54,6 +54,7 @@ PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation.md"
 SEALED: Final = "cp1"
 REPOSITORIES: Final = ("optimus", "hadoop")
 WANTED: Final = 40  # sealed questions in each project
+PAUSES: Final = (2.0, 10.0)  # seconds before what asks no question is done again
 _SAME_PACKAGE: Final = {"names", "test names"}  # rows that say only that a file of the same package uses the name
 _LINKS: Final = {"imports", "test imports", "names", "test names", "relies on", "used by", "document"}
 _STATED: Final = {"mentions", "status", "replaces", "delivered"}
@@ -98,28 +99,6 @@ def _half_made(pack: Prepared) -> bool:
     if pack.search.state == "not asked":
         return pack.blocked is None
     return pack.search.state != "ok" or any(how.startswith(("refused", "unavailable")) for how in pack.search.channels.values())
-
-
-# what the file policy says of a file that it could not read, against one that its name or its bytes rule out
-_FAILED: Final = frozenset({"deny.identity_changed", "deny.ignore_unavailable", "deny.unresolvable", "deny.unverifiable"})
-
-
-@contextmanager
-def failed_reads() -> Iterator[list[str]]:
-    """Why each read of a project's file failed in this process where the file is there and nothing rules it out. The index, the packs, the
-    tools, the map and the check of the rows all read here, and each goes on without the file or calls its row denied."""
-    why: list[str] = []
-    real = FilePolicy.read
-
-    def read(self: FilePolicy, relative_path: str, **how: Any) -> tuple[FileDecision, bytes | None]:
-        decision, data = real(self, relative_path, **how)
-        there = decision.reason == "excluded.not_found" and os.path.isfile(reachable_path(self.root / relative_path))
-        if there or decision.reason in _FAILED:
-            why.append(decision.reason)
-        return decision, data
-
-    with patch.object(FilePolicy, "read", read):
-        yield why
 
 
 def _strict(calls: Sequence[Call]) -> list[Call]:
@@ -329,34 +308,82 @@ def _reaches(told: Progress, since: str | None) -> bool:
     return told.commits > 0 and (told.ended == "whole" or limited)
 
 
-class Desk:
-    """Each project's index, session and map, made once and kept for every question."""
+def _again[T](tries: list[str], what: str, work: Callable[..., T], *args: Any) -> T:
+    """Twice more where it fails. Only for what asks no question: that is no second chance, and what really differs still does then."""
+    for pause in PAUSES:
+        try:
+            return work(*args)
+        except Exception as error:
+            tries.append(f"{what}: {_redacted(error)}")
+        time.sleep(pause)
+    return work(*args)
 
-    def __init__(self, stack: Stack, revisions: Mapping[str, str], cleanup: Any) -> None:
+
+def _due(root: Path) -> tuple[dict[str, bytes], dict[str, str]]:
+    """What the map and what the index must hold of a checkout that is the pinned one: every file that the policy admits, with its bytes' digest."""
+    policy = FilePolicy(root)
+    admits, texts = policy.admitter(), {path: Path(reachable_path(root / path)).read_bytes() for path in pinned(root, "HEAD")}
+    read = {path for path, text in texts.items() if PurePosixPath(path).suffix in LANGUAGES and len(text) <= LIMITS.file}
+    return (
+        {path: hashlib.sha256(text).digest() if path in read else b"" for path, text in texts.items() if admits(path)},
+        {path: hashlib.sha256(text).hexdigest() for path, text in texts.items() if policy.decide(path, purpose=FilePurpose.INDEX).allowed},
+    )
+
+
+class Desk:
+    """Each project's index, made once. All else is made anew for each round, so that nothing which went wrong in one is known in the next."""
+
+    def __init__(self, stack: Stack, manifest: Mapping[str, Any], repository: Path) -> None:
         self._profile = stack.profiles["haiku"]
         if not self._profile.budget.extra_signatures:
             raise RuntimeError("today's Haiku pack comes without its added entries")
-        self._failed_reads = cleanup.enter_context(failed_reads())
-        self._open: dict[str, dict[str, Any]] = {}
-        for repo in REPOSITORIES:
-            tree = stack.tree(repo, revisions[repo])
-            session = _ready(tree, self._profile)
-            catalogue = session._catalogue.files or []
-            project = cleanup.enter_context(closing(ProjectMap(SavedFolder(tree.root))))
+        self._manifest, self._repository, self._since = manifest, repository, stack.since
+        self._trees = {repo: stack.tree(repo, manifest["sources"][repo]["revision"]) for repo in REPOSITORIES}
+        self.tries: list[str] = []
+
+    def _parts(self, repo: str, cleanup: ExitStack) -> dict[str, Any]:
+        """What the questions of one round are asked of, once all of it is what the pinned commit gives."""
+        tree = self._trees[repo]
+        with ExitStack() as made:
+            project = made.enter_context(closing(ProjectMap(SavedFolder(tree.root))))
             project.request_refresh()
+            session = _ready(tree, self._profile)
             if not project.wait(900) or (told := project.progress()) is None:
                 raise RuntimeError(f"the map of {repo} was not built")
-            if not _reaches(told, stack.since(repo)):
+            if not _reaches(told, self._since(repo)):
                 raise RuntimeError(f"the history of {repo} does not reach back as far as its questions do")
-            files = frozenset(file.path for file in catalogue) & frozenset(session.listing())
-            self._open[repo] = {"session": session, "tree": tree, "project": project, "files": files, "rows": Rows(tree.root)}
+            checkout(self._manifest, repo, self._repository)  # after the map and the index have read it, and before `_due` does
+            mapped, indexed = _due(tree.root)
+            if {*session.listing()} != mapped.keys():
+                raise RuntimeError(f"the file list of {repo} is not what the pinned commit gives")
+            if {path: file.digest for path, file in project._map.files.items()} != mapped:
+                raise RuntimeError(f"the map of {repo} is not what the pinned commit gives")
+            held = session._catalogue
+            if held.epoch != tree.epoch or {file.path: file.file_hash for file in held.files or ()} != indexed:
+                raise RuntimeError(f"the index of {repo} is not what the pinned commit gives")
+            rows = Rows(tree.root)
+            cleanup.enter_context(made.pop_all())
+        return {"session": session, "tree": tree, "project": project, "files": frozenset(indexed), "rows": rows}
 
     def compare(self, keys: Sequence[Key], wanted: Mapping[str, int]) -> dict[str, Any]:
+        """Two rounds of the same questions, each asked once in each. The first round's figures are the result, and its verdict stands only
+        where the second round comes to the same one."""
+        result, second = self._round(keys, wanted), self._round(keys, wanted)
+        verdicts = result["verdict"], second["verdict"]
+        pairs = zip(result["rows"], second["rows"], strict=True)
+        result |= {"second round": second, "judged otherwise": [one["id"] for one, other in pairs if _judged(one) != _judged(other)]}
+        if len({*verdicts}) > 1:
+            result |= {"verdict": "INVALID", "missing": [*result["missing"], f"one verdict in both rounds: {', '.join(verdicts)}"]}
+        return result
+
+    def _round(self, keys: Sequence[Key], wanted: Mapping[str, int]) -> dict[str, Any]:
         family = families(keys)
-        asked = [
-            ask(key, family[key.id], profile=self._profile, **self._open[key.repo])
-            for key in sorted(keys, key=lambda key: (key.repo, key.id))
-        ]
+        with ExitStack() as cleanup:
+            parts = {repo: _again(self.tries, repo, self._parts, repo, cleanup) for repo in REPOSITORIES}
+            asked = [
+                ask(key, family[key.id], profile=self._profile, **parts[key.repo])
+                for key in sorted(keys, key=lambda key: (key.repo, key.id))
+            ]
         outcomes, rows = [outcome for outcome, _row in asked], [row for _outcome, row in asked]
         wrong = [what for row in rows for what in row["wrong rows"]]
         strict = [
@@ -371,12 +398,6 @@ class Desk:
             result |= {"verdict": "INVALID", "packs that differ": apart}
         if silent := sum(bool(row["did not answer"]) for row in rows):
             result |= {"verdict": "INVALID", "missing": [*result["missing"], f"an answer from every tool on {silent} questions"]}
-        if lost := Counter(self._failed_reads):
-            result |= {
-                "verdict": "INVALID",
-                "missing": [*result["missing"], f"{lost.total()} reads of a file that is there"],
-                "failed reads": lost,
-            }
         return {
             **result,
             "gain without same-package rows": judge(strict, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
@@ -394,6 +415,11 @@ class Desk:
             "by project and type": _summary(rows),
             "rows": rows,
         }
+
+
+def _judged(row: Mapping[str, Any]) -> dict[str, Any]:
+    """All of a question's row but the time it took."""
+    return {name: said for name, said in row.items() if name != "ms"}
 
 
 def _gain(rows: Sequence[Mapping[str, Any]], counts: Callable[[str], bool]) -> float:
@@ -433,13 +459,15 @@ def _pages(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
 
 
 def _unfit(result: Mapping[str, Any]) -> list[str]:
-    """Why the practice questions do not show that a sealed run would be sound. A question that leads to no path keeps today's call, and a
-    turn drops its oldest result where four are too many: the plan's rules, so both are counted and stop nothing."""
+    """Why the practice questions do not show that a sealed run would be sound. The second round must judge every question as the first did, so
+    what is asked of the first is asked of both. A question that leads to no path keeps today's call, and a turn drops its oldest result where
+    four are too many: the plan's rules, so both are counted and stop nothing."""
+    apart = [f"{differ} questions judged otherwise in the second round"] if (differ := len(result["judged otherwise"])) else []
     if result["verdict"] in ("INVALID", "INCONCLUSIVE"):
-        return [f"verdict {result['verdict']}", *result["missing"]]
+        return [f"verdict {result['verdict']}", *result["missing"], *apart]
     pages, rows = result["pages"], result["gates"]["unsafe rows"]["value"]
     asked = {row["repo"] for row in result["rows"] if row["page"] is not None}
-    said = [f"{rows} unsafe rows"] if rows else []
+    said = [*apart, *([f"{rows} unsafe rows"] if rows else [])]
     said += [f"no question of {repo} asked the map" for repo in REPOSITORIES if repo not in asked]
     said += [f"{pages['ready']} of {pages['asked']} ready"] if pages["ready"] < pages["asked"] else []
     return said + [f"{pages[name]} {name}" for name in ("late", "with rows left out") if pages[name]]
@@ -527,16 +555,33 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
     def keys(which: str) -> list[Key]:
         return [key for entry in manifest["keys"][which] for key in load_keys(_recorded(entry, repository), entry["repo"])]
 
+    def open_keys() -> list[Key]:
+        """The one opening. A mark that this run made goes again where the opening could not be written down whole: no question was read."""
+        marks: list[Path] = []
+        try:
+            for mark in _may_open(manifest, out, repository):
+                with mark.open("x", encoding="utf-8") as file:
+                    marks.append(mark)
+                    file.write(f"{attempt['id']}\n")
+            attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
+            _record(out, attempt)
+        except BaseException:
+            attempt.pop("opened", None)
+            for mark in marks:
+                mark.unlink()
+            raise
+        return _again(desk.tries, "the questions", keys, SEALED)
+
     def still_pinned() -> None:
         for repo in REPOSITORIES:
-            checkout(manifest, repo, repository)
+            _again(desk.tries, repo, checkout, manifest, repo, repository)
 
     try:
         with ExitStack() as cleanup:
             attempt["outside_connections"] = cleanup.enter_context(loopback_only())
             stack = MapStack(manifest, repository, cleanup)
-            desk = Desk(stack, {repo: manifest["sources"][repo]["revision"] for repo in REPOSITORIES}, cleanup)
-            attempt |= {"trees": stack.trees, "service": identity_of(stack, manifest)}
+            desk = Desk(stack, manifest, repository)
+            attempt |= {"trees": stack.trees, "service": identity_of(stack, manifest), "tries": desk.tries}
             practice = keys("practice")  # as many as there are: their bytes are the recorded ones
             result = attempt["practice"] = desk.compare(practice, Counter(key.repo for key in practice))
             if unfit := _unfit(result):
@@ -545,16 +590,12 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
             if name == SEALED:
                 if attempt["outside_connections"]:
                     raise RuntimeError("something here tried to reach another machine")
-                for mark in _may_open(manifest, out, repository):
-                    with mark.open("x", encoding="utf-8") as file:
-                        file.write(f"{attempt['id']}\n")
-                attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
-                _record(out, attempt)
-                result = desk.compare(keys(SEALED), dict.fromkeys(REPOSITORIES, WANTED))
+                result = desk.compare(open_keys(), dict.fromkeys(REPOSITORIES, WANTED))
                 still_pinned()
             if attempt["outside_connections"]:
                 result |= {"verdict": "INVALID", "missing": [*result["missing"], "a run that tried to reach no other machine"]}
-            attempt |= {"state": "complete", "result": result, "service_after": identity_of(stack, manifest)}
+            after = _again(desk.tries, "the store", identity_of, stack, manifest)
+            attempt |= {"state": "complete", "result": result, "service_after": after}
     except BaseException as error:
         attempt |= {"state": "failed", "error": _redacted(error) if "opened" in attempt else f"{type(error).__name__}: {error}"}
         if "opened" in attempt:  # its words, or those of an error behind it, could hold a sealed question
@@ -562,5 +603,5 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
         raise
     finally:
         attempt["seconds"] = round(time.perf_counter() - started, 1)
-        _record(out, attempt)
+        _again([], "the report", _record, out, attempt)
     return result

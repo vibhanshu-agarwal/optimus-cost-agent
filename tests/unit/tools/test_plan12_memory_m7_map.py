@@ -426,10 +426,26 @@ def test_keys_are_checked_against_the_pinned_project_alone(repository: tuple[Pat
     assert open_project(manifest, "optimus", base) == project  # the second time reuses the checkout
 
 
-def test_keys_refuse_a_checkout_that_someone_changed(repository: tuple[Path, Path, dict[str, Any]]) -> None:
+@pytest.mark.parametrize(
+    "change", ["edited", "edited, and Git was told not to look", "one more, that Git ignores", "one less", "another commit"]
+)
+def test_keys_refuse_a_checkout_that_someone_changed(repository: tuple[Path, Path, dict[str, Any]], change: str) -> None:
     base, _root, manifest = repository
     open_project(manifest, "optimus", base)
-    (base / "work/trees/optimus/src/shop/a.py").write_text("changed = True\n", encoding="utf-8")
+    tree = base / "work/trees/optimus"
+    if change.startswith("edited"):
+        if "not to look" in change:
+            _git(tree, "update-index", "--assume-unchanged", "src/shop/a.py")
+        (tree / "src/shop/a.py").write_text("changed = True\n", encoding="utf-8")
+    elif change == "one less":
+        (tree / "src/shop/a.py").unlink()
+    elif change == "another commit":
+        _git(tree, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "One more to read")
+    else:
+        (tree / ".git/info/exclude").write_text("*.log\n", encoding="utf-8")
+        (tree / "src/shop/a.log").write_text("x\n", encoding="utf-8")
+    if "Git" in change:
+        assert _git(tree, "status", "--porcelain") == ""  # Git itself finds nothing wrong with it
     with pytest.raises(ValueError, match="is not the pinned tree"):
         open_project(manifest, "optimus", base)
 
@@ -1424,6 +1440,7 @@ def test_the_timing_run_remembers_every_commit_that_it_read_a_history_of(tmp_pat
     moved = _git(tmp_path, "rev-parse", "HEAD")
     assert m7_map_scale.history_child(workspace)["exit"] == 0 and workspace.heads == {pinned, moved}
     _git(tmp_path, "reset", "-q", "--soft", pinned)  # and the tree is the pinned one again when the run ends
+    assert m7_map_scale.altered(tmp_path, "HEAD", {pinned, ""}) == ["HEAD"]  # a history whose commit could not be read
     assert m7_map_scale.altered(tmp_path, "HEAD", {pinned}) == [] and m7_map_scale.altered(tmp_path, "HEAD", workspace.heads) == ["HEAD"]
 
 
@@ -1432,7 +1449,7 @@ def test_a_side_hands_on_the_commits_whose_history_it_read(tmp_path: Path, monke
     monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
     _java(tmp_path)
     nowhere = m7_map_scale.Watched(tmp_path)
-    assert (nowhere.head(), nowhere.heads) == ("", set())  # it is no repository yet
+    assert (nowhere.head(), nowhere.heads) == ("", {""})  # it is no repository yet
     _committed(tmp_path)
     head = _git(tmp_path, "rev-parse", "HEAD")
     assert [m7_map_scale.side(tmp_path, 1, with_map=on)["heads"] for on in (True, False)] == [[head], []]

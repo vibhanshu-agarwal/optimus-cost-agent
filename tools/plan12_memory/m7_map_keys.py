@@ -12,12 +12,13 @@ import json
 import re
 import subprocess
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
-from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_path
+from tools.plan12_memory.m7_evaluate import _is_blob as is_blob
 
 SCHEMA: Final = "plan12-memory-m7-map.keys.v1"
 RELATIONS: Final = {
@@ -369,6 +370,26 @@ def kept(root: Path, paths: set[str]) -> set[str]:
     return {*git(root, "sparse-checkout", "check-rules", "-z", given="\0".join(paths)).split("\0")}
 
 
+def pinned(root: Path, revision: str) -> dict[str, str]:
+    """The files of this commit that the checkout would hold, each with Git's own id for its bytes."""
+    listed = (entry.partition("\t") for entry in git(root, "ls-tree", "-r", "-z", revision).split("\0"))
+    blobs = {path: row.split()[2] for row, _, path in listed if path and row.startswith("100")}
+    held = kept(root, {*blobs})
+    return {path: blob for path, blob in blobs.items() if path in held}
+
+
+def altered(root: Path, revision: str, seen: Iterable[str] = ()) -> list[str]:
+    """The files of the checkout that are not the pinned commit's, by their bytes: Git's own word for it can be switched off file by file.
+    HEAD is named where it is another commit, or was one while a run went on, since the history that was read is HEAD's."""
+    head, wanted = (git(root, "rev-parse", f"{name}^{{commit}}").strip() for name in ("HEAD", revision))
+    blobs = pinned(root, revision)
+    base = Path(reachable_path(root.resolve(), room=0))  # some of Hadoop's paths are longer than Windows opens by default
+    found = ((path.relative_to(base), path) for path in base.rglob("*") if path.is_file())
+    there = {name.as_posix(): path for name, path in found if name.parts[0] != ".git"}
+    changed = [path for path, blob in blobs.items() if path not in there or not is_blob(there[path].read_bytes(), blob)]
+    return [*(["HEAD"] if {head, *seen} != {wanted} else []), *sorted([*changed, *(there.keys() - blobs.keys())])]
+
+
 def checkout(manifest: Mapping[str, Any], repo: str, repository: Path) -> Path:
     """The pinned commit with its history, holding only the pinned paths. It borrows the objects of the repository it comes from, and is made
     once: one that has since changed is refused, not repaired."""
@@ -385,12 +406,8 @@ def checkout(manifest: Mapping[str, Any], repo: str, repository: Path) -> Path:
         if source["paths"]:
             git(root, "sparse-checkout", "set", "--no-cone", *source["paths"])
         git(root, "checkout", "-q", "--detach", revision)
-    changed = git(root, "rev-parse", "HEAD").strip() != revision or git(root, "status", "--porcelain").strip()
-    # To Git a checkout that holds more or less than the rules say is a clean one.
-    listed = [entry.split(" ", 1) for entry in git(root, "ls-files", "-t", "-z").split("\0") if entry]
-    here = {path for tag, path in listed if tag != "S"}
     rules = git(root, "sparse-checkout", "list").splitlines() if _sparse(root) else []
-    if changed or rules != source["paths"] or here != kept(root, {path for _tag, path in listed}) - {""}:
+    if rules != source["paths"] or altered(root, revision):
         raise ValueError(f"{root} is not the pinned tree")
     return root
 

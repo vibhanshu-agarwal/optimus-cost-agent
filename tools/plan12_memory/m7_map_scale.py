@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import cycle
 from pathlib import Path, PurePosixPath
@@ -28,11 +28,9 @@ from typing import Any, Final
 
 from context_engine.code_index import parse_file
 from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, git_command, history_arguments
-from optimus.guardrails.file_policy import reachable_path
 from tools.plan12_memory.m5b_measure import _Memory
-from tools.plan12_memory.m7_evaluate import _is_blob as is_blob
 from tools.plan12_memory.m7_evaluate import nearest_rank
-from tools.plan12_memory.m7_map_keys import lot
+from tools.plan12_memory.m7_map_keys import altered, lot
 from tools.plan12_memory.m7_map_workspace import SavedFolder
 from tools.plan12_memory.probes import run_command
 
@@ -409,23 +407,8 @@ class Watched(SavedFolder):
 
     def head(self) -> str:
         found = super().head()
-        self.heads |= {found} - {""}  # without one no history is read, which has a mark of its own
+        self.heads.add(found)  # one that could not be read too: it is not the pin
         return found
-
-
-def altered(root: Path, revision: str, seen: Iterable[str] = ()) -> list[str]:
-    """The files of the tree that are not the pinned commit's, by Git's own id for their bytes. HEAD is named where it is another commit, or was
-    one while the run went on, since the history that was timed is HEAD's."""
-    head, pinned = (
-        run_command(["git", "-C", str(root), "rev-parse", f"{name}^{{commit}}"], 120).stdout.strip() for name in ("HEAD", revision)
-    )
-    listed = run_command(["git", "-C", str(root), "ls-tree", "-r", "-z", revision], 120).stdout.split("\0")
-    blobs = {path: row.split()[2] for row, _, path in (entry.partition("\t") for entry in listed) if path and row.startswith("100")}
-    base = Path(reachable_path(root.resolve(), room=0))  # some of Hadoop's paths are longer than Windows opens by default
-    found = ((path.relative_to(base), path) for path in base.rglob("*") if path.is_file())
-    there = {name.as_posix(): path for name, path in found if name.parts[0] != ".git"}
-    changed = [path for path, blob in blobs.items() if path not in there or not is_blob(there[path].read_bytes(), blob)]
-    return [*(["HEAD"] if {head, *seen} != {pinned} else []), *sorted([*changed, *(there.keys() - blobs.keys())])]
 
 
 def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:

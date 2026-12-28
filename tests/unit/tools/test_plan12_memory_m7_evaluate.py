@@ -21,7 +21,7 @@ from context_engine.retrieval import Hit, Ranked
 from optimus.context import memory_session
 from optimus.context.context_budget import BudgetPolicy
 from optimus.context.memory_session import MemorySession
-from optimus.guardrails.file_policy import FilePolicy
+from optimus.guardrails.file_policy import FilePolicy, FilePurpose
 from tools.doc_paths import doc_path
 from tools.plan12_memory import m1_scale, m7_evaluate, m7_search
 from tools.plan12_memory.m7_evaluate import Case, Pair, Seen, check_keys, judge, load_cases, seen
@@ -49,7 +49,7 @@ class Index:
         self.records = [
             record.wire()
             for path in sorted(FilePolicy(root).names()[0])
-            if (data := (root / path).read_bytes())
+            if (data := FilePolicy(root).read(path, purpose=FilePurpose.INDEX)[1])
             for record in parse_file(path, data).records
         ]
         self.calls: list[dict[str, Any]] = []
