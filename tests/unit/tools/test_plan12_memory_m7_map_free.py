@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import traceback
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import replace
@@ -92,6 +93,7 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
         "keys": entries,
         "plan_sha256": plan,
         "sources": {repo: {"revision": "git:0"} for repo in m7_map_free.REPOSITORIES},
+        "scale": {"root": "hadoop", "revision": "git:0"},
         "stack": {"container": "p1223-index", "volume": "p1223-data", "port": 1, "maxmemory_mb": 4096},
         "frozen": fixed,
         "release": {"cp1": [entry["sha256"] for entry in entries["cp1"]], "frozen": m7_evaluate.identity(fixed)},
@@ -101,7 +103,19 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
     monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "")
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(told), encoding="utf-8")
+    _timed(path)
     return path
+
+
+def _timed(manifest: Path, **change: Any) -> None:
+    """Puts one attempt of the timing run on record, as `scale` leaves it."""
+    attempt = {
+        "state": "complete",
+        "code": m7_map_free.code(),
+        "tree": json.loads(manifest.read_text(encoding="utf-8"))["scale"],
+        "result": {"verdict": "PASS"},
+    }
+    manifest.with_name("scale.json").write_text(json.dumps({"attempts": [attempt | change]}), encoding="utf-8")
 
 
 def _run(manifest: Path, *options: str) -> int:
@@ -194,10 +208,12 @@ def test_a_run_that_would_leave_out_the_added_entries_does_not_start(manifest: P
 
 def test_a_same_package_candidate_can_be_left_out_of_the_count() -> None:
     page = (
-        "A.java names, as same-package candidates, B.java\nA.java imports C.java\nB.java is named, as a same-package candidate, by A.java"
+        "A.java names, as same-package candidates, B.java\nA.java imports C.java\nB.java is named, as a same-package candidate, by A.java\n"
+        "Files of p are imported by the tests q/T.java:1 (A.java)\n"
+        "Files of p are named, as same-package candidates, by the tests p/TestA.java:2 (A.java)"
     )
     [call] = m7_map_free._strict([Call("RELATED", "A.java", page)])
-    assert call.text == "A.java imports C.java"
+    assert call.text == "A.java imports C.java\nFiles of p are imported by the tests q/T.java:1 (A.java)"
 
 
 @pytest.mark.parametrize(
@@ -376,7 +392,9 @@ def test_what_the_settled_rules_may_cost_a_question_is_counted_and_stops_nothing
     assert result["rows"][2]["map"]["tools"] == result["rows"][2]["today"]["tools"]
 
 
-def test_a_fault_after_the_opening_uses_it_up_and_is_recorded_without_the_question(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_fault_after_the_opening_uses_it_up_and_is_told_without_the_question(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
     real = m7_map_free.ask
 
     def broken(key: Key, *parts: Any, **how: Any) -> Any:
@@ -386,12 +404,37 @@ def test_a_fault_after_the_opening_uses_it_up_and_is_recorded_without_the_questi
 
     with monkeypatch.context() as patched:
         patched.setattr(m7_map_free, "ask", broken)
-        with pytest.raises(RuntimeError):
+        with pytest.raises(m7_evaluate.Refused, match="after the opening: RuntimeError in ") as caught:
             _run(manifest, *SEALED)
     [attempt] = _attempts(manifest)
     assert attempt["state"] == "failed" and attempt["opened"] and "Question" not in attempt["error"]
+    said = "".join(traceback.format_exception(caught.value)) + "".join(capfd.readouterr())  # what the command would leave on the screen
+    assert "Question" not in said and PRICING not in said
     with pytest.raises(m7_evaluate.Refused, match="already opened"):
         _run(manifest, *SEALED)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"state": "failed"},
+        {"result": {"verdict": "MISS"}},
+        {"result": {"verdict": "INVALID"}},
+        {"code": {"src": "hex:0"}},
+        {"tree": {"root": "hadoop", "revision": "git:1"}},
+    ],
+)
+def test_without_a_passed_timing_run_of_this_code_nothing_is_opened(
+    manifest: Path, key_reads: list[dict[str, Any]], change: dict[str, Any]
+) -> None:
+    _timed(manifest, **change)
+    with pytest.raises(m7_evaluate.Refused, match="no timing run of this code"):
+        _run(manifest, *SEALED)
+    manifest.with_name("scale.json").unlink()
+    with pytest.raises(m7_evaluate.Refused, match="no timing run of this code"):
+        _run(manifest, *SEALED)
+    assert _attempts(manifest) == [] and key_reads == []
+    assert _run(manifest, "--practice") == 0  # the practice questions need none
 
 
 @pytest.mark.parametrize("release", [None, {"cp1": ["hex:0"], "frozen": "hex:0"}])

@@ -52,8 +52,12 @@ PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation.md"
 SEALED: Final = "cp1"
 REPOSITORIES: Final = ("optimus", "hadoop")
 WANTED: Final = 40  # sealed questions in each project
-_SAME_PACKAGE: Final = ("names, as same-package candidates,", "is named, as a same-package candidate, by")
-_STATED: Final = {"mentions", "status", "replaces", "delivered"}
+_SAME_PACKAGE: Final = (
+    "names, as same-package candidates,",
+    "is named, as a same-package candidate, by",
+    "are named, as same-package candidates, by",
+)
+_STATED: Final = {"mentions", "status", "replaces", "delivered", "condition"}
 _ANSWERED: Final = "This exact request was already answered earlier in this turn."
 
 
@@ -334,6 +338,10 @@ def identity_of(stack: Stack, manifest: Mapping[str, Any]) -> dict[str, Any]:
 def _may_open(manifest: Mapping[str, Any], out: Path, repository: Path) -> list[Path]:
     """The marks to leave beside the sealed sets, so that no other checkout opens them again. Refuses where a set was opened."""
     may_confirm(manifest, _report(out)["attempts"], repository, name=SEALED, plan=PLAN)
+    timed = _report(out.with_name("scale.json"))["attempts"]
+    wanted = {"state": "complete", "code": code(), "tree": manifest["scale"]}
+    if not any(wanted.items() <= attempt.items() and attempt["result"]["verdict"] == "PASS" for attempt in timed):
+        raise Refused("refused: no timing run of this code has passed")
     marks = [repository / f"{entry['path']}.opened" for entry in manifest["keys"][SEALED]]
     if any(mark.exists() for mark in marks):
         raise Refused("refused: the sealed questions were already opened")
@@ -390,6 +398,8 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
             attempt |= {"state": "complete", "result": result, "service_after": identity_of(stack, manifest)}
     except BaseException as error:
         attempt |= {"state": "failed", "error": _redacted(error) if "opened" in attempt else f"{type(error).__name__}: {error}"}
+        if "opened" in attempt:  # its words, or those of an error behind it, could hold a sealed question
+            raise Refused(f"the run failed after the opening: {attempt['error']}") from None
         raise
     finally:
         attempt["seconds"] = round(time.perf_counter() - started, 1)

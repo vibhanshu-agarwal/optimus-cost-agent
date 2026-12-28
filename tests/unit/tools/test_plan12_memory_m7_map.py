@@ -18,8 +18,9 @@ from typing import Any
 import pytest
 
 from context_engine.context_pack import assemble_pack
+from context_engine.project_map import LIMITS, ProjectMap
 from context_engine.retrieval import Hit, Ranked
-from optimus.guardrails.file_policy import reachable_path
+from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from tools.plan12_memory import m7_map, m7_map_scale
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms
 from tools.plan12_memory.m7_map_keys import Fact, Line, Project, check_keys, draw, load_keys, lot, open_project
@@ -706,6 +707,7 @@ def test_the_stand_in_parses_until_it_is_told_to_stop(tmp_path: Path) -> None:
 # --- whether an arm showed a fact -------------------------------------------------------------------------------------------------------
 
 HASH = "4c04818d" * 5
+OTHER = "9e8d7c6b" * 5
 
 
 def _asked(relation: str, start: str, end: str, *proof: Line, also: tuple[str, ...] = (), aliases: tuple[str, ...] = ()) -> Fact:
@@ -732,6 +734,11 @@ def _asked(relation: str, start: str, end: str, *proof: Line, also: tuple[str, .
         ('ADR-002 replaces ADR-001, wholly or in part: "replaces 001" (docs/decisions/README.md:5)', "replaces", "ADR-002", "ADR-001"),
         (f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Trim", "commit", HASH, "src/a/x.py"),
         ("src/a holds src/a/x.py", "member", "src/a/x.py", "src/a"),
+        ("Files of src/b are imported by the tests tests/a/test_y.py:2 (y.py)", "depends", "tests/a", "src/b"),
+        ("Files of p/b are named, as same-package candidates, by the tests p/a/TestY.java:2 (Y.java)", "tests", "p/a/TestY.java", "p/b"),
+        (f"ADR-001 is named by commit {HASH}, which changed src/a/x.py. No status was found for it", "commit", HASH, "src/a/x.py"),
+        (f"ADR-001 is named by commit {HASH}, which changed src/a/x.py. No status was found for it", "refers", HASH, "ADR-001"),
+        (f"docs/log.md:3: {HASH[:9]} changed src/a/x.py, and {OTHER[:9]} too", "commit", OTHER, "src/a/x.py"),  # a document's own line
         ('ADR-001 names src/a/x.py at docs/a.md:3. Its status in docs/b.md:4 is "Accepted"', "status", "ADR-001", "Accepted"),
         ('The record itself says, at docs/decisions/ADR-001-carts.md:3: "Accepted; ADR-002 later"', "status", "ADR-001", "Accepted"),
     ],
@@ -765,6 +772,23 @@ def test_a_line_that_names_both_ends_and_the_relation_shows_a_fact(line: str, re
             "Accepted",
         ),
         ('The record itself says, at docs/decisions/ADR-002-x.md:3: "Accepted; replaces ADR-001"', "status", "ADR-001", "Accepted"),
+        # nor do the words that a row quotes: a subject, a heading or a sentence may name anything
+        (
+            f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Repair what {OTHER} broke (#12)",
+            "commit",
+            OTHER,
+            "src/a/x.py",
+        ),
+        (f"{HASH} 2023-10-02 Repair what {OTHER} broke (#12)", "refers", OTHER, "#12"),
+        (
+            f'ADR-001 is named by commit {HASH}, which changed src/a/x.py. Its status in docs/b.md:4 is "Done at {OTHER}"',
+            "commit",
+            OTHER,
+            "src/a/x.py",
+        ),
+        (f'ADR-001 is recorded as delivered in docs/b.md:4, commit {HASH}: "Delivered"', "commit", HASH, "docs/b.md"),
+        ('src/b/y.py is named in docs/guide.md:3 under "As docs/other.md says", docs/z.md:1', "names", "docs/other.md", "src/b/y.py"),
+        ('ADR-003 replaces ADR-002, wholly or in part: "replaces ADR-002, not ADR-001" (docs/b.md:5)', "replaces", "ADR-003", "ADR-001"),
     ],
 )
 def test_a_line_that_says_something_else_does_not_show_a_fact(line: str, relation: str, start: str, end: str) -> None:
@@ -833,6 +857,38 @@ def test_the_workspace_tells_a_file_it_cannot_read_from_one_it_refuses(tmp_path:
     rules = SavedFolder(tmp_path).reader()
     assert (rules.read("paper.pdf", 100), rules.read("a.py", 2), rules.read(".env", 100)) == (None, None, None)
     assert [rules.admits(name) for name in ("paper.pdf", "a.py", ".env", "gone.py", "../a.py")] == [True, True, False, False, False]
+
+
+def test_the_workspace_judges_a_name_that_no_file_has(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("dropped/\n", encoding="utf-8")
+    rules = SavedFolder(tmp_path).reader()
+    told = {name: rules.may_name(name) for name in ("src/gone.py", ".env", "dropped/a.py")}
+    assert told == {"src/gone.py": True, ".env": False, "dropped/a.py": False}
+
+
+def test_the_workspace_says_how_many_folders_it_could_not_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _put(tmp_path, "a.py", "x = 1\n")
+    assert SavedFolder(tmp_path).reader().names(lambda: None) == (("a.py",), 0)
+    monkeypatch.setattr(FilePolicy, "names", lambda _policy, _check: (("a.py",), 2))
+    assert SavedFolder(tmp_path).reader().names(lambda: None) == (("a.py",), 2)
+
+
+def test_a_listing_shows_the_files_of_its_folder_as_the_map_does() -> None:
+    """The tool names the folder once and each file by its last part; the map prints whole paths. A reader learns the same."""
+    listed = "Scope: src/a/ as the file policy admits it, 3 entries. Excluded files are not shown.\ndeep/ (2 files)\nx.py\ny.py"
+    top = "Scope: . as the file policy admits it, 1 entries. Excluded files are not shown.\nsetup.py"
+
+    def told(path: str, tool: str, text: str) -> bool:
+        return shown(_asked("member", path, "src/a"), [Call(tool, "src/a", text)], "")
+
+    assert told("src/a/x.py", "RELATED", "src/a holds:\nsrc/a/x.py\nsrc/a/y.py")
+    assert told("src/a/x.py", "LIST", listed) and told("src/a/y.py", "LIST", listed) and told("setup.py", "LIST", top)
+    assert not told(".setup.py", "LIST", top)
+    assert not told("src/a/z.py", "LIST", listed) and not told("src/b/x.py", "LIST", listed) and not told("src/a/deep/x.py", "LIST", listed)
+    assert not told("src/a/x.py", "SEARCH", listed)  # only a listing puts them together
+    empty = "Nothing the file policy admits is listed under src/a/. Excluded files are not shown here."
+    assert not told("src/a/x.py", "LIST", empty)
+    assert named(_asked("member", "src/a/x.py", "src/a"), [Call("LIST", "src/a", listed)], "")
 
 
 def test_a_commit_block_ends_with_its_last_commit() -> None:
@@ -923,6 +979,8 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_
     assert [one["kind"] for one in found["refreshes"]] == ["save", "save", "add importer", "add importer", "rename", "rename"]
     assert all(one["published_s"] < 15 and one["lookup_ms"] > 0 for one in found["refreshes"]), found["refreshes"]
     assert len(found["starts"]) == 2 and all(one["source_s"] <= one["history_s"] for one in found["starts"])
+    assert [one["state"] for one in found["starts"]] == ["ready", "ready"]
+    assert found["warm"]["settled"] and found["warm_beside_the_stand_in"]["settled"]
     assert (found["warm"]["lookups"], found["warm"]["with_expected"], found["warm"]["late"]) == (5, 5, 0)
     assert found["warm_beside_the_stand_in"]["lookups"] == 5
     assert found["busy"]["lookups"] >= 6
@@ -932,12 +990,25 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_
     assert _bytes(tmp_path) == before
 
 
+def test_the_schedule_says_that_a_start_left_no_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "ProjectMap", lambda workspace: ProjectMap(workspace, limits=replace(LIMITS, files=1)))
+    workspace = _java(tmp_path)
+    start = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True).start()
+    assert (start["state"], start["history"]) == ("unavailable", "")
+
+
+def _start(
+    source: float = 60.0, history: float = 61.0, state: str = "ready", said: str = "Git history read: all 9 commits."
+) -> dict[str, Any]:
+    return {"source_s": source, "history_s": history, "state": state, "history": said}
+
+
 def _measured(**change: Any) -> dict[str, Any]:
     run = {
-        "starts": [{"source_s": 60.0, "history_s": 61.0}] * 5,
+        "starts": [_start()] * 5,
         "refreshes": [{"published_s": 8.0, "lookup_ms": 250.0}] * 15,
-        "warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.0, "worst_ms": 240.0},
-        "warm_beside_the_stand_in": {"p95_ms": 249.0, "worst_ms": 250.0},
+        "warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.0, "worst_ms": 240.0, "settled": True},
+        "warm_beside_the_stand_in": {"p95_ms": 249.0, "worst_ms": 250.0, "settled": True},
         "busy": {"lookups": 20, "worst_ms": 250.0},
         "wake": {"start": {"p99_ms": 50.0, "worst_ms": 250.0}, "refresh": {"p99_ms": 1.0, "worst_ms": 2.0}},
         "java": {"files": 12_000, "lines": 1_000_001},
@@ -948,6 +1019,7 @@ def _measured(**change: Any) -> dict[str, Any]:
 
 CONTROL = {"peak_commit_bytes": 100 << 20}
 HISTORY = {"exit": 0, "peak_commit_bytes": 1}
+WARM = {"lookups": 100, "with_expected": 95, "p95_ms": 1.0, "worst_ms": 1.0, "settled": True}
 
 
 def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
@@ -957,18 +1029,24 @@ def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
 @pytest.mark.parametrize(
     ("change", "mark"),
     [
+        ({"starts": [_start()] * 4 + [_start(120.1, 121.0)]}, "slowest start to source map, s"),
+        ({"starts": [_start(history=180.1)] * 5}, "slowest history, s"),
+        ({"starts": [_start()] * 4}, "starts with a map and its history"),
+        ({"starts": [_start()] * 4 + [_start(state="unavailable")]}, "starts with a map and its history"),
+        ({"starts": [_start()] * 5 + [_start(said="")]}, "starts with a map and its history"),
         (
-            {"starts": [{"source_s": 60.0, "history_s": 61.0}] * 4 + [{"source_s": 120.1, "history_s": 121.0}]},
-            "slowest start to source map, s",
+            {"starts": [_start()] * 4 + [_start(said="No Git history: no commit could be read in time.")]},
+            "starts with a map and its history",
         ),
-        ({"starts": [{"source_s": 60.0, "history_s": 180.1}] * 5}, "slowest history, s"),
-        ({"starts": [{"source_s": 60.0, "history_s": 61.0}] * 4}, "starts"),
+        ({"starts": [_start()] * 4 + [_start(said="")]}, "starts with a map and its history"),
+        ({"warm": {**WARM, "settled": False}}, "warm lookups after the last scan"),
+        ({"warm_beside_the_stand_in": {**WARM, "settled": False}}, "warm lookups after the last scan"),
         ({"refreshes": [{"published_s": 8.0, "lookup_ms": 1.0}] * 14 + [{"not_shown": [], "lookup_ms": 1.0}]}, "slowest refresh, s"),
         ({"refreshes": [{"published_s": 8.0, "lookup_ms": 1.0}] * 14 + [{"published_s": 8.0, "lookup_ms": 250.1}]}, "slowest lookup, ms"),
-        ({"warm": {"lookups": 100, "with_expected": 94, "p95_ms": 1.0, "worst_ms": 1.0}}, "warm lookups with the expected row"),
-        ({"warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.1, "worst_ms": 201.0}}, "warm lookup p95, ms"),
+        ({"warm": {**WARM, "with_expected": 94}}, "warm lookups with the expected row"),
+        ({"warm": {**WARM, "p95_ms": 200.1, "worst_ms": 201.0}}, "warm lookup p95, ms"),
         ({"busy": {"lookups": 20, "worst_ms": 250.1}}, "slowest lookup, ms"),
-        ({"warm_beside_the_stand_in": {"p95_ms": 1.0, "worst_ms": 250.1}}, "slowest lookup, ms"),
+        ({"warm_beside_the_stand_in": {**WARM, "worst_ms": 250.1}}, "slowest lookup, ms"),
         ({"busy": {"lookups": 19, "worst_ms": 1.0}}, "lookups during a scan"),
         ({"wake": {"start": {"p99_ms": 50.1, "worst_ms": 60.0}}}, "wake delay p99, ms"),
         ({"java": {"files": 1, "lines": 1_000_000}}, "Java lines"),

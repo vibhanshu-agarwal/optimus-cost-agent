@@ -68,6 +68,12 @@ _REPLACES: Final = re.compile(r"\b(?:supersed|replac)(?:(es|ing)|(ed) by)\b", re
 _DOUBT: Final = re.compile(
     r"\b(?:not|never|no|nor|neither|cannot|without|will|would|may|might|could|should|shall|if|unless|until)\b|n't\b", re.IGNORECASE
 )
+_CONDITION: Final = re.compile(
+    r"\b(?:if|unless|until|when(?:ever)?|once\s+\w+|after|provided|providing|assuming|pending|subject to|contingent|"
+    r"(?:up)?on\s+(?:\w+\s+)?(?:approval|acceptance|agreement))\b",
+    re.IGNORECASE,
+)
+_NEXT_CLAUSE: Final = re.compile(r";|,\s+(?:and|but|so|while|which|whose|who|where)\b(?!\s+only\b)", re.IGNORECASE)
 _HOW_FAR: Final = r"(?:(?:also|only|partly|partially|narrowly|fully|now|wholly|entirely)\s+)*"
 _SUBJECT: Final = re.compile(rf"(ADR-\d+),?\s+(?:which\s+)?{_HOW_FAR}$", re.IGNORECASE)
 _OWNED: Final = re.compile(rf"(ADR-\d+)(?:'s\s[^,]*?)?\s+(?:is|are|was|were|has been|have been)\s+{_HOW_FAR}$", re.IGNORECASE)
@@ -110,6 +116,7 @@ class Replaced(NamedTuple):
     older: str
     words: str
     line: int
+    sure: bool = True  # False where the clause sets a condition on it
 
 
 class Delivered(NamedTuple):
@@ -269,10 +276,11 @@ def _replaced(owner: str, sentence: str, line: int) -> Iterator[Replaced]:
         one = subject[1] if subject is not None else owner if plain else ""
         if not others and not verb[2] and subject is not None and re.match(r"\s+its\b", after):
             others = [owner]  # "ADR-9 replaces its target", said about the owner
+        sure = _CONDITION.search(_NEXT_CLAUSE.split(after, maxsplit=1)[0]) is None
         for other in others:
             if one and other and one != other:
                 newer, older = (other, one) if verb[2] else (one, other)
-                yield Replaced(newer, older, sentence, line)
+                yield Replaced(newer, older, sentence, line, sure)
 
 
 def _sayings(lines: Sequence[str], first: int, stop: re.Pattern[str]) -> Iterator[tuple[str, int]]:

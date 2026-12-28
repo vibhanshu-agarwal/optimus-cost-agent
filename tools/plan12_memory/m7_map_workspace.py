@@ -15,10 +15,10 @@ from optimus.guardrails.file_policy import FilePolicy, FilePurpose, reachable_pa
 class Rules:
     def __init__(self, root: Path) -> None:
         self._policy = FilePolicy(root)
-        self.admits = self._policy.admitter()
+        self.admits, self.may_name = self._policy.admitter(), self._policy.name_admitter()
 
-    def names(self, check: Callable[[], None]) -> Sequence[str]:
-        return self._policy.names(check)[0]
+    def names(self, check: Callable[[], None]) -> tuple[Sequence[str], int]:
+        return self._policy.names(check)
 
     def read(self, path: str, max_bytes: int) -> bytes | None:
         decision, data = self._policy.read(path, purpose=FilePurpose.AUTOMATIC, max_bytes=max_bytes)

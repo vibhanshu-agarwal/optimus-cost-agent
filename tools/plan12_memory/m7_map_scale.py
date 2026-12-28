@@ -108,7 +108,7 @@ class Corpus:
 
     def __init__(self, workspace: SavedFolder) -> None:
         self._workspace, self.lines = workspace, 0
-        self.java = sorted((path for path in workspace.reader().names(lambda: None) if path.endswith(".java")), key=lot)
+        self.java = sorted((path for path in workspace.reader().names(lambda: None)[0] if path.endswith(".java")), key=lot)
         self.package: dict[str, str] = {}
         self.types: dict[str, str] = {}
         self.importers: dict[str, list[str]] = {}
@@ -225,8 +225,9 @@ class Schedule:
             began = time.perf_counter()
             self._map = ProjectMap(self._workspace)
             self._map.request_refresh()
-            while self._look()[1].state == "building":
+            while (page := self._look()[1]).state == "building":
                 time.sleep(0.25)
+            said["state"] = page.state
             said["source_s"] = round(time.perf_counter() - began, 2)
             while not self._map.wait(1.0):
                 self._look()
@@ -267,12 +268,13 @@ class Schedule:
         """The fixed lookups, one after another, with no scan running."""
         assert self._map is not None
         self._map.request_refresh()  # what the last change's undoing left
-        self._map.wait(LIMITS.refresh_seconds)
+        settled = self._map.wait(LIMITS.refresh_seconds)
         targets = list(self._corpus.importers)[:LOOKUPS]
         asked = [(target, *self.lookup(target)) for target in targets]
         missing = [target for target, _took, page in asked if not _shows(page, self._corpus.expected(target), target)]
         took = [seconds for _target, seconds, _page in asked]
         return {
+            "settled": settled,
             "lookups": len(asked),
             "p50_ms": _ms(statistics.median(took)),
             "p95_ms": _ms(nearest_rank(took, 0.95)),
@@ -348,6 +350,7 @@ def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Map
     wakes = [*run["wake"].values()]
     lookups = [run[some]["worst_ms"] for some in ("warm", "warm_beside_the_stand_in", "busy")]
     lookups += [one.get("lookup_ms", float("inf")) for one in run["refreshes"]]
+    whole = [one for one in run["starts"] if one["state"] == "ready" and one["history"].startswith("Git history read: ")]
     marks: dict[str, tuple[float, float]] = {
         "slowest start to source map, s": (max(one["source_s"] for one in run["starts"]), 120.0),
         "slowest history, s": (max(one["history_s"] for one in run["starts"]), 180.0),
@@ -363,7 +366,8 @@ def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Map
         "warm lookups with the expected row": (run["warm"]["with_expected"], 0.95 * LOOKUPS),
         "warm lookups": (run["warm"]["lookups"], LOOKUPS),
         "lookups during a scan": (run["busy"]["lookups"], 20),
-        "starts": (len(run["starts"]), 5),
+        "starts with a map and its history": (len(whole), max(5, len(run["starts"]))),
+        "warm lookups after the last scan": (int(run["warm"]["settled"] and run["warm_beside_the_stand_in"]["settled"]), 1),
         "refreshes": (len(run["refreshes"]), 5 * len(CHANGES)),
         "Java lines": (run["java"]["lines"], 1_000_001),
         "history read": (int(history["exit"] == 0 and history["peak_commit_bytes"] is not None), 1),

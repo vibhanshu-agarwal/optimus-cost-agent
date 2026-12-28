@@ -83,11 +83,14 @@ _NODES: Final = LIMITS.nodes  # more rows of one group could never be shown
 class Reader(Protocol):
     """The host's file rules as they are now. Several threads may read at once."""
 
-    def names(self, check: Callable[[], None]) -> Sequence[str]:
-        """Every admitted file. ``check`` runs often and may raise to stop."""
+    def names(self, check: Callable[[], None]) -> tuple[Sequence[str], int]:
+        """Every admitted file, and how many folders could not be listed. ``check`` runs often and may raise to stop."""
 
     def read(self, path: str, max_bytes: int) -> bytes | None:
         """An admitted text file's bytes, or None where it is refused, larger, or changed while it was read."""
+
+    def may_name(self, path: str) -> bool:
+        """Whether the rules admit a name, whether or not a file has it."""
 
     def admits(self, path: str) -> bool:
         """Whether a file is there and admitted by its name and place, whatever it holds."""
@@ -103,7 +106,7 @@ class Workspace(Protocol):
         """The commit HEAD names, or "" outside Git."""
 
     def unsaved(self) -> Collection[str]:
-        """Files with edits the editor has not saved."""
+        """Files with edits the editor has not saved. A lookup waits for this, so it must come from memory."""
 
 
 class Row(NamedTuple):
@@ -180,12 +183,14 @@ class _Map:
     large: int
     limit: int  # what a file may hold to be read
     missed: int  # refused for what they hold, or gone or changed as the scan reached them
+    unlisted: int  # folders that could not be listed
     history: _History | None = None  # None while it is being read
+    gone: Mapping[str, tuple[int, ...]] = field(default_factory=dict)  # its commits by the names that no file here has and the rules admit
     delivered: Mapping[str, tuple[tuple[str, Delivered, str], ...]] = field(default_factory=dict)
 
 
 class _Item(NamedTuple):
-    """A row, how it reads, and what must still hold for it to be shown."""
+    """A row or a part of the page's first line, how it reads, and what must still hold for it to be shown."""
 
     row: Row
     lead: str  # rows with one lead share a line, or the list under it
@@ -457,7 +462,7 @@ class ProjectMap:
             history = None if head else _History("", True, "this folder is not in a Git repository")
         later = self._start_history(head) if history is None else None
         reader = workspace.reader()
-        listed = reader.names(check)
+        listed, unlisted = reader.names(check)
         names = [name for name in listed if name.isprintable()]
         if len(names) > limits.files:
             raise too_large(f"{_count(len(names), 'file')}; limit {limits.files:,}")
@@ -519,6 +524,14 @@ class ProjectMap:
             if one.facts.package:
                 packages[one.facts.package].append(path)
         check()
+
+        def gone(history: _History) -> dict[str, tuple[int, ...]]:
+            return {
+                path: some
+                for path, some in history.paths.items()
+                if path not in files and reader.may_name(path) and not os.path.lexists(self._workspace.place(path))
+            }
+
         now = _Map(
             at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%SZ"),
             head=head,
@@ -532,11 +545,14 @@ class ProjectMap:
             large=large,
             limit=limits.file,
             missed=len(listed) - len(files),
+            unlisted=unlisted,
             history=history,
+            gone=gone(history) if history is not None else {},
         )
         self._map, self._refused = now, ""
         if later is not None:
-            now = replace(now, history=later())
+            history = later()
+            now = replace(now, history=history, gone=gone(history))
         if head:
             now = replace(now, delivered=self._delivered(now))
         if not self._stop.is_set():
@@ -639,49 +655,72 @@ class ProjectMap:
         if now is None:
             return Page("building", "The project map is being built. Try again soon.")
         name = target.removesuffix("/")
+        held = name  # one file of the page
         if name in now.files:
-            head, groups, notes = _file_page(now, name)
-        elif name and name in now.folders:
-            head, groups, notes = _folder_page(now, name)
+            head, claims, groups, notes = _file_page(now, name)
+        elif name and (held := next((path for path in now.files if path.startswith(f"{name}/")), "")):
+            head, claims, groups, notes = _folder_page(now, name)
         else:
             return _unknown(target)
-        workspace, size = self._workspace, len(now.folders) // 8 + 1
-        folders, reader = list(now.folders.items()), workspace.reader()
-        chosen = _choose(now, self._limits, name, head, groups)
+        workspace, size, folders = self._workspace, len(now.folders) // 8 + 1, list(now.folders.items())
+        chosen = _choose(now, self._limits, name, "".join((head, *(claim.piece for claim in claims))), groups, claims)
         items = [item for some in chosen for item in some]
-        wanted = {path for item in items for path in (*item.same, *item.there) if path in now.files} | ({name} & now.files.keys())
+        wanted = {path for item in (*claims, *items) for path in (*item.same, *item.there) if path in now.files}
         states: dict[str, str] = {}
+        readers: list[Reader] = []
 
         def read(paths: Sequence[str]) -> None:
             for path in paths:
                 if time.perf_counter() < deadline:
-                    states[path] = _state(now.files[path], reader, path, self._limits.file)
+                    if not readers:
+                        readers.append(workspace.reader())
+                    states[path] = _state(now.files[path], readers[0], path, self._limits.file)
 
-        paths = sorted(wanted)
-        first = self._pool.submit(read, paths[:1])  # it loads the rules that the others share
+        def shared() -> bool | None:
+            """Whether one of the folder's files may still be read; None where time ran out."""
+            for path in now.files:
+                if path.startswith(f"{name}/"):
+                    if time.perf_counter() > deadline or not readers:
+                        return None
+                    if readers[0].admits(path):
+                        return True
+            return False
+
+        own = [name] if name in now.files else []
+        paths = [*own, *sorted(wanted - {name})]
+        # It loads the rules that the others share. The page's own file goes first: without it there is no page.
+        first = self._pool.submit(read, paths[:1] or [held])
         looks = [self._pool.submit(_new, folders[at : at + size], deadline) for at in range(0, len(folders), size)]
+        commit = self._pool.submit(workspace.head)
         _result(first, deadline)
         some = (len(paths) + 6) // 8 or 1  # neighbours together: they share more rules
         reads = [self._pool.submit(read, paths[at : at + some]) for at in range(1, len(paths), some)]
-        needed = {item.package for item in items if item.package}
+        still = None if own else self._pool.submit(shared)
+        needed = {item.package for item in (*claims, *items) if item.package}
         packages = {package: self._pool.submit(_peers, workspace, now, package, deadline) for package in needed}
-        moved, unsaved = workspace.head() != now.head, workspace.unsaved()
+        unsaved = workspace.unsaved()
         for one in reads:
             _result(one, deadline)
-        checked = {path: "changed" if path in unsaved else states.get(path) for path in paths}  # None where time ran out
+        checked = {path: states.get(path) for path in paths}  # None where time ran out
+        checked |= {path: "changed" for path, state in checked.items() if state == "same" and path in unsaved}
+        at_head = _result(commit, deadline)
+        moved = at_head is not None and at_head != now.head
         peers = {package: _result(look, deadline) for package, look in packages.items()}
         parts = [_result(look, deadline) for look in looks]
         new = _New(*(frozenset().union(*some) for some in zip(*parts, strict=True))) if None not in parts else None
         if cancelled():
             return Page("cancelled", "Cancelled.")
-        if name in now.files and checked[name] == "refused":
+        there = _result(still, deadline) if still is not None else None if checked[name] is None else checked[name] != "refused"
+        if there is None:
+            return Page("ready", f"{_said(name, 300)} could not be checked in time. Try again.", late=True)
+        if not there:
             return _unknown(target)
 
         def holds(item: _Item) -> bool | None:
             """None where that was not learned in time."""
             files = [checked[path] for path in item.same]
             files += ["same" if checked[path] == "changed" else checked[path] for path in item.there if path in checked]
-            if new is None or None in files or (item.package and peers[item.package] is None):
+            if new is None or None in files or (item.package and peers[item.package] is None) or (item.commit and at_head is None):
                 return None
             if item.package and not (peers[item.package] and new.folders.isdisjoint(folder(path) for path in now.packages[item.package])):
                 return False
@@ -692,30 +731,35 @@ class ProjectMap:
                 and not (item.commit and moved)
             )
 
+        head += "".join(claim.piece for claim in claims if holds(claim))
         verdicts = Counter(holds(item) for item in items)
         shown = [[item for item in some if holds(item)] for some in chosen]
         omitted = sum(group.total - len(some) for group, some in zip(groups, chosen, strict=True))
         nothing = []
         said = []
         for group in groups:
-            if group.total or not group.none or (group.commits and moved):
+            if group.total or not group.none or (group.commits and (moved or at_head is None)):
                 continue
             if group.own and checked[name] != "same":
                 continue
-            if new is None or (new.names and not group.commits):
+            if new is None or ((new.names or now.unlisted) and not group.commits):
                 continue
             nothing.append(group.label)
             said.append(group.none)
         notes = [*said, *notes]
         if new is not None and new.names:
             notes.append("New files or folders have appeared since the scan, so what is not listed here is not known.")
+        if now.unlisted:
+            notes.append(f"{_count(now.unlisted, 'folder')} could not be listed, so what is not listed here is not known.")
         if name in now.files and checked[name] == "changed":
             notes.append(f"{name} changed since the scan, so what it says itself is not listed.")
         if moved:
             notes.append("HEAD has moved since the scan, so commits are not listed.")
+        if at_head is None:
+            notes.append("HEAD could not be read in time, so commits are not listed.")
         if verdicts[False]:
             notes.append(f"{_count(verdicts[False], 'row')} left out: something behind them changed since the scan.")
-        late = new is None or None in checked.values() or verdicts[None] > 0
+        late = new is None or at_head is None or None in checked.values() or verdicts[None] > 0
         if late:
             notes.append(f"{_count(verdicts[None], 'row')} left out: not checked in time.")
         while len((text := _text(head, groups, shown, notes)).encode()) > self._limits.page_bytes and any(shown):
@@ -787,8 +831,8 @@ def _new(folders: Sequence[tuple[str, _Folder]], deadline: float) -> tuple[set[s
         for name, is_folder in came:
             if name.startswith(".") or name == "__pycache__":
                 continue
-            if is_folder or PurePosixPath(name).suffix in LANGUAGES:
-                names.add(name if is_folder else _called(f"{path}/{name}"))
+            if is_folder or name in _BUILDS or PurePosixPath(name).suffix in LANGUAGES:
+                names.add(name if is_folder or name in _BUILDS else _called(f"{path}/{name}"))
                 places.add(path)
     return names, places, gone
 
@@ -841,10 +885,10 @@ def _text(head: str, groups: Sequence[_Group], shown: Sequence[Sequence[_Item]],
     return "\n".join((*lines, *notes))
 
 
-def _choose(now: _Map, limits: Limits, name: str, head: str, groups: Sequence[_Group]) -> list[list[_Item]]:
+def _choose(now: _Map, limits: Limits, name: str, head: str, groups: Sequence[_Group], claims: Sequence[_Item]) -> list[list[_Item]]:
     """Each group's first rows in turn, as long as they fit the page and what a lookup may read."""
     chosen: list[list[_Item]] = [[] for _ in groups]
-    files, ends = {name} & now.files.keys(), {name}
+    files, ends = {name, *(path for claim in claims for path in (*claim.same, *claim.there))} & now.files.keys(), {name}
     base = sum(len(group.none.encode()) + 1 for group in groups if not group.total) + _NOTES
     left = limits.candidates
     for last in (False, True):
@@ -968,7 +1012,18 @@ def _record(now: _Map, path: str) -> list[_Group]:
             (where,),
         )
         for where, newer, older, one in records.replaced.get(path, ())
+        if one.sure
     ]
+    conditions = {
+        (where, one.line): _Item(
+            Row("condition", name, where, where, one.line, one.words),
+            "",
+            f"Not listed: {where}:{one.line} ties a replacement of or by {name} to a condition.",
+            (where,),
+        )
+        for where, _newer, _older, one in records.replaced.get(path, ())
+        if not one.sure
+    }
     delivered = [
         _Item(
             Row("delivered", name, commit, where, one.line, one.words),
@@ -982,8 +1037,13 @@ def _record(now: _Map, path: str) -> list[_Group]:
     return [
         _group(_NODES, "status", states, unit="statement", none=f"No status was found for {name}."),
         _group(
-            _NODES, "replaces", replaced, unit="statement", none=f"No statement that {name} replaces a decision or is replaced was found."
+            _NODES,
+            "replaces",
+            replaced,
+            unit="statement",
+            none="" if conditions else f"No statement that {name} replaces a decision or is replaced was found.",
         ),
+        _group(_NODES, "conditions", conditions.values(), unit="statement"),
         _group(
             _NODES,
             "delivery",
@@ -1080,29 +1140,41 @@ def _build(now: _Map, path: str) -> str | None:
         path = folder(path)
 
 
-def _module(now: _Map, path: str) -> str:
-    """The dotted name of a Python file whose folders are all packages up to the root or `src`."""
+def _module(now: _Map, path: str) -> tuple[str, tuple[str, ...]]:
+    """The dotted name of a Python file whose folders are all packages up to the root or `src`, and the files that make them so."""
     parts = list(PurePosixPath(path).with_suffix("").parts)
     if parts[0] == "src" and len(parts) > 1:
         del parts[0]
-    above = folder(path)
+    above, packages = folder(path), []
     for _ in parts[:-1]:
-        if f"{above}/__init__.py" not in now.files:
-            return ""
+        packages.append(f"{above}/__init__.py")
+        if packages[-1] not in now.files:
+            return "", ()
         above = folder(above)
-    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts), tuple(packages)
 
 
-def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
+def _claim(path: str, piece: str, *, same: tuple[str, ...] = (), there: tuple[str, ...] = (), **more: Any) -> _Item:
+    """A part of the page's first line, left out where what it rests on no longer holds."""
+    return _Item(Row("", path, path), "", piece, same, there, **more)
+
+
+def _build_file(now: _Map, path: str) -> str:
+    return next(name for build in _BUILDS if (name := f"{path}/{build}".lstrip("/")) in now.files)
+
+
+def _file_page(now: _Map, path: str) -> tuple[str, list[_Item], list[_Group], list[str]]:
     facts, language = now.files[path].facts, LANGUAGES.get(PurePosixPath(path).suffix, "")
     out, back = now.links.forward.get(path, ()), now.links.back.get(path, ())
     head = f"{path}: a saved {f'{language} ' if language else ''}file in {folder(path) or 'the project folder'}"
-    if language == "Python" and (module := _module(now, path)):
-        head += f", module {module}"
+    claims = []
+    if language == "Python" and (module := _module(now, path))[0]:
+        claims.append(_claim(path, f", module {module[0]}", there=module[1]))
     if facts is not None and facts.package:
-        head += f", declares package {facts.package} (line {facts.package_line})"
+        claims.append(_claim(path, f", declares package {facts.package} (line {facts.package_line})", same=(path,)))
     if language == "Java" and (build := _build(now, folder(path))) is not None:
-        head += f", in the Maven or Gradle module {build or 'at the project folder'}"
+        piece = f", in the Maven or Gradle module {build or 'at the project folder'}"
+        claims.append(_claim(path, piece, there=(_build_file(now, build),), doubt=_BUILDS))
     code, count = language in {"Python", "Java"}, _count(now.read.get(language, 0), f"{language} file")
     groups: list[_Group] = []
     loose, unsure, notes = _loose(now, {path}, path, "this file")
@@ -1215,14 +1287,14 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
     if path not in now.records.ids:
         groups.append(_decisions(now, path, {path}, documents, numbers, unsure=DOCUMENT in unsure))
     groups += _commits(now, "commits", f"Commits that changed {path}, newest first", numbers, path, _no_commit(now, path))
-    return head, groups, [*notes, *_scope(now)]
+    return head, claims, groups, [*notes, *_scope(now)]
 
 
 def _no_commit(now: _Map, path: str) -> str:
     return f"No commit that changed {path} was found in {now.history.reach}." if now.history is not None else ""
 
 
-def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
+def _folder_page(now: _Map, path: str) -> tuple[str, list[_Item], list[_Group], list[str]]:
     """A Maven or Gradle module with all it holds, a package with its own files, or else everything under a folder."""
     under = [name for name in now.files if name.startswith(f"{path}/")]
     direct = [name for name in under if folder(name) == path]
@@ -1237,15 +1309,20 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         found = builds[above]
         return above if found is None else found
 
-    module = any(f"{path}/{name}" in now.files for name in _BUILDS)
+    module, reach = any(f"{path}/{name}" in now.files for name in _BUILDS), ""
+    claims = []
     if module:
-        files, what = [name for name in under if unit(name) == path], "a Maven or Gradle module"
+        files = [name for name in under if unit(name) == path]
+        claims = [_claim(path, ", a Maven or Gradle module", there=(_build_file(now, path),))]
     elif any(name.endswith((".py", ".java")) for name in direct):
-        packages = {facts.package for name in direct if (facts := now.files[name].facts) is not None and facts.package}
-        kind = "a Python package" if f"{path}/__init__.py" in now.files else "a folder"
-        files, what = direct, f"the Java package {next(iter(packages))}" if len(packages) == 1 else kind
+        files, packages = direct, {facts.package for name in direct if (facts := now.files[name].facts) is not None and facts.package}
+        if len(packages) == 1:
+            [package_name] = packages
+            claims = [_claim(path, f", the Java package {package_name}", package=package_name)]
+        elif f"{path}/__init__.py" in now.files:
+            claims = [_claim(path, ", a Python package", there=(f"{path}/__init__.py",))]
     else:
-        files, what = under, "a folder, with everything under it"
+        files, reach = under, " in and under it"
     inside, only_tests = set(files), all(is_test(name) for name in files)
     relies: dict[str, Link] = {}
     used: dict[str, Link] = {}
@@ -1261,15 +1338,20 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 if row.source not in inside:
                     documents.setdefault(row.source, row)
             elif is_test(row.source):
-                if not is_test(name) or row.source not in inside:
-                    tests.setdefault(row.source, row)
+                # An import says more than a name.
+                better = row.source not in tests or (tests[row.source].kind, row.kind) == (PACKAGE, IMPORT)
+                if better and (not is_test(name) or row.source not in inside):
+                    tests[row.source] = row
             elif row.kind == IMPORT and row.source not in inside:
                 used.setdefault(unit(row.source), row)
 
     def near(name: str) -> str:
         return name.removeprefix(f"{path}/") if name != path else "the folder"
 
-    kinds = {IMPORT: "test imports", PACKAGE: "test names"}
+    ways = {
+        IMPORT: ("test imports", f"Files of {path} are imported by the tests"),
+        PACKAGE: ("test names", f"Files of {path} are named, as same-package candidates, by the tests"),
+    }
     named = {_called(name) for name in files if name.endswith((".py", ".java"))}
     doubts = (
         [*_doubts(now, named, ".py", inside), *_doubts(now, named, ".java", inside)]
@@ -1283,11 +1365,10 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
     aside = ", tests aside" if not only_tests and any(is_test(name) for name in files) else ""
     peer = ", or names it in its own package," if any(name.endswith(".java") for name in files) else ""
     loose, unsure, open_ = _loose(now, {path, *inside}, "its files", "it or one of its files")
-    numbers = (
-        sorted({number for name, some in now.history.paths.items() if _is_in(name, path, inside, module) for number in some})
-        if now.history is not None
-        else []
-    )
+    history = now.history.paths if now.history is not None else {}
+    kept = {number for name in inside for number in history.get(name, ())}
+    gone = {number for name, some in now.gone.items() if _was_in(now, name, path, module, whole=bool(reach)) for number in some}
+    numbers = sorted(kept | gone)
     groups = [
         _group(
             _NODES,
@@ -1333,14 +1414,8 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
             _NODES,
             "tests",
             (
-                _linked(
-                    now,
-                    row,
-                    kinds[row.kind],
-                    f"Files of {path} are imported or named by the tests",
-                    f"{row.source}:{row.line} ({near(row.target)})",
-                )
-                for _source, row in sorted(tests.items())
+                _linked(now, row, *ways[row.kind], f"{row.source}:{row.line} ({near(row.target)})")
+                for row in sorted(tests.values(), key=lambda row: (row.kind, row.source))
             ),
             none=f"No test that imports a file of {path}{peer} was found."
             if known and not by_tests and unsure.isdisjoint({IMPORT, PACKAGE})
@@ -1364,12 +1439,24 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         _group(_MEMBERS, "members", (_Item(Row("member", path, name), f"{path} holds", name, there=(name,)) for name in files), last=True),
     ]
     notes = [*open_, *doubts, *told]
+    if gone - kept:
+        notes.append("Some of these commits changed only files that the map does not hold now.")
     if broken:
         more = f" and {len(broken) - 2} more" if len(broken) > 2 else ""
         notes.append(f"Not parsed: {', '.join(broken[:2])}{more}, so rows may be missing.")
-    return f"{path}: {what}, {_count(len(files), 'file')}", groups, [*notes, *_scope(now)]
+    return f"{path}: a folder ({_count(len(files), 'file')}{reach} when scanned)", claims, groups, [*notes, *_scope(now)]
 
 
-def _is_in(name: str, path: str, inside: Collection[str], module: bool) -> bool:
-    """Whether a changed path, which may be gone now, belongs to a folder's page."""
-    return name in inside or (not module and folder(name) == path)
+def _was_in(now: _Map, name: str, path: str, module: bool, *, whole: bool) -> bool:
+    """Whether a path that the history changed, and that is no file of the map now, would belong to this folder's page."""
+    if not name.startswith(f"{path}/"):
+        return False
+    above = folder(name)
+    if not module:
+        return whole or above == path
+    assert now.history is not None
+    while above != path:  # a module inside this one, there or gone, holds its own
+        if any(f"{above}/{build}" in some for build in _BUILDS for some in (now.files, now.history.paths)):
+            return False
+        above = folder(above)
+    return True
