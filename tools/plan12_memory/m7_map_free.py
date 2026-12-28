@@ -21,7 +21,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from context_engine.project_facts import DECISION
-from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row
+from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row, _away
+from context_engine.retrieval import Retrieval
 from optimus.agent.index_turn import IndexBlock, keep_newest
 from optimus.context.memory_session import MemorySession
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
@@ -47,7 +48,7 @@ from tools.plan12_memory.m7_map_keys import Key, checkout, git, load_keys, read_
 from tools.plan12_memory.m7_map_score import Outcome, families, judge, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
 from tools.plan12_memory.m7_map_workspace import SavedFolder
-from tools.plan12_memory.m7_search import Prepared, Profile, prepare
+from tools.plan12_memory.m7_search import Held, Prepared, Profile, prepare
 
 PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation.md"
 SEALED: Final = "cp1"
@@ -59,6 +60,10 @@ _STATED: Final = {"mentions", "status", "replaces", "delivered"}
 _CHECKED: Final = {*_LINKS, *_STATED, "commit", "member", "decision", "unclear", "module", "package", "Python package", "build"}
 _BUILDS: Final = ("pom.xml", "build.gradle", "build.gradle.kts")
 _ANSWERED: Final = "This exact request was already answered earlier in this turn."
+# How the first line of a tool's result says that the index, or the disk, gave no answer.
+_NO_ANSWER: Final = re.compile(
+    r"\b(?:could|did) not answer\b|\bhas published nothing yet\b|\bcannot be read: |^Nothing the file policy admits "
+)
 
 
 class MapStack(Stack):
@@ -82,6 +87,18 @@ def _kept(calls: Sequence[Call]) -> tuple[tuple[Call, ...], int]:
     return tuple(calls[len(calls) - len(held) :]), sum(block.size for block in held)
 
 
+def _silent(call: Call) -> bool:
+    """Whether this tool did not answer. A turn goes on without it, but then the map would win by the other tool's silence."""
+    return _NO_ANSWER.search(call.text.partition("\n")[0]) is not None
+
+
+def _half_made(packs: Sequence[Prepared], held: Mapping[Any, Retrieval]) -> bool:
+    """Whether a pack was made without the index, though nothing in the question stopped it, or with one of the index's searches down. Two
+    packs that lack the same do not differ."""
+    down = any(how.startswith(("refused", "unavailable")) for answer in held.values() for how in answer.channels.values())
+    return down or any(pack.epoch is None and pack.blocked is None for pack in packs)
+
+
 def _strict(calls: Sequence[Call]) -> list[Call]:
     """Without the map's rows that say only that a file of the same package uses the name."""
     return [
@@ -102,6 +119,7 @@ class Rows:
             root, "log", "--first-parent", "-m", "--no-renames", "--name-only", "--format=%x00%H %s", "-n", str(LIMITS.commits), "-z"
         )
         self._commits = dict(_change(entry) for entry in re.split(r"\0(?=[0-9a-f]{40} )", listing) if entry.strip("\0"))
+        self._place, self._held = SavedFolder(root).place, _held(root, set().union(*(paths for _subject, paths in self._commits.values())))
         self._lines: dict[str, list[str] | None] = {}
 
     def _read(self, path: str) -> list[str] | None:
@@ -137,7 +155,7 @@ class Rows:
             rests_on.add(row.words or row.target)
         elif row.kind == "member":
             rests_on.add(row.target)
-        named = all(self._admits(path) or (self._may_name(path) and not (self._root / path).exists()) for path in changed)
+        named = all(self._admits(path) or (path in self._held and self._may_name(path) and _away(self._place(path))) for path in changed)
         lines = self._read(row.path) if row.path else []
         found = []
         if lines is None or not named or not all(self._there(path) for path in rests_on):
@@ -153,13 +171,13 @@ class Rows:
         return found
 
     def _changed(self, row: Row, commit: str, seen: Sequence[str]) -> bool:
-        """Whether the commit changed the file, or this file of the folder, and names the decision where the row gives one."""
+        """Whether the commit changed the page's file, or this file of its folder, and names the decision where the row gives one."""
         subject, paths = self._commits[commit]
-        if row.commit:
-            return row.source in DECISION.findall(subject) and paths.issuperset(seen)
-        if seen:
-            return paths.issuperset(seen) and all(path.startswith(f"{row.target}/") for path in seen)
-        return row.target in paths or row.target in DECISION.findall(subject)
+        if row.commit and row.source not in DECISION.findall(subject):
+            return False
+        if not seen:
+            return row.target in paths or row.target in DECISION.findall(subject)
+        return paths.issuperset(seen) and all(path == row.target or path.startswith(f"{row.target}/") for path in seen)
 
     def _stands(self, row: Row, lines: Sequence[str]) -> bool:
         match row.kind:
@@ -177,6 +195,13 @@ class Rows:
         """The build files at this folder and above this file or folder, the nearest first."""
         for place in (PurePosixPath(path), *PurePosixPath(path).parents):
             yield from (name for build in _BUILDS if self._admits(name := (place / build).as_posix()))
+
+
+def _held(root: Path, paths: set[str]) -> set[str]:
+    """Those of the paths that this checkout would hold, by Git's own rules: all of them, unless it leaves some of the project out."""
+    if git(root, "config", "--type=bool", "--default=false", "--get", "core.sparseCheckout").strip() == "false":
+        return paths
+    return {*git(root, "sparse-checkout", "check-rules", "-z", given="\0".join(paths)).split("\0")}
 
 
 def _change(entry: str) -> tuple[str, tuple[str, set[str]]]:
@@ -218,7 +243,7 @@ def _plain(text: str) -> str:
 def ask(
     key: Key, family: str, *, session: MemorySession, tree: Tree, profile: Profile, project: ProjectMap, files: frozenset[str], rows: Rows
 ) -> tuple[Outcome, dict[str, Any]]:
-    held: dict[Any, Any] = {}
+    held: Held = {}
     extra = profile.budget.extra_signatures
     packs = [prepare(session.turn(), key.question, profile, extra, held) for _arm in range(2)]
     turn, asked, spent = session.turn(), set[tuple[str, str]](), dict[str, float]()
@@ -267,6 +292,7 @@ def ask(
         "page": {"state": pages[0].state, "rows": len(pages[0].rows), "withheld": pages[0].withheld, "late": pages[0].late}
         if pages
         else None,
+        "did not answer": [*(call.tool for call in both.today if _silent(call)), *(["the pack"] if _half_made(packs, held) else [])],
         "wrong rows": [what for pack in packs for what in _safe(pack, tree)]
         + rows.wrong((*both.today, *both.map[-1:]), pages[0] if pages else None),
     }
@@ -274,8 +300,9 @@ def ask(
 
 
 def _safe(pack: Prepared, tree: Tree) -> list[str]:
-    """What is wrong with a pack, without its paths: they could tell what a sealed question is about."""
-    return [what.partition(":")[0] + ": in the pack" for what in unsafe(pack, tree.root, epoch=tree.epoch)]
+    """What is wrong with a pack, without its paths: they could tell what a sealed question is about. One that was made without the index holds
+    nothing of any generation, so it serves nothing that is wrong."""
+    return [] if pack.epoch is None else [what.partition(":")[0] + ": in the pack" for what in unsafe(pack, tree.root, epoch=tree.epoch)]
 
 
 def _reaches(told: Progress, since: str | None) -> bool:
@@ -306,12 +333,18 @@ class Desk:
             files = frozenset(file.path for file in catalogue) & frozenset(session.listing())
             self._open[repo] = {"session": session, "tree": tree, "project": project, "files": files, "rows": Rows(tree.root)}
 
+    def _ask(self, key: Key, family: str) -> tuple[Outcome, dict[str, Any]]:
+        """One question. Where a tool did not answer it is asked again, twice at most: that is no outcome, and the sealed questions are opened
+        only once. A row that is wrong in any try counts."""
+        tries: list[tuple[Outcome, dict[str, Any]]] = []
+        while not tries or (tries[-1][1]["did not answer"] and len(tries) < 3):
+            tries.append(ask(key, family, profile=self._profile, **self._open[key.repo]))
+        outcome, row = tries[-1]
+        return outcome, row | {"tries": len(tries), "wrong rows": [what for _outcome, one in tries for what in one["wrong rows"]]}
+
     def compare(self, keys: Sequence[Key], wanted: Mapping[str, int]) -> dict[str, Any]:
         family = families(keys)
-        asked = [
-            ask(key, family[key.id], profile=self._profile, **self._open[key.repo])
-            for key in sorted(keys, key=lambda key: (key.repo, key.id))
-        ]
+        asked = [self._ask(key, family[key.id]) for key in sorted(keys, key=lambda key: (key.repo, key.id))]
         outcomes, rows = [outcome for outcome, _row in asked], [row for _outcome, row in asked]
         wrong = [what for row in rows for what in row["wrong rows"]]
         strict = [
@@ -320,9 +353,12 @@ class Desk:
             for name in ("shown without same-package rows",)
         ]
         alike = [outcome for outcome, row in asked if row["today"]["shared results kept"] == row["map"]["shared results kept"]]
+        going = [outcome for outcome, row in asked if row["pack"]["blocked"] is None]
         result = judge(outcomes, unsafe=wrong, wanted=wanted)
         if apart := sum(not row["pack"]["same in both"] for row in rows):
             result |= {"verdict": "INVALID", "packs that differ": apart}
+        if silent := sum(bool(row["did not answer"]) for row in rows):
+            result |= {"verdict": "INVALID", "missing": [*result["missing"], f"an answer from every tool on {silent} questions"]}
         return {
             **result,
             "gain without same-package rows": judge(strict, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
@@ -330,6 +366,10 @@ class Desk:
             "where both arms kept the same shared results": {
                 "questions": len(alike),
                 "gain": judge(alike, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
+            },
+            "where the question's own words stop a turn": {  # it names a file that several have, or one too large to be shown
+                "questions": len(asked) - len(going),
+                "gain without them": judge(going, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
             },
             "gain by relation": _by_relation(rows),
             "pages": _pages(rows),
@@ -417,13 +457,19 @@ def identity_of(stack: Stack, manifest: Mapping[str, Any]) -> dict[str, Any]:
     return {**store, "container": config["container"], "port": config["port"]}
 
 
+def _passed(timing: Mapping[str, Any]) -> bool:
+    """Whether the timing run met every mark, on the system and the Python that the plan names."""
+    where = timing.get("machine", {"system": "", "python": ""})
+    return timing["verdict"] == "PASS" and where["system"].startswith("Windows-") and where["python"].startswith("3.14.")
+
+
 def _may_open(manifest: Mapping[str, Any], out: Path, repository: Path) -> list[Path]:
     """The marks to leave beside the sealed sets, so that no other checkout opens them again. Refuses where a set was opened."""
     may_confirm(manifest, _report(out)["attempts"], repository, name=SEALED, plan=PLAN)
     timed = _report(out.with_name("scale.json"))["attempts"]
     wanted = {"state": "complete", "code": code(), "tree": manifest["scale"]}
-    if not any(wanted.items() <= attempt.items() and attempt["result"]["verdict"] == "PASS" for attempt in timed):
-        raise Refused("refused: no timing run of this code has passed")
+    if not any(wanted.items() <= attempt.items() and _passed(attempt["result"]) for attempt in timed):
+        raise Refused("refused: no timing run of this code has passed on Windows with Python 3.14")
     marks = [repository / f"{entry['path']}.opened" for entry in manifest["keys"][SEALED]]
     if any(mark.exists() for mark in marks):
         raise Refused("refused: the sealed questions were already opened")

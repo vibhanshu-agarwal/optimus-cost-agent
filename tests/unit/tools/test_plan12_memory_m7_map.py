@@ -969,6 +969,12 @@ def test_the_text_of_a_page_is_never_read_for_a_fact(relation: str, start: str, 
         (f"{HASH[:9]} changed {X}, {OTHER[:9]} changed {Y}", "commit", OTHER, Y),
         (f"{HASH[:9]} did (#12). {OTHER[:9]} did (#13).", "refers", OTHER, "#13"),
         (f"| {HASH[:9]} {X} | {OTHER[:9]} {Y} |", "commit", HASH, X),
+        (f"At `{HASH[:9]}`, {X} gains no move", "commit", HASH, X),  # a denial of something else
+        (f"{HASH[:9]} (#12) does not change the rule", "refers", HASH, "#12"),
+        (f"Read at {HASH[:9]}. Never edit {X}", "commit", HASH, X),
+        (f"{HASH[:9]} Never stop a turn for a file (#12)", "refers", HASH, "#12"),  # what the commit is called, not what is said of it
+        (f"- {HASH} Do not start without it (#12)", "refers", HASH, "#12"),
+        (f"`{HASH[:9]}` is not rewritten, and {X} stays as it left it", "commit", HASH, X),
     ],
 )
 def test_a_line_that_todays_tools_or_the_pack_print_counts_as_before(line: str, relation: str, start: str, end: str) -> None:
@@ -996,6 +1002,10 @@ def test_a_line_that_todays_tools_or_the_pack_print_counts_as_before(line: str, 
         (f"{HASH[:9]} did (#12). {OTHER[:9]} did (#13).", "refers", HASH, "#13"),
         (f"| {HASH[:9]} {X} | {OTHER[:9]} {Y} |", "commit", OTHER, X),
         (f"{HASH[:6]} changed {X}", "commit", HASH, X),  # six characters
+        (f"{HASH[:9]} did not refer to #12", "refers", HASH, "#12"),  # denied of the commit itself
+        (f"commit `{HASH[:9]}` never touched {X}", "commit", HASH, X),
+        (f"{HASH[:9]} doesn't change {X}", "commit", HASH, X),
+        (f"{HASH[:9]} did not change {X}, {OTHER[:9]} changed {Y}", "commit", OTHER, X),  # and it is still one of two on its line
         (f"{X} names {Y}", "imports", X, Y),
         (f"docs/guide.md names {Y}", "names", "docs/guide.md", "src/b"),  # a file in it is not the folder
         ("The status of ADR-002 is Accepted", "status", "ADR-001", "Accepted"),
@@ -1186,6 +1196,29 @@ def test_the_schedule_says_that_a_start_left_no_map(tmp_path: Path, monkeypatch:
     assert (start["state"], start["commits"], start["ended"]) == ("unavailable", 0, "")
 
 
+def test_look_ups_after_a_scan_that_failed_are_not_those_after_the_last_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    workspace = _java(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    corpus.scan()
+    schedule = m7_map_scale.Schedule(workspace, corpus, with_map=True)
+    schedule.start()
+    assert schedule._map is not None and schedule.warm()["settled"]
+
+    def broken() -> None:
+        raise OSError("no")
+
+    monkeypatch.setattr(schedule._map, "_scan", broken)
+    said = schedule.warm()
+    assert said["with_expected"] == 5 and not said["settled"]  # the map from before answers all of them
+    monkeypatch.undo()
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    assert schedule.warm()["settled"]
+    monkeypatch.setattr(schedule._map, "wait", lambda _seconds: False)  # the scan that was asked for did not end in time
+    assert not schedule.warm()["settled"]
+    schedule._map.close()
+
+
 class Told(ProjectMap):
     """A map whose scans end when the test says so. Each lookup takes ten milliseconds of the test's clock."""
 
@@ -1293,6 +1326,7 @@ def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
         ({"starts": [_start()] * 4 + [_start(commits=0, ended="stopped")]}, "starts with a map and its history"),
         ({"starts": [_start()] * 4 + [_start(ended="failed")]}, "starts with a map and its history"),  # though it read some first
         ({"starts": [_start()] * 4 + [_start(ended="")]}, "starts with a map and its history"),
+        ({"starts": [_start()] * 4 + [_start(ended="shallow")]}, "starts with a map and its history"),  # no limit of the map's cut it
         ({"starts": [_start()] * 4 + [_start(120.04, 121.0)]}, "slowest start to source map, s"),  # no rounding helps
         ({"warm": {**WARM, "p95_ms": 200.04, "worst_ms": 201.0}}, "warm lookup p95, ms"),
         ({"peak_commit_bytes": (484 << 20) + 1}, "memory the map adds, MiB"),
@@ -1330,6 +1364,11 @@ def test_the_timed_tree_is_the_pinned_one_or_the_run_says_which_files_are_not(tm
         _put(base, path.replace("/", os.sep), text)
     _committed(tmp_path)
     assert m7_map_scale.altered(tmp_path, "HEAD") == []
+    pinned = _git(tmp_path, "rev-parse", "HEAD")
+    _git(tmp_path, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "No file, but one commit more to read")
+    assert m7_map_scale.altered(tmp_path, pinned) == ["HEAD"]
+    _git(tmp_path, "reset", "-q", "--soft", pinned)
+    assert m7_map_scale.altered(tmp_path, pinned) == []
     _put(tmp_path, "Two.java", "class Two { }\n")
     _put(tmp_path, "Three.java", "class Three {}\n")
     (tmp_path / "One.java").unlink()

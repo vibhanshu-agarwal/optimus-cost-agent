@@ -348,11 +348,11 @@ def draw(keys: Sequence[Key], struck: set[str]) -> tuple[list[Key], list[Key], l
 # --- the pinned projects ----------------------------------------------------------------------------------------------------
 
 
-def git(root: Path, *args: str) -> str:
+def git(root: Path, *args: str, given: str = "") -> str:
     """Never the caller's stdin: on Windows a child that inherits a pipe with a read pending waits for it."""
     return subprocess.run(
         ["git", "-c", "core.longpaths=true", "-c", "core.quotepath=off", "-C", str(root), *args],
-        stdin=subprocess.DEVNULL,
+        input=given.encode(),
         capture_output=True,
         check=True,
     ).stdout.decode("utf-8", "replace")

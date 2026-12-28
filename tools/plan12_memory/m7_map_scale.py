@@ -274,7 +274,8 @@ class Schedule:
         """The fixed lookups, one after another, with no scan running."""
         assert self._map is not None
         self._map.request_refresh()  # what the last change's undoing left
-        settled = self._map.wait(LIMITS.refresh_seconds)
+        # A failed scan ends too, and leaves the map from before it. Only one that published leaves no reason behind.
+        settled = self._map.wait(LIMITS.refresh_seconds) and not self._map._refused
         targets = list(self._corpus.importers)[:LOOKUPS]
         asked = [(target, *self.lookup(target)) for target in targets]
         missing = [target for target, _took, page in asked if not _shows(page, self._corpus.expected(target), target)]
@@ -400,14 +401,16 @@ def machine(root: Path) -> dict[str, Any]:
 
 
 def altered(root: Path, revision: str) -> list[str]:
-    """The files of the tree that are not the pinned commit's, by Git's own id for their bytes."""
+    """The files of the tree that are not the pinned commit's, by Git's own id for their bytes. HEAD is named where it is another commit,
+    since the history that was timed is HEAD's."""
+    head, pinned = (run_command(["git", "-C", str(root), "rev-parse", f"{name}^{{commit}}"], 120).stdout for name in ("HEAD", revision))
     listed = run_command(["git", "-C", str(root), "ls-tree", "-r", "-z", revision], 120).stdout.split("\0")
     blobs = {path: row.split()[2] for row, _, path in (entry.partition("\t") for entry in listed) if path and row.startswith("100")}
     base = Path(reachable_path(root.resolve(), room=0))  # some of Hadoop's paths are longer than Windows opens by default
     found = ((path.relative_to(base), path) for path in base.rglob("*") if path.is_file())
     there = {name.as_posix(): path for name, path in found if name.parts[0] != ".git"}
     changed = [path for path, blob in blobs.items() if path not in there or not is_blob(there[path].read_bytes(), blob)]
-    return sorted([*changed, *(there.keys() - blobs.keys())])
+    return [*(["HEAD"] if head != pinned else []), *sorted([*changed, *(there.keys() - blobs.keys())])]
 
 
 def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:

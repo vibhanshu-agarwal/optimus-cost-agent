@@ -75,7 +75,9 @@ _DOUBT: Final = (
     r"(?:up)?on\s+(?:\w+\s+)?(?:approval|acceptance|agreement)|says?|said|according|examples?|quot(?:es?|ed|ing)"
 )
 _DOUBT_BEFORE: Final = re.compile(_DOUBT + r"|states?|stated|claims?|claimed)\b|(?:^|[,:(]\s*)after\b|n't\b|\?", re.IGNORECASE)
-_DOUBT_BEHIND: Final = re.compile(_DOUBT + r"|after)\b|n't\b|\?", re.IGNORECASE)
+# "ADR-3 replaces ADR-1, as the draft claims" reports it. "ADR-3 replaces the ADR-1 claims" does not, so behind it such a word needs its "as".
+_REPORTED: Final = r"\bas\b[^,;]*\b(?:states?|stated|claims?|claimed|(?:puts?|has|have)\s+it)\b"
+_DOUBT_BEHIND: Final = re.compile(_DOUBT + rf"|after)\b|n't\b|\?|{_REPORTED}", re.IGNORECASE)
 _NEXT_CLAUSE: Final = re.compile(r";|,\s+(?:and|so|which|whose|who|where)\b(?!\s+only\b)", re.IGNORECASE)
 _HOW_FAR: Final = r"(?:(?:also|only|partly|partially|narrowly|fully|now|wholly|entirely)\s+)*"
 _OPENS: Final = r"(?:^|[,:(]\s*|\band\s+)"  # what a clause says it of stands first in it, or behind a label

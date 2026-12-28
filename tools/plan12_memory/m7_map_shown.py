@@ -8,7 +8,7 @@ line. See `round-189-p1223-cp1/keys/scoring-rules.md` in the handoff kit, rules 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
@@ -21,6 +21,9 @@ from tools.plan12_memory.m7_map_score import pack_parts, tool_parts
 _SPOKEN: Final = 200  # of a longer proof line, only its first characters must be there
 _COMMIT: Final = re.compile(r"[0-9a-f]{40}")
 _HASH: Final = re.compile(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])")
+# "abcdef012 did not refer to #12": denied of the commit itself, right behind it. A denial further on is of something else, and one with a
+# capital begins what the commit is called.
+_DENIED: Final = re.compile(rf"{_HASH.pattern}[`*_)\]\s]*(?:(?:does|did)(?:\s+not|n't)|never)\b")
 _DOUBT: Final = re.compile(
     r"\b(?:not|never|no|none|nothing|nor|neither|cannot|without|if|unless|until|would|could|should|may|might|maybe|perhaps|possibly|probably)\b"
     r"|n't\b|\?",
@@ -148,17 +151,13 @@ def _said(fact: Fact, line: str) -> bool:
     return False
 
 
-def _beside(line: str) -> Iterator[tuple[Sequence[str], str]]:
-    """The commits a line prints, with the words that go with them: all of the line for one commit, and for several only their own clause."""
-    printed = _HASH.findall(line)
-    if len({*printed}) < 2:
-        yield printed, line
-    else:
-        yield from ((_HASH.findall(part), part) for part in _CLAUSE.split(line))
+def _beside(line: str) -> list[str]:
+    """The words that go with a commit: all of the line where it prints one, and where it prints several only each one's own clause."""
+    return [line] if len({*_HASH.findall(line)}) < 2 else _CLAUSE.split(line)
 
 
-def _prints(printed: Sequence[str], commits: Sequence[str]) -> bool:
-    return any(commit.startswith(one) for one in printed for commit in commits)
+def _prints(words: str, commits: Sequence[str]) -> bool:
+    return any(commit.startswith(one) for one in _HASH.findall(_DENIED.sub(" ", words)) for commit in commits)
 
 
 def _about(line: str, decision: str) -> bool:
@@ -176,9 +175,9 @@ def _stated(fact: Fact, text: str) -> bool:
             return _holds(text, fact.start)
         case "commit":
             commits = (fact.start, *fact.also)
-            return any(_prints(printed, commits) and _holds(words, fact.end) for line in lines for printed, words in _beside(line))
+            return any(_prints(words, commits) and _holds(words, fact.end) for line in lines for words in _beside(line))
         case "refers" if _COMMIT.fullmatch(fact.start):
-            return any(_prints(printed, (fact.start,)) and _holds(words, fact.end) for line in lines for printed, words in _beside(line))
+            return any(_prints(words, (fact.start,)) and _holds(words, fact.end) for line in lines for words in _beside(line))
         case "status":
             words = fact.end.casefold()
             told = [line for line in lines if "status" in line and not _DOUBT.search(line)]

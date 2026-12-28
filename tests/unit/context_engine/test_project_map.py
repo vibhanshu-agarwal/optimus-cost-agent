@@ -496,6 +496,11 @@ def test_a_delivery_needs_the_whole_sentence(line: str, found: bool) -> None:
         ("Text about ADR-001 is superseded by ADR-003.", False),
         ("ADR-003 replaces ADR-003 and ADR-001.", True),  # no decision replaces itself
         ("ADR-003 supersedes ADR-001 as the superseding rule.", True),  # said once, plainly
+        # reported behind it: `Replaces the related ADR-001 claims.` above names what is replaced
+        ("ADR-003 replaces ADR-001, as the draft claims.", False),
+        ("ADR-003 replaces ADR-001 as stated in the draft.", False),
+        ("ADR-003 replaces ADR-001, as its author puts it.", False),
+        ("ADR-003 replaces ADR-001 as the default, the register states it.", True),  # the comma ends what "as" speaks of
     ],
 )
 def test_a_replacement_in_doubt_is_not_one_and_is_told_apart(line: str, found: bool) -> None:
@@ -793,7 +798,51 @@ def test_a_decision_number_that_two_records_carry_belongs_to_neither(shop: tuple
     _write(folder.root, {**named, "docs/more.md": MORE})
     with _map(folder) as project:
         assert "ADR-001" in [row.target for row in project.lookup("docs/decisions/ADR-003-zones.md").rows if row.kind == "replaces"]
-        assert not [row for row in project.lookup("docs/decisions/ADR-003-zones.md").rows if row.target == "ADR-009"]
+        # The sentence stays, with the number as it stands there. Neither of the two is said to be meant, nor to be named by none.
+        assert "ADR-009" in [row.target for row in project.lookup("docs/decisions/ADR-003-zones.md").rows if row.kind == "replaces"]
+        for record in named:
+            page = project.lookup(record)
+            assert not _found(page, "replaces") and "replaces" not in page.nothing and page.names == (record,)
+            assert _found(page, "unclear") == [("ADR-009", "docs/more.md", 3)]
+
+
+def test_a_decision_number_that_another_document_is_headed_by_is_no_name_of_the_record(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    record, second = "docs/decisions/ADR-003-zones.md", "docs/decisions/ADR-002-order-times.md"
+    assert project.lookup(record).names == (record, "ADR-003")
+    _write(folder.root, {"docs/old/zones.md": "# ADR-003: Zones, a first draft\n"})
+    with _map(folder) as project:
+        page = project.lookup(record)
+        assert page.names == (record,) and _found(page, "status")  # what the index says of this file still stands
+        assert not _found(page, "replaces") and _found(page, "unclear") and "replaces" not in page.nothing
+        assert ("ADR-003", "ADR-002", 6) in _found(project.lookup(second), "replaces")
+
+
+def test_a_record_has_the_number_that_a_table_lists_it_under(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    rows = "| [ADR-010](old/one.md) | One | Accepted |\n| [One](old/one.md) | One. Replaces ADR-010 | Accepted |\n"
+    _write(folder.root, {"docs/old/one.md": "# One\n", "docs/more.md": "| ADR | Title | Status |\n|---|---|---|\n" + rows})
+    with _map(folder) as project:
+        page = project.lookup("docs/old/one.md")
+        assert page.names == ("docs/old/one.md", "ADR-010")
+        assert not _found(page, "replaces") and not _found(page, "unclear")  # nothing replaces itself, whatever a table calls it
+
+
+def test_a_replacement_is_told_where_the_other_decision_has_no_record_here(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    record = "docs/decisions/ADR-001-orders.md"
+    text = SHOP[record].replace("## Decision", "ADR-099 replaces ADR-001.\n\n## Decision")
+    _write(folder.root, {record: text})
+    with _map(folder) as project:
+        page = project.lookup(record)
+        assert _found(page, "replaces") == [("ADR-099", "ADR-001", 5)] and "replaces" not in page.nothing
+        assert f'ADR-099 replaces ADR-001, wholly or in part: "ADR-099 replaces ADR-001" ({record}:' in page.text
+    table = "| ADR | Title | Status |\n|---|---|---|\n| [Lost](decisions/lost.md) | Lost. Replaces ADR-001 | Accepted |\n"
+    _write(folder.root, {record: SHOP[record], "docs/more.md": table})
+    with _map(folder) as project:
+        page = project.lookup(record)  # what replaces it is a link that leads nowhere, so no name can be given
+        assert not _found(page, "replaces") and _found(page, "unclear") == [("ADR-001", "docs/more.md", 3)]
+        assert "lost.md" not in page.text and "replaces" not in page.nothing
 
 
 def test_a_delivery_is_shown_only_from_a_page_in_git_and_for_a_commit_in_this_history(shop: tuple[Folder, ProjectMap]) -> None:
@@ -825,6 +874,19 @@ def test_a_page_goes_by_no_name_that_it_does_not_print(shop: tuple[Folder, Proje
         _commit(folder.root, "Not so")
         page = project.lookup(record)
         assert "ADR-007" not in page.text and page.names == (record,)
+
+
+def test_what_the_scan_found_stands_above_the_line_that_says_so_and_what_was_checked_now_below(tmp_path: Path) -> None:
+    with _plain(tmp_path, {"pkg/__init__.py": "x = 1\n", "pkg/mod.py": "y = 1\n", "app.py": "import pkg.mod\n"}) as project:
+        _write(tmp_path, {"fresh.py": "x = 1\n"})
+        lines = project.lookup("pkg/__init__.py").text.splitlines()
+        starts = (
+            "Files under pkg are imported, which runs its __init__.py too",
+            "Everything above comes from the scan at ",
+            "New files or",
+        )
+        note, foot, now = ([line.startswith(start) for line in lines].index(True) for start in starts)
+        assert note < foot < now and ", and each file behind a row was checked just now. " in lines[foot]
 
 
 def test_a_page_does_not_say_none_where_it_could_not_tell(tmp_path: Path) -> None:
@@ -1413,12 +1475,12 @@ def test_freshness_what_is_known_to_be_wrong_is_not_called_late(shop: tuple[Fold
     target = "src/shop/order.py"
     assert [row.kind for row in project.lookup(target).rows if row.source == "ADR-001"] == ["status"]
     folder.refused.add("docs/decisions/ADR-001-orders.md")
-    project._limits = LIMITS
+    project._limits = replace(LIMITS, lookup_seconds=3.0)  # Git's answer comes well within it, so only the file is late
     released = threading.Event()
-    folder.slow = lambda path: released.wait(5) if path == "docs/decisions/README.md" else None
+    folder.slow = lambda path: released.wait(30) if path == "docs/decisions/README.md" else None
     page = project.lookup(target)
     released.set()
-    assert page.late and page.withheld == 2  # the record names the file, and has a status
+    assert page.late and page.withheld == 2 and "HEAD could not be read" not in page.text  # the record names the file, and has a status
     assert "0 rows" not in page.text
 
 
@@ -1652,7 +1714,7 @@ def test_a_record_without_a_status_or_a_delivery_is_not_said_to_have_none(tmp_pa
         assert [(row.kind, row.source, row.words) for row in page.rows if row.source == "ADR-007"] == [("decision", "ADR-007", "")]
         assert "ADR-007 names src/a.py at docs/ADR-007-a.md:3." in page.text and "status" not in page.text
         page = project.lookup("docs/ADR-007-a.md")
-        assert "ADR-007: implementation not verified" in page.text
+        assert "ADR-007: implementation not verified." in page.text.splitlines()  # and no word on a search that may not have ended
         assert set(page.nothing) >= {"status", "replaces"} and "delivery" not in page.nothing
 
 
@@ -2307,8 +2369,23 @@ def test_a_shallow_clones_oldest_commit_is_not_said_to_have_changed_every_file(
     assert project.wait(30)
     page = project.lookup("src/shop/order.py")
     assert [row for row in page.rows if row.kind == "commit"] == []
-    assert "older ones were not read" in page.text
+    assert "this clone holds no older ones" in page.text and "Git failed" not in page.text
+    told = project.progress()
+    assert told is not None and told.ended == "shallow"
     project.close()
+
+
+def test_a_shallow_clone_that_holds_more_than_the_limit_was_stopped_by_the_limit(
+    shop: tuple[Folder, ProjectMap], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    folder, _project = shop
+    _write(folder.root, {"src/late.py": "x = 1\n"})
+    _commit(folder.root, "A third commit")
+    clone = tmp_path_factory.mktemp("shallow") / "shop"
+    _git(folder.root, "clone", "-q", "--depth", "2", folder.root.as_uri(), str(clone))
+    with _map(Folder(clone), commits=1) as project:
+        told = project.progress()
+        assert told is not None and (told.commits, told.ended) == (1, "stopped") and "older ones were not read" in told.reach
 
 
 def test_a_folder_without_git_has_a_map_without_commits(tmp_path: Path) -> None:

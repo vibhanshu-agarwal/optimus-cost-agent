@@ -144,7 +144,7 @@ class Progress(NamedTuple):
     commits: int = 0
     reach: str = ""
     oldest: str = ""  # the last commit's date
-    ended: str = ""  # how the history read ended: whole, stopped at a limit, or failed; "" while it runs
+    ended: str = ""  # how the history read ended, as `_History` says it; "" while it runs
 
 
 class _File(NamedTuple):
@@ -169,7 +169,7 @@ class _Commit(NamedTuple):
 @dataclass(frozen=True)
 class _History:
     head: str
-    ended: str  # whole, stopped at a limit, or failed
+    ended: str  # whole, stopped at one of the map's limits, shallow where the clone itself holds no more, or failed
     reach: str  # how far back it goes, in words
     commits: tuple[_Commit, ...] = ()
     paths: Mapping[str, tuple[int, ...]] = field(default_factory=dict)  # newest first
@@ -181,7 +181,7 @@ class _Records:
     ids: Mapping[str, str]  # each decision record's ID, or ""
     owner: Mapping[str, str]  # the one record of an ID
     states: Mapping[str, tuple[tuple[str, State], ...]]  # by record: where it is said, tables first
-    replaced: Mapping[str, tuple[tuple[str, str, str, Replaced], ...]]  # by record: where, newer, older
+    replaced: Mapping[str, tuple[tuple[str, str, str, Replaced], ...]]  # by record, or by an ID no one record has: where, newer, older
 
 
 @dataclass(frozen=True)
@@ -345,7 +345,7 @@ def _history(head: str, data: bytes, ended: str, shallow: bool, limit: int) -> _
     if len(commits) > limit:
         touched, named = ([one for one in some if one[1] < limit] for some in (touched, named))
     if ended == "whole" and (len(commits) > limit or shallow):
-        ended = "stopped"
+        ended = "stopped" if len(commits) > limit else "shallow"
     del commits[limit:]
     if commits and not touched and not shallow:
         return _History(head, ended, "the repository around this folder does not hold it")
@@ -354,7 +354,9 @@ def _history(head: str, data: bytes, ended: str, shallow: bool, limit: int) -> _
     elif ended == "whole":
         reach = f"all {_count(len(commits), 'commit')}"
     else:
-        rest = "older ones were not read" if ended == "stopped" else "Git failed there, so older ones are not known"
+        rest = {"stopped": "older ones were not read", "shallow": "this clone holds no older ones"}.get(
+            ended, "Git failed there, so older ones are not known"
+        )
         reach = f"the latest {_count(len(commits), 'commit')}, back to {commits[-1].date}; {rest}"
     return _History(head, ended, reach, tuple(commits), _groups(touched), _groups(named))
 
@@ -376,17 +378,18 @@ def _records(files: Mapping[str, _File]) -> _Records:
     known = set(ids.values())
     ids |= {path: facts.name for path, facts in pages.items() if facts.name and path not in ids and facts.name not in known}
     owners = defaultdict(list)
-    for path, name in ids.items():
-        owners[name].append(path)
+    for path, facts in pages.items():  # a document that is only headed by a record's ID leaves it open which of them the ID means
+        owners[ids.get(path, facts.name)].append(path)
     owner = {name: paths[0] for name, paths in owners.items() if name and len(paths) == 1}
     states = {path: (*listed.get(path, ()), *((path, state) for state in pages[path].states if not state.record)) for path in ids}
     replaced: dict[str, list[tuple[str, str, str, Replaced]]] = defaultdict(list)
     for path, facts in pages.items():
         for one in facts.replaced:
-            newer, older = (owner.get(name) or linked(path, name) for name in (one.newer, one.older))
-            if newer and older and newer != older:
-                for end in (newer, older):
-                    replaced[end].append((path, ids.get(newer) or newer, ids.get(older) or older, one))
+            # An ID that no one record has stands for itself. A link that leads to no page has no name to give, so the sentence is told as unclear.
+            ends = [owner.get(name) or linked(path, name) or (name if DECISION.fullmatch(name) else "") for name in (one.newer, one.older)]
+            newer, older = (ids.get(end) or end for end in ends)
+            for end in ends if ends[0] != ends[1] else ():
+                replaced[end].append((path, newer, older, one if all(ends) else one._replace(sure=False)))
     return _Records(ids, owner, states, {path: tuple(some) for path, some in replaced.items()})
 
 
@@ -1180,6 +1183,9 @@ def _record(now: _Map, path: str) -> tuple[list[_Group], list[str]]:
         )
         for where, state in records.states.get(path, ())
     ]
+    said = list(records.replaced.get(path, ()))
+    if name != path:  # where it is not the only one with its ID, the ID has the sentences, and none can be said to mean this one
+        said += [(where, newer, older, one._replace(sure=False)) for where, newer, older, one in records.replaced.get(name, ())]
     replaced = [
         _Item(
             Row("replaces", newer, older, where, one.line, _said(one.words, 300)),
@@ -1187,7 +1193,7 @@ def _record(now: _Map, path: str) -> tuple[list[_Group], list[str]]:
             f'{newer} replaces {older}, wholly or in part: "{_said(one.words, 300)}" ({where}:{one.line})',
             (where,),
         )
-        for where, newer, older, one in records.replaced.get(path, ())
+        for where, newer, older, one in said
         if one.sure
     ]
     unclear = {
@@ -1197,7 +1203,7 @@ def _record(now: _Map, path: str) -> tuple[list[_Group], list[str]]:
             f"Not listed: {where}:{one.line} speaks of a replacement and does not plainly state one that involves {name}.",
             (where,),
         )
-        for where, _newer, _older, one in records.replaced.get(path, ())
+        for where, _newer, _older, one in said
         if not one.sure
     }
     delivered = [
@@ -1229,12 +1235,11 @@ def _record(now: _Map, path: str) -> tuple[list[_Group], list[str]]:
     if records.ids[path]:
         lead, what = f"Commits whose subject names {name}, newest first", f"commit subject that names {name}"
         groups += _commits(now, "commits that name it", lead, history.names.get(name, ()), name, what)
-    note = f"{name}: implementation not verified. The scan found no sentence that records its delivery at a commit in this history."
-    return groups, [] if delivered else [note]
+    return groups, [] if delivered else [f"{name}: implementation not verified."]
 
 
 def _scope(now: _Map) -> list[str]:
-    """What the scan read, for the foot of a page."""
+    """What the scan read, for the foot of a page. What the look-up itself found out stands below it."""
     read = ", ".join(_count(number, f"{language} file") for language, number in sorted(now.read.items(), reverse=True))
     large = f"; {_count(now.large, 'file')} larger than {now.limit:,} bytes not read" if now.large else ""
     missed = f"; {_count(now.missed, 'file')} could not be read" if now.missed else ""
@@ -1242,7 +1247,8 @@ def _scope(now: _Map) -> list[str]:
     if now.history is not None:
         git = f"{'Git history read' if now.history.commits else 'No Git history'}: {now.history.reach}."
     return [
-        f"Each file behind a row was checked just now. The rows come from the scan at {now.at} of {read or 'no source files'}{large}{missed}. {git}",
+        f"Everything above comes from the scan at {now.at} of {read or 'no source files'}{large}{missed}, "
+        f"and each file behind a row was checked just now. {git}",
         "A row is a reference written in a file or a commit. It says nothing about calls or test coverage. "
         "Not read: names in strings, full type names in Java code, web addresses, paths with backslashes and links to empty files.",
     ]
@@ -1471,7 +1477,8 @@ def _file_page(now: _Map, path: str) -> _Draft:
     if path not in now.records.ids:
         groups.append(_decisions(now, path, {path}, documents, numbers, dict.fromkeys(numbers, path), unsure=DOCUMENT in unsure))
     groups += _commits(now, "commits", f"Commits that changed {path}, newest first", numbers, path, f"commit that changed {path}")
-    names = tuple(name for name in (path, now.records.ids.get(path, "")) if name)
+    name = now.records.ids.get(path, "")
+    names = (path, name) if now.records.owner.get(name) == path else (path,)
     return _Draft(names, head, groups, [*notes, *_scope(now)], (path,))
 
 
