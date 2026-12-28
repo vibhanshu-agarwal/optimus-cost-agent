@@ -209,7 +209,11 @@ async function promptStep(handle, step, stepIndex) {
   })();
   const text = [];
   const usage = [];
+  const tests = [];
   for await (const event of turn.events) {
+    if (event.type === "tool_call" && event.title === "test_runner" && event.status === "completed") {
+      tests.push(event.content?.[0]?.content?.text ?? "");
+    }
     if (event.type === "text_delta" && event.stream !== "thought") text.push(event.text);
     if (event.type === "status" && event.tag === "usage_update") usage.push({ used: event.used ?? null, size: event.size ?? null, cost: event.cost ?? null });
   }
@@ -217,12 +221,46 @@ async function promptStep(handle, step, stepIndex) {
   ended = true;
   await canceller;
   await readCanceller;
-  const joined = text.join("");
+  return { permissions, text: text.join(""), usage, result, cancelError, late, wrote, tests, seconds: (Date.now() - started) / 1000 };
+}
+
+function isMemoryRead(row) {
+  return !row.permissions.length && !row.usage.length && row.result.stopReason === "end_turn" && row.result._meta?.outcome == null;
+}
+
+async function observePrompt(handle, step, index) {
+  const deadline = Date.now() + 30000;
+  const observations = [];
+  let row = await promptStep(handle, step, index);
+  while (step.until_text && !row.text.includes(fill(step.until_text)) && Date.now() < deadline) {
+    if (!isMemoryRead(row)) break;
+    observations.push(row);
+    await sleep(200);
+    row = await promptStep(handle, step, index);
+  }
   for (const [name, pattern] of Object.entries(step.capture ?? {})) {
-    const match = joined.match(new RegExp(pattern));
+    const match = row.text.match(new RegExp(pattern));
     if (match) captured[name] = match[1];
   }
-  return { permissions, text: joined, usage, result, cancelError, late, wrote, seconds: (Date.now() - started) / 1000, captured: { ...captured } };
+  return { ...row, observations, captured: { ...captured } };
+}
+
+// Release only after this prompt returned, then allow the next step once the stub delivered the scripted extraction.
+async function settleBackground(call) {
+  const [kind, name] = call.split(" ");
+  await sleep(2); // Keep the release beyond the reply stamp's whole millisecond.
+  fs.writeFileSync(path.join(outDir, `release-${kind}-${name}`), "", { flag: "wx" });
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const settled = stubRows().find(row => row.event && row.kind === kind && row.case === name && row.index === 0);
+    if (settled?.event === "sent" && settled.status === 200) {
+      await sleep(2); // Keep the next prompt beyond the settlement's recorded instant.
+      return;
+    }
+    if (settled) throw new Error(`Background call ${call} did not deliver its reply: ${JSON.stringify(settled)}`);
+    await sleep(50);
+  }
+  throw new Error(`No settlement recorded for background call ${call}`);
 }
 
 let handle;
@@ -230,11 +268,28 @@ try {
   handle = await runtime.ensureSession({ sessionKey: `${scenario.name}-${Date.now()}`, agent: "agent", mode: "persistent", cwd: workspace });
   for (const [index, step] of scenario.steps.entries()) {
     let row;
-    if (step.prompt !== undefined) row = await promptStep(handle, step, index);
+    if (step.prompt !== undefined) row = await observePrompt(handle, step, index);
     else if (step.set_mode !== undefined) row = (await runtime.setMode({ handle, mode: step.set_mode }), {});
     else if (step.set_config !== undefined) row = (await runtime.setConfigOption({ handle, key: step.set_config.key, value: step.set_config.value }), {});
     else throw new Error(`step ${step.id}: no action`);
     record.steps.push({ id: step.id, ...row, files: workspaceFiles() });
+    if (scenario.fresh_project && index === 0 && (!isMemoryRead(row) || !row.text.includes(step.expect.text))) {
+      throw new Error(`Step ${step.id}: the fresh project's empty catalogue was not confirmed`);
+    }
+    if (step.until_text && (
+      !isMemoryRead(row) || !row.text.includes(fill(step.until_text)) ||
+      Object.keys(step.capture ?? {}).some(name => !(name in row.captured))
+    )) {
+      throw new Error(`Step ${step.id}: required evidence did not appear in /memory`);
+    }
+    if (step.expect?.test_exit !== undefined && (
+      row.result.stopReason !== step.expect.stop[0] || row.result._meta?.outcome !== step.expect.stop[1] ||
+      row.permissions.length !== 1 || row.permissions[0].answered !== "approve" ||
+      row.tests.length !== 1 || !row.tests[0].endsWith(` exit=${step.expect.test_exit}`)
+    )) {
+      throw new Error(`Step ${step.id}: the single approved TEST did not report exit ${step.expect.test_exit}`);
+    }
+    if (step.expect?.background) await settleBackground(step.expect.background);
   }
 } catch (error) {
   record.error = String(error?.stack ?? error);

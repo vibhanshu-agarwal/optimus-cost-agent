@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from context_engine.memory_contracts import ServedMemory
+from optimus.context import memory_extraction, memory_serving
 from optimus.context.shipped_policy import attachment_limits
 from optimus_model_policy.binding import trusted_snapshot
 from tests.support.acp_memory_slot import shop_files
@@ -76,6 +78,74 @@ def test_a_sound_scenario_passes_and_its_files_chain_from_the_seed() -> None:
     assert expected_files(SOUND, {"README.md": "r"}, 1) == {"README.md": "r", "d/": "<dir>", "d/f.py": "f\n"}
     seeded = expected_files(SOUND, {"p/q/r.py": "r"}, 1)  # the runner lists the seed's own folders too (Plan 12.22 v2, live run 1)
     assert seeded == {"p/": "<dir>", "p/q/": "<dir>", "p/q/r.py": "r", "d/": "<dir>", "d/f.py": "f\n"}
+
+
+def test_memory_extraction_is_scripted_separately_from_foreground_calls() -> None:
+    scenario = copy.deepcopy(SOUND)
+    scenario["needs"] = ["memory_store", "usage_ledger"]
+    scenario["stub"]["lesson"] = {"extract_agent": [{"content": '{"candidates":[]}'}]}
+    step = scenario["steps"][0]
+    step["expect"]["background"] = "extract_agent lesson"
+    assert any("background extraction requires a passing TEST" in problem for problem in scenario_problems("x", scenario))
+    step["expect"]["test_exit"] = 0
+    scenario["steps"].append(
+        {
+            "id": "read-memory",
+            "prompt": "/memory",
+            "until_text": "agent lesson",
+            "expect": {"calls": [], "stop": ["end_turn", None], "usage": "none"},
+        }
+    )
+    assert scenario_problems("x", scenario) == []
+
+    step["expect"]["calls"].append(step["expect"].pop("background"))
+    assert any("not 'systemone <case>', 'chat <case>'" in problem for problem in scenario_problems("x", scenario))
+
+
+def test_fresh_project_can_be_requested_only_by_a_memory_scenario() -> None:
+    scenario = copy.deepcopy(SOUND)
+    scenario["fresh_project"] = True
+    assert any("fresh_project requires memory_store" in problem for problem in scenario_problems("x", scenario))
+    scenario["needs"] = ["memory_store", "usage_ledger"]
+    assert any("fresh_project must first read the empty catalogue" in problem for problem in scenario_problems("x", scenario))
+    scenario["steps"].insert(
+        0,
+        {
+            "id": "empty",
+            "prompt": "/memory",
+            "expect": {"calls": [], "stop": ["end_turn", None], "usage": "none", "text": "No memory items yet in this project."},
+        },
+    )
+    assert scenario_problems("x", scenario) == []
+
+
+def test_wait_for_memory_text_requires_a_read_without_permission_answers() -> None:
+    scenario = copy.deepcopy(SOUND)
+    scenario["steps"][0]["until_text"] = "learned"
+    assert any("until_text requires /memory" in problem for problem in scenario_problems("x", scenario))
+
+
+def test_prune_extraction_binds_only_an_unambiguous_host_verification() -> None:
+    reply = load("memory_prune")["stub"]["prune-lesson"]["extract_agent"][0]
+    verification = memory_extraction.Evidence("session-abc:1:tool:1", "verification")
+    work = memory_extraction.CompletedWork("Completed the fixture.", (verification,))
+    bind = _stub_module().bound_content
+    result = memory_extraction.parse_reply(bind("extract_agent", memory_extraction.agent_prompt(work), reply))
+    assert [item.evidence for item in result] == [("session-abc:1:tool:1",)]
+
+    duplicate = memory_extraction.CompletedWork("Completed the fixture.", (verification, verification))
+    with pytest.raises(ValueError, match="exactly one verification id"):
+        bind("extract_agent", memory_extraction.agent_prompt(duplicate), reply)
+
+
+def test_prune_plan_binds_only_the_unambiguous_served_lesson() -> None:
+    reply = load("memory_prune")["stub"]["prune-fail"]["chat"][0]
+    lesson = ServedMemory("project", "m-0123456789abcdef", 1, "agent-derived", "lesson", "project", "Fixture", reply["citation_for"], ())
+    bind = _stub_module().bound_content
+    assert "[memory:m-0123456789abcdef@1]" in bind("chat", memory_serving.render(memory_serving.ServedSet((), (lesson,))), reply)
+
+    with pytest.raises(ValueError, match="exactly one served lesson"):
+        bind("chat", memory_serving.render(memory_serving.ServedSet((), (lesson, lesson))), reply)
 
 
 def _broken(change) -> dict:
