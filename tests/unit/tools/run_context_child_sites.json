@@ -1240,6 +1240,24 @@
     "verdict": "fail_backend_in_child_env"
    }
   },
+  "tests/unit/tools/test_acp_prune_fixture.py::test_capture_shields_stderr_redacts_secrets_and_preserves_transcript_stdout#1": {
+   "mechanism": "python:script_file",
+   "disposition": "tripwire_at_site",
+   "proof": "tests/unit/tools/test_acp_prune_fixture.py::test_capture_shields_stderr_redacts_secrets_and_preserves_transcript_stdout",
+   "basis": "The unit launch installs the startup tripwire and passes a sink under tmp_path. Separate PID records prove the helper and synthetic agent selected the fail keyring backend and made zero real adapter calls.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
+  "tests/fixtures/acp_scenarios/capture_agent_stderr.py::capture#1": {
+   "mechanism": "indirect",
+   "disposition": "tripwire_at_site",
+   "proof": "tests/unit/tools/test_acp_prune_fixture.py::test_capture_shields_stderr_redacts_secrets_and_preserves_transcript_stdout",
+   "basis": "In the default unit selection the helper launches only the synthetic stderr producer, inheriting the test's startup tripwire and fail keyring backend. The parent asserts the producer's own record. The real agent caller is outside the default selection.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
+  },
   "tests/unit/tools/test_acp_refusal.py::test_lock_helper_releases_on_stdin_close#1": {
    "mechanism": "python:script_file",
    "disposition": "census",

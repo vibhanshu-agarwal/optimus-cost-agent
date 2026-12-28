@@ -1,0 +1,40 @@
+{
+  "name": "memory_prune",
+  "about": "A fresh project in the memory test slot starts with an empty item catalogue. A passing approved TEST gives an agent lesson its validation link. A later approved run cites the served lesson and runs the identical TEST with a failing assertion. The catalogue then shows the still-active lesson and the exact /forget suggestion for its captured version. Both catalogue observations are read-only.",
+  "needs": ["memory_store", "usage_ledger"],
+  "fresh_project": true,
+  "stub": {
+    "prune-pass": {
+      "systemone": [{"tier": "easy"}],
+      "chat": [{"content": "WRITE prune_probe.txt\n>>> from pathlib import Path\n>>> Path(\"prune_flag.py\").exists()\nFalse\nTEST pytest -q -p no:cacheprovider --doctest-glob=prune_probe.txt prune_probe.txt\n"}]
+    },
+    "prune-lesson": {
+      "extract_agent": [{"content": "{\"candidates\":[{\"speech_act\":\"assertion\",\"kind\":\"lesson\",\"title\":\"Prune fixture signal\",\"statement\":\"The prune check expects no signal file.\",\"evidence\":[\"{{verification}}\"]}]}"}]
+    },
+    "prune-fail": {
+      "systemone": [{"tier": "easy"}],
+      "chat": [{
+        "citation_for": "The prune check expects no signal file.",
+        "content": "Validate the rule in {{lesson}}.\nWRITE prune_flag.py\nsignal = True\nTEST pytest -q -p no:cacheprovider --doctest-glob=prune_probe.txt prune_probe.txt\n"
+      }]
+    }
+  },
+  "steps": [
+    {"id": "empty-catalogue", "prompt": "/memory",
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "No memory items yet in this project.", "usage": "none"}},
+    {"id": "approved-test-passes", "prompt": "[s:prune-pass] Could you set up the prune fixture and run its check?", "answers": ["approve"],
+     "expect": {"calls": ["systemone prune-pass", "chat prune-pass", "answer"], "background": "extract_agent prune-lesson", "test_exit": 0,
+                "stop": ["end_turn", "completed"], "usage": "unknown",
+                "files": {"prune_probe.txt": ">>> from pathlib import Path\n>>> Path(\"prune_flag.py\").exists()\nFalse\n"}}},
+    {"id": "active-lesson", "prompt": "/memory", "until_text": "· Prune fixture signal",
+     "capture": {"lesson": "`(m-[0-9a-f]{16}@1)` · agent lesson · active · Prune fixture signal"},
+     "expect": {"calls": [], "stop": ["end_turn", null], "text": "· agent lesson · active · Prune fixture signal", "usage": "none"}},
+    {"id": "cited-test-fails", "prompt": "[s:prune-fail] Could you set the signal and run the same check?", "answers": ["approve"],
+     "expect": {"calls": ["systemone prune-fail", "chat prune-fail", "answer"], "stop": ["end_turn", "completed"], "test_exit": 1,
+                "usage": "settling", "files": {"prune_flag.py": "signal = True\n"}}},
+    {"id": "suggested-lesson-remains-active", "prompt": "/memory", "until_text": "`/forget {{lesson}}` withdraws it",
+     "expect": {"calls": [], "stop": ["end_turn", null], "usage": "none",
+                "text": ["`{{lesson}}` · agent lesson · active · Prune fixture signal · its approved check failed on",
+                         "`/forget {{lesson}}` withdraws it"]}}
+  ]
+}
