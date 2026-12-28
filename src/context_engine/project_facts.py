@@ -392,10 +392,6 @@ def _anchors(headings: Iterable[tuple[int, str]]) -> frozenset[str]:
     return frozenset(found)
 
 
-def mentions(text: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(match[0] for match in _MENTION.finditer(text)))
-
-
 class _Project:
     """Who owns which name, from every file's facts. An owner of "" is in the project, but which file it is cannot be told."""
 

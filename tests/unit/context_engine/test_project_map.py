@@ -389,6 +389,10 @@ def test_a_record_says_its_own_status_near_its_top(line: str, words: str | None)
         ("Text before. **ADR-029** was delivered in 5977155abc! Text after.", True),
         ("| x | ADR-029 was shipped in 5977155 |", True),
         ("ADR-029 is not implemented at 5977155.", False),
+        ("Nobody showed that ADR-029 is implemented at 5977155.", False),
+        ("ADR-029 is implemented at 5977155 only in part.", False),
+        ("| x | Nobody showed that ADR-029 is implemented at 5977155 |", False),
+        ("| x | ADR-029 is implemented at 5977155 only in part |", False),
         ("ADR-029 will be implemented at 5977155.", False),
         ("ADR-029 is merged at 5977155.", False),
         ("ADR-029's rung 2 is implemented at 5977155.", False),
@@ -1157,6 +1161,11 @@ def test_map_limits_a_lookup_opens_names_and_prints_no_more_than_it_may(
         folder.reads.clear()
         assert project.lookup(target).rows
         assert sum((folder.root / path).stat().st_size for path in folder.reads) <= 300
+    with _map(folder, page_bytes=1000) as project:
+        folder.reads.clear()
+        page = project.lookup(target)
+        assert page.rows and page.omitted  # and what has no room is not opened
+        assert set(folder.reads) <= {target, *(end for row in page.rows for end in (row.source, row.target, row.path))}
     monkeypatch.setattr(project_map, "_NOTES", 0)  # nothing kept free, so what the checks leave to say does not fit
     with _map(folder) as project:
         _write(folder.root, {"src/idle/new.py": "x = 1\n"})
