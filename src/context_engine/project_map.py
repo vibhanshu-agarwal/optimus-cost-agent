@@ -1024,6 +1024,18 @@ def _doubts(now: _Map, words: Collection[str], suffix: str, files: Collection[st
     )
 
 
+def _loose(now: _Map, files: Collection[str], where: str, what: str) -> tuple[set[str], set[str], list[str]]:
+    """The kinds of reference in these files, and to them, that could not be tied to one file: nothing can be said to be missing there."""
+    out = Counter({kind: sum(now.links.open.get((kind, file), 0) for file in files) for kind in (IMPORT, PACKAGE, DOCUMENT)})
+    back = Counter({kind: sum(now.links.unsure.get((kind, file), 0) for file in files) for kind in (IMPORT, PACKAGE, DOCUMENT)})
+    notes = []
+    if out.total():
+        notes.append(f"Not shown: {_count(out.total(), 'reference')} in {where} that could not be tied to one project file.")
+    if back.total():
+        notes.append(f"Not shown: {_count(back.total(), 'reference')} that could mean {what} or another file.")
+    return set(+out), set(+back), notes
+
+
 def _words(now: _Map, path: str) -> frozenset[str]:
     facts = now.files[path].facts
     return facts.words if facts is not None else frozenset()
@@ -1064,7 +1076,7 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         head += f", in the Maven or Gradle module {build or 'at the project folder'}"
     code, count = language in {"Python", "Java"}, _count(now.read.get(language, 0), f"{language} file")
     groups: list[_Group] = []
-    notes: list[str] = []
+    loose, unsure, notes = _loose(now, {path}, path, "this file")
     if code:
         kind = "test imports" if is_test(path) else "imports"
         parsed = facts is not None and facts.parsed
@@ -1081,21 +1093,21 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 _NODES,
                 "imports",
                 (_linked(now, row, kind, f"{path} imports", f"{row.target} (line {row.line})") for row in out if row.kind == IMPORT),
-                none=f"No import of a project file was found in {path}." if parsed else "",
+                none=f"No import of a project file was found in {path}." if parsed and IMPORT not in loose else "",
                 own=True,
             ),
             _group(
                 _NODES,
                 "imported by",
                 (_linked(now, row, "imports", f"{path} is imported by", f"{row.source}:{row.line}") for row in importers),
-                none="" if doubts else f"No import of {path} was found outside tests in the project's {count}.",
+                none="" if doubts or IMPORT in unsure else f"No import of {path} was found outside tests in the project's {count}.",
             ),
             _group(
                 _NODES,
                 "tests",
                 (_linked(now, row, *ways[row.kind], f"{row.source}:{row.line}") for row in tests),
                 none=""
-                if doubts
+                if doubts or unsure & {IMPORT, PACKAGE}
                 else f"No test that imports or names {path} was found in the project's {_count(now.tests.get(language, 0), f'{language} test file')}.",
             ),
         ]
@@ -1122,8 +1134,6 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         notes += doubts
         if not parsed:
             notes.append(f"{path} was not parsed, so what it imports is not known.")
-        if unsure := now.links.unsure.get(path, 0):
-            notes.append(f"{_count(unsure, 'reference')} could mean this file or another one and are not shown.")
     history = now.history
     numbers = history.paths.get(path, ()) if history is not None else ()
     if path in now.records.ids:
@@ -1141,7 +1151,7 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 _NODES,
                 "names",
                 (_linked(now, row, "document", f"{path} names", f"{row.target} (line {row.line})") for row in out),
-                none=f"No name of a project file was found in {path}.",
+                none="" if DOCUMENT in loose else f"No name of a project file was found in {path}.",
                 own=True,
             ),
             _group(
@@ -1163,7 +1173,9 @@ def _file_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 _linked(now, row, "document", f"{path} is named in", f"{row.source}:{row.line}{_under(now, row.source, row.line)}")
                 for row in documents
             ),
-            none=f"No document that names {path} was found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}.",
+            none=""
+            if DOCUMENT in unsure
+            else f"No document that names {path} was found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}.",
         )
     )
     if path not in now.records.ids:
@@ -1231,6 +1243,7 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
         else []
     )
     broken = [name for name in now.links.unread if name in inside]
+    loose, unsure, open_ = _loose(now, inside, "its files", "one of its files")
     numbers = (
         sorted({number for name, some in now.history.paths.items() if _is_in(name, path, inside, module) for number in some})
         if now.history is not None
@@ -1254,7 +1267,7 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 for one, row in sorted(relies.items())
             ),
             unit="module" if module else "folder",
-            none="" if broken else f"No import of a file outside it was found in {path}.",
+            none="" if broken or IMPORT in loose else f"No import of a file outside it was found in {path}.",
         ),
         _group(
             _NODES,
@@ -1273,7 +1286,7 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 for one, row in sorted(used.items())
             ),
             unit="module" if module else "folder",
-            none="" if doubts else f"No import of a file in {path} was found outside it, tests aside.",
+            none="" if doubts or IMPORT in unsure else f"No import of a file in {path} was found outside it, tests aside.",
         ),
         _group(
             _NODES,
@@ -1288,7 +1301,7 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 )
                 for _source, row in sorted(tests.items())
             ),
-            none="" if doubts else f"No test that imports or names a file of {path} was found.",
+            none="" if doubts or unsure & {IMPORT, PACKAGE} else f"No test that imports or names a file of {path} was found.",
         ),
         _group(
             _NODES,
@@ -1299,16 +1312,22 @@ def _folder_page(now: _Map, path: str) -> tuple[str, list[_Group], list[str]]:
                 )
                 for source, row in sorted(documents.items())
             ),
-            none=f"No document that names {path} or a file in it was found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}.",
+            none=""
+            if DOCUMENT in unsure
+            else f"No document that names {path} or a file in it was found in the project's {_count(now.read.get('Markdown', 0), 'Markdown file')}.",
         ),
         _decisions(now, path, inside, documents.values(), numbers),
         *_commits(now, "commits", f"Commits that changed files of {path}, newest first", numbers, path, _no_commit(now, path)),
         _group(_MEMBERS, "members", (_Item(Row("member", path, name), f"{path} holds", name, there=(name,)) for name in files), last=True),
     ]
-    notes = doubts + (
-        [f"{', '.join(broken[:2])}{' and others' if len(broken) > 2 else ''} does not parse, so all it relies on is not known."]
-        if broken
-        else []
+    notes = (
+        open_
+        + doubts
+        + (
+            [f"{', '.join(broken[:2])}{' and others' if len(broken) > 2 else ''} does not parse, so all it relies on is not known."]
+            if broken
+            else []
+        )
     )
     return f"{path}: {what}, {_count(len(files), 'file')}", groups, [*notes, *_scope(now)]
 

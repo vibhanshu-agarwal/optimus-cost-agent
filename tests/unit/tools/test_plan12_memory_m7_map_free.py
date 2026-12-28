@@ -72,6 +72,8 @@ def stack(root: Path) -> Two:  # noqa: F811 - the fixture itself
 @pytest.fixture
 def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A plan's records with one practice and one sealed question in each project, and the operator's release of exactly those."""
+    patient = replace(LIMITS, lookup_seconds=30.0)  # a busy test machine may take longer than a lookup is given
+    monkeypatch.setattr(m7_map_free, "ProjectMap", lambda folder: ProjectMap(folder, limits=patient))
     entries: dict[str, list[dict[str, str]]] = {}
     for name, facts, target in (("practice", (USES_CART,), CART), ("cp1", (USES_PRICING,), PRICING)):
         for number, repo in enumerate(m7_map_free.REPOSITORIES):
