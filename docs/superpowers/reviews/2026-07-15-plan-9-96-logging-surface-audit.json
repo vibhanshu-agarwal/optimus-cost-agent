@@ -9017,6 +9017,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m7_map_scale:parsing:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): threading.Event.set tells the stand-in parsing thread to stop; nothing is written anywhere.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_stand_in_parses_until_it_is_told_to_stop",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m7_map_keys:checkout:text_file_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.23 answer keys): the path of the Git object store a pinned checkout borrows, in Git's own file for that; no content.",

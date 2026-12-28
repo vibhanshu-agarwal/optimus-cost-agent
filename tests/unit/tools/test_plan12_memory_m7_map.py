@@ -5,15 +5,22 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from collections.abc import Callable, Mapping
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from itertools import count
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tools.plan12_memory import m7_map
+from context_engine.context_pack import assemble_pack
+from context_engine.retrieval import Hit, Ranked
+from tools.plan12_memory import m7_map, m7_map_scale
+from tools.plan12_memory.m7_map_compare import Arms, arms
 from tools.plan12_memory.m7_map_keys import Project, check_keys, draw, load_keys, lot, open_project
+from tools.plan12_memory.m7_map_score import Outcome, Part, families, judge, pack_parts, tool_parts
 
 
 def _name(pattern: str, first: str, second: str = "0", third: str = "0") -> str:
@@ -164,10 +171,10 @@ ALL: dict[str, Callable[[], dict[str, Any]]] = {
 }
 
 
-def _wrong(tmp_path: Path, *cases: Mapping[str, Any], practice: bool = False) -> list[str]:
+def _wrong(tmp_path: Path, *cases: Mapping[str, Any], practice: bool = False, project: Project = PROJECT) -> list[str]:
     path = tmp_path / "keys.json"
     path.write_text(json.dumps({"schema": "plan12-memory-m7-map.keys.v1", "snapshot": "0" * 40, "cases": cases}), encoding="utf-8")
-    return check_keys(load_keys(path, "optimus"), PROJECT, practice=practice)
+    return check_keys(load_keys(path, "optimus"), project, practice=practice)
 
 
 @pytest.mark.parametrize("name", ALL)
@@ -246,6 +253,33 @@ def test_keys_may_spell_an_issue_as_its_link_ends(tmp_path: Path) -> None:
     case = _history()
     case["facts"][2]["aliases"] = ["#12", "issues/12"]
     assert _wrong(tmp_path, case) == []
+
+
+def test_keys_may_say_that_nothing_describes_a_file(tmp_path: Path) -> None:
+    case = _structure()
+    case["facts"][3] = _none("names", BUILDS)
+    assert _wrong(tmp_path, case) == []
+
+
+def test_keys_may_name_a_file_by_a_type_it_defines(tmp_path: Path) -> None:
+    case = _structure()
+    case["question"] = "What does OrderDesk build on, where does it belong and what describes it?"
+    assert any("does not name its target" in line for line in _wrong(tmp_path, case))
+    project = replace(PROJECT, text={**TEXT, BUILDS: TEXT[BUILDS] + "class OrderDesk(Desk):\n    pass\n"})
+    assert _wrong(tmp_path, case, project=project) == []
+
+
+def test_keys_read_a_status_and_an_issue_through_their_links(tmp_path: Path) -> None:
+    index = "docs/decisions/README.md"
+    text = f"| [{DECISION}] | Accepted by [ADR-900](ADR-900-x.md), in part; [SHOP-12](https://example.invalid/12), also called T-7 |"
+    case = _decision()
+    case["facts"][0].update(
+        to="Accepted by ADR-900, in part", aliases=["Accepted by ADR-900"], proof=[{"path": index, "line": 1, "text": text}]
+    )
+    case["facts"].append(
+        _fact("refers", index, "SHOP-12", "to", aliases=["SHOP-12", "T-7"], proof=[{"path": index, "line": 1, "text": text}])
+    )
+    assert _wrong(tmp_path, case, project=replace(PROJECT, text={**TEXT, index: text + "\n"})) == []
 
 
 def test_keys_do_not_ask_where_a_file_belongs_and_give_its_path(tmp_path: Path) -> None:
@@ -418,6 +452,28 @@ def test_the_command_prints_counts_and_never_a_question(
     assert "digest DIFFERS" in capsys.readouterr().out
 
 
+def test_an_objection_the_custodian_accepted_is_counted_apart_and_no_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    case = _structure()
+    case["facts"][0]["aliases"] = ["Something else"]
+    path = tmp_path / "keys.json"
+    _wrong(tmp_path, case)  # writes it
+    monkeypatch.setattr(m7_map, "open_project", lambda *_: PROJECT)
+
+    def said(accepted: Mapping[str, int]) -> tuple[list[str], list[str]]:
+        entry = {
+            "repo": "optimus",
+            "path": path.name,
+            "sha256": f"hex:{hashlib.sha256(path.read_bytes()).hexdigest()}",
+            "accepted": accepted,
+        }
+        return m7_map.validate({"keys": {"other": [entry]}}, tmp_path)
+
+    assert ["optimus-s-s-01: fact 1: Something else does not spell" in line for line in said({})[1]] == [True]
+    assert said({"optimus-s-s-01": 1}) == (["other optimus: 1 questions, digest ok, 0 things wrong, 1 accepted by the custodian"], [])
+    assert len(said({"optimus-s-s-01": 2})[1]) == 1  # not the number that was accepted
+    assert len(said({"optimus-s-s-02": 1})[1]) == 1
+
+
 def test_the_command_draws_the_sealed_sets_and_prints_only_digests(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     received = json.loads(_drawn(tmp_path) and (tmp_path / "all.json").read_text(encoding="utf-8"))
     custody = tmp_path / "custody"
@@ -436,3 +492,207 @@ def test_the_command_draws_the_sealed_sets_and_prints_only_digests(tmp_path: Pat
     assert "optimus-s-" not in out and "folder/" not in out
     with pytest.raises(SystemExit):  # a sealed set is written once
         m7_map.main(["keys", "--draw", str(custody)])
+
+
+# --- the comparison's arithmetic --------------------------------------------------------------------------------------------
+
+
+def _outcomes(before: float, after: float, *, repo: str = "optimus", number: int = 40, first: int = 0) -> list[Outcome]:
+    """Questions of ten facts each, all alike."""
+    shown = [tuple(n < share * 10 for n in range(10)) for share in (before, after)]
+    return [Outcome(f"{repo}-{n}", repo, "reverse", f"{repo}-{n}", *shown) for n in range(first, first + number)]
+
+
+def _judged(*outcomes: Outcome, unsafe: int = 0) -> tuple[str, dict[str, bool]]:
+    result = judge(outcomes, unsafe=["a row"] * unsafe, wanted=40)
+    return result["verdict"], {name: gate["passes"] for name, gate in result["gates"].items()}
+
+
+def test_the_comparison_passes_on_a_clear_gain_in_both_projects() -> None:
+    verdict, gates = _judged(*_outcomes(0.3, 0.5), *_outcomes(0.3, 0.4, repo="hadoop"))
+    assert verdict == "PASS"
+    assert gates == {"gain": True, "lower bound": True, "optimus not down": True, "hadoop not down": True, "unsafe rows": True}
+
+
+@pytest.mark.parametrize(
+    ("optimus", "hadoop", "unsafe", "failed"),
+    [
+        ((0.3, 0.3), (0.3, 0.3), 0, {"gain", "lower bound"}),
+        ((0.3, 0.6), (0.3, 0.2), 0, {"hadoop not down"}),
+        ((0.3, 0.5), (0.3, 0.5), 1, {"unsafe rows"}),
+    ],
+)
+def test_the_comparison_fails_on_any_one_mark(
+    optimus: tuple[float, float], hadoop: tuple[float, float], unsafe: int, failed: set[str]
+) -> None:
+    verdict, gates = _judged(*_outcomes(*optimus), *_outcomes(*hadoop, repo="hadoop"), unsafe=unsafe)
+    assert verdict == "MISS"
+    assert {name for name, passes in gates.items() if not passes} == failed
+
+
+def test_the_comparison_needs_a_gain_that_more_than_a_few_questions_carry() -> None:
+    one_family = [Outcome(f"o{n}", "optimus", "reverse", "same", (False,) * 4, (True,) * 4) for n in range(6)]
+    rest = _outcomes(0.5, 0.5, number=34)
+    verdict, gates = _judged(*one_family, *rest, *_outcomes(0.5, 0.5, repo="hadoop"))
+    assert gates["gain"] and not gates["lower bound"]
+    assert verdict == "MISS"
+
+
+def test_the_comparison_with_a_question_missing_says_nothing() -> None:
+    verdict, _gates = _judged(*_outcomes(0.3, 0.6, number=39), *_outcomes(0.3, 0.6, repo="hadoop"))
+    assert verdict == "INCONCLUSIVE"
+
+
+def test_questions_that_share_evidence_are_one_family(tmp_path: Path) -> None:
+    path = tmp_path / "keys.json"
+    lone = {**_library(), "id": "optimus-s-d-09"}
+    shares_a_line = {**_reverse(), "id": "optimus-s-r-02", "facts": _reverse()["facts"][:2]}
+    cases = [_reverse(), shares_a_line, _structure(), lone]  # the structure question rests on a line of the first
+    path.write_text(json.dumps({"schema": "plan12-memory-m7-map.keys.v1", "snapshot": "0" * 40, "cases": cases}), encoding="utf-8")
+    found = families(load_keys(path, "optimus"))
+    assert len({found["optimus-s-r-01"], found["optimus-s-r-02"], found["optimus-s-s-01"]}) == 1
+    assert found["optimus-s-d-09"] != found["optimus-s-r-01"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "argument", "line", "part"),
+    [
+        ("SEARCH", "carts", "src/a b.py:3-9 Cart.add: def add(self, item)", Part("src/a b.py", 3, 9, "Cart.add: def add(self, item)")),
+        ("SEARCH", '"add"', "src/cart.py:4: self.add(item): x", Part("src/cart.py", 4, 4, "self.add(item): x")),
+        ("SYMBOLS", "Cart", "src/cart.py:1-9 Cart: class Cart", Part("src/cart.py", 1, 9, "Cart: class Cart")),
+        ("OUTLINE", "src/cart.py", "3-9 Cart.add: def add(self, item)", Part("src/cart.py", 3, 9, "Cart.add: def add(self, item)")),
+    ],
+)
+def test_a_tool_result_shows_the_lines_it_quotes(tool: str, argument: str, line: str, part: Part) -> None:
+    text = "\n".join(("Scope: read 3 of 4 admitted files now.", line, "2 results were left out because their files changed."))
+    assert tool_parts(tool, argument, text) == (part,)
+
+
+def test_a_pack_shows_whole_files_entries_and_excerpts_by_their_lines() -> None:
+    files = {"a.py": b"import b\n\nclass A:\n    x = 1\n", "docs/n.md": b"# Notes\n\n--- not a file ---\nend\n"}
+    hits = [
+        Hit(
+            id="1",
+            kind="symbol",
+            path="a.py",
+            file_hash=hashlib.sha256(files["a.py"]).hexdigest(),
+            symbol="A",
+            signature="class A",
+            start_line=3,
+            end_line=4,
+        )
+    ]
+    ranked = [Ranked(hit, 1.0, {"lexical": 1}) for hit in hits]
+    pack = assemble_pack(required=["docs/n.md"], ranked=ranked, read=files.get, estimate=len, budget_tokens=4000)
+    assert set(pack_parts(pack.text)) == {
+        Part("docs/n.md", 1, 5, "# Notes\n\n--- not a file ---\nend\n"),
+        Part("a.py", 3, 4, "A: class A"),
+        Part("a.py", 3, 4, "class A:\n    x = 1"),
+    }
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks the Windows kernel")
+def test_the_peak_counts_memory_that_was_given_back() -> None:
+    before = m7_map_scale.peak_commit()
+    held = bytearray(64 * 1024 * 1024)
+    del held
+    after = m7_map_scale.peak_commit()
+    assert before is not None and after is not None
+    assert after >= before + 32 * 1024 * 1024 or after >= 64 * 1024 * 1024
+    assert m7_map_scale.peak_commit() >= after
+
+
+# --- the comparison's four calls --------------------------------------------------------------------------------------------
+
+ADMITTED = ("src/shop/cart.py", "src/shop/order.py", "src/web/page.py", "docs/my guide.md")
+
+
+def _arms(prompt: str, found: Sequence[str] = (), symbols: Sequence[str] = ()) -> tuple[Arms, list[str]]:
+    """The calls of both arms where SEARCH finds these files and SYMBOLS those. RELATED gives back what it was asked."""
+    asked: list[str] = []
+
+    def run(tool: str, argument: str) -> str:
+        asked.append(f"{tool} {argument}")
+        paths = {"SEARCH": found, "SYMBOLS": symbols}.get(tool, ())
+        return "\n".join(["Scope: all.", *(f"{path}:1-9 Thing: class Thing" for path in paths)])
+
+    return arms(prompt, run, ADMITTED, lambda path: f"page of {path}"), asked
+
+
+def test_both_arms_share_three_calls_and_differ_in_the_fourth() -> None:
+    both, asked = _arms("Who uses the cart when paying?", found=("src/shop/order.py", "src/shop/cart.py"))
+    assert [(call.tool, call.argument) for call in both.today] == [
+        ("SEARCH", "Who uses the cart when paying?"),
+        ("OUTLINE", "src/shop/order.py"),
+        ("LIST", "src/shop"),
+        ("OUTLINE", "src/shop/cart.py"),
+    ]
+    assert both.map[:3] == both.today[:3]
+    assert (both.map[3].tool, both.map[3].argument, both.map[3].text) == ("RELATED", "src/shop/order.py", "page of src/shop/order.py")
+    assert len(asked) == 4  # nothing is asked twice
+
+
+@pytest.mark.parametrize(
+    ("prompt", "outline", "seed"),
+    [
+        ("Who uses src/shop/cart.py?", "src/shop/cart.py", "src/shop/cart.py"),  # by its path
+        ("Who uses `src/shop/cart.py`, and src/web/page.py?", "src/shop/cart.py", "src/shop/cart.py"),  # the first of two
+        ("Who uses cart.py?", "src/shop/cart.py", "src/shop/cart.py"),  # by its name, once a tool has shown where it is
+        ("Which folders does src/web rely on?", "src/shop/order.py", "src/web"),  # a folder is a seed, but has no outline
+        ("Who uses src/shop/gone.py?", "src/shop/order.py", "src/shop/order.py"),  # no such file: the best that was found
+        ("Is `docs/my guide.md` still right?", "docs/my guide.md", "docs/my guide.md"),
+    ],
+)
+def test_the_file_the_question_names_goes_first(prompt: str, outline: str, seed: str) -> None:
+    both, _asked = _arms(prompt, found=("src/shop/order.py", "src/shop/cart.py"))
+    assert both.today[1].argument == outline
+    assert both.map[3].argument == seed
+
+
+def test_an_identifier_is_looked_up_and_then_the_folder_is_listed() -> None:
+    both, _asked = _arms("What extends BaseCart in the shop?", found=("src/shop/order.py",))
+    assert [(call.tool, call.argument) for call in both.today[2:]] == [("SYMBOLS", "BaseCart"), ("LIST", "src/shop")]
+
+
+def test_without_a_file_the_calls_still_happen_and_the_map_has_no_seed() -> None:
+    both, _asked = _arms("What is new?", found=("secret/hidden.py",))  # found, but not admitted
+    assert [call.tool for call in both.today] == ["SEARCH", "OUTLINE", "LIST", "LIST"]
+    assert both.today[1].text == "No file to outline."
+    assert both.map == both.today
+
+
+def test_a_seed_may_come_from_any_shared_call() -> None:
+    both, _asked = _arms("What extends BaseCart?", symbols=("src/web/page.py",))
+    assert both.map[3].argument == "src/web/page.py"
+
+
+# --- the scale run's instruments --------------------------------------------------------------------------------------------
+
+
+def test_the_loop_probe_sees_a_thread_that_holds_the_interpreter() -> None:
+    held = 0.12
+
+    def work() -> None:
+        time.sleep(0.05)
+        until = time.perf_counter() + held
+        while time.perf_counter() < until:
+            sum(range(2_000_000))  # one long call that never lets another thread run
+
+    quiet = m7_map_scale.loop_delays(lambda: time.sleep(0.2))
+    late = m7_map_scale.loop_delays(work)
+    assert len(quiet) >= 5
+    assert max(late) > max(quiet)
+    assert max(late) > 0.01
+
+
+def test_the_stand_in_parses_until_it_is_told_to_stop(tmp_path: Path) -> None:
+    (tmp_path / "A.java").write_text("class A {}\n", encoding="utf-8")
+    (tmp_path / "B.java").write_text("class B {}\n\nclass C {}\n", encoding="utf-8")
+    with m7_map_scale.parsing([tmp_path / "A.java", tmp_path / "B.java"]) as parsed:
+        until = time.perf_counter() + 5
+        while parsed() < 4 and time.perf_counter() < until:
+            time.sleep(0.01)
+    done = parsed()
+    assert done >= 4  # more than once round
+    time.sleep(0.05)
+    assert parsed() == done

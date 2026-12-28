@@ -34,9 +34,15 @@ def validate(manifest: Mapping[str, Any], repository: Path) -> tuple[list[str], 
             kinds = Counter(key.kind for key in keys)
             if name in DRAWN:
                 found += [f"{kinds[kind]} of {DRAWN[name]} {kind} questions" for kind in RELATIONS if kinds[kind] != DRAWN[name]]
-            said.append(f"{name} {entry['repo']}: {len(keys)} questions, digest {'ok' if same else 'DIFFERS'}, {len(found)} things wrong")
+            objections = Counter(what.partition(":")[0] for what in found)
+            # The custodian judged these questions sound; the set is sealed, so the objection stays on record instead of being edited away.
+            accepted = {key for key, count in entry.get("accepted", {}).items() if objections[key] == count}
+            kept = [what for what in found if what.partition(":")[0] not in accepted]
+            state = f"digest {'ok' if same else 'DIFFERS'}, {len(kept)} things wrong"
+            state += f", {len(found) - len(kept)} accepted by the custodian" if accepted else ""
+            said.append(f"{name} {entry['repo']}: {len(keys)} questions, {state}")
             wrong += [] if same else [f"{name} {entry['repo']}: the digest differs"]
-            wrong += [f"{name} {entry['repo']}: {what}" for what in found]
+            wrong += [f"{name} {entry['repo']}: {what}" for what in kept]
     return said, wrong
 
 

@@ -21,7 +21,7 @@ from optimus.guardrails.file_policy import FilePolicy, FilePurpose
 
 SCHEMA: Final = "plan12-memory-m7-map.keys.v1"
 RELATIONS: Final = {
-    "structure": {"imports", "member", "names"},
+    "structure": {"imports", "member", "names", "none"},
     "reverse": {"imports", "tests", "none"},
     "dependencies": {"depends", "declares", "locks", "none"},
     "history": {"status", "replaces", "refers", "commit", "names", "none"},
@@ -30,6 +30,8 @@ SHARES: Final = {"structure": "0123", "reverse": "456789", "history": "abcd"}  #
 PRACTICE: Final = "ef"
 DRAWN: Final = {"cp1": 10, "cp3": 4}  # questions per project and kind
 _COMMIT: Final = re.compile(r"[0-9a-f]{40}")
+_LINK: Final = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_DEFINED: Final = re.compile(r"^(?:[\w@]+ +)*(?:class|interface|enum|record|def) +(\w+)", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,11 @@ def load_keys(path: Path, repo: str) -> list[Key]:
 # --- what is wrong with a set -----------------------------------------------------------------------------------------------
 
 
+def read_through(text: str) -> str:
+    """Markdown as it reads: a link is its words."""
+    return _LINK.sub(r"\1", text)
+
+
 def _spelled(name: str, text: str) -> bool:
     """Whether a name stands in the text by itself, not as the start of a longer path or dotted name. A plain word such as `cart` proves nothing,
     so only names no one types by accident."""
@@ -177,7 +184,10 @@ def _target_wrong(key: Key, project: Project, practice: bool) -> Iterator[str]:
     elif kind == "file" and int(digits[2], 16) % 2 == 0:
         if place not in key.question:
             yield "the question does not name its target by its path"
-    elif not any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", key.question, re.IGNORECASE) for name in (place, *short)):
+    elif not any(
+        re.search(rf"(?<!\w){re.escape(name)}(?!\w)", key.question, re.IGNORECASE)
+        for name in (place, *short, *_DEFINED.findall(project.text.get(place, "")))
+    ):
         yield "the question does not name its target"
 
 
@@ -217,7 +227,7 @@ def _proof_wrong(fact: Fact, project: Project) -> Iterator[str]:
             fact.relation in {"imports", "tests", "names", "refers", "declares", "locks"} and line.path != fact.start
         ):
             yield f"proved outside {fact.start}"
-    if fact.relation == "status" and not any(fact.end.casefold() in line.text.casefold() for line in fact.proof):
+    if fact.relation == "status" and not any(fact.end.casefold() in read_through(line.text).casefold() for line in fact.proof):
         yield f"the proof does not say {fact.end}"
 
 
@@ -230,7 +240,7 @@ def _aliases_wrong(key: Key, fact: Fact, project: Project) -> Iterator[str]:
     spellings = [
         fact.found,
         fact.found.replace("/", "."),
-        *(line.text for line in fact.proof if fact.relation in {"status", "locks", "declares"}),
+        *(read_through(line.text) for line in fact.proof if fact.relation in {"status", "locks", "declares", "refers"}),
     ]
     names = Counter(PurePosixPath(path).name for path in project.text)
     file = [PurePosixPath(fact.found).name, PurePosixPath(fact.found).stem] if fact.found in project.text else []

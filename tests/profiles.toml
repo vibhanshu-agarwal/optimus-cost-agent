@@ -737,6 +737,7 @@ paths = [
   "tests/unit/tools/test_mutation_tools.py",
   "tests/unit/tools/test_plan117_current_client_collector.py",
   "tests/unit/tools/test_plan117_custody_relay.py",
+  "tests/unit/tools/test_plan12_memory_m7_map.py",
   "tests/unit/tools/test_plan12_memory_m7_probe.py",
   "tests/unit/tools/test_plan12_stage_c_launch_rehearsal.py",
   "tests/unit/tools/test_probe_p11_zed_session_load.py",
