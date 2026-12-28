@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Final
 
+from context_engine.project_map import Page
 from tools.plan12_memory.m7_map_score import tool_parts
 
 _QUOTED: Final = re.compile(r"[`\"']([^`\"'\n]+)[`\"']")
@@ -20,17 +21,32 @@ _FILE_NAME: Final = re.compile(r"(?<![\w./-])[\w-]+(?:\.[\w-]+)*\.\w+")
 _IDENTIFIER: Final = re.compile(r"(?<![\w./-])(?:[A-Za-z]*[a-z0-9][A-Z]\w*|[A-Z]+[a-z]\w*[A-Z]\w*|\w*[A-Za-z0-9]_\w+)(?![\w/-]|\.\w)")
 
 
+# What a listing prints between its first line and the end that is not a file: a folder, and what was left out.
+_NO_FILE: Final = re.compile(r".+/ \(\d+ files\)|\.\.\. \d+ more (?:entries left out|lines left out by the size limit)")
+
+
 @dataclass(frozen=True)
 class Call:
     tool: str
     argument: str
     text: str
+    page: Page | None = None  # what the map's page says, for RELATED: its text is never read for a fact
 
 
 @dataclass(frozen=True)
 class Arms:
     today: tuple[Call, ...]
     map: tuple[Call, ...]
+
+
+def listed(call: Call) -> list[str]:
+    """The files that a listing prints, as whole paths: it names its folder once and each file by its last part."""
+    lines = call.text.split("\n")
+    if call.tool != "LIST" or not lines[0].startswith("Scope: "):
+        return []
+    folder = call.argument.strip().replace("\\", "/").strip("/")
+    first = "" if folder in {"", "."} else f"{folder}/"
+    return [f"{first}{line}" for line in lines[1:] if not _NO_FILE.fullmatch(line)]
 
 
 def _folder(path: str) -> str:
@@ -46,7 +62,7 @@ def _named(prompt: str, known: Callable[[str], bool]) -> list[str]:
     return [name for name in dict.fromkeys(names) if known(name)]
 
 
-def arms(prompt: str, run: Callable[[str, str], str], admitted: Iterable[str], related: Callable[[str], str]) -> Arms:
+def arms(prompt: str, run: Callable[[str, str], str], admitted: Iterable[str], related: Callable[[str], Page]) -> Arms:
     files = frozenset(admitted)
     folders = frozenset(parent.as_posix() for path in files for parent in PurePosixPath(path).parents) - {"."}
     in_words = set(_FILE_NAME.findall(prompt))
@@ -56,8 +72,8 @@ def arms(prompt: str, run: Callable[[str, str], str], admitted: Iterable[str], r
 
     def shown(calls: Sequence[Call]) -> list[str]:
         """The admitted files these calls printed, in order, those the question calls by name first."""
-        paths = dict.fromkeys(part.path for one in calls for part in tool_parts(one.tool, one.argument, one.text) if part.path in files)
-        return sorted(paths, key=lambda path: PurePosixPath(path).name not in in_words)
+        printed = (path for one in calls for path in (*(part.path for part in tool_parts(one.tool, one.argument, one.text)), *listed(one)))
+        return sorted(dict.fromkeys(path for path in printed if path in files), key=lambda path: PurePosixPath(path).name not in in_words)
 
     search = call("SEARCH", " ".join(prompt.split()))
     found = shown([search])
@@ -73,4 +89,7 @@ def arms(prompt: str, run: Callable[[str, str], str], admitted: Iterable[str], r
     else:
         last = call("OUTLINE", others[0]) if others else call("LIST", _folder(folder))
     seeds = [*_named(prompt, lambda name: name in files or name in folders), *shown(shared)]
-    return Arms((*shared, last), (*shared, Call("RELATED", seeds[0], related(seeds[0])) if seeds else last))
+    if not seeds:
+        return Arms((*shared, last), (*shared, last))
+    page = related(seeds[0])
+    return Arms((*shared, last), (*shared, Call("RELATED", seeds[0], page.text, page)))

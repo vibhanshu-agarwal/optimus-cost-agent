@@ -385,7 +385,7 @@ INDEX = """# Decisions
 |---|---|---|---|
 | [001](ADR-001-orders.md) | Orders are kept | Accepted | 2026-01-01 |
 | [002](ADR-002-order-times.md) | Order times | Accepted; the zone rule is superseded by [ADR-003](ADR-003-zones.md) | 2026-01-02 |
-| [003](ADR-003-zones.md) | Zones. Replaces [ADR-002](ADR-002-order-times.md)'s zone rule, does not replace ADR-001; amends ADR-001 | Accepted-with-open-items: item 1 | 2026-01-03 |
+| [003](ADR-003-zones.md) | Zones. Replaces [ADR-002](ADR-002-order-times.md)'s zone rule; amends ADR-001 | Accepted-with-open-items: item 1 | 2026-01-03 |
 | [Dated record](2026-01-04-dated.md) | A record without a number | Proposed | 2026-01-04 |
 
 | Name | Status |
@@ -405,7 +405,7 @@ def test_decisions_come_from_the_tables_that_list_records() -> None:
     ]
     assert [(one.newer, one.older, one.words, one.line) for one in facts.replaced] == [
         ("ADR-003", "ADR-002", "the zone rule is superseded by ADR-003", 6),
-        ("ADR-003", "ADR-002", "Replaces ADR-002's zone rule, does not replace ADR-001", 7),
+        ("ADR-003", "ADR-002", "Replaces ADR-002's zone rule", 7),
     ]
 
 
@@ -472,12 +472,83 @@ def test_a_delivery_needs_the_whole_sentence(line: str, found: bool) -> None:
         ("ADR-003 replaces ADR-001's hashes, and every approval must be renewed once (Plan 12).", True),
         ("ADR-003 replaces ADR-001; if it fails, work stops.", True),
         ("ADR-003 replaces ADR-001, which ends when the trial does.", True),
+        ("Correction (2026-10-13, proposed): its intake rule replaces ADR-001's.", False),  # what replaces it is no decision
+        ("Relation to earlier records: supersedes only ADR-001's sentence.", True),
+        ("Moves the work after the release, superseding ADR-001's order.", True),  # when it does something else is no condition
+        ("Replaces the related ADR-001 claims.", True),
+        ("After the merge, ADR-003 replaces ADR-001.", False),
+        ("The draft claims that it replaces ADR-001.", False),
+        ("ADR-003 replaces ADR-001, but not yet.", False),
+        # denied, asked, possible or only reported, wherever in the clause that stands
+        ("ADR-003 replaces ADR-001 in no case.", False),
+        ("ADR-003 replaces ADR-001? No.", False),
+        ("ADR-003 replaces ADR-001 but not yet.", False),
+        ("ADR-003 possibly replaces ADR-001.", False),
+        ("If approved, ADR-003 amends ADR-002 and replaces ADR-001.", False),
+        ("The example says ADR-003 replaces ADR-001.", False),
+        ("The example: ADR-003 replaces ADR-001.", False),
+        ("Reviewers wrote ADR-003 replaces ADR-001.", False),
+        ("According to the draft, ADR-001 is replaced by ADR-003.", False),
+        ("ADR-003 will replace ADR-001.", False),
+        ("ADR-003 is meant as the replacement of ADR-001.", False),
+        ("ADR-003 does not supersede ADR-001.", False),
+        ("ADR-003 replaced ADR-001.", False),  # no form that the map reads as a statement
+        ("Text about ADR-001 is superseded by ADR-003.", False),
+        ("ADR-003 replaces ADR-003 and ADR-001.", True),  # no decision replaces itself
+        ("ADR-003 supersedes ADR-001 as the superseding rule.", True),  # said once, plainly
     ],
 )
-def test_a_replacement_in_doubt_is_not_one(line: str, found: bool) -> None:
+def test_a_replacement_in_doubt_is_not_one_and_is_told_apart(line: str, found: bool) -> None:
     facts = read_facts("docs/ADR-003-x.md", f"# ADR-003: X\n\n{line}\n".encode())
     assert facts is not None
     assert [(one.newer, one.older) for one in facts.replaced if one.sure] == ([("ADR-003", "ADR-001")] if found else [])
+    unsure = {name for one in facts.replaced if not one.sure for name in (one.newer, one.older)}
+    assert (unsure >= {"ADR-003", "ADR-001"}) if not found else not unsure
+
+
+def test_a_clause_that_speaks_of_no_replacement_or_of_no_other_decision_leaves_nothing_open() -> None:
+    lines = ("ADR-003 follows ADR-001.", "ADR-003 replaces the old rule.", "The replacement of ADR-003 is easy.")
+    facts = read_facts("docs/ADR-003-x.md", ("# ADR-003: X\n\n" + "\n\n".join(lines) + "\n").encode())
+    assert facts is not None and facts.replaced == ()
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "```\n{}\n```",
+        "~~~ text\n{}\n~~~",
+        "> {}",
+        "- > {}",
+        "2. > {}",
+        "> Quoted from the draft:\n{}",  # the paragraph goes on without its mark
+        "<!-- {} -->",
+        "<!--\n{}\n-->",
+        "Text <!-- a note\n{} --> more",
+    ],
+)
+def test_what_a_record_only_quotes_or_hides_says_nothing_of_it(quoted: str) -> None:
+    said = ("Status: Rejected", "ADR-003 replaces ADR-001.", "ADR-003 is delivered in 5977155.")
+    text = "\n\n".join(quoted.format(one) for one in said)
+    facts = read_facts("docs/ADR-003-x.md", f"# ADR-003: X\n\n{text}\n\nStatus: Accepted\n".encode())
+    assert facts is not None
+    assert [(one.words, one.line) for one in facts.states] == [("Accepted", text.count("\n") + 5)]  # the lines keep their numbers
+    assert (facts.replaced, facts.delivered) == ((), ())
+
+
+@pytest.mark.parametrize("before", ["> Quoted.\n\n", "> Quoted.\n- ", "> Quoted.\n## ", "Text <!-- never closed\n\n"])
+def test_what_stands_below_a_quote_or_an_open_comment_is_said_again(before: str) -> None:
+    facts = read_facts("docs/state.md", f"{before}ADR-003 mentions #12.\n\nADR-003 is delivered in 5977155.\n".encode())
+    assert facts is not None and len(facts.delivered) == 1
+    facts = read_facts("docs/ADR-003-x.md", f"# ADR-003: X\n\n{before.replace('## ', '- ')}ADR-003 replaces ADR-001.\n".encode())
+    assert facts is not None and {(one.newer, one.older) for one in facts.replaced} == {("ADR-003", "ADR-001")}
+
+
+def test_a_row_of_an_example_table_lists_no_record() -> None:
+    row = "| [ADR-001](ADR-001-x.md) | One | Accepted |"
+    table = f"| ADR | Title | Status |\n|---|---|---|\n{row}"
+    for text, listed in ((table, 1), (f"```\n{table}\n```", 0), (f"<!--\n{table}\n-->", 0)):
+        facts = read_facts("docs/README.md", f"# Records\n\n{text}\n".encode())
+        assert facts is not None and len(facts.states) == listed
 
 
 def test_a_document_mentions_issues_plans_and_decisions_as_it_writes_them() -> None:
@@ -642,14 +713,20 @@ def test_a_files_page_says_what_it_rests_on_and_what_rests_on_it(shop: tuple[Fol
 
 def test_every_shown_link_is_one_line_that_names_both_its_ends(shop: tuple[Folder, ProjectMap]) -> None:
     _folder, project = shop
-    for target in ("src/shop/cart.py", "src/web/page.py", "src/shop", "docs/decisions/ADR-003-zones.md"):
+    for target in ("src/shop/cart.py", "src/web/page.py", "src/shop", "src/web", "docs/decisions/ADR-003-zones.md"):
         page = project.lookup(target)
         lines = page.text.splitlines()
-        assert page.rows
+        assert page.rows and page.names[0] == target
         for row in page.rows:
-            if row.kind in {"imports", "test imports", "document", "names", "test names"}:
-                short = row.target.removeprefix(f"{target}/")  # a folder's page names its own files from that folder
-                assert any(row.source in line and (row.target in line or (target in line and short in line)) for line in lines), row
+            if row.kind in {"imports", "test imports", "document", "names", "test names", "relies on", "used by"}:
+                assert any(row.source in line and row.target in line for line in lines), row
+
+
+def test_a_page_calls_a_decisions_record_by_its_path_and_its_number(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    record = "docs/decisions/ADR-001-orders.md"
+    assert project.lookup(record).names == (record, "ADR-001")
+    assert project.lookup("src/shop/").names == ("src/shop",) and project.lookup("src/gone").names == ()
 
 
 def test_a_page_with_nothing_says_where_it_looked(shop: tuple[Folder, ProjectMap]) -> None:
@@ -664,7 +741,12 @@ def test_a_folders_page_gives_one_proof_for_each_folder_it_uses_or_is_used_by(sh
     page = project.lookup("src/shop")
     assert _found(page, "used by") == [("src/web", "src/shop", 1)]
     assert "src/shop is used by src/web/page.py:1 (imports cart.py)" in page.text
-    assert _found(page, "test imports") == [("tests/unit/test_cart.py", "src/shop/cart.py", 1)]
+    [test] = [row for row in page.rows if row.kind == "test imports"]
+    assert (test.source, test.target, test.words) == ("tests/unit/test_cart.py", "src/shop", "src/shop/cart.py")
+    assert [(row.source, row.target, row.words) for row in page.rows if row.kind == "document"] == [
+        ("docs/decisions/ADR-001-orders.md", "src/shop", "src/shop/order.py"),
+        ("docs/guide.md", "src/shop", "src/shop/cart.py"),
+    ]
     assert "relies on" in page.nothing
     assert _found(project.lookup("src/web"), "relies on") == [("src/web", "src/shop", 1)]
     assert "src/web relies on src/shop/cart.py (imported at page.py:1)" in project.lookup("src/web").text
@@ -682,7 +764,7 @@ def test_a_decisions_page_gives_the_index_the_record_and_what_replaced_it(shop: 
         ("ADR-003", "ADR-002", 6),
         ("ADR-003", "ADR-002", 7),
     ]
-    assert "ADR-003 replaces ADR-002" in page.text
+    assert "ADR-003 replaces ADR-002" in page.text and "unclear" not in {row.kind for row in page.rows}
     assert "implementation not verified" in page.text
     first = project.lookup("docs/decisions/ADR-001-orders.md")
     assert [row.source for row in first.rows if row.kind == "commit" and row.target == "ADR-001"] == [folder.head()]
@@ -695,6 +777,7 @@ def test_a_code_page_shows_the_decisions_whose_records_name_it(shop: tuple[Folde
     assert [(row.source, row.target, row.words) for row in page.rows if row.kind == "status"] == [
         ("ADR-001", "src/shop/order.py", "Accepted")
     ]
+    assert [row.also for row in page.rows if row.kind == "status"] == [("docs/decisions/ADR-001-orders.md", "src/shop/order.py")]
 
 
 MORE = """| ADR | Title | Status |
@@ -728,6 +811,20 @@ def test_a_delivery_is_shown_only_from_a_page_in_git_and_for_a_commit_in_this_hi
     with _map(folder) as project:
         page = project.lookup(record)
         assert _found(page, "delivered") == [("ADR-001", here, 1)] and aside[:10] not in page.text
+        assert "not verified" not in page.text
+
+
+def test_a_page_goes_by_no_name_that_it_does_not_print(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    record, here = "docs/plain.md", folder.head()
+    _write(folder.root, {record: "# ADR-007: Plain\n", "docs/state.md": f"ADR-007 was delivered in {here[:10]}.\n"})
+    _commit(folder.root, "The state of things")
+    with _map(folder) as project:
+        assert project.lookup(record).names == (record, "ADR-007")
+        _write(folder.root, {"docs/state.md": "Nothing was.\n", "src/fresh.py": "x = 1\n"})
+        _commit(folder.root, "Not so")
+        page = project.lookup(record)
+        assert "ADR-007" not in page.text and page.names == (record,)
 
 
 def test_a_page_does_not_say_none_where_it_could_not_tell(tmp_path: Path) -> None:
@@ -807,14 +904,14 @@ def test_a_packages_own_file_is_not_said_to_go_unimported_where_its_modules_are(
     with _plain(tmp_path, files) as project:
         page = project.lookup("pkg/__init__.py")
         assert not {"imported by", "tests"} & set(page.nothing)
-        assert "Files under pkg are imported, which runs pkg/__init__.py too. That is not listed." in page.text
+        assert "Files under pkg are imported, which runs its __init__.py too. That is not listed." in page.text
         folder = project.lookup("pkg")
         assert "used by" not in folder.nothing and "Files under pkg are imported" in folder.text
         assert "tests" not in project.lookup("pkg").nothing and "tests" in project.lookup("pkg/sub/__init__.py").nothing
         assert set(project.lookup("far").nothing) & {"tests", "used by"} == {"used by"}
         page = project.lookup("idle/__init__.py")
         assert "tests" in page.nothing and "imported by" not in page.nothing  # `import idle.mod` runs it, from inside the package too
-        assert "Files under idle are imported, which runs idle/__init__.py too. That is not listed." in page.text
+        assert "Files under idle are imported, which runs its __init__.py too. That is not listed." in page.text
         page = project.lookup("idle")
         assert {"tests", "used by"} <= set(page.nothing) and "which runs" not in page.text
         page = project.lookup("own/__init__.py")  # what it imports itself is no use of it
@@ -835,10 +932,11 @@ def test_a_file_that_could_not_be_read_leaves_open_who_uses_it_and_what_its_fold
             page = project.lookup(target)
             assert not {"imported by", "used by", "tests", "imports", "relies on"} & set(page.nothing), target
         assert f"{broken} was not parsed, so what it imports and who uses it is not known." in project.lookup(broken).text
-        assert f"Not parsed: {broken}, so rows may be missing." in project.lookup(f"{J}/a").text
-        assert {"imported by", "tests"} <= set(project.lookup(large).nothing)  # a Python file goes by its path
+        assert "1 of its files was not parsed, so rows may be missing." in project.lookup(f"{J}/a").text
+        page = project.lookup(large)  # a Python file goes by its path, but this one was not read and may import what it likes
+        assert not {"imported by", "tests"} & set(page.nothing)
         folder = project.lookup("big")
-        assert "relies on" not in folder.nothing and "Not parsed: big/large.py, so" in folder.text
+        assert "relies on" not in folder.nothing and "1 of its files was not parsed" in folder.text
 
 
 def test_a_page_says_what_it_looked_for(tmp_path: Path) -> None:
@@ -884,7 +982,7 @@ def test_a_file_the_map_never_reads_still_has_its_page_and_its_rows(tmp_path: Pa
 
 def test_a_file_named_as_the_source_folder_has_a_page(tmp_path: Path) -> None:
     with _plain(tmp_path, {"src.py": "x = 1\n"}) as project:
-        assert project.lookup("src.py").text.startswith("src.py: a saved Python file in the project folder, module src\n")
+        assert project.lookup("src.py").text.startswith("src.py: a saved Python file in the project folder\nIt is the module src.\n")
 
 
 def test_a_name_that_cannot_be_printed_is_counted_as_not_read(tmp_path: Path) -> None:
@@ -920,13 +1018,14 @@ def test_a_project_inside_a_repository_has_pages_for_its_own_part(tmp_path: Path
     with _map(Folder(tmp_path / "app")) as project:
         two = project.lookup("pkg/two.py")
         assert [row.source for row in two.rows if row.kind == "commit"] == [first] and "all 2 commits" in two.text
-        assert "Not known: broken.py has the name but does not parse." in two.text and not {"imported by", "tests"} & set(two.nothing)
+        assert "Not known: 1 file with the name could not be parsed." in two.text and not {"imported by", "tests"} & set(two.nothing)
+        assert "broken.py" not in two.text  # a note names no other file: nothing checks it
         assert {"imported by", "tests"} <= set(project.lookup("pkg/one.py").nothing)  # a name that file does not hold
         assert "broken.py was not parsed, so what it imports is not known." in project.lookup("broken.py").text
         module = project.lookup("svc")
-        assert module.text.startswith("svc: a folder (2 files when scanned), a Maven or Gradle module\n")
+        assert module.text.startswith("svc: a folder (2 files when scanned)\nIt is the Maven or Gradle module of svc/pom.xml.\n")
         assert _found(module, "relies on") == [("svc", "lib", 2)]
-        assert "in the Maven or Gradle module svc" in project.lookup("svc/src/main/java/k/A.java").text
+        assert "It is in the Maven or Gradle module of svc/pom.xml." in project.lookup("svc/src/main/java/k/A.java").text
 
 
 def test_an_unknown_or_refused_name_gets_no_page(shop: tuple[Folder, ProjectMap]) -> None:
@@ -1028,25 +1127,48 @@ def modules(tmp_path: Path) -> Iterator[tuple[Folder, ProjectMap]]:
         yield folder, project
 
 
-def test_freshness_a_header_says_only_what_still_stands(modules: tuple[Folder, ProjectMap]) -> None:
+WHAT = ("module", "package", "Python package", "build")
+
+
+def _what(page: Page) -> list[tuple[str, str]]:
+    return [(row.kind, row.target) for row in page.rows if row.kind in WHAT]
+
+
+def test_freshness_what_a_file_or_folder_is_stands_in_rows_like_any_other(modules: tuple[Folder, ProjectMap]) -> None:
     folder, project = modules
-    java, package, module = f"svc/{MAIN}/k/A.java", ", declares package k (line 1)", ", in the Maven or Gradle module svc"
-    first = f"{java}: a saved Java file in svc/{MAIN}/k"
-    assert project.lookup(java).text.startswith(f"{first}{package}{module}\n")
-    assert project.lookup(f"svc/{MAIN}/k").text.startswith(f"svc/{MAIN}/k: a folder (2 files when scanned), the Java package k\n")
-    assert project.lookup("kit/tool.py").text.startswith("kit/tool.py: a saved Python file in kit, module kit.tool\n")
-    assert project.lookup("kit").text.startswith("kit: a folder (2 files when scanned), a Python package\n")
+    java, package = f"svc/{MAIN}/k/A.java", f"svc/{MAIN}/k"
+    said = {target: project.lookup(target).text.splitlines()[1:3] for target in (java, package, "kit/tool.py", "kit", "svc")}
+    assert said[java] == ["It declares package k (line 1).", "It is in the Maven or Gradle module of svc/pom.xml."]
+    assert said[package][0] == "It holds A.java, which declares package k (line 1)."
+    assert said["kit/tool.py"][0] == "It is the module kit.tool."
+    assert said["kit"][0] == "It is a Python package, by kit/__init__.py."
+    assert said["svc"][0] == "It is the Maven or Gradle module of svc/pom.xml."
+    before = project.lookup(java)
     folder.open_files = {java}
-    assert project.lookup(java).text.startswith(f"{first}{module}\n")
+    page = project.lookup(java)
+    assert _what(page) == [("build", "svc/pom.xml")] and page.withheld == len(before.rows) - len(page.rows)
     folder.open_files = set()
     _write(folder.root, {java: ONE_TYPE.format("other", "", "A"), "svc/src/pom.xml": "<project/>"})  # and a nearer module
-    assert project.lookup(java).text.startswith(f"{first}\n")
-    assert project.lookup(f"svc/{MAIN}/k").text.startswith(f"svc/{MAIN}/k: a folder (2 files when scanned)\n")
-    (folder.root / "svc/pom.xml").unlink()
-    assert project.lookup("svc").text.startswith("svc: a folder (6 files when scanned)\n")
+    page = project.lookup(java)
+    assert _what(page) == [] and page.withheld >= 2 and "left out: something behind them changed" in page.text
+    assert _what(project.lookup(package)) == []
     (folder.root / "kit/__init__.py").unlink()
-    assert project.lookup("kit/tool.py").text.startswith("kit/tool.py: a saved Python file in kit\n")
-    assert project.lookup("kit").text.startswith("kit: a folder (2 files when scanned)\n")
+    assert [_what(project.lookup(target)) for target in ("kit/tool.py", "kit")] == [[], []]
+
+
+def test_map_limits_what_a_file_is_shares_the_limits_of_every_row(modules: tuple[Folder, ProjectMap]) -> None:
+    folder, project = modules
+    java = f"svc/{MAIN}/k/A.java"
+    project._limits = replace(PATIENT, candidates=1)
+    page = project.lookup(java)
+    assert [row.kind for row in page.rows] == ["package"] and page.omitted >= 2
+    project._limits = LIMITS
+    released = threading.Event()
+    folder.slow = lambda path: released.wait(5) if path != java else None
+    folder.admits = lambda path: (path == java or released.wait(5)) and Folder.admits(folder, path)  # type: ignore[method-assign]
+    page = project.lookup(java)
+    released.set()
+    assert page.late and _what(page) == [("package", "k")] and "not checked in time" in page.text
 
 
 def test_a_folders_page_tells_tests_that_import_from_tests_that_only_name(modules: tuple[Folder, ProjectMap]) -> None:
@@ -1096,14 +1218,18 @@ def test_a_folders_history_holds_what_was_deleted_from_it(modules: tuple[Folder,
         folder.refused = {"docs/old/deep/plan.md"}  # HEAD stays, so the history is kept, and it is judged by the rules of now
         project.request_refresh()
         assert project.wait(30)
-        assert commits(project.lookup("docs")) == [secret, came]
+        page = project.lookup("docs")
+        assert commits(page) == [secret, came] and page.withheld == 0  # what may not be named was never a row
         assert gone in commits(project.lookup("svc"))
     assert commits(docs) == [old, came]  # what the file rules refuse, by name, by place or for what it holds, has no history here
     assert not any(subject in docs.text for subject in ("Rotate the key", "Add a blob", "Point elsewhere"))
-    assert commits(svc)[:-1] == [gone, came] and part not in commits(svc)  # that module had a build file of its own
+    assert commits(svc)[:-1] == [part, gone, came]  # today's build files say what is a module, and that one has none now
     assert len(commits(package)) == 1  # a package is its own files, not what lay below it or beside it
-    said = "Some of these commits changed only files that the map does not hold now."
-    assert said in docs.text and said in svc.text and said not in package.text
+    said = "Some of these commits changed only files that are not here now"
+    assert f"{said}." in docs.text and f"{said}; today's build files say which module they fall in." in svc.text
+    assert said not in package.text
+    witnesses = {row.source: row.also for row in svc.rows if row.kind == "commit"}
+    assert witnesses[gone] == (f"svc/{MAIN}/gone/C.java",) and all(len(also) == 1 for also in witnesses.values())
 
 
 def test_a_condition_on_a_replacement_is_pointed_at_and_not_called_missing(shop: tuple[Folder, ProjectMap]) -> None:
@@ -1114,7 +1240,7 @@ def test_a_condition_on_a_replacement_is_pointed_at_and_not_called_missing(shop:
         page = project.lookup(where)
     assert _found(page, "replaces") == [] and "ADR-005 replaces" not in page.text
     assert "replaces" not in page.nothing and "No statement that ADR-005" not in page.text
-    assert f"Not listed: {where}:5 ties a replacement of or by ADR-005 to a condition." in page.text
+    assert f"Not listed: {where}:5 speaks of a replacement and does not plainly state one that involves ADR-005." in page.text
 
 
 def test_a_folder_that_could_not_be_listed_ends_every_no(shop: tuple[Folder, ProjectMap]) -> None:
@@ -1142,13 +1268,18 @@ def test_freshness_a_folder_that_is_gone_is_no_longer_linked(shop: tuple[Folder,
         assert _found(project.lookup("docs/note.md"), "document") == []
 
 
+def test_a_package_is_declared_on_its_own_line_and_not_on_that_of_an_annotation(tmp_path: Path) -> None:
+    with _plain(tmp_path, {"p/package-info.java": '/** All of p. */\n@Stable\n@Open("x")\npackage p;\n'}) as project:
+        assert "It declares package p (line 4)." in project.lookup("p/package-info.java").text
+
+
 @pytest.mark.parametrize("own", ["", None])
 def test_freshness_a_submodules_row_rests_on_what_its_package_binds(tmp_path: Path, own: str | None) -> None:
     files = {"shop/cart.py": "x = 1\n", "web.py": "from shop import cart\n"} | ({} if own is None else {"shop/__init__.py": own})
     with _plain(tmp_path, files) as project:
         page = project.lookup("shop/cart.py")
         assert _found(page, "imports") == [("web.py", "shop/cart.py", 1)]
-        assert page.rows[0].also == ("shop/__init__.py",)
+        assert page.rows[0].also == (() if own is None else ("shop/__init__.py",))  # a row names no file that is not there
         _write(tmp_path, {"shop/__init__.py": "cart = 1\n"})  # now the name means this
         page = project.lookup("shop/cart.py")
         assert (_found(page, "imports"), page.withheld) == ([], 1)
@@ -1265,6 +1396,390 @@ def test_freshness_an_old_scan_or_a_withheld_row_asks_for_a_refresh_at_most_once
     aged.close()
 
 
+def test_freshness_a_file_that_grew_or_cannot_be_read_has_changed_and_is_not_refused(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    target = "src/shop/cart.py"
+    for data in (b"x = 1\n" * 20, b"\0"):
+        (folder.root / target).write_bytes(data)
+        project._limits = replace(PATIENT, file=100)
+        page = project.lookup(target)
+        assert (page.state, "imports" in page.nothing) == ("ready", False) and f"{target} changed since the scan" in page.text
+        assert _found(page, "imports")  # what others write of it still stands
+
+
+def test_freshness_what_is_known_to_be_wrong_is_not_called_late(shop: tuple[Folder, ProjectMap]) -> None:
+    """One of a row's files is refused and the other was not read in time: the row is out because of the first."""
+    folder, project = shop
+    target = "src/shop/order.py"
+    assert [row.kind for row in project.lookup(target).rows if row.source == "ADR-001"] == ["status"]
+    folder.refused.add("docs/decisions/ADR-001-orders.md")
+    project._limits = LIMITS
+    released = threading.Event()
+    folder.slow = lambda path: released.wait(5) if path == "docs/decisions/README.md" else None
+    page = project.lookup(target)
+    released.set()
+    assert page.late and page.withheld == 2  # the record names the file, and has a status
+    assert "0 rows" not in page.text
+
+
+def test_freshness_a_folder_whose_own_files_are_gone_is_not_shown_by_what_lies_below_it(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    _write(folder.root, {"src/web/deep/far.py": "x = 1\n"})
+    project.request_refresh()
+    assert project.wait(30) and project.lookup("src/web").state == "ready"
+    own = {name for name in project._map.files if name.startswith("src/web/") and "deep" not in name}  # type: ignore[union-attr]
+    folder.refused |= own
+    page = project.lookup("src/web")
+    assert (page.state, page.rows, page.nothing) == ("changed", (), ())
+    assert page.text == "What src/web holds has changed since the scan. Its page has to wait for the next one."
+    folder.refused.add("src/web/deep/far.py")
+    assert project.lookup("src/web").state == "unknown"
+
+
+def test_freshness_a_folders_commit_is_shown_only_while_a_file_it_changed_may_be_named(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    root = folder.root
+    _write(root, {"src/web/one.py": "x = 1\n", "src/idle/two.py": "x = 1\n"})
+    both = _commit(root, "ADR-002 comes to the web")
+    with _map(folder) as project:
+        [row] = [row for row in project.lookup("src/web").rows if row.source == both]
+        assert (row.kind, row.target, row.also) == ("commit", "src/web", ("src/web/one.py",))
+        [tied] = [row for row in project.lookup("src/web").rows if row.source == "ADR-002"]
+        assert tied.commit == both and tied.also == ("docs/decisions/ADR-002-order-times.md", "src/web/one.py")
+        (root / "src/web/one.py").unlink()  # the commit still changed it, and its name is no secret
+        assert both in [row.source for row in project.lookup("src/web").rows]
+        folder.refused.add("src/web/one.py")
+        assert not {both, "ADR-002"} & {row.source for row in project.lookup("src/web").rows}
+        folder.refused.clear()
+        folder.misplaced.add("src/web/one.py")
+        _write(root, {"src/web/one.py": "x = 1\n"})  # there, and behind a link that the rules do not follow
+        assert both not in [row.source for row in project.lookup("src/web").rows]
+
+
+def test_a_place_this_checkout_leaves_out_is_not_said_to_be_gone(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    root = folder.root
+    _write(root, {"docs/kept/old.md": "# Old\n", "docs/kept/deep/new.md": "# New\n", "docs/apart.md": "# Apart\n"})
+    came = _commit(root, "Three documents")
+    _git(root, "rm", "-q", "docs/kept/old.md")
+    dropped = _commit(root, "Drop the old one")
+    folder.refused.add("docs/shut/key.env")
+    _write(root, {"docs/shut/key.env": "KEY=1\n", "docs/shut/note.md": "# Note\n"})
+    noted = _commit(root, "A note beside a key")
+    _git(root, "rm", "-q", "docs/shut/note.md")
+    last = _commit(root, "Drop the note")
+
+    def commits() -> list[str]:
+        with _map(folder) as project:
+            return [row.source for row in project.lookup("docs").rows if row.kind == "commit"]
+
+    everything = commits()
+    assert everything[:4] == [last, noted, dropped, came]  # a folder that is here and holds nothing for the map leaves nothing out
+    _git(root, "sparse-checkout", "set", "--no-cone", "/*", "!/docs/kept/", "!/docs/apart.md")
+    assert not (root / "docs/kept").exists() and not (root / "docs/apart.md").exists()
+    assert commits() == [last, noted, *everything[4:]]  # the old document lay in a folder that this checkout does not hold
+    _git(root, "sparse-checkout", "disable")
+    real = ProjectMap._git
+
+    def no_list(project: ProjectMap, seconds: float, most: int, *args: str) -> tuple[bytes, str]:
+        return (b"", "failed") if args[0] == "ls-files" else real(project, seconds, most, *args)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(ProjectMap, "_git", no_list)
+        assert dropped not in commits()  # nothing tells what is only left out
+
+
+def test_freshness_a_modules_page_waits_when_a_build_file_moved_its_bounds(tmp_path: Path) -> None:
+    files = {
+        "svc/pom.xml": "<project/>",
+        f"svc/{MAIN}/k/A.java": ONE_TYPE.format("k", "import m.B;\n", "A"),
+        f"svc/{MAIN}/k/part/D.java": ONE_TYPE.format("k.part", "", "D"),
+        "svc/in/pom.xml": "<project/>",
+        f"svc/in/{MAIN}/i/I.java": ONE_TYPE.format("i", "", "I"),
+        "lib/pom.xml": "<project/>",
+        f"lib/{MAIN}/m/B.java": ONE_TYPE.format("m", "", "B"),
+        "far/pom.xml": "<project/>",
+        "far/F.java": ONE_TYPE.format("f", "", "F"),
+        "apps/one/pom.xml": "<project/>",
+        "apps/one/X.java": ONE_TYPE.format("x", "", "X"),
+    }
+    _write(tmp_path, files)
+    folder = Folder(tmp_path)
+    folder.head = lambda: ""  # type: ignore[method-assign]
+    with _map(folder) as project:
+
+        def told() -> tuple[str, list[tuple[str, str, int]]]:
+            page = project.lookup("svc")
+            return page.state, _found(page, "relies on")
+
+        whole = ("ready", [("svc", "lib", 2)])
+        assert told() == whole
+        _write(tmp_path, {"far/deep/pom.xml": "<project/>"})  # no file of this page lies there
+        assert told() == whole
+        _write(tmp_path, {"lib/src/pom.xml": "<project/>"})  # now B is in another module
+        assert told() == ("ready", [])
+        assert _found(project.lookup(f"svc/{MAIN}/k"), "relies on") == [
+            (f"svc/{MAIN}/k", f"lib/{MAIN}/m", 2)
+        ]  # a package has no such bounds
+        (tmp_path / "lib/src/pom.xml").unlink()
+        assert told() == whole
+        folder.refused.add("lib/pom.xml")
+        assert told() == ("ready", [])
+        folder.refused.clear()
+        for change in ("came", "went", "refused"):
+            if change == "came":
+                _write(tmp_path, {f"svc/{MAIN}/k/part/build.gradle": "x\n"})
+            elif change == "went":
+                (tmp_path / "svc/in/pom.xml").unlink()
+            else:
+                folder.refused.add("svc/in/pom.xml")
+            assert told() == ("changed", []), change
+            (tmp_path / f"svc/{MAIN}/k/part/build.gradle").unlink(missing_ok=True)
+            _write(tmp_path, {"svc/in/pom.xml": "<project/>"})
+            folder.refused.clear()
+            assert told() == whole, change
+        (tmp_path / "apps/one/pom.xml").unlink()
+        assert project.lookup("apps").state == "ready"  # a plain folder has no such bounds
+
+
+def test_freshness_a_linked_folder_that_is_no_longer_shared_is_not_named(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    _write(folder.root, {"docs/note.md": "All of `src/idle/`.\n"})
+    with _map(folder) as project:
+        folder.refused.add("src/idle/__init__.py")
+        assert _found(project.lookup("docs/note.md"), "document") == [("docs/note.md", "src/idle", 1)]
+        folder.refused.add("src/idle/alone.py")
+        page = project.lookup("docs/note.md")
+        assert (_found(page, "document"), page.withheld) == ([], 1)
+
+
+@pytest.mark.parametrize("unsaved", [False, True])
+def test_freshness_a_file_that_another_row_found_refused_is_named_by_none(shop: tuple[Folder, ProjectMap], unsaved: bool) -> None:
+    folder, _project = shop
+    one, two = "src/idle/one.py", "src/idle/two.py"
+    _write(folder.root, {one: "from idle.two import x\n", two: "from idle.one import y\n"})
+    with _map(folder) as project:
+        assert _found(project.lookup(one), "imports") == [(one, two, 1), (two, one, 1)]
+        folder.refused.add(two)
+        folder.open_files = {two} if unsaved else set()
+        page = project.lookup(one)
+        assert _found(page, "imports") == [] and two not in page.text and page.withheld >= 2
+
+
+def test_freshness_no_commit_is_said_to_be_missing_once_the_head_moved(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    _write(folder.root, {"src/new.py": "x = 1\n"})
+    with _map(folder) as project:
+        assert "commits" in project.lookup("src/new.py").nothing
+        _commit(folder.root, "Add it")
+        page = project.lookup("src/new.py")
+        assert "commits" not in page.nothing and "No commit that changed" not in page.text and "HEAD has moved" in page.text
+
+
+# --- what is not there ----------------------------------------------------------------------------------------------------------------
+
+
+def test_nothing_is_said_to_be_missing_where_a_file_of_its_language_was_not_read(tmp_path: Path) -> None:
+    files = {
+        "src/one.py": "x = 1\n",
+        "src/two.py": "y = 1\n",
+        f"{J}/a/Fine.java": "package com.acme.a;\nclass Fine { }\n",
+        "docs/n.md": "# Notes\n",
+    }
+    everything = {"imports", "imported by", "tests", "documents", "decisions"}
+    with _plain(tmp_path, files, file=200) as project:
+        assert set(project.lookup("src/one.py").nothing) == everything
+        _write(tmp_path, {"src/large.py": "import one\n" + "z = 1\n" * 100})
+        project.request_refresh()
+        assert project.wait(30)
+        page = project.lookup("src/one.py")
+        assert set(page.nothing) == {"documents", "decisions"} and "larger than 200 bytes not read" in page.text
+        assert set(project.lookup(f"{J}/a/Fine.java").nothing) == everything  # no Java file is missing
+        (tmp_path / "src/large.py").unlink()
+        (tmp_path / "docs/blob.md").write_bytes(b"\0")  # listed, and refused for what it holds
+        project.request_refresh()
+        assert project.wait(30)
+        assert set(project.lookup("src/one.py").nothing) == everything - {"documents", "decisions"}
+
+
+def test_an_absence_that_leaves_some_of_it_out_is_printed_and_not_counted(tmp_path: Path) -> None:
+    files = {
+        "src/one/a.py": "x = 1\n",
+        "src/one/test_a.py": "import sys\n",
+        f"{J}/a/Fine.java": "package com.acme.a;\nclass Fine { Other o; }\n",
+        f"{J}/a/Other.java": "package com.acme.a;\nclass Other { }\n",
+    }
+    with _plain(tmp_path, files) as project:
+        page = project.lookup("src/one")
+        assert "No import of a file outside it was found in src/one, tests aside." in page.text and "relies on" not in page.nothing
+        page = project.lookup(f"{J}/a/Fine.java")  # to use a type of its own package is to use it, though nothing is imported
+        assert f"No import of a project file was found in {J}/a/Fine.java." in page.text and "imports" not in page.nothing
+        assert "imported by" in page.nothing
+        page = project.lookup(f"{J}/a/Other.java")
+        assert f"No import of {J}/a/Other.java was found outside tests" in page.text and "imported by" not in page.nothing
+        assert "imports" in page.nothing
+
+
+def test_a_use_that_needs_no_import_leaves_an_absence_uncounted(tmp_path: Path) -> None:
+    extra = "extra/src/main/java/com/acme"
+    files = {
+        f"{J}/a/Fine.java": "package com.acme.a;\nclass Fine { Twin t; }\n",  # which of the two is not known
+        f"{extra}/a/One.java": "package com.acme.a;\nclass One { }\nclass Twin { }\n",
+        f"{extra}/a/Two.java": "package com.acme.a;\nclass Two { }\nclass Twin { }\n",
+        f"{J}/b/Use.java": "package com.acme.b;\nclass Use { Far f; }\n",
+        f"{extra}/b/Far.java": "package com.acme.b;\nclass Far { }\n",
+    }
+    with _plain(tmp_path, files) as project:
+        for target, label, said in (
+            (f"{J}/a/Fine.java", "imports", "No import of a project file was found in "),
+            (f"{extra}/a/One.java", "imported by", f"No import of {extra}/a/One.java was found outside tests"),
+            (f"{J}/a", "relies on", "No import of a file outside it was found in "),
+            (f"{extra}/a", "used by", "No import of a file in "),
+            (f"{J}/b", "relies on", "No import of a file outside it was found in "),
+            (f"{extra}/b", "used by", "No import of a file in "),
+        ):
+            page = project.lookup(target)
+            assert said in page.text and label not in page.nothing, target
+
+
+def test_a_record_without_a_status_or_a_delivery_is_not_said_to_have_none(tmp_path: Path) -> None:
+    files = {"src/a.py": "x = 1\n", "docs/ADR-007-a.md": "# ADR-007: A\n\nWe keep `src/a.py`.\n"}
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _write(tmp_path, files)
+    _commit(tmp_path, "All of it")
+    with _map(Folder(tmp_path)) as project:
+        page = project.lookup("src/a.py")
+        assert [(row.kind, row.source, row.words) for row in page.rows if row.source == "ADR-007"] == [("decision", "ADR-007", "")]
+        assert "ADR-007 names src/a.py at docs/ADR-007-a.md:3." in page.text and "status" not in page.text
+        page = project.lookup("docs/ADR-007-a.md")
+        assert "ADR-007: implementation not verified" in page.text
+        assert set(page.nothing) >= {"status", "replaces"} and "delivery" not in page.nothing
+
+
+def test_a_row_holds_the_words_that_its_page_prints(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    long = "Change " + "one thing and " * 30 + "then #99"
+    _write(folder.root, {"src/idle/alone.py": "x = 2\n"})
+    _commit(folder.root, long)
+    with _map(folder) as project:
+        page = project.lookup("src/idle/alone.py")
+        [words] = [row.words for row in page.rows if row.kind == "commit" and row.words.startswith("Change")]
+        assert words in page.text and words.endswith("…") and "#99" not in words
+
+
+# --- how far the map has come ---------------------------------------------------------------------------------------------------------
+
+
+def test_the_map_tells_how_far_it_has_come(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, _project = shop
+    with closing(ProjectMap(folder, limits=PATIENT)) as project:
+        assert project.progress() is None
+        entered, go, seen = threading.Event(), threading.Event(), []
+        real = project._start_history
+
+        def slow(head: str) -> Callable[[], Any]:
+            result = real(head)
+
+            def wait() -> Any:
+                entered.set()
+                go.wait(10)
+                return result()
+
+            return wait
+
+        project._start_history = slow  # type: ignore[method-assign]
+        project.request_refresh()
+        assert entered.wait(30)
+        seen.append(project.progress())
+        go.set()
+        assert project.wait(30)
+        seen.append(project.progress())
+        first, last = seen
+        assert first is not None and (first.commits, first.ended) == (0, "")
+        assert last is not None and last.at == first.at and (last.commits, last.reach, last.ended) == (2, "all 2 commits", "whole")
+        assert last.oldest == _git(folder.root, "log", "-1", "--format=%cs", "HEAD~1")
+
+
+def test_the_map_gives_the_day_of_its_oldest_commit(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, _project = shop
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2031-05-06T12:00:00Z")
+    _write(folder.root, {"src/idle/new.py": "x = 1\n"})
+    _commit(folder.root, "Years later")
+    with _map(folder) as project:
+        said = project.progress()
+        assert said is not None and said.commits == 3 and said.oldest < "2031"
+
+
+def _broken_log(monkeypatch: pytest.MonkeyPatch, ended: str, cut: bytes) -> None:
+    real = ProjectMap._git
+
+    def run(project: ProjectMap, seconds: float, most: int, *args: str) -> tuple[bytes, str]:
+        data, said = real(project, seconds, most, *args)
+        return (data[: data.index(cut)], ended) if args[0] == "log" else (data, said)
+
+    monkeypatch.setattr(ProjectMap, "_git", run)
+
+
+def test_a_history_read_that_failed_is_not_taken_for_a_short_one(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git may fail after it has listed some commits. Those stand; what is missing below them is not known."""
+    folder, _project = shop
+    _write(folder.root, {"src/idle/new.py": "x = 1\n"})
+    _commit(folder.root, "A new one")
+    listings = {}
+    for ended in ("failed", "stopped"):
+        with monkeypatch.context() as patched:
+            _broken_log(patched, ended, b"docs/decisions/README.md")
+            with _map(folder) as project:
+                said = project.progress()
+                assert said is not None and (said.commits, said.ended) == (2, ended)
+                listings[ended] = project.lookup("src/idle/alone.py")
+                scans = project.scans
+                project.request_refresh()
+                assert project.wait(30) and project.scans == scans + 1
+        with _map(folder) as project:
+            assert project.progress().ended == "whole"  # type: ignore[union-attr]
+    assert "Git failed there, so older ones are not known" in listings["failed"].text and "commits" not in listings["failed"].nothing
+    assert "older ones were not read" in listings["stopped"].text and "commits" in listings["stopped"].nothing
+
+
+def test_a_failed_history_is_read_again_and_one_that_met_a_limit_is_kept(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, _project = shop
+    for ended, reads in (("failed", 2), ("stopped", 1)):
+        with monkeypatch.context() as patched:
+            _broken_log(patched, ended, b"docs/decisions/README.md")
+            with _map(folder) as project:
+                started, real = [1], project._start_history
+                project._start_history = lambda head, started=started, real=real: started.append(1) or real(head)  # type: ignore[method-assign]
+                project.request_refresh()
+                assert project.wait(30) and len(started) == reads, ended
+
+
+def test_a_history_is_not_whole_when_git_cannot_say_whether_the_clone_is(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, _project = shop
+    real = ProjectMap._git
+
+    def run(project: ProjectMap, seconds: float, most: int, *args: str) -> tuple[bytes, str]:
+        return (b"", "failed") if "--is-shallow-repository" in args else real(project, seconds, most, *args)
+
+    monkeypatch.setattr(ProjectMap, "_git", run)
+    with _map(folder) as project:
+        assert project.progress().ended == "failed"  # type: ignore[union-attr]
+
+
+def test_git_tells_a_limit_from_a_failure(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, project = shop
+    assert project._git(30.0, 1000, "rev-parse", "HEAD") == (f"{folder.head()}\n".encode(), "whole")
+    assert project._git(30.0, 5, "rev-parse", "HEAD") == (folder.head()[:5].encode(), "stopped")
+    assert project._git(30.0, 1000, "rev-parse", "--verify", "--quiet", "nowhere")[1] == "failed"
+    slow = [sys.executable, "-c", "import time; time.sleep(30)"]
+    monkeypatch.setattr(project_map, "git_command", lambda _folder, *_args: slow)
+    assert project._git(0.2, 1000, "log") == (b"", "stopped")
+
+
 # --- limits ------------------------------------------------------------------------------------------------------------------------
 
 
@@ -1278,7 +1793,7 @@ def test_a_scan_reads_files_side_by_side(tmp_path: Path) -> None:
     project.request_refresh()
     assert project.wait(30)
     folder.slow = lambda _path: None
-    assert "module one1" in project.lookup("src/one1.py").text
+    assert "the module one1." in project.lookup("src/one1.py").text
     project.close()
 
 
@@ -1419,8 +1934,95 @@ def test_map_limits_a_page_whose_own_file_was_not_checked_in_time_says_only_that
     folder.slow = lambda path: released.wait(5) if path == "docs/decisions/ADR-001-orders.md" else None
     page = project.lookup("docs/decisions/ADR-001-orders.md")
     released.set()
-    assert (page.state, page.late, page.rows, page.nothing) == ("ready", True, (), ())
+    assert (page.state, page.late, page.rows, page.nothing) == ("late", True, (), ())
     assert page.text == "docs/decisions/ADR-001-orders.md could not be checked in time. Try again."
+
+
+def test_map_limits_a_page_whose_own_check_ended_too_late_is_not_called_unknown(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _folder, project = shop
+    real, seen = project_map._result, []
+
+    def first_is_late(future: Future[object], deadline: float) -> object:
+        seen.append(future)
+        return real(future, deadline) if len(seen) > 1 else None
+
+    monkeypatch.setattr(project_map, "_result", first_is_late)
+    assert project.lookup("src/shop/cart.py").state == "late"
+
+
+def test_map_limits_what_was_not_looked_at_in_time_is_not_taken_for_unchanged(shop: tuple[Folder, ProjectMap]) -> None:
+    _folder, project = shop
+    folders, now = list(project._map.folders.items()), time.perf_counter()  # type: ignore[union-attr]
+    done, late = project_map._new(folders, now + 60), project_map._new(folders, now - 1)
+    assert (done.whole, late.whole) == (True, False)
+    assert [project_map._merged(parts).whole for parts in ([done, done], [done, late], [done, None])] == [True, False, False]
+
+
+def test_map_limits_a_folder_that_may_not_be_listed_any_more_was_not_looked_at(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, project = shop
+    folders, soon = list(project._map.folders.items()), time.perf_counter() + 60  # type: ignore[union-attr]
+    shutil.rmtree(folder.root / "src/idle")
+    assert project_map._new(folders, soon).whole  # nothing came to a folder that is gone
+    _write(folder.root, {"src/idle": "a file now\n"})
+    assert project_map._new(folders, soon).whole
+    _write(folder.root, {"src/web/new.py": "x = 1\n"})
+
+    def shut(_path: object) -> object:
+        raise PermissionError
+
+    monkeypatch.setattr(project_map.os, "scandir", shut)
+    assert not project_map._new(folders, soon).whole
+
+
+def test_map_limits_a_lookup_that_missed_some_folders_says_no_more_than_it_knows(
+    modules: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, _project = modules
+    new, plain = "kit/new.py", "notes.txt"
+    _write(folder.root, {new: "from kit.tool import x\n", plain: "x\n"})
+    with _map(folder) as project:
+        assert _found(project.lookup(new), "imports") == [(new, "kit/tool.py", 1)]
+        real = project_map._new
+        monkeypatch.setattr(project_map, "_new", lambda folders, deadline: real(folders, deadline)._replace(whole=False))
+        assert project.lookup("kit/tool.py").state == "late"  # it has rows, and none that is sure
+        assert project.lookup("svc").state == "late"
+        for target in (new, plain):  # what Git says needs no folder
+            page = project.lookup(target)
+            assert (page.state, page.late, page.rows, page.nothing, page.withheld) == ("ready", True, (), ("commits",), 0)
+        _write(folder.root, {"svc/tool.py": "x = 1\n", "svc/src/pom.xml": "<project/>"})
+        assert project.lookup(new).withheld == 1  # another file has the name now, and no folder that was missed can undo that
+        assert project.lookup("svc").state == "changed"
+
+
+def test_map_limits_a_row_whose_package_was_not_checked_in_time_makes_the_page_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _plain(tmp_path, PEERS) as project:
+        assert _found(project.lookup(f"{J}/a/Pen.java"), "names")
+        monkeypatch.setattr(project_map, "_peers", lambda *_args: None)
+        page = project.lookup(f"{J}/a/Pen.java")
+        assert page.late and page.rows and not _found(page, "names") and "not checked in time" in page.text
+
+
+def test_map_limits_a_late_page_keeps_the_rows_that_were_checked(shop: tuple[Folder, ProjectMap]) -> None:
+    folder, project = shop
+    folder.open_files = {"src/shop/cart.py"}
+    folder.head = lambda: None  # type: ignore[assignment,method-assign,return-value]
+    page = project.lookup("src/shop/cart.py")
+    assert (page.state, page.late, page.nothing) == ("ready", True, ()) and _found(page, "imports")
+
+
+def test_map_limits_a_row_counts_every_file_it_looks_for(tmp_path: Path) -> None:
+    """A module's row looks for the file it names and for the build file that makes it another module's."""
+    files = {name: "x = 1\n" for n in range(4) for name in (f"lib{n}/m{n}.py", f"lib{n}/pom.xml")}
+    imports = "".join(f"import lib{n}.m{n}\n" for n in range(4))
+    with _plain(tmp_path, {**files, "svc/pom.xml": "<project/>", "svc/a.py": imports}, nodes=7) as project:
+        page = project.lookup("svc")
+        assert _found(page, "relies on") == [("svc", f"lib{n}", n + 1) for n in range(3)] and page.omitted == 1
 
 
 def test_map_limits_a_lookup_keeps_time_to_write_its_page(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1574,7 +2176,7 @@ def test_map_limits_a_lookup_opens_names_and_prints_no_more_than_it_may(
             page = project.lookup(target)
             assert page.rows and "New files" in page.text and "what it says itself" in page.text
             assert len(page.text.encode()) <= size
-            assert page.omitted + len(page.rows) == 7
+            assert page.omitted + len(page.rows) == 8
 
 
 def test_a_lookup_before_the_first_scan_says_so(shop: tuple[Folder, ProjectMap]) -> None:
@@ -1665,7 +2267,9 @@ def test_files_that_could_not_be_read_are_counted(shop: tuple[Folder, ProjectMap
     assert project.wait(30)
     page = project.lookup("src/idle/alone.py")
     assert "2 files could not be read" in page.text
-    assert "in the project's 7 Python files" in page.text  # what was found missing is said of the files that were read
+    assert "of 7 Python files, 5 Markdown files; 2 files could not be read" in page.text
+    assert not {"imports", "imported by", "tests"} & set(page.nothing) and "was found outside tests" not in page.text
+    assert {"documents", "decisions"} <= set(page.nothing)  # every document was read
     project.close()
 
 
@@ -1730,11 +2334,10 @@ def test_every_row_a_page_shows_counts_as_shown_in_the_free_comparison(shop: tup
     for target in (*SHOP, "src/shop", "src/web", "docs/decisions"):
         page = project.lookup(target)
         for row in page.rows:
-            if target in {"src/shop", "src/web"} and row.kind in {"test imports", "test names", "document"}:
-                continue  # a folder's page names its own files from that folder, and no question asks for a file there
             for relation, start, end in _facts(row):
                 fact = Fact(relation, start, end, "from", (), (), "", ())
-                assert shown(fact, [Call("RELATED", target, page.text)], ""), (target, row)
+                assert shown(fact, [Call("RELATED", target, page.text, page)], ""), (target, row)
+                assert all(name in page.text for name in (start, end)), (target, row)
                 seen.add(relation)
     assert seen >= {"imports", "tests", "depends", "names", "commit", "member", "status", "replaces", "refers"}
 
@@ -1754,7 +2357,7 @@ def test_every_absence_a_page_states_counts_as_shown_in_the_free_comparison(shop
         "commits": ("history", "commit"),
     }
     folder_ = {"relies on": ("relies-on", "depends"), "used by": ("used-by", "depends"), "tests": ("used-by", "tests")}
-    record = {label: ("history", label) for label in ("status", "replaces")} | {"commits that name it": ("history", "refers")}
+    record = {label: ("history", label) for label in ("status", "replaces")}
     seen = set()
     for target, asks, name in (
         ("src/idle/alone.py", file, "src/idle/alone.py"),
@@ -1768,9 +2371,13 @@ def test_every_absence_a_page_states_counts_as_shown_in_the_free_comparison(shop
             side, relation = asks[label]
             end = f"{name} {side}" if asks is folder_ else name
             fact = Fact("none", relation, end, "", (), (), "", ())
-            assert shown(fact, [Call("RELATED", target, page.text)], "", side), (target, label)
+            assert shown(fact, [Call("RELATED", target, page.text, page)], "", side), (target, label)
             seen.add((target.endswith(".java") or "/java/" in target, label))
     assert {label for _java, label in seen} == file.keys() | folder_.keys() | record.keys() and (True, "tests") in seen
+
+
+def _folder(path: str) -> str:
+    return path.rpartition("/")[0]
 
 
 def _facts(row: Row) -> list[tuple[str, str, str]]:
@@ -1778,7 +2385,7 @@ def _facts(row: Row) -> list[tuple[str, str, str]]:
         case "imports" | "names":
             return [("names" if row.source.endswith(".md") else "imports", row.source, row.target)]
         case "test imports" | "test names":
-            return [("tests", row.source, row.target)]
+            return [("tests" if "." in row.target else "depends", row.source if "." in row.target else _folder(row.source), row.target)]
         case "relies on" | "used by":
             return [("depends", row.source, row.target)]
         case "document":

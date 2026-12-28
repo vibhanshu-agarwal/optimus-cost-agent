@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from context_engine.project_map import LIMITS, Page, ProjectMap, Row
+from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row
 from tests.unit.tools.test_plan12_memory_m7_evaluate import Bench, Index, root, small_scale  # noqa: F401 - the last two are fixtures
 from tests.unit.tools.test_plan12_memory_m7_map import _committed, _git
 from tools.plan12_memory import m7_evaluate, m7_map, m7_map_free
@@ -64,6 +64,9 @@ class Two(Bench):
     def store(self) -> dict[str, Any]:
         return {"maxmemory_mb": self.size}
 
+    def since(self, _repo: str) -> str | None:
+        return None  # the questions may ask about any change
+
 
 @pytest.fixture
 def stack(root: Path) -> Two:  # noqa: F811 - the fixture itself
@@ -92,7 +95,7 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
         "free": str(tmp_path / "free.json"),
         "keys": entries,
         "plan_sha256": plan,
-        "sources": {repo: {"revision": "git:0"} for repo in m7_map_free.REPOSITORIES},
+        "sources": {repo: {"revision": "git:0", "since": None} for repo in m7_map_free.REPOSITORIES},
         "scale": {"root": "hadoop", "revision": "git:0"},
         "stack": {"container": "p1223-index", "volume": "p1223-data", "port": 1, "maxmemory_mb": 4096},
         "frozen": fixed,
@@ -158,6 +161,22 @@ def test_both_arms_get_one_pack_and_the_map_shows_who_imports_a_file(manifest: P
     assert result["pages"] == {"questions": 3, "asked": 3, "ready": 3, "late": 0, "with rows left out": 0, "all results kept": 3}
     assert result["gain by relation"] == {"imports": {"facts": 3, "shown today": 0, "shown with the map": 3, "gain": 1.0}}
     assert result["gain without none, member and commit"] == 1.0
+    assert result["where both arms kept the same shared results"] == {"questions": 3, "gain": 1.0}
+    assert all(row[arm]["shared results kept"] == ["SEARCH", "OUTLINE", "LIST"] for row in result["rows"] for arm in ("today", "map"))
+
+
+def test_the_gain_is_told_apart_where_a_long_page_pushed_out_what_both_arms_had(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = m7_map_free._kept
+
+    def kept(calls: Sequence[Call]) -> tuple[tuple[Call, ...], int]:
+        some, size = real(calls)
+        return (some[1:] if calls[-1].tool == "RELATED" and CART in calls[0].argument and "0." in calls[0].argument else some), size
+
+    monkeypatch.setattr(m7_map_free, "_kept", kept)
+    assert _run(manifest, "--practice") in (0, 1)
+    result = _attempts(manifest)[0]["result"]
+    assert result["rows"][1]["map"]["shared results kept"] == ["OUTLINE", "LIST"]
+    assert result["where both arms kept the same shared results"] == {"questions": 2, "gain": 1.0}
 
 
 def test_a_row_that_is_not_sound_is_told_without_saying_what_it_is_about(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -206,14 +225,50 @@ def test_a_run_that_would_leave_out_the_added_entries_does_not_start(manifest: P
         _run(manifest, "--practice")
 
 
+@pytest.mark.parametrize(
+    ("told", "says"),
+    [
+        (None, "the map of optimus was not built"),
+        (Progress("1", 9, "", "2020-01-01", "failed"), "the history of optimus does not reach"),
+        (Progress("1", 9, "", "2020-01-01", ""), "the history of optimus does not reach"),
+        (
+            Progress("1", 9, "", "2020-01-01", "stopped"),
+            "the history of optimus does not reach",
+        ),  # its questions reach back to the first commit
+        (Progress("1", 9, "", "2022-03-01", "stopped"), "the history of optimus does not reach"),
+        (Progress("1", 0, "", "", "whole"), "the history of optimus does not reach"),
+        (Progress("1", 9, "", "2020-01-01", "whole"), ""),
+    ],
+)
+def test_a_map_whose_history_ends_before_the_questions_do_answers_none(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch, told: Progress | None, says: str
+) -> None:
+    monkeypatch.setattr(ProjectMap, "progress", lambda _project: told)
+    if says:
+        with pytest.raises(RuntimeError, match=says):
+            _run(manifest, "--practice")
+    else:
+        assert _run(manifest, "--practice") == 0
+
+
+@pytest.mark.parametrize(
+    ("oldest", "ended", "enough"), [("2022-02-12", "stopped", True), ("2022-02-13", "stopped", False), ("2022-02-13", "whole", True)]
+)
+def test_a_limited_history_is_enough_where_the_questions_go_no_further_back(oldest: str, ended: str, enough: bool) -> None:
+    assert m7_map_free._reaches(Progress("1", 9, "", oldest, ended), "2022-02-12") is enough
+    assert not m7_map_free._reaches(Progress("1", 9, "", oldest, "failed"), "2022-02-12")
+
+
 def test_a_same_package_candidate_can_be_left_out_of_the_count() -> None:
-    page = (
-        "A.java names, as same-package candidates, B.java\nA.java imports C.java\nB.java is named, as a same-package candidate, by A.java\n"
-        "Files of p are imported by the tests q/T.java:1 (A.java)\n"
-        "Files of p are named, as same-package candidates, by the tests p/TestA.java:2 (A.java)"
-    )
-    [call] = m7_map_free._strict([Call("RELATED", "A.java", page)])
-    assert call.text == "A.java imports C.java\nFiles of p are imported by the tests q/T.java:1 (A.java)"
+    kinds = ("names", "imports", "test names", "test imports", "document")
+    page = Page("ready", "text", tuple(Row(kind, "A.java", "B.java") for kind in kinds), ("tests",))
+    search = Call("SEARCH", "x", "d.md:1-1 A.java names, as same-package candidates, B.java")
+    others, related = m7_map_free._strict([search, Call("RELATED", "A.java", "text", page)])
+    assert others == search and related.page is not None
+    assert [row.kind for row in related.page.rows] == ["imports", "test imports", "document"] and related.page.nothing == ("tests",)
+
+
+INIT = "src/shop/__init__.py"
 
 
 @pytest.mark.parametrize(
@@ -222,36 +277,106 @@ def test_a_same_package_candidate_can_be_left_out_of_the_count() -> None:
         (Row("imports", CART, PRICING, CART, 1), []),
         (Row("imports", CART, REPORT, CART, 1), ["stale: a imports row"]),  # the line names another file
         (Row("imports", CART, PRICING, CART, 99), ["stale: a imports row"]),
+        (Row("imports", CART, PRICING, CART, 1, also=(".env",)), ["denied: a imports row"]),  # each file it rests on may be read
+        (Row("imports", CART, PRICING, CART, 1, also=("src/shop/gone.py",)), ["denied: a imports row"]),
         (Row("relies on", "src/shop", "src/other", CART, 1, PRICING), []),  # the line names the file; the row stands for its folder
+        (Row("used by", "src/shop", "src/other", CART, 1, ".env"), ["denied: a used by row", "stale: a used by row"]),
+        (Row("test imports", CART, "src/shop", CART, 1, PRICING), []),
         (Row("imports", MANY, REPORT, MANY, 1), []),  # the statement goes on below the line it starts on
         (Row("imports", MANY, PRICING, MANY, 1), ["stale: a imports row"]),  # but not into the next one
-        (Row("imports", NEAR, "src/shop/__init__.py", NEAR, 1), []),  # its own package, which such a line never names
+        (Row("imports", NEAR, INIT, NEAR, 1), []),  # its own package, which such a line never names
         (Row("names", ".env", CART, ".env", 1), ["denied: a names row"]),
+        (Row("document", NOTE, "src/shop", NOTE, 3), []),  # a folder with files that may be named
+        (Row("document", NOTE, "src/none", NOTE, 3), ["denied: a document row", "stale: a document row"]),
         (Row("status", "ADR-001", CART, NOTE, 1, "Accepted (2026-01-02)"), []),  # as the page reads: a link is its words
+        (Row("status", "ADR-001", CART, NOTE, 1, "Accep…"), []),  # cut on the page
         (Row("status", "ADR-001", CART, NOTE, 1, "Rejected"), ["stale: a status row"]),
+        (Row("status", "ADR-001", CART, NOTE, 1, "Accepted", (NOTE, ".env")), ["denied: a status row"]),
+        (Row("decision", "ADR-001", CART, NOTE, also=(NOTE, CART)), []),
         (Row("mentions", NOTE, "log.md", NOTE, 1), []),  # what a link leads to
         (Row("mentions", NOTE, "#12", NOTE, 2), []),  # a control character ends no line
-        (Row("status", "ADR-001", CART, NOTE), []),  # the record itself, with no line to quote
-        (Row("commit", "0" * 40, CART), ["wrong scope: a commit that is not in this history"]),
+        (Row("replaces", "ADR-002", "ADR-001", NOTE, 4, "ADR-002 replaces ADR-001"), []),
+        (Row("unclear", "ADR-001", NOTE, NOTE, 4), []),
+        (Row("replaces", "ADR-003", "ADR-001", NOTE, 6, "ADR-003 wholly replaces ADR-001"), []),  # a sentence goes on below its line
+        (Row("replaces", "ADR-003", "ADR-001", NOTE, 6, "replaces ADR-001"), ["stale: a replaces row"]),  # but must begin on it
+        (Row("replaces", "ADR-003", "ADR-001", NOTE, 7, "Later it stands"), ["stale: a replaces row"]),  # and end in its paragraph
+        (Row("unclear", "ADR-001", NOTE, NOTE, 6), []),
+        (Row("unclear", "ADR-001", NOTE, NOTE, 9), ["stale: a unclear row"]),
+        (Row("mentions", NOTE, "ADR-001", NOTE, 6), ["stale: a mentions row"]),  # it stands on the next line
         (Row("member", "src/shop", CART), []),
         (Row("member", "src/shop", "src/shop/logo.png"), []),  # admitted, though it is no text
         (Row("member", ".", ".env"), ["denied: a member row"]),
+        (Row("module", CART, "shop.cart", also=(INIT,)), []),
+        (Row("module", CART, "shop.other", also=(INIT,)), ["stale: a module row"]),
+        (Row("module", CART, "shop.cart", also=("src/__init__.py",)), ["denied: a module row"]),
+        (Row("Python package", "src/shop", INIT, also=(INIT,)), []),
+        (Row("Python package", "src", INIT, also=(INIT,)), ["stale: a Python package row"]),
+        (Row("package", "svc/in", "k", "svc/in/A.java", 1), []),
+        (Row("package", "svc/in", "j", "svc/in/A.java", 1), ["stale: a package row"]),
+        (Row("build", "svc/in/A.java", "svc/in/pom.xml", also=("svc/in/pom.xml",)), []),
+        (Row("build", "svc/in/A.java", "svc/pom.xml", also=("svc/pom.xml",)), ["stale: a build row"]),  # there is a nearer one
+        (Row("build", "svc", "svc/pom.xml", also=("svc/pom.xml",)), []),
+        (Row("", CART, CART), ["unknown: a row of no kind that is checked"]),
     ],
 )
 def test_each_row_of_a_page_is_checked_on_the_disk(stack: Two, row: Row, says: list[str]) -> None:
-    (stack.root / ".env").write_text("SECRET=1\n", encoding="utf-8")
-    (stack.root / NOTE).write_text("Status: **Accepted** ([`2026-01-02`](log.md))\x1c.\nSee #12.\n", encoding="utf-8")
-    (stack.root / MANY).write_text("from shop import (\n    cart,\n    report,\n)\nimport shop.pricing\n", encoding="utf-8")
-    (stack.root / NEAR).write_text("from . import cart\n", encoding="utf-8")
+    for path, text in {
+        ".env": "SECRET=1\n",
+        NOTE: "Status: **Accepted** ([`2026-01-02`](log.md))\x1c.\nSee #12.\nAll of `src/shop/`.\nADR-002 replaces ADR-001.\n"
+        "\nADR-003 wholly\nreplaces ADR-001. Later\n\nit stands.\n",
+        MANY: "from shop import (\n    cart,\n    report,\n)\nimport shop.pricing\n",
+        NEAR: "from . import cart\n",
+        INIT: "",
+        "svc/pom.xml": "<project/>",
+        "svc/in/pom.xml": "<project/>",
+        "svc/in/A.java": "package k;\n",
+    }.items():
+        (stack.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (stack.root / path).write_text(text, encoding="utf-8")
     (stack.root / "src/shop/logo.png").write_bytes(b"\0\0")
     assert m7_map_free.Rows(stack.root).wrong([], Page("ready", "", (row,))) == says
 
 
-def test_a_commit_of_the_history_is_sound_and_a_quote_from_a_denied_file_is_not(stack: Two) -> None:
+def test_a_commit_row_is_held_against_what_git_says_the_commit_changed(stack: Two) -> None:
+    base, first = stack.root, _git(stack.root, "rev-parse", "HEAD")
+    (base / "src/shop/.env").write_text("SECRET=1\n", encoding="utf-8")
+    (base / NOTE).write_text("# A decision\n", encoding="utf-8")
+    (base / CART).write_text("x = 1\n", encoding="utf-8")
+    (base / "src/shop/gone.py").write_text("x = 1\n", encoding="utf-8")
+    (base / "src/shop/deep").write_text("x\n", encoding="utf-8")
+    _git(base, "add", "-A", "-f")
+    _git(base, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Pay as ADR-001 says")
+    second = _git(base, "rev-parse", "HEAD")
+    (base / "src/shop/gone.py").unlink()
+    (base / "src/shop/deep").unlink()
+    (base / "src/shop/deep").mkdir()
+    away, no_change = "wrong scope: a commit that is not in this history", "wrong scope: a commit that did not change it"
+
+    def wrong(*parts: Any, **more: Any) -> list[str]:
+        return m7_map_free.Rows(base).wrong([], Page("ready", "", (Row(*parts, **more),)))
+
+    assert wrong("commit", first, CART) == wrong("commit", second, CART) == []
+    assert wrong("commit", "0" * 40, CART) == [away]
+    assert wrong("commit", second, PRICING) == [no_change]
+    assert wrong("commit", second, "src/shop", also=(CART,)) == wrong("commit", second, "src/shop", also=("src/shop/gone.py",)) == []
+    assert wrong("commit", second, "src/shop", also=(PRICING,)) == [no_change]
+    assert wrong("commit", second, "src/shop", also=(NOTE,)) == [no_change]  # another folder's file
+    assert wrong("commit", second, "src/shop", also=("src/shop/.env",)) == ["denied: a commit row"]
+    assert wrong("commit", second, "src/shop", also=("src/shop/deep",)) == ["denied: a commit row"]  # it is there, and no file
+    assert wrong("commit", second, "ADR-001") == [] and wrong("commit", second, "ADR-002") == [no_change]
+    tie = {"also": (NOTE, CART), "commit": second}
+    assert wrong("decision", "ADR-001", CART, NOTE, **tie) == [] and wrong("decision", "ADR-002", CART, NOTE, **tie) == [no_change]
+    assert wrong("decision", "ADR-001", CART, NOTE, also=(NOTE, CART), commit=first) == [no_change]  # its subject names no decision
+    assert wrong("decision", "ADR-001", PRICING, NOTE, also=(NOTE, PRICING), commit=second) == [no_change]  # it did not change that file
+    assert wrong("delivered", "ADR-001", "0" * 40, NOTE, 1, "A decision") == [away]
+
+
+def test_a_quote_from_a_file_that_may_not_be_read_is_not_sound(stack: Two) -> None:
     (stack.root / ".env").write_text("SECRET=1\n", encoding="utf-8")
     rows = m7_map_free.Rows(stack.root)
-    assert rows.wrong([], Page("ready", "", (Row("commit", _git(stack.root, "rev-parse", "HEAD"), CART),))) == []
     assert rows.wrong([Call("SEARCH", '"SECRET"', ".env:1: SECRET=1")], None) == ["denied: a row of SEARCH"]
+    listing = "Scope: . as the file policy admits it, 2 entries. Excluded files are not shown.\nsrc/ (3 files)\n.env"
+    assert rows.wrong([Call("LIST", ".", listing)], None) == ["denied: a row of LIST"]
 
 
 # --- the command and the opening ---------------------------------------------------------------------------------------------
@@ -359,6 +484,7 @@ def _foreign(_monkeypatch: pytest.MonkeyPatch, stack: Two) -> None:
         (_page(late=True), "cannot be compared: 3 late"),
         (_page(withheld=1), "cannot be compared: 3 with rows left out"),
         (_page(state="unknown"), "cannot be compared: 0 of 3 ready"),
+        (_page(state="late", late=True), "cannot be compared: 0 of 3 ready, 3 late"),
         (_no_seed("Question"), "cannot be compared: no question of optimus asked the map, no question of hadoop asked the map"),
         (_no_seed("Question 1."), "cannot be compared: no question of hadoop asked the map"),
         (_calls_out, "tried to reach another machine"),

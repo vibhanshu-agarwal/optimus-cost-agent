@@ -27,7 +27,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from context_engine.code_index import parse_file
-from context_engine.project_map import LIMITS, Page, ProjectMap, git_command, history_arguments
+from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, git_command, history_arguments
 from optimus.guardrails.file_policy import reachable_path
 from tools.plan12_memory.m5b_measure import _Memory
 from tools.plan12_memory.m7_evaluate import _is_blob as is_blob
@@ -189,7 +189,7 @@ class Schedule:
         self._rounds: Callable[[], int] = lambda: 0
         self._map: ProjectMap | None = None
         self._targets = cycle(corpus.java[:LOOKUPS])
-        self.busy: list[tuple[float, Page]] = []  # lookups while a scan ran
+        self.busy: list[tuple[float, Page, bool]] = []  # lookups beside the scans, and whether one ran and a page came
         self.late: dict[str, list[float]] = {"start": [], "refresh": []}
 
     def lookup(self, target: str) -> tuple[float, Page]:
@@ -198,10 +198,13 @@ class Schedule:
         page = self._map.lookup(target)
         return time.perf_counter() - began, page
 
-    def _look(self) -> tuple[float, Page]:
+    def _look(self) -> Page:
         """The next of the fixed targets, asked for while a scan runs."""
-        self.busy.append(self.lookup(next(self._targets)))
-        return self.busy[-1]
+        assert self._map is not None
+        running = not self._map.wait(0)
+        took, page = self.lookup(next(self._targets))
+        self.busy.append((took, page, running and page.state == "ready"))
+        return page
 
     def _while(self, what: str, work: Callable[[], None]) -> None:
         """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
@@ -225,27 +228,30 @@ class Schedule:
             began = time.perf_counter()
             self._map = ProjectMap(self._workspace)
             self._map.request_refresh()
-            while (page := self._look()[1]).state == "building":
+            said["state"] = "ready"
+            while self._map.progress() is None:
+                if (page := self._look()).state == "unavailable":
+                    said["state"] = page.state
+                    break
                 time.sleep(0.25)
-            said["state"] = page.state
-            said["source_s"] = round(time.perf_counter() - began, 2)
+            said["source_s"] = time.perf_counter() - began
             while not self._map.wait(1.0):
                 self._look()
-            said["history_s"] = round(time.perf_counter() - began, 2)
-            text = self._look()[1].text
-            said["history"] = next((line[line.index("Git history") :] for line in text.splitlines() if "Git history" in line), "")
+            said["history_s"] = time.perf_counter() - began
+            told = self._map.progress() or Progress("")
+            said.update(commits=told.commits, ended=told.ended, history=told.reach)
 
         self._while("start", work)
         return said
 
     def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
-        """One change, from the moment it is on the disk to the first page that shows it."""
+        """One change, from just before it is made to the first page that shows it."""
         said: dict[str, Any] = {"kind": kind, "file": file, "target": target, "lookup_ms": 0.0}
+        began = time.perf_counter()
         shown, gone, back = change(self._corpus, kind, file, target)
 
         def work() -> None:
             assert self._map is not None
-            began = time.perf_counter()
             page = None
             while time.perf_counter() - began < LIMITS.refresh_seconds:
                 self._map.request_refresh()
@@ -254,7 +260,7 @@ class Schedule:
                 took, page = self.lookup(target)
                 said["lookup_ms"] = max(said["lookup_ms"], _ms(took))
                 if _shows(page, shown, target) and not (gone and _shows(page, gone, target)):
-                    said["published_s"] = round(time.perf_counter() - began, 2)
+                    said["published_s"] = time.perf_counter() - began
                     return
             said["not_shown"] = [row[:3] for row in page.rows] if page is not None else []
 
@@ -300,9 +306,10 @@ class Schedule:
         if self._with_map:
             result |= {"starts": starts, "refreshes": refreshes, "warm": warm, "warm_beside_the_stand_in": beside}
             result["busy"] = {
-                "lookups": len(self.busy),
-                "worst_ms": _ms(max(took for took, _page in self.busy)),
-                "states": dict(Counter(page.state for _took, page in self.busy)),
+                "asked": len(self.busy),
+                "lookups": sum(during for _took, _page, during in self.busy),
+                "worst_ms": _ms(max(took for took, _page, _during in self.busy)),
+                "states": dict(Counter(page.state for _took, page, _during in self.busy)),
             }
             assert self._map is not None
             self._map.close()
@@ -314,7 +321,7 @@ class Schedule:
 
 
 def _ms(seconds: float) -> float:
-    return round(1000 * seconds, 1)
+    return 1000 * seconds  # as it was measured: a rounded value could pass a mark that it missed
 
 
 def side(root: Path, repeats: int, *, with_map: bool) -> dict[str, Any]:
@@ -350,7 +357,7 @@ def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Map
     wakes = [*run["wake"].values()]
     lookups = [run[some]["worst_ms"] for some in ("warm", "warm_beside_the_stand_in", "busy")]
     lookups += [one.get("lookup_ms", float("inf")) for one in run["refreshes"]]
-    whole = [one for one in run["starts"] if one["state"] == "ready" and one["history"].startswith("Git history read: ")]
+    whole = [one for one in run["starts"] if one["state"] == "ready" and one["commits"] and one["ended"] in {"whole", "stopped"}]
     marks: dict[str, tuple[float, float]] = {
         "slowest start to source map, s": (max(one["source_s"] for one in run["starts"]), 120.0),
         "slowest history, s": (max(one["history_s"] for one in run["starts"]), 180.0),
@@ -359,7 +366,7 @@ def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Map
         "slowest lookup, ms": (max(lookups), 250.0),
         "wake delay p99, ms": (max(one["p99_ms"] for one in wakes), 50.0),
         "worst wake delay, ms": (max(one["worst_ms"] for one in wakes), 250.0),
-        "memory the map adds, MiB": (round(grown, 1), 384.0),
+        "memory the map adds, MiB": (grown, 384.0),
     }
     gates = {name: {"value": value, "at most": most, "passes": value <= most} for name, (value, most) in marks.items()}
     least = {

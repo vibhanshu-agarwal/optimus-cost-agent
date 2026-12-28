@@ -50,12 +50,15 @@ _SCHEME: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
 _DOTTED: Final = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 _HEADING: Final = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
 _FENCE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_QUOTE: Final = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*>")
+_BLOCK: Final = re.compile(r"\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s)")
 _LINES: Final = re.compile(r"L(\d+)(?:-L?(\d+))?")
 _SPELLED_LINK: Final = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _MENTION: Final = re.compile(
     r"https?://[^\s()<>\"'`|]+/(?:issues|pull|browse)/[\w-]+|(?<![\w&#/.-])#\d{1,7}\b|\bPlan \d+(?:\.\d+)*|(?<![\w/.-])[A-Z][A-Z0-9]+-\d+\b"
 )
 DECISION: Final = re.compile(r"\bADR-\d+\b")
+_COMMENT: Final = re.compile(r"<!--.*?-->")
 _CELL: Final = re.compile(r"(?<!\\)\|")
 _RULE: Final = re.compile(r"\|?(?:\s*:?-+:?\s*\|)+\s*(?::?-+:?\s*)?")
 _STATUS: Final = re.compile(
@@ -64,20 +67,21 @@ _STATUS: Final = re.compile(
 _STOP: Final = re.compile(r"(?<=[.!?])\s+")
 _CLAUSE: Final = re.compile(r"(?<=[.!?;])\s+")
 _DELIVERY: Final = re.compile(r"(ADR-\d+) (?:is|was) (?:implemented|delivered|shipped) (?:at|in) (?:commit )?([0-9a-f]{7,64})[.!]?")
-_REPLACES: Final = re.compile(r"\b(?:supersed|replac)(?:(es|ing)|(ed) by)\b", re.IGNORECASE)
-_DOUBT: Final = re.compile(
-    r"\b(?:not|never|no|nor|neither|cannot|without|will|would|may|might|could|should|shall|if|unless|until)\b|n't\b", re.IGNORECASE
+_REPLACES: Final = re.compile(r"\b(?:supersed|replac)(?:(es|ing)|(ed) by|\w*)\b", re.IGNORECASE)
+# Denied, asked, possible, on a condition, or only reported: such a sentence states no replacement.
+_DOUBT: Final = (
+    r"\b(?:not|never|no|none|nor|neither|cannot|without|hardly|will|would|can|may|might|maybe|could|should|shall|perhaps|possibly|probably|"
+    r"if|unless|until|when(?:ever)?|once\s+\w+|provided|providing|assuming|suppos(?:e|ed|ing)|pending|subject to|contingent|"
+    r"(?:up)?on\s+(?:\w+\s+)?(?:approval|acceptance|agreement)|says?|said|according|examples?|quot(?:es?|ed|ing)"
 )
-_CONDITION: Final = re.compile(
-    r"\b(?:if|unless|until|when(?:ever)?|once\s+\w+|after|provided|providing|assuming|pending|subject to|contingent|"
-    r"(?:up)?on\s+(?:\w+\s+)?(?:approval|acceptance|agreement))\b",
-    re.IGNORECASE,
-)
-_NEXT_CLAUSE: Final = re.compile(r";|,\s+(?:and|but|so|while|which|whose|who|where)\b(?!\s+only\b)", re.IGNORECASE)
+_DOUBT_BEFORE: Final = re.compile(_DOUBT + r"|states?|stated|claims?|claimed)\b|(?:^|[,:(]\s*)after\b|n't\b|\?", re.IGNORECASE)
+_DOUBT_BEHIND: Final = re.compile(_DOUBT + r"|after)\b|n't\b|\?", re.IGNORECASE)
+_NEXT_CLAUSE: Final = re.compile(r";|,\s+(?:and|so|which|whose|who|where)\b(?!\s+only\b)", re.IGNORECASE)
 _HOW_FAR: Final = r"(?:(?:also|only|partly|partially|narrowly|fully|now|wholly|entirely)\s+)*"
-_SUBJECT: Final = re.compile(rf"(ADR-\d+),?\s+(?:which\s+)?{_HOW_FAR}$", re.IGNORECASE)
-_OWNED: Final = re.compile(rf"(ADR-\d+)(?:'s\s[^,]*?)?\s+(?:is|are|was|were|has been|have been)\s+{_HOW_FAR}$", re.IGNORECASE)
-_UNSAID: Final = re.compile(rf"(?:^|[,:(]\s*|\band\s+){_HOW_FAR}$", re.IGNORECASE)
+_OPENS: Final = r"(?:^|[,:(]\s*|\band\s+)"  # what a clause says it of stands first in it, or behind a label
+_SUBJECT: Final = re.compile(rf"{_OPENS}(ADR-\d+),?\s+(?:which\s+)?{_HOW_FAR}$", re.IGNORECASE)
+_OWNED: Final = re.compile(rf"{_OPENS}(ADR-\d+)(?:'s\s[^,]*?)?\s+(?:is|are|was|were|has been|have been)\s+{_HOW_FAR}$", re.IGNORECASE)
+_UNSAID: Final = re.compile(rf"{_OPENS}{_HOW_FAR}$", re.IGNORECASE)
 _NAMED: Final = re.compile(r"[^,;]*?(ADR-\d+(?:(?:,| and|, and| &)\s+ADR-\d+)*)")
 
 
@@ -116,7 +120,7 @@ class Replaced(NamedTuple):
     older: str
     words: str
     line: int
-    sure: bool = True  # False where the clause sets a condition on it
+    sure: bool = True  # False where the words speak of a replacement and do not plainly state this one
 
 
 class Delivered(NamedTuple):
@@ -221,8 +225,11 @@ def _java(data: bytes) -> Facts | None:
     def text(node: Any) -> str:
         return data[node.start_byte : node.end_byte].decode()
 
+    def name_in(node: Any) -> Any:
+        return next(child for child in node.named_children if child.type in {"scoped_identifier", "identifier"})
+
     def spelled(node: Any) -> str:
-        return "".join(text(next(child for child in node.named_children if child.type in {"scoped_identifier", "identifier"})).split())
+        return "".join(text(name_in(node)).split())
 
     imports: list[JavaImport] = []
     wide: list[str] = []
@@ -247,7 +254,7 @@ def _java(data: bytes) -> Facts | None:
     package = next(iter(found.get("package", ())), None)
     return Facts(
         package=None if package is None else spelled(package),
-        package_line=0 if package is None else package.start_point[0] + 1,
+        package_line=0 if package is None else name_in(package).start_point[0] + 1,  # annotations may stand above it
         types=tuple(text(node) for node in sorted(found.get("top", ()), key=place)),
         java_imports=tuple(imports),
         wide=tuple(wide),
@@ -261,14 +268,13 @@ def reads_as(text: str) -> str:
 
 
 def _replaced(owner: str, sentence: str, line: int) -> Iterator[Replaced]:
-    """Who replaces whom in one clause. ``owner`` is the decision it is about where it names no other. A clause that could be read two ways
-    says nothing."""
+    """Who replaces whom in one sentence. ``owner`` is the decision it is about where it names no other. Words that speak of a replacement and
+    of another decision, and do not plainly state who replaces whom, are told as unsure of both."""
     verbs = list(_REPLACES.finditer(sentence))
+    known: set[str] = set()
     for number, verb in enumerate(verbs):
         before = sentence[verbs[number - 1].end() if number else 0 : verb.start()]
         after = sentence[verb.end() : verbs[number + 1].start() if number + 1 < len(verbs) else None]
-        if _DOUBT.search(before):
-            continue
         named = _NAMED.match(after)
         others = DECISION.findall(named[1]) if named is not None else []
         subject = (_OWNED if verb[2] else _SUBJECT).search(before)
@@ -276,11 +282,15 @@ def _replaced(owner: str, sentence: str, line: int) -> Iterator[Replaced]:
         one = subject[1] if subject is not None else owner if plain else ""
         if not others and not verb[2] and subject is not None and re.match(r"\s+its\b", after):
             others = [owner]  # "ADR-9 replaces its target", said about the owner
-        sure = _CONDITION.search(_NEXT_CLAUSE.split(after, maxsplit=1)[0]) is None
-        for other in others:
-            if one and other and one != other:
-                newer, older = (other, one) if verb[2] else (one, other)
-                yield Replaced(newer, older, sentence, line, sure)
+        doubt = _DOUBT_BEFORE.search(sentence[: verb.start()]) or _DOUBT_BEHIND.search(_NEXT_CLAUSE.split(after, maxsplit=1)[0])
+        sure = [] if doubt or not one or not (verb[1] or verb[2]) else [other for other in others if other != one]
+        for other in sure:
+            newer, older = (other, one) if verb[2] else (one, other)
+            yield Replaced(newer, older, sentence, line)
+        known.update(sure, [one] if sure else ())
+        if not sure:
+            spoken = [name for name in DECISION.findall(after) if name != owner] or DECISION.findall(before)
+            yield from (Replaced(owner, name, sentence, line, sure=False) for name in spoken if name != owner and name not in known)
 
 
 def _sayings(lines: Sequence[str], first: int, stop: re.Pattern[str]) -> Iterator[tuple[str, int]]:
@@ -348,19 +358,45 @@ def _decisions(lines: Sequence[str], headings: Sequence[tuple[int, str]]) -> dic
     return {"name": name, "states": tuple(states), "replaced": tuple(dict.fromkeys(replaced)), "delivered": tuple(delivered)}
 
 
+def _stated(lines: Iterable[str]) -> list[str]:
+    """The lines without what a document only quotes or hides: fenced blocks, block quotes and comments are left blank in their place."""
+    kept: list[str] = []
+    fence = hidden = ""
+    quoted = False
+    for line in lines:
+        mark = _FENCE.match(line)
+        if fence:
+            fence = "" if mark is not None and mark[1].startswith(fence) else fence
+            kept.append("")
+            continue
+        if hidden:
+            before, end, rest = line.partition("-->")
+            hidden = "" if end or (hidden == "words" and not line.strip()) else hidden
+            line = " " * len(before + end) + rest
+        elif mark is not None:
+            fence, line = mark[1], ""
+        quoted = _QUOTE.match(line) is not None or (quoted and bool(line.strip()) and _BLOCK.match(line) is None)
+        if quoted:
+            line = ""  # so is what goes on below a quote without its mark
+        line = _COMMENT.sub(lambda match: " " * len(match[0]), line)
+        if "<!--" in line:  # a line that begins with it hides all up to its end, any other no more than its paragraph
+            before = line.partition("<!--")[0]
+            hidden, line = "words" if before.strip() else "block", before
+        kept.append(line)
+    return kept
+
+
 def _markdown(text: str) -> Facts:
-    headings: list[tuple[int, str]] = []
     written: list[Written] = []
     mentions: dict[str, int] = {}
-    fence = ""
     lines = [line.rstrip("\r") for line in text.split("\n")]
+    stated = _stated(lines)
+    headings = [
+        (number, reads_as(heading[2])) for number, line in enumerate(stated, start=1) if (heading := _HEADING.match(line)) is not None
+    ]
     for number, line in enumerate(lines, start=1):
         for match in _MENTION.finditer(line):
             mentions.setdefault(match[0], number)
-        if (mark := _FENCE.match(line)) is not None and (not fence or mark[1].startswith(fence)):
-            fence = "" if fence else mark[1]
-        elif not fence and (heading := _HEADING.match(line)) is not None:
-            headings.append((number, reads_as(heading[2])))
         links = [match for pattern in (_LINK, _REFERENCE) for match in pattern.finditer(line)]
         written += [Written("link", match[1].strip("<>"), number) for match in links]
         for match in links:  # a link's address is not a path from the root as well
@@ -370,7 +406,7 @@ def _markdown(text: str) -> Facts:
             if "/" in word or "." in word:
                 written.append(Written("name" if _DOTTED.fullmatch(word) else "path", word.removeprefix("./"), number))
     return Facts(
-        headings=tuple(headings), written=tuple(dict.fromkeys(written)), mentions=tuple(mentions.items()), **_decisions(lines, headings)
+        headings=tuple(headings), written=tuple(dict.fromkeys(written)), mentions=tuple(mentions.items()), **_decisions(stated, headings)
     )
 
 

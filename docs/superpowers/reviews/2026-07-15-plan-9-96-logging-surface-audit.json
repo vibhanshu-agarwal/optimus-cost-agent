@@ -41,6 +41,14 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "context_engine.project_map:ProjectMap.give_up:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_git_tells_a_limit_from_a_failure",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.tools.regular_file:read_regular_file_bytes:file_open",
       "policy": "safe-by-construction",
       "rationale": "Opens an already selected workspace file read-only and returns its bytes for functional planning reads and hash verification; this site does not persist or export diagnostic bodies.",

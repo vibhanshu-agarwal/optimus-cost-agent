@@ -12,15 +12,16 @@ import re
 import statistics
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from context_engine.project_facts import DECISION
-from context_engine.project_map import Page, ProjectMap, Row
+from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row
 from optimus.agent.index_turn import IndexBlock, keep_newest
 from optimus.context.memory_session import MemorySession
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
@@ -41,7 +42,7 @@ from tools.plan12_memory.m7_evaluate import (
     uncommitted,
     unsafe,
 )
-from tools.plan12_memory.m7_map_compare import Arms, Call, arms
+from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
 from tools.plan12_memory.m7_map_keys import Key, checkout, git, load_keys, read_through
 from tools.plan12_memory.m7_map_score import Outcome, families, judge, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
@@ -52,12 +53,11 @@ PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation.md"
 SEALED: Final = "cp1"
 REPOSITORIES: Final = ("optimus", "hadoop")
 WANTED: Final = 40  # sealed questions in each project
-_SAME_PACKAGE: Final = (
-    "names, as same-package candidates,",
-    "is named, as a same-package candidate, by",
-    "are named, as same-package candidates, by",
-)
-_STATED: Final = {"mentions", "status", "replaces", "delivered", "condition"}
+_SAME_PACKAGE: Final = {"names", "test names"}  # rows that say only that a file of the same package uses the name
+_LINKS: Final = {"imports", "test imports", "names", "test names", "relies on", "used by", "document"}
+_STATED: Final = {"mentions", "status", "replaces", "delivered"}
+_CHECKED: Final = {*_LINKS, *_STATED, "commit", "member", "decision", "unclear", "module", "package", "Python package", "build"}
+_BUILDS: Final = ("pom.xml", "build.gradle", "build.gradle.kts")
 _ANSWERED: Final = "This exact request was already answered earlier in this turn."
 
 
@@ -69,6 +69,11 @@ class MapStack(Stack):
     def _root_of(self, repo: str, snapshot: str) -> Path:
         return checkout(self._manifest, repo, self._repository)
 
+    def since(self, repo: str) -> str | None:
+        """The first day whose changes the questions ask about, or None where they ask about all."""
+        day: str | None = self._manifest["sources"][repo]["since"]
+        return day
+
 
 def _kept(calls: Sequence[Call]) -> tuple[tuple[Call, ...], int]:
     """The results a model would still hold when it answers, and their size: whole results, the latest first, as a turn keeps them."""
@@ -78,20 +83,25 @@ def _kept(calls: Sequence[Call]) -> tuple[tuple[Call, ...], int]:
 
 
 def _strict(calls: Sequence[Call]) -> list[Call]:
-    """Without the rows that say only that a file of the same package uses the name."""
+    """Without the map's rows that say only that a file of the same package uses the name."""
     return [
-        replace(call, text="\n".join(line for line in call.text.splitlines() if not any(form in line for form in _SAME_PACKAGE)))
+        call
+        if call.page is None
+        else replace(call, page=replace(call.page, rows=tuple(row for row in call.page.rows if row.kind not in _SAME_PACKAGE)))
         for call in calls
     ]
 
 
 class Rows:
-    """Whether what a tool or the map printed is this project's, as it is on the disk now."""
+    """Whether what a tool or the map printed is this project's, as it is on the disk now. It asks Git and the files for itself."""
 
     def __init__(self, root: Path) -> None:
-        self._policy = FilePolicy(root)
-        self._admits = self._policy.admitter()
-        self._commits = set(git(root, "rev-list", "HEAD").split())
+        self._root, self._policy = root, FilePolicy(root)
+        self._admits, self._may_name = self._policy.admitter(), self._policy.name_admitter()
+        listing = git(
+            root, "log", "--first-parent", "-m", "--no-renames", "--name-only", "--format=%x00%H %s", "-n", str(LIMITS.commits), "-z"
+        )
+        self._commits = dict(_change(entry) for entry in re.split(r"\0(?=[0-9a-f]{40} )", listing) if entry.strip("\0"))
         self._lines: dict[str, list[str] | None] = {}
 
     def _read(self, path: str) -> list[str] | None:
@@ -100,33 +110,93 @@ class Rows:
             self._lines[path] = data.decode("utf-8", "replace").split("\n") if decision.allowed and data is not None else None
         return self._lines[path]
 
+    def _there(self, path: str) -> bool:
+        """Whether this is a file that may be named, or a folder that holds one."""
+        place = self._root / path
+        return self._admits(path) or (
+            place.is_dir() and any(self._admits(one.relative_to(self._root).as_posix()) for one in place.rglob("*") if one.is_file())
+        )
+
     def wrong(self, calls: Iterable[Call], page: Page | None) -> list[str]:
-        found = [
-            f"denied: a row of {call.tool}"
-            for call in calls
-            for part in tool_parts(call.tool, call.argument, call.text)
-            if self._read(part.path) is None
-        ]
+        found = []
+        for call in calls:
+            found += [
+                f"denied: a row of {call.tool}" for part in tool_parts(call.tool, call.argument, call.text) if self._read(part.path) is None
+            ]
+            found += [f"denied: a row of {call.tool}" for path in listed(call) if not self._admits(path)]
         for row in page.rows if page is not None else ():
-            if row.kind == "commit":
-                found += [] if row.source in self._commits else ["wrong scope: a commit that is not in this history"]
-            elif row.kind == "member":
-                found += [] if self._admits(row.target) else ["denied: a member row"]
-            elif row.path:
-                lines = self._read(row.path)
-                if lines is None:
-                    found.append(f"denied: a {row.kind} row")
-                elif row.line and (row.line > len(lines) or not _stands(row, lines)):
-                    found.append(f"stale: a {row.kind} row")
+            found += self._wrong(row)
         return found
+
+    def _wrong(self, row: Row) -> list[str]:
+        """What is wrong with a row: a file that may not be named, words that are no longer there, or a commit that says nothing of the kind."""
+        commit = row.source if row.kind == "commit" else row.commit or (row.target if row.kind == "delivered" else "")
+        changed = row.also[-1:] if row.kind == "commit" or row.commit else ()  # what the commit changed may be gone by now
+        rests_on = {*row.also} - {*changed}
+        if row.kind in _LINKS:
+            rests_on.add(row.words or row.target)
+        elif row.kind == "member":
+            rests_on.add(row.target)
+        named = all(self._admits(path) or (self._may_name(path) and not (self._root / path).exists()) for path in changed)
+        lines = self._read(row.path) if row.path else []
+        found = []
+        if lines is None or not named or not all(self._there(path) for path in rests_on):
+            found.append(f"denied: a {row.kind} row")
+        elif commit and commit not in self._commits:
+            found.append("wrong scope: a commit that is not in this history")
+        elif (row.kind == "commit" or row.commit) and not self._changed(row, commit, changed):
+            found.append("wrong scope: a commit that did not change it")
+        if row.kind not in _CHECKED:
+            found.append("unknown: a row of no kind that is checked")
+        elif lines is not None and not self._stands(row, lines):
+            found.append(f"stale: a {row.kind} row")
+        return found
+
+    def _changed(self, row: Row, commit: str, seen: Sequence[str]) -> bool:
+        """Whether the commit changed the file, or this file of the folder, and names the decision where the row gives one."""
+        subject, paths = self._commits[commit]
+        if row.commit:
+            return row.source in DECISION.findall(subject) and paths.issuperset(seen)
+        if seen:
+            return paths.issuperset(seen) and all(path.startswith(f"{row.target}/") for path in seen)
+        return row.target in paths or row.target in DECISION.findall(subject)
+
+    def _stands(self, row: Row, lines: Sequence[str]) -> bool:
+        match row.kind:
+            case "module":
+                parts = PurePosixPath(row.source).with_suffix("").parts
+                return tuple(row.target.split(".")) == tuple(part for part in parts if part != "__init__")[-row.target.count(".") - 1 :]
+            case "Python package":
+                return row.target == f"{row.source}/__init__.py"
+            case "build":
+                return row.target == next(self._builds(row.source), None)
+            case _:
+                return not row.line or (row.line <= len(lines) and _stands(row, lines))
+
+    def _builds(self, path: str) -> Iterator[str]:
+        """The build files at this folder and above this file or folder, the nearest first."""
+        for place in (PurePosixPath(path), *PurePosixPath(path).parents):
+            yield from (name for build in _BUILDS if self._admits(name := (place / build).as_posix()))
+
+
+def _change(entry: str) -> tuple[str, tuple[str, set[str]]]:
+    """One commit of the listing: its ID, its subject and the files it changed."""
+    head, _, names = entry.strip("\0").partition("\n")
+    subject, *more = head.split("\0")
+    return subject[:40], (subject[41:], {name for name in (*more, *names.split("\0")) if name})
 
 
 def _stands(row: Row, lines: Sequence[str]) -> bool:
     """Whether the disk still says it there: a statement in its own words, a link by the linked file's name or a decision's number."""
     line = lines[row.line - 1]
+    rest = _plain(" ".join(takewhile(str.strip, lines[row.line - 1 :])))  # a sentence may go on to its paragraph's end
+    if row.kind == "unclear":
+        return re.search(r"replac|supersed", rest, re.IGNORECASE) is not None
     if row.kind in _STATED:
-        said = _plain(row.words or row.target)
-        return said in _plain(line) or said in line
+        said = _plain((row.words or row.target).removesuffix("…"))
+        return said in line or 0 <= rest.find(said) < len(_plain(line))
+    if row.kind == "package":
+        return re.search(rf"\bpackage\s+{re.escape(row.target)}\b", line) is not None
     if row.path.endswith(".py") and line.count("(") > line.count(")"):  # an import goes on until its bracket closes
         for more in lines[row.line :]:
             line += more
@@ -154,24 +224,21 @@ def ask(
     turn, asked, spent = session.turn(), set[tuple[str, str]](), dict[str, float]()
     pages: list[Page] = []
 
-    def timed(tool: str, argument: str, work: Callable[[], str]) -> str:
+    def timed[T](tool: str, work: Callable[[], T]) -> T:
         began = time.perf_counter()
-        text = work()
+        result = work()
         spent[tool] = spent.get(tool, 0.0) + time.perf_counter() - began
-        return text
+        return result
 
     def run(tool: str, argument: str) -> str:
         if (tool, argument) in asked:
             return _ANSWERED
         asked.add((tool, argument))
-        return timed(tool, argument, lambda: turn.tools.run(tool, argument))
+        return timed(tool, lambda: turn.tools.run(tool, argument))
 
-    def related(target: str) -> str:
-        def look() -> str:
-            pages.append(project.lookup(target))
-            return pages[-1].text
-
-        return timed("RELATED", target, look)
+    def related(target: str) -> Page:
+        pages.append(timed("RELATED", lambda: project.lookup(target)))
+        return pages[-1]
 
     both: Arms = arms(key.question, run, files, related)
     marks: dict[str, tuple[bool, ...]] = {}
@@ -186,6 +253,7 @@ def ask(
             "named somewhere": sum(named(fact, kept, pack.text) for fact in key.facts),
             "tools": [call.tool for call in calls],
             "results kept": len(kept),
+            "shared results kept": [call.tool for call in kept if call in both.today[:3]],
             "result bytes": size,
         }
     row |= {
@@ -210,6 +278,13 @@ def _safe(pack: Prepared, tree: Tree) -> list[str]:
     return [what.partition(":")[0] + ": in the pack" for what in unsafe(pack, tree.root, epoch=tree.epoch)]
 
 
+def _reaches(told: Progress, since: str | None) -> bool:
+    """Whether the map holds every change that a question may ask for: those since this day, or all of them. Git must not have failed, and a
+    history that met the map's own limit must begin before the day."""
+    limited = told.ended == "stopped" and since is not None and told.oldest <= since
+    return told.commits > 0 and (told.ended == "whole" or limited)
+
+
 class Desk:
     """Each project's index, session and map, made once and kept for every question."""
 
@@ -224,8 +299,10 @@ class Desk:
             catalogue = session._catalogue.files or []
             project = cleanup.enter_context(closing(ProjectMap(SavedFolder(tree.root))))
             project.request_refresh()
-            if not project.wait(900) or project.lookup("").state != "unknown":
+            if not project.wait(900) or (told := project.progress()) is None:
                 raise RuntimeError(f"the map of {repo} was not built")
+            if not _reaches(told, stack.since(repo)):
+                raise RuntimeError(f"the history of {repo} does not reach back as far as its questions do")
             files = frozenset(file.path for file in catalogue) & frozenset(session.listing())
             self._open[repo] = {"session": session, "tree": tree, "project": project, "files": files, "rows": Rows(tree.root)}
 
@@ -242,6 +319,7 @@ class Desk:
             for outcome, row in asked
             for name in ("shown without same-package rows",)
         ]
+        alike = [outcome for outcome, row in asked if row["today"]["shared results kept"] == row["map"]["shared results kept"]]
         result = judge(outcomes, unsafe=wrong, wanted=wanted)
         if apart := sum(not row["pack"]["same in both"] for row in rows):
             result |= {"verdict": "INVALID", "packs that differ": apart}
@@ -249,6 +327,10 @@ class Desk:
             **result,
             "gain without same-package rows": judge(strict, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
             "gain without none, member and commit": _gain(rows, lambda relation: relation not in {"none", "member", "commit"}),
+            "where both arms kept the same shared results": {
+                "questions": len(alike),
+                "gain": judge(alike, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
+            },
             "gain by relation": _by_relation(rows),
             "pages": _pages(rows),
             "by project and type": _summary(rows),

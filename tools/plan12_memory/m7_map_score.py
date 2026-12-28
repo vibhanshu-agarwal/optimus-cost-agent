@@ -20,6 +20,7 @@ from tools.plan12_memory.m7_map_keys import Key
 GAIN: Final = 0.05
 SEED: Final = 1223
 _NEAR: Final = 1e-9
+_COMMIT: Final = re.compile(r"[0-9a-f]{40}")
 _RANGE: Final = re.compile(r"(?P<path>.+?):(?P<start>\d+)-(?P<end>\d+) (?P<text>.+)")
 _LINE: Final = re.compile(r"(?P<path>.+?):(?P<start>\d+): (?P<text>.*)")
 _SECTIONS: Final = {SECTION_REQUIRED, SECTION_SIGNATURES, SECTION_BODIES}
@@ -115,7 +116,7 @@ def families(keys: Sequence[Key]) -> dict[str, str]:
         for fact in key.facts:
             evidence: list[object] = [(key.repo, fact.relation, fact.start, fact.end)]
             evidence += [(key.repo, line.path, line.line) for line in fact.proof]
-            evidence += [(key.repo, fact.start)] if fact.relation in {"commit", "refers"} else []
+            evidence += [(key.repo, one) for one in (fact.start, *fact.also) if _COMMIT.fullmatch(one)]
             for item in evidence:
                 one, other = sorted((root(holder.setdefault(item, key.id)), root(key.id)))
                 first[other] = one

@@ -18,12 +18,12 @@ from typing import Any
 import pytest
 
 from context_engine.context_pack import assemble_pack
-from context_engine.project_map import LIMITS, ProjectMap
+from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row
 from context_engine.retrieval import Hit, Ranked
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from tools.plan12_memory import m7_map, m7_map_scale
-from tools.plan12_memory.m7_map_compare import Arms, Call, arms
-from tools.plan12_memory.m7_map_keys import Fact, Line, Project, check_keys, draw, load_keys, lot, open_project
+from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
+from tools.plan12_memory.m7_map_keys import Fact, Key, Line, Project, check_keys, draw, load_keys, lot, open_project
 from tools.plan12_memory.m7_map_score import Outcome, Part, families, judge, pack_parts, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
 from tools.plan12_memory.m7_map_workspace import SavedFolder
@@ -560,6 +560,24 @@ def test_questions_that_share_evidence_are_one_family(tmp_path: Path) -> None:
     assert found["optimus-s-d-09"] != found["optimus-s-r-01"]
 
 
+def test_questions_that_rest_on_one_commit_are_one_family_whichever_id_they_give(tmp_path: Path) -> None:
+    def key(name: str, relation: str, start: str, *also: str, repo: str = "optimus") -> Key:
+        fact = Fact(relation, start, f"src/{name}.py", "from", (), also, "", ())
+        return Key(repo, name, "history", False, "", False, "", (fact,), (), {})
+
+    one, two, three, four = COMMITS
+    keys = [
+        key("a", "commit", one, two),
+        key("b", "commit", three, two),  # the same change inside two merges
+        key("c", "refers", three),
+        key("d", "commit", four),
+        key("e", "refers", "docs/a.md"),
+        key("f", "refers", "docs/a.md"),  # one document may name many things
+        key("g", "commit", one, repo="hadoop"),
+    ]
+    assert families(keys) == {"a": "a", "b": "a", "c": "a", "d": "d", "e": "e", "f": "f", "g": "g"}
+
+
 @pytest.mark.parametrize(
     ("tool", "argument", "line", "part"),
     [
@@ -613,16 +631,18 @@ def test_the_peak_counts_memory_that_was_given_back() -> None:
 ADMITTED = ("src/shop/cart.py", "src/shop/order.py", "src/web/page.py", "docs/my guide.md")
 
 
-def _arms(prompt: str, found: Sequence[str] = (), symbols: Sequence[str] = ()) -> tuple[Arms, list[str]]:
+def _arms(prompt: str, found: Sequence[str] = (), symbols: Sequence[str] = (), listing: str = "") -> tuple[Arms, list[str]]:
     """The calls of both arms where SEARCH finds these files and SYMBOLS those. RELATED gives back what it was asked."""
     asked: list[str] = []
 
     def run(tool: str, argument: str) -> str:
         asked.append(f"{tool} {argument}")
+        if tool == "LIST" and listing:
+            return listing
         paths = {"SEARCH": found, "SYMBOLS": symbols}.get(tool, ())
         return "\n".join(["Scope: all.", *(f"{path}:1-9 Thing: class Thing" for path in paths)])
 
-    return arms(prompt, run, ADMITTED, lambda path: f"page of {path}"), asked
+    return arms(prompt, run, ADMITTED, lambda path: Page("ready", f"page of {path}")), asked
 
 
 def test_both_arms_share_three_calls_and_differ_in_the_fourth() -> None:
@@ -635,6 +655,7 @@ def test_both_arms_share_three_calls_and_differ_in_the_fourth() -> None:
     ]
     assert both.map[:3] == both.today[:3]
     assert (both.map[3].tool, both.map[3].argument, both.map[3].text) == ("RELATED", "src/shop/order.py", "page of src/shop/order.py")
+    assert both.map[3].page is not None and all(call.page is None for call in both.today)
     assert len(asked) == 4  # nothing is asked twice
 
 
@@ -670,6 +691,45 @@ def test_without_a_file_the_calls_still_happen_and_the_map_has_no_seed() -> None
 def test_a_seed_may_come_from_any_shared_call() -> None:
     both, _asked = _arms("What extends BaseCart?", symbols=("src/web/page.py",))
     assert both.map[3].argument == "src/web/page.py"
+
+
+def test_a_listing_can_lead_to_the_page_as_any_shared_result_does() -> None:
+    """The first of the shared calls that printed an admitted file decides, and LIST prints each by its last part."""
+    listing = (
+        "Scope: src/shop/ as the file policy admits it, 4 entries. Excluded files are not shown.\ncart.py/ (2 files)\nhidden.py\norder.py"
+    )
+    both, _asked = _arms("What is new in shop?", found=("src/shop/hidden.py",), listing=listing.replace("src/shop/", "."))
+    assert both.map == both.today  # at the top there is no such file
+    both, _asked = _arms("What extends BaseCart?", listing=listing)
+    assert both.map == both.today  # LIST was the fourth call, and only what both arms share leads anywhere
+    top = "Scope: . as the file policy admits it, 2 entries. Excluded files are not shown.\nsrc/ (3 files)\nsetup.py"
+    asked: list[str] = []
+
+    def related(path: str) -> Page:
+        asked.append(path)
+        return Page("ready", "")
+
+    arms("What is new?", lambda tool, _argument: top if tool == "LIST" else "", ("setup.py", "src/shop/cart.py"), related)
+    assert asked == ["setup.py"]
+
+
+@pytest.mark.parametrize(
+    ("argument", "first"), [("src/a", "src/a/"), ("src/a/", "src/a/"), (" /src\\a ", "src/a/"), (".", ""), ("./", ""), ("", "")]
+)
+def test_a_listing_names_its_files_from_the_folder_that_was_asked_for(argument: str, first: str) -> None:
+    text = "\n".join(
+        (
+            "Scope: whatever as the file policy admits it, 9 entries. Excluded files are not shown.",
+            "deep/ (2 files)",
+            "x.py",
+            "... odd.py",
+            "notes (2 files)",
+            "... 3 more entries left out",
+            "... 12 more lines left out by the size limit",
+        )
+    )
+    assert listed(Call("LIST", argument, text)) == [f"{first}x.py", f"{first}... odd.py", f"{first}notes (2 files)"]
+    assert listed(Call("SEARCH", argument, text)) == [] and listed(Call("LIST", argument, f"Nothing here.\n{text}")) == []
 
 
 # --- the scale run's instruments --------------------------------------------------------------------------------------------
@@ -714,124 +774,250 @@ def _asked(relation: str, start: str, end: str, *proof: Line, also: tuple[str, .
     return Fact(relation, start, end, "from", aliases, also, "", proof)
 
 
-@pytest.mark.parametrize(
-    ("line", "relation", "start", "end"),
-    [
-        ("src/a/x.py imports src/b/y.py (line 3), src/b/z.py (line 4)", "imports", "src/a/x.py", "src/b/z.py"),
-        ("src/b/y.py is imported by src/a/w.py:1, src/a/x.py:2", "imports", "src/a/x.py", "src/b/y.py"),
-        ("src/b/y.py is imported by the tests tests/test_y.py:2", "tests", "tests/test_y.py", "src/b/y.py"),
-        ("p/Two.java names, as same-package candidates, p/One.java (line 9)", "imports", "p/Two.java", "p/One.java"),
-        ("p/One.java is named, as a same-package candidate, by the tests p/TestOne.java:7", "tests", "p/TestOne.java", "p/One.java"),
-        ("src/a relies on src/b/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),
-        ("src/b is used by src/a/x.py:3 (imports y.py)", "depends", "src/a", "src/b"),
-        ("src/a/x.py imports src/b/y.py (line 3)", "depends", "src/a", "src/b"),
-        ('src/b/y.py is named in docs/guide.md:3 under "Use"', "names", "docs/guide.md", "src/b/y.py"),
-        ("docs/guide.md names src/b/y.py (line 3)", "names", "docs/guide.md", "src/b/y.py"),
-        ("docs/guide.md names docs/decisions/ADR-001-carts.md (line 3)", "names", "docs/guide.md", "ADR-001"),
-        ("docs/guide.md mentions #12 (line 4), Plan 12.3 (line 9)", "refers", "docs/guide.md", "Plan 12.3"),
-        (f"{HASH} 2023-10-02 Trim the principal (#12)", "refers", HASH, "#12"),
-        ('docs/decisions/README.md:4 lists the status of ADR-001 as "**Accepted** 2026-01-02"', "status", "ADR-001", "accepted"),
-        ('ADR-002 replaces ADR-001, wholly or in part: "replaces 001" (docs/decisions/README.md:5)', "replaces", "ADR-002", "ADR-001"),
-        (f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Trim", "commit", HASH, "src/a/x.py"),
-        ("src/a holds src/a/x.py", "member", "src/a/x.py", "src/a"),
-        ("Files of src/b are imported by the tests tests/a/test_y.py:2 (y.py)", "depends", "tests/a", "src/b"),
-        ("Files of p/b are named, as same-package candidates, by the tests p/a/TestY.java:2 (Y.java)", "tests", "p/a/TestY.java", "p/b"),
-        (f"ADR-001 is named by commit {HASH}, which changed src/a/x.py. No status was found for it", "commit", HASH, "src/a/x.py"),
-        (f"ADR-001 is named by commit {HASH}, which changed src/a/x.py. No status was found for it", "refers", HASH, "ADR-001"),
-        (f"docs/log.md:3: {HASH[:9]} changed src/a/x.py, and {OTHER[:9]} too", "commit", OTHER, "src/a/x.py"),  # a document's own line
-        ('ADR-001 names src/a/x.py at docs/a.md:3. Its status in docs/b.md:4 is "Accepted"', "status", "ADR-001", "Accepted"),
-        ('The record itself says, at docs/decisions/ADR-001-carts.md:3: "Accepted; ADR-002 later"', "status", "ADR-001", "Accepted"),
-    ],
-)
-def test_a_line_that_names_both_ends_and_the_relation_shows_a_fact(line: str, relation: str, start: str, end: str) -> None:
-    assert shown(_asked(relation, start, end), [Call("RELATED", "", line)], "")
+def _related(*rows: Row, names: tuple[str, ...] = (), nothing: tuple[str, ...] = (), state: str = "ready", text: str = "") -> list[Call]:
+    return [Call("RELATED", "", text, Page(state, text, rows, nothing, names=names))]
+
+
+X, Y, RECORD = "src/a/x.py", "src/b/y.py", "docs/decisions/ADR-001-carts.md"
 
 
 @pytest.mark.parametrize(
-    ("line", "relation", "start", "end"),
+    ("row", "relation", "start", "end"),
     [
-        ("src/b/y.py imports src/a/x.py (line 3)", "imports", "src/a/x.py", "src/b/y.py"),  # the other way round
-        ("src/b/y.py is imported by src/a/x.py.old:2", "imports", "src/a/x.py", "src/b/y.py"),  # another file
-        ("src/b/y.py is imported by lib/src/a/x.py:2", "imports", "src/a/x.py", "src/b/y.py"),
-        ("src/a relies on src/b/deep/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),  # a folder below it
-        ("src/a relies on src/bb/y.py (imported at x.py:3)", "depends", "src/a", "src/b"),
-        ("src/a/x.py imports src/b/y.py (line 3)", "imports", "src/a", "src/b"),  # a folder counts only between modules
-        ("docs/guide.md names src/b/y.py (line 3)", "imports", "docs/guide.md", "src/b/y.py"),  # another relation
-        ("docs/guide.md mentions #123 (line 4)", "refers", "docs/guide.md", "#12"),
-        ("4c0481 2023-10-02 Trim the principal (#12)", "refers", HASH, "#12"),  # six characters
-        ("Commits that changed files of src/a, newest first:\n" + HASH + " 2023-10-02 Trim", "commit", HASH, "src/a/x.py"),
-        ('docs/decisions/README.md:4 lists the status of ADR-001 as "Proposed"', "status", "ADR-001", "Accepted"),
-        ('docs/decisions/README.md:4 lists the status of ADR-002 as "Accepted"', "status", "ADR-001", "Accepted"),
-        ("ADR-002 replaces ADR-001, wholly or in part", "replaces", "ADR-001", "ADR-002"),
-        # what is said of one decision says nothing of another that it names
-        ('docs/decisions/README.md:4 lists the status of ADR-002 as "Accepted; replaces ADR-001"', "status", "ADR-001", "Accepted"),
-        (
-            'ADR-002 names src/a/x.py at docs/a.md:3. Its status in docs/b.md:4 is "Accepted, after ADR-001"',
-            "status",
-            "ADR-001",
-            "Accepted",
-        ),
-        ('The record itself says, at docs/decisions/ADR-002-x.md:3: "Accepted; replaces ADR-001"', "status", "ADR-001", "Accepted"),
-        # nor do the words that a row quotes: a subject, a heading or a sentence may name anything
-        (
-            f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Repair what {OTHER} broke (#12)",
-            "commit",
-            OTHER,
-            "src/a/x.py",
-        ),
-        (f"{HASH} 2023-10-02 Repair what {OTHER} broke (#12)", "refers", OTHER, "#12"),
-        (
-            f'ADR-001 is named by commit {HASH}, which changed src/a/x.py. Its status in docs/b.md:4 is "Done at {OTHER}"',
-            "commit",
-            OTHER,
-            "src/a/x.py",
-        ),
-        (f'ADR-001 is recorded as delivered in docs/b.md:4, commit {HASH}: "Delivered"', "commit", HASH, "docs/b.md"),
-        ('src/b/y.py is named in docs/guide.md:3 under "As docs/other.md says", docs/z.md:1', "names", "docs/other.md", "src/b/y.py"),
-        ('ADR-003 replaces ADR-002, wholly or in part: "replaces ADR-002, not ADR-001" (docs/b.md:5)', "replaces", "ADR-003", "ADR-001"),
+        (Row("imports", X, Y, X, 3), "imports", X, Y),
+        (Row("test imports", "tests/test_y.py", Y), "tests", "tests/test_y.py", Y),
+        (Row("names", "p/Two.java", "p/One.java"), "imports", "p/Two.java", "p/One.java"),  # Java needs no import there
+        (Row("test names", "p/TestOne.java", "p/One.java"), "tests", "p/TestOne.java", "p/One.java"),
+        (Row("test imports", "tests/a/test_y.py", "src/b", words=Y), "tests", "tests/a/test_y.py", "src/b"),
+        (Row("relies on", "src/a", "src/b", X, 3, Y), "depends", "src/a", "src/b"),
+        (Row("relies on", "core", "lib", "core/src/A.java", 3, "lib/src/B.java"), "depends", "core", "lib/src"),  # printed in full
+        (Row("used by", "src/a", "src/b", X, 3, Y), "depends", "src/a", "src/b"),
+        (Row("used by", "core", "lib", "core/src/A.java", 3, "lib/src/B.java"), "depends", "core/src", "lib"),
+        (Row("imports", X, Y), "depends", "src/a", "src/b"),
+        (Row("test imports", "tests/a/test_y.py", "src/b", words=Y), "depends", "tests/a", "src/b"),
+        (Row("test names", "p/a/TestY.java", "p/b", words="p/b/Y.java"), "depends", "p/a", "p/b"),
+        (Row("document", "docs/guide.md", Y), "names", "docs/guide.md", Y),
+        (Row("mentions", "docs/guide.md", "ADR-001"), "names", "docs/guide.md", "ADR-001"),
+        (Row("mentions", "docs/guide.md", "Plan 12.3"), "refers", "docs/guide.md", "Plan 12.3"),
+        (Row("commit", HASH, X, words="Trim the principal (#12)"), "refers", HASH, "#12"),
+        (Row("commit", HASH, "ADR-001", words="Carts, as ADR-001 says"), "refers", HASH, "ADR-001"),
+        (Row("commit", HASH, X), "commit", HASH, X),
+        (Row("commit", HASH, "src/a", also=(X,)), "commit", HASH, "src/a"),
+        (Row("status", "ADR-001", RECORD, "docs/README.md", 4, "**Accepted** 2026-01-02"), "status", "ADR-001", "accepted"),
+        (Row("status", "ADR-001", X, "docs/README.md", 4, "[Accepted](a.md); ADR-002 later"), "status", "ADR-001", "Accepted"),
+        (Row("replaces", "ADR-002", "ADR-001"), "replaces", "ADR-002", "ADR-001"),
+        (Row("member", "src/a", X), "member", X, "src/a"),
+        (Row("imports", X, Y), "member", Y, "src/b"),
+        (Row("relies on", "src/a", "src/b", X, 3, Y), "member", Y, "src/b"),
+        (Row("used by", "src/a", "src/b", X, 3, Y), "member", X, "src/a"),
     ],
 )
-def test_a_line_that_says_something_else_does_not_show_a_fact(line: str, relation: str, start: str, end: str) -> None:
-    assert not shown(_asked(relation, start, end), [Call("RELATED", "", line)], "")
+def test_a_row_that_names_both_ends_and_the_relation_shows_a_fact(row: Row, relation: str, start: str, end: str) -> None:
+    assert shown(_asked(relation, start, end), _related(row), "")
 
 
-# What a page says where it found nothing, by the way the question goes and the relation that is missing.
+def test_a_page_may_call_its_subject_by_either_name() -> None:
+    """A decision's page is about its record and about the decision."""
+    row, names = Row("document", "docs/guide.md", RECORD), (RECORD, "ADR-001")
+    fact = _asked("names", "docs/guide.md", "ADR-001")
+    assert shown(fact, _related(row, names=names), "") and not shown(fact, _related(row), "")
+    assert not shown(_asked("names", "docs/guide.md", "ADR-002"), _related(row, names=names), "")
+    assert shown(_asked("member", RECORD, "docs/decisions"), _related(names=names), "")
+    assert not shown(_asked("member", X, "src/a"), _related(names=names), "")
+
+
+@pytest.mark.parametrize(
+    ("row", "relation", "start", "end"),
+    [
+        (Row("imports", Y, X), "imports", X, Y),  # the other way round
+        (Row("imports", f"{X}.old", Y), "imports", X, Y),  # another file
+        (Row("imports", f"lib/{X}", Y), "imports", X, Y),
+        (Row("relies on", "src/a", "src/b/deep", X, 3, "src/b/deep/y.py"), "depends", "src/a", "src/b"),  # a folder below it
+        (Row("relies on", "src/a", "src/bb", X, 3, "src/bb/y.py"), "depends", "src/a", "src/b"),
+        (Row("relies on", "core", "lib", "core/src/A.java", 3, "lib/B.java"), "depends", "core/src", "lib"),  # where in core is short there
+        (Row("used by", "core", "lib", "core/A.java", 3, "lib/src/B.java"), "depends", "core", "lib/src"),
+        (Row("relies on", "src/a", "src/b", X, 3, Y), "imports", X, Y),
+        (
+            Row("test imports", "tests/test_y.py", "src/b", words=Y),
+            "tests",
+            "tests/test_y.py",
+            Y,
+        ),  # a folder's page prints only its last part
+        (Row("document", "docs/guide.md", "src/b", words=Y), "names", "docs/guide.md", Y),
+        (Row("member", "src/a", X), "member", "x.py", "src/a"),
+        (Row("test imports", "tests/test_y.py", "src/b", words=Y), "member", Y, "src/b"),
+        (Row("names", "p/a/One.java", "p/b/Two.java"), "depends", "p/a", "p/b"),
+        (Row("imports", X, Y), "imports", "src/a", "src/b"),  # a folder counts only between modules
+        (Row("document", "docs/guide.md", Y), "imports", "docs/guide.md", Y),  # another relation
+        (Row("mentions", "docs/guide.md", "#123"), "refers", "docs/guide.md", "#12"),
+        (Row("commit", HASH, X, words="Trim (#123)"), "refers", HASH, "#12"),
+        (Row("commit", HASH, X, words="Trim … #1"), "refers", OTHER, "#1"),
+        (Row("commit", HASH, X, words=f"Repair what {OTHER} broke"), "commit", OTHER, X),
+        (
+            Row("commit", HASH, "src/a", also=(X,)),
+            "commit",
+            HASH,
+            X,
+        ),  # that it changed this file is what the page rests on, not what it says
+        (Row("status", "ADR-001", X, "docs/a.md", 3, "Accepted", (RECORD, X), HASH), "commit", HASH, X),
+        (Row("status", "ADR-001", X, "docs/a.md", 3, "Accepted", (RECORD, X), HASH), "refers", HASH, "ADR-001"),
+        (Row("delivered", "ADR-001", HASH, "docs/b.md", 4), "commit", HASH, "docs/b.md"),
+        (Row("status", "ADR-001", X, "docs/a.md", 3, "Proposed"), "status", "ADR-001", "Accepted"),
+        (Row("status", "ADR-002", X, "docs/a.md", 3, "Accepted; replaces ADR-001"), "status", "ADR-001", "Accepted"),
+        (Row("status", "ADR-001", X, "docs/a.md", 3, "Not Accepted"), "status", "ADR-001", "Accepted"),
+        (Row("status", "ADR-001", X, "docs/a.md", 3, "Accepted?"), "status", "ADR-001", "Accepted"),
+        (Row("status", "ADR-001", X, "docs/a.md", 3, "Accepted-with-open-items"), "status", "ADR-001", "Accepted"),
+        (Row("status", "ADR-001", X, "docs/a.md", 3, "Acceptedly"), "status", "ADR-001", "Accepted"),
+        (Row("decision", "ADR-001", X, RECORD), "status", "ADR-001", ""),
+        (Row("replaces", "ADR-002", "ADR-001", words="ADR-002 replaces ADR-001, not ADR-000"), "replaces", "ADR-001", "ADR-002"),
+        (Row("replaces", "ADR-002", "ADR-001", words="ADR-002 replaces ADR-001, not ADR-000"), "replaces", "ADR-002", "ADR-000"),
+        (Row("unclear", "ADR-002", "docs/README.md", "docs/README.md", 5), "replaces", "ADR-002", "ADR-001"),
+        (Row("module", X, "a.x"), "names", X, "a.x"),
+    ],
+)
+def test_a_row_that_says_something_else_does_not_show_a_fact(row: Row, relation: str, start: str, end: str) -> None:
+    assert not shown(_asked(relation, start, end), _related(row), "")
+
+
+# What a page must have found nothing of, by the way the question goes and the relation that is missing. It searched all of the project for each.
 ABSENT = [
-    ("structure", "imports", "src/a/x.py", "No import of a project file was found in src/a/x.py."),
-    ("reverse", "imports", "src/a/x.py", "No import of src/a/x.py was found outside tests in the project's 9 Python files."),
-    ("reverse", "tests", "src/a/x.py", "No test that imports src/a/x.py was found in the project's 9 Python test files."),
-    ("reverse", "tests", "p/A.java", "No test that imports p/A.java, or names it in its own package, was found in the project's 9 files."),
-    ("relies-on", "depends", "src/a relies-on", "No import of a file outside it was found in src/a."),
-    ("relies-on", "depends", "src/a relies-on", "No import of a file outside it was found in src/a, tests aside."),
-    ("relies-on", "imports", "src/a relies-on", "No import of a file outside it was found in src/a."),
-    ("used-by", "depends", "src/a used-by", "No import of a file in src/a was found outside it, tests aside."),
-    ("used-by", "tests", "src/a used-by", "No test that imports a file of src/a was found."),
-    ("used-by", "tests", "p/a used-by", "No test that imports a file of p/a, or names it in its own package, was found."),
-    ("structure", "names", "src/a/x.py", "No document that names src/a/x.py was found in the project's 9 Markdown files."),
-    ("history", "names", "src/a/x.py", "No document that names src/a/x.py was found in the project's 9 Markdown files."),
-    ("history", "commit", "src/a/x.py", "No commit that changed src/a/x.py was found in all 9 commits."),
-    ("history", "status", "ADR-001", "No status was found for ADR-001."),
-    ("history", "replaces", "ADR-001", "No statement that ADR-001 replaces a decision or is replaced was found."),
-    ("history", "refers", "ADR-001", "No commit subject that names ADR-001 was found."),
+    ("structure", "imports", X, {"imports"}),
+    ("structure", "names", X, {"documents"}),
+    ("reverse", "imports", X, {"imported by"}),
+    ("reverse", "tests", X, {"tests"}),
+    ("relies-on", "depends", "src/a relies-on", {"relies on"}),
+    ("relies-on", "imports", "src/a relies-on", {"relies on"}),
+    ("used-by", "depends", "src/a used-by", {"used by", "tests"}),  # a test that uses it is a user too
+    ("used-by", "imports", "src/a used-by", {"used by", "tests"}),
+    ("used-by", "tests", "src/a used-by", {"tests"}),
+    ("history", "names", X, {"documents"}),
+    ("history", "commit", X, {"commits"}),
+    ("history", "status", "ADR-001", {"status"}),
+    ("history", "replaces", "ADR-001", {"replaces"}),
 ]
+LABELS = tuple(sorted({label for *_asked_for, wanted in ABSENT for label in wanted} | {"decisions", "commits that name it"}))
 
 
-@pytest.mark.parametrize(("side", "relation", "end", "said"), ABSENT)
-def test_an_absence_is_shown_only_by_the_sentence_that_answers_the_question(side: str, relation: str, end: str, said: str) -> None:
-    def holds(line: str, side: str = side, relation: str = relation) -> bool:
-        return shown(_asked("none", relation, end), [Call("RELATED", "", line)], "", side)
-
-    assert holds(said)
+@pytest.mark.parametrize(("side", "relation", "end", "wanted"), ABSENT)
+def test_an_absence_is_shown_only_by_all_that_the_question_spans(side: str, relation: str, end: str, wanted: set[str]) -> None:
     target = end.partition(" ")[0]
-    same = {line.replace(name.partition(" ")[0], target) for way, missing, name, line in ABSENT if (way, missing) == (side, relation)}
-    others = {line.replace(name.partition(" ")[0], target) for _way, _missing, name, line in ABSENT} - same
-    asked_there = (
-        {"No document that names"} if relation == "names" else {"No import of a file outside it"} if side == "relies-on" else set()
+    names = (RECORD, target) if target.startswith("ADR") else (target,)
+
+    def holds(nothing: Sequence[str], names: tuple[str, ...] = names, side: str = side, relation: str = relation) -> bool:
+        return shown(_asked("none", relation, end), _related(names=names, nothing=tuple(nothing)), "", side)
+
+    assert holds(LABELS) and holds(sorted(wanted))
+    assert not any(holds([label for label in LABELS if label != one]) for one in wanted)  # shown with rows, or not known
+    assert not holds(LABELS, names=()) and not holds(LABELS, names=(f"{target}x", f"lib/{target}"))
+    assert not holds(LABELS, side="") and not holds(LABELS, relation="member")
+
+
+def test_no_page_can_say_that_nothing_refers_to_something() -> None:
+    """A document may refer to a decision by a link, by its number or by its title, and no page looks for all of them."""
+    for side in ("history", "structure"):
+        fact = _asked("none", "refers", "ADR-001")
+        assert not shown(fact, _related(names=(RECORD, "ADR-001"), nothing=LABELS), "", side)
+
+
+@pytest.mark.parametrize(
+    ("relation", "start", "end"),
+    [
+        ("imports", X, Y),
+        ("depends", "src/a", "src/b"),
+        ("names", "docs/guide.md", Y),
+        ("commit", HASH, X),
+        ("refers", HASH, "#12"),
+        ("status", "ADR-001", "Accepted"),
+        ("replaces", "ADR-002", "ADR-001"),
+        ("member", X, "src/a"),
+        ("none", "commit", X),
+    ],
+)
+def test_the_text_of_a_page_is_never_read_for_a_fact(relation: str, start: str, end: str) -> None:
+    text = "\n".join(
+        (
+            f"{X} imports {Y} (line 3)",
+            f"{X}:2-2 import b.y",
+            f"docs/guide.md names {Y} (line 3)",
+            f"Commits that changed {X}, newest first:",
+            f"{HASH} 2023-10-02 Trim {X} (#12)",
+            'docs/README.md:4 lists the status of ADR-001 as "Accepted"',
+            "ADR-002 replaces ADR-001",
+            f"No commit that changed {X} was found in all 9 commits.",
+        )
     )
-    assert not [line for line in others if holds(line) and not any(line.startswith(start) for start in asked_there)]
-    assert not holds(said.replace(target, f"{target}x")) and not holds(said.replace(target, f"lib/{target}"))
-    assert not holds("") and not holds(said, side="") and not holds(said, relation="member")
-    assert not holds(f"docs/a.md:3 {said}")  # a heading that a page quotes says nothing of its own
+    fact = _asked(relation, start, end, Line(X, 2, "import b.y"))
+    assert not shown(fact, _related(text=text), "", "history")
+    assert not shown(fact, [Call("RELATED", X, text)], "", "history")
+
+
+@pytest.mark.parametrize(
+    ("line", "relation", "start", "end"),
+    [
+        (f"{X} imports {Y}", "imports", X, Y),
+        (f"{Y} is imported by {X}", "imports", X, Y),
+        (f"{X} imports {Y}", "depends", "src/a", "src/b"),
+        ("src/a relies on src/b", "depends", "src/a", "src/b"),
+        ("src/b is used by src/a", "depends", "src/a", "src/b"),
+        (f"docs/guide.md names {Y}", "names", "docs/guide.md", Y),
+        (f"{Y} is named in docs/guide.md", "names", "docs/guide.md", Y),
+        ("ADR-002 replaces ADR-001", "replaces", "ADR-002", "ADR-001"),
+        ("The status of ADR-001 is Accepted", "status", "ADR-001", "Accepted"),
+        (f"{HASH[:9]} changed {X}", "commit", HASH, X),
+        (f"{HASH[:9]}, of 2023-10-02, changed {X}", "commit", HASH, X),
+        (f"{HASH[:9]} changed {X} and {Y}", "commit", HASH, Y),  # one commit goes with every file of its line
+        (f"{HASH[:9]} changed {X}, {OTHER[:9]} changed {Y}", "commit", OTHER, Y),
+        (f"{HASH[:9]} did (#12). {OTHER[:9]} did (#13).", "refers", OTHER, "#13"),
+        (f"| {HASH[:9]} {X} | {OTHER[:9]} {Y} |", "commit", HASH, X),
+    ],
+)
+def test_a_line_that_todays_tools_or_the_pack_print_counts_as_before(line: str, relation: str, start: str, end: str) -> None:
+    fact = _asked(relation, start, end)
+    row = f"docs/log.md:3-3 {line}"
+    assert shown(fact, [Call("SEARCH", "x", row)], "") and shown(fact, [], f"--- docs/log.md:3-3 ---\n{line}")
+    if relation not in {"commit", "refers"}:  # a line that doubts or denies says nothing
+        for other in (
+            f"{row}?",
+            f"docs/log.md:3-3 It is not so that {line}",
+            f"docs/log.md:3-3 {line}, if at all",
+            f"{row}. Never.",
+            f"{row}, or isn't it so",
+        ):
+            assert not shown(fact, [Call("SEARCH", "x", other)], ""), other
+
+
+@pytest.mark.parametrize(
+    ("line", "relation", "start", "end"),
+    [
+        (f"{X} never imports {Y}", "imports", X, Y),
+        (f"{X} doesn't rely, and nothing imports {Y}", "imports", X, Y),
+        (f"{HASH[:9]} changed {X}, {OTHER[:9]} changed {Y}", "commit", HASH, Y),
+        (f"{HASH[:9]} changed {X}; {OTHER[:9]} changed {Y}", "commit", OTHER, X),
+        (f"{HASH[:9]} did (#12). {OTHER[:9]} did (#13).", "refers", HASH, "#13"),
+        (f"| {HASH[:9]} {X} | {OTHER[:9]} {Y} |", "commit", OTHER, X),
+        (f"{HASH[:6]} changed {X}", "commit", HASH, X),  # six characters
+        (f"{X} names {Y}", "imports", X, Y),
+        (f"docs/guide.md names {Y}", "names", "docs/guide.md", "src/b"),  # a file in it is not the folder
+        ("The status of ADR-002 is Accepted", "status", "ADR-001", "Accepted"),
+        ('The status of ADR-002 is "Accepted, as ADR-001 was"', "status", "ADR-001", "Accepted"),
+        # sentences that only a page of the map prints prove nothing where another file quotes them
+        (f"Files of src/b are imported by the tests {X}", "tests", X, "src/b"),
+        (f"p/Two.java names, as same-package candidates, {Y}", "imports", "p/Two.java", Y),
+        (f"No test that imports {X} was found in the project's 9 Python test files.", "none", "tests", X),
+    ],
+)
+def test_a_line_of_todays_tools_that_says_something_else_does_not_count(line: str, relation: str, start: str, end: str) -> None:
+    assert not shown(_asked(relation, start, end), [Call("SEARCH", "x", f"docs/log.md:3-3 {line}")], line, "reverse")
+
+
+def test_a_commit_that_may_stand_for_it_counts_in_what_todays_tools_print() -> None:
+    line = [Call("SEARCH", "x", f"docs/log.md:3-3 {OTHER[:9]} changed {X}")]
+    assert shown(_asked("commit", HASH, X, also=(OTHER,)), line, "") and not shown(_asked("commit", HASH, X), line, "")
+
+
+def test_a_commit_goes_only_with_its_own_line() -> None:
+    text = f"Commits that changed {X}, newest first:\n{HASH} 2023-10-02 Trim"
+    assert not shown(_asked("commit", HASH, X), [Call("SEARCH", "x", text)], text)
 
 
 def test_a_question_says_which_way_it_goes(tmp_path: Path) -> None:
@@ -879,9 +1065,8 @@ def test_a_listing_shows_the_files_of_its_folder_as_the_map_does() -> None:
     top = "Scope: . as the file policy admits it, 1 entries. Excluded files are not shown.\nsetup.py"
 
     def told(path: str, tool: str, text: str) -> bool:
-        return shown(_asked("member", path, "src/a"), [Call(tool, "src/a", text)], "")
+        return shown(_asked("member", path, "src/a"), [Call(tool, "." if text == top else "src/a", text)], "")
 
-    assert told("src/a/x.py", "RELATED", "src/a holds:\nsrc/a/x.py\nsrc/a/y.py")
     assert told("src/a/x.py", "LIST", listed) and told("src/a/y.py", "LIST", listed) and told("setup.py", "LIST", top)
     assert not told(".setup.py", "LIST", top)
     assert not told("src/a/z.py", "LIST", listed) and not told("src/b/x.py", "LIST", listed) and not told("src/a/deep/x.py", "LIST", listed)
@@ -891,11 +1076,10 @@ def test_a_listing_shows_the_files_of_its_folder_as_the_map_does() -> None:
     assert named(_asked("member", "src/a/x.py", "src/a"), [Call("LIST", "src/a", listed)], "")
 
 
-def test_a_commit_block_ends_with_its_last_commit() -> None:
-    text = f"Commits that changed src/a/x.py, newest first:\n{HASH} 2023-10-02 Trim\nNo document that names src/a/x.py was found.\n{COMMITS[0]} 2023-10-01 Other"
-    assert shown(_asked("commit", HASH[:40], "src/a/x.py"), [Call("RELATED", "", text)], "")
-    assert not shown(_asked("commit", COMMITS[0], "src/a/x.py"), [Call("RELATED", "", text)], "")
-    assert shown(_asked("commit", COMMITS[1], "src/a/x.py", also=(HASH,)), [Call("RELATED", "", text)], "")  # a commit inside the merge
+def test_a_commit_inside_a_merge_may_stand_for_it() -> None:
+    row = Row("commit", HASH, X)
+    assert shown(_asked("commit", COMMITS[1], X, also=(HASH,)), _related(row), "")
+    assert not shown(_asked("commit", COMMITS[1], X, also=(OTHER,)), _related(row), "")
 
 
 @pytest.mark.parametrize("arm", ["pack", "tool"])
@@ -975,7 +1159,9 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_
     workspace = _java(tmp_path)
     corpus = m7_map_scale.Corpus(workspace)
     before = _bytes(tmp_path)
-    found = m7_map_scale.Schedule(workspace, corpus, with_map=True).run(2)
+    schedule = m7_map_scale.Schedule(workspace, corpus, with_map=True)
+    schedule.busy.append((0.0, Page("building", ""), False))
+    found = schedule.run(2)
     assert [one["kind"] for one in found["refreshes"]] == ["save", "save", "add importer", "add importer", "rename", "rename"]
     assert all(one["published_s"] < 15 and one["lookup_ms"] > 0 for one in found["refreshes"]), found["refreshes"]
     assert len(found["starts"]) == 2 and all(one["source_s"] <= one["history_s"] for one in found["starts"])
@@ -983,7 +1169,10 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_
     assert found["warm"]["settled"] and found["warm_beside_the_stand_in"]["settled"]
     assert (found["warm"]["lookups"], found["warm"]["with_expected"], found["warm"]["late"]) == (5, 5, 0)
     assert found["warm_beside_the_stand_in"]["lookups"] == 5
-    assert found["busy"]["lookups"] >= 6
+    assert all((one["commits"], one["ended"]) == (0, "whole") for one in found["starts"])  # it is no repository
+    during = sum(during for _took, _page, during in schedule.busy)
+    assert found["busy"]["asked"] == len(schedule.busy) > found["busy"]["lookups"] == during and found["busy"]["worst_ms"] > 0
+    assert m7_map_scale._ms(0.25001) > 250.0  # a time is not rounded before it is held against a mark
     control = m7_map_scale.Schedule(workspace, corpus, with_map=False).run(2)
     assert control["wake"].keys() == found["wake"].keys() == {"start", "refresh"}
     assert "warm" not in control
@@ -994,13 +1183,78 @@ def test_the_schedule_says_that_a_start_left_no_map(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(m7_map_scale, "ProjectMap", lambda workspace: ProjectMap(workspace, limits=replace(LIMITS, files=1)))
     workspace = _java(tmp_path)
     start = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True).start()
-    assert (start["state"], start["history"]) == ("unavailable", "")
+    assert (start["state"], start["commits"], start["ended"]) == ("unavailable", 0, "")
 
 
-def _start(
-    source: float = 60.0, history: float = 61.0, state: str = "ready", said: str = "Git history read: all 9 commits."
-) -> dict[str, Any]:
-    return {"source_s": source, "history_s": history, "state": state, "history": said}
+class Told(ProjectMap):
+    """A map whose scans end when the test says so. Each lookup takes ten milliseconds of the test's clock."""
+
+    def __init__(self) -> None:
+        self.now, self.running, self.states, self.said = 0.0, True, ["ready"], [None]
+
+    def request_refresh(self) -> None:
+        pass
+
+    def wait(self, seconds: float) -> bool:
+        self.now += seconds
+        return not self.running
+
+    def lookup(self, target: str, *, cancelled: Callable[[], bool] = lambda: False) -> Page:
+        self.now += 0.01
+        return Page(self.states[0] if len(self.states) == 1 else self.states.pop(0), "")
+
+    def progress(self) -> Progress | None:
+        return self.said[0] if len(self.said) == 1 else self.said.pop(0)  # type: ignore[return-value]
+
+
+def test_a_lookup_counts_as_one_during_a_scan_only_if_one_ran_and_a_page_came(tmp_path: Path) -> None:
+    workspace = _java(tmp_path)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    told = schedule._map = Told()
+    for running, state in ((True, "building"), (True, "late"), (True, "ready"), (False, "ready"), (True, "unknown")):
+        told.running, told.states = running, [state]
+        schedule._look()
+    assert [during for _took, _state, during in schedule.busy] == [False, False, True, False, False]
+    assert len(schedule.busy) == 5  # but the slowest of all of them is what is held against the mark
+
+
+def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, told = _java(tmp_path), Told()
+    first, last = Progress("1"), Progress("1", 9, "all 9 commits", "2026-01-01", "whole")
+    told.states = ["building"]
+    told.said = [None, None, first, last]  # type: ignore[list-item]
+    monkeypatch.setattr(m7_map_scale, "ProjectMap", lambda _workspace: told)
+    monkeypatch.setattr(m7_map_scale, "loop_delays", lambda work: work() or [])
+    monkeypatch.setattr(m7_map_scale.time, "perf_counter", lambda: told.now)
+    monkeypatch.setattr(m7_map_scale.time, "sleep", lambda seconds: setattr(told, "now", told.now + seconds))
+    told.wait = lambda seconds: bool(setattr(told, "now", told.now + 40.0 * seconds) or seconds)  # type: ignore[method-assign]
+    said = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True).start()
+    assert (said["state"], said["commits"], said["ended"], said["history"]) == ("ready", 9, "whole", "all 9 commits")
+    assert 0.0 < said["source_s"] < 1.0 and said["history_s"] >= 40.0
+
+
+def test_a_refresh_is_timed_from_before_the_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = _java(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    corpus.scan()
+    real = m7_map_scale.change
+
+    def slow(*parts: Any) -> Any:
+        time.sleep(0.3)
+        return real(*parts)
+
+    monkeypatch.setattr(m7_map_scale, "change", slow)
+    schedule = m7_map_scale.Schedule(workspace, corpus, with_map=True)
+    schedule._rounds = lambda: 0
+    schedule.start()
+    said = schedule.change("save", *next(corpus.changes("save")))
+    assert schedule._map is not None
+    schedule._map.close()
+    assert said["published_s"] >= 0.3
+
+
+def _start(source: float = 60.0, history: float = 61.0, state: str = "ready", commits: int = 9, ended: str = "whole") -> dict[str, Any]:
+    return {"source_s": source, "history_s": history, "state": state, "history": "some", "commits": commits, "ended": ended}
 
 
 def _measured(**change: Any) -> dict[str, Any]:
@@ -1024,6 +1278,8 @@ WARM = {"lookups": 100, "with_expected": 95, "p95_ms": 1.0, "worst_ms": 1.0, "se
 
 def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
     assert m7_map_scale.judge_scale(_measured(), CONTROL, HISTORY, 5)["verdict"] == "PASS"
+    limited = _measured(starts=[_start(ended="stopped")] * 5)  # the map reads no more commits than its limit
+    assert m7_map_scale.judge_scale(limited, CONTROL, HISTORY, 5)["verdict"] == "PASS"
 
 
 @pytest.mark.parametrize(
@@ -1033,12 +1289,13 @@ def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
         ({"starts": [_start(history=180.1)] * 5}, "slowest history, s"),
         ({"starts": [_start()] * 4}, "starts with a map and its history"),
         ({"starts": [_start()] * 4 + [_start(state="unavailable")]}, "starts with a map and its history"),
-        ({"starts": [_start()] * 5 + [_start(said="")]}, "starts with a map and its history"),
-        (
-            {"starts": [_start()] * 4 + [_start(said="No Git history: no commit could be read in time.")]},
-            "starts with a map and its history",
-        ),
-        ({"starts": [_start()] * 4 + [_start(said="")]}, "starts with a map and its history"),
+        ({"starts": [_start()] * 5 + [_start(commits=0)]}, "starts with a map and its history"),
+        ({"starts": [_start()] * 4 + [_start(commits=0, ended="stopped")]}, "starts with a map and its history"),
+        ({"starts": [_start()] * 4 + [_start(ended="failed")]}, "starts with a map and its history"),  # though it read some first
+        ({"starts": [_start()] * 4 + [_start(ended="")]}, "starts with a map and its history"),
+        ({"starts": [_start()] * 4 + [_start(120.04, 121.0)]}, "slowest start to source map, s"),  # no rounding helps
+        ({"warm": {**WARM, "p95_ms": 200.04, "worst_ms": 201.0}}, "warm lookup p95, ms"),
+        ({"peak_commit_bytes": (484 << 20) + 1}, "memory the map adds, MiB"),
         ({"warm": {**WARM, "settled": False}}, "warm lookups after the last scan"),
         ({"warm_beside_the_stand_in": {**WARM, "settled": False}}, "warm lookups after the last scan"),
         ({"refreshes": [{"published_s": 8.0, "lookup_ms": 1.0}] * 14 + [{"not_shown": [], "lookup_ms": 1.0}]}, "slowest refresh, s"),
