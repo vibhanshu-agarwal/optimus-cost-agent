@@ -434,6 +434,27 @@ def test_keys_refuse_a_checkout_that_someone_changed(repository: tuple[Path, Pat
         open_project(manifest, "optimus", base)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("sparse-checkout", "disable"),
+        ("sparse-checkout", "set", "--no-cone", "/src/", "/left_out.py"),
+        ("sparse-checkout", "set", "--cone", "src"),
+        ("checkout", "--ignore-skip-worktree-bits", "HEAD", "--", "left_out.py"),  # its rules are left alone
+    ],
+)
+def test_keys_refuse_a_checkout_that_holds_other_files_than_its_rules_give(
+    repository: tuple[Path, Path, dict[str, Any]], change: tuple[str, ...]
+) -> None:
+    base, _root, manifest = repository
+    open_project(manifest, "optimus", base)
+    tree = base / "work/trees/optimus"
+    _git(tree, *change)
+    assert _git(tree, "status", "--porcelain") == ""  # Git itself finds nothing wrong with it
+    with pytest.raises(ValueError, match="is not the pinned tree"):
+        open_project(manifest, "optimus", base)
+
+
 def test_the_command_prints_counts_and_never_a_question(
     repository: tuple[Path, Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1003,6 +1024,9 @@ def test_a_line_that_todays_tools_or_the_pack_print_counts_as_before(line: str, 
         (f"| {HASH[:9]} {X} | {OTHER[:9]} {Y} |", "commit", OTHER, X),
         (f"{HASH[:6]} changed {X}", "commit", HASH, X),  # six characters
         (f"{HASH[:9]} did not refer to #12", "refers", HASH, "#12"),  # denied of the commit itself
+        (f"{HASH[:9]} did not refer to #12; {HASH[:9]} refers to #13", "refers", HASH, "#12"),  # named again, for something else
+        (f"{HASH[:9]} did not refer to #12 but {HASH[:12]} refers to #13", "refers", HASH, "#12"),
+        (f"{HASH[:9]} refers to #13, and never forget that {HASH[:9]} did not refer to #12", "refers", HASH, "#12"),
         (f"commit `{HASH[:9]}` never touched {X}", "commit", HASH, X),
         (f"{HASH[:9]} doesn't change {X}", "commit", HASH, X),
         (f"{HASH[:9]} did not change {X}, {OTHER[:9]} changed {Y}", "commit", OTHER, X),  # and it is still one of two on its line
@@ -1018,6 +1042,19 @@ def test_a_line_that_todays_tools_or_the_pack_print_counts_as_before(line: str, 
 )
 def test_a_line_of_todays_tools_that_says_something_else_does_not_count(line: str, relation: str, start: str, end: str) -> None:
     assert not shown(_asked(relation, start, end), [Call("SEARCH", "x", f"docs/log.md:3-3 {line}")], line, "reverse")
+
+
+@pytest.mark.parametrize("link", ["; ", ". ", " but ", " and the commit `", " while commit "])
+def test_a_commit_that_one_clause_denies_still_counts_in_the_next(link: str) -> None:
+    line = [Call("SEARCH", "x", f"docs/log.md:3-3 {HASH[:9]} did not refer to #12{link}{HASH[:9]} refers to #13")]
+    assert shown(_asked("refers", HASH, "#13"), line, "") and not shown(_asked("refers", HASH, "#12"), line, "")
+
+
+def test_only_another_commit_begins_a_clause_after_a_denial() -> None:
+    line = [Call("SEARCH", "x", f"docs/log.md:3-3 {HASH[:9]} did not refer to #12 but {OTHER[:9]} refers to #13 and #14")]
+    assert shown(_asked("refers", OTHER, "#14"), line, "")
+    line = [Call("SEARCH", "x", f"docs/log.md:3-3 #13 came in and {HASH[:9]} did it")]  # nothing is denied here: the line stays whole
+    assert shown(_asked("refers", HASH, "#13"), line, "")
 
 
 def test_a_commit_that_may_stand_for_it_counts_in_what_todays_tools_print() -> None:
@@ -1375,6 +1412,32 @@ def test_the_timed_tree_is_the_pinned_one_or_the_run_says_which_files_are_not(tm
     assert m7_map_scale.altered(tmp_path, "HEAD") == ["One.java", "Three.java", "Two.java"]
 
 
+def test_the_timing_run_remembers_every_commit_that_it_read_a_history_of(tmp_path: Path) -> None:
+    _java(tmp_path)
+    _committed(tmp_path)
+    pinned, workspace = _git(tmp_path, "rev-parse", "HEAD"), m7_map_scale.Watched(tmp_path)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    assert schedule.start()["commits"] == 1 and workspace.heads == {pinned}
+    assert schedule._map is not None
+    schedule._map.close()
+    _git(tmp_path, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "One commit more to read")
+    moved = _git(tmp_path, "rev-parse", "HEAD")
+    assert m7_map_scale.history_child(workspace)["exit"] == 0 and workspace.heads == {pinned, moved}
+    _git(tmp_path, "reset", "-q", "--soft", pinned)  # and the tree is the pinned one again when the run ends
+    assert m7_map_scale.altered(tmp_path, "HEAD", {pinned}) == [] and m7_map_scale.altered(tmp_path, "HEAD", workspace.heads) == ["HEAD"]
+
+
+def test_a_side_hands_on_the_commits_whose_history_it_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "STAND_IN", 4)
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    _java(tmp_path)
+    nowhere = m7_map_scale.Watched(tmp_path)
+    assert (nowhere.head(), nowhere.heads) == ("", set())  # it is no repository yet
+    _committed(tmp_path)
+    head = _git(tmp_path, "rev-parse", "HEAD")
+    assert [m7_map_scale.side(tmp_path, 1, with_map=on)["heads"] for on in (True, False)] == [[head], []]
+
+
 def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> None:
     _scale_repository(tmp_path)
     found = m7_map_scale.history_child(SavedFolder(tmp_path))
@@ -1382,18 +1445,20 @@ def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> N
     assert (found["peak_commit_bytes"] is not None) == (sys.platform == "win32")
 
 
-def _sides(monkeypatch: pytest.MonkeyPatch, *, code: int = 0, moved: Sequence[str] = ()) -> list[list[str]]:
+def _sides(
+    monkeypatch: pytest.MonkeyPatch, *, code: int = 0, moved: Sequence[str] = (), heads: tuple[str, str] = ("abc", "abc")
+) -> list[list[str]]:
     """The scale run with its two processes, Git's command and the tree's check answered here."""
     started: list[list[str]] = []
 
     def run(argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
         started.append(list(argv))
-        said = _measured() if argv[argv.index("--side") + 1] == "map" else CONTROL
+        said = _measured(heads=heads[:1]) if argv[argv.index("--side") + 1] == "map" else CONTROL
         return subprocess.CompletedProcess(argv, code, "a line before\n" + json.dumps(said) + "\n", "why")
 
     monkeypatch.setattr(m7_map_scale, "run_command", run)
-    monkeypatch.setattr(m7_map_scale, "history_child", lambda _workspace: HISTORY)
-    monkeypatch.setattr(m7_map_scale, "altered", lambda _root, _revision: list(moved))
+    monkeypatch.setattr(m7_map_scale, "history_child", lambda workspace: workspace.heads.add(heads[1]) or HISTORY)
+    monkeypatch.setattr(m7_map_scale, "altered", lambda _root, revision, seen: [*moved, *({*seen} - {revision})])
     return started
 
 
@@ -1406,7 +1471,15 @@ def test_the_scale_run_starts_two_fresh_processes_with_one_schedule(tmp_path: Pa
     ]
 
 
-@pytest.mark.parametrize(("wrong", "says"), [({"code": 3}, "stderr"), ({"moved": ["A.java"]}, "not the pinned tree")])
+@pytest.mark.parametrize(
+    ("wrong", "says"),
+    [
+        ({"code": 3}, "stderr"),
+        ({"moved": ["A.java"]}, "not the pinned tree"),
+        ({"heads": ("abd", "abc")}, "not the pinned tree"),  # the map read the history of another commit
+        ({"heads": ("abc", "abd")}, "not the pinned tree"),  # or Git's own command did
+    ],
+)
 def test_a_scale_run_that_measured_something_else_is_invalid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong: dict[str, Any], says: str
 ) -> None:

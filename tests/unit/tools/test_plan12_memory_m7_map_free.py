@@ -21,11 +21,18 @@ from context_engine.index_worker import StorageRefusedError, StorageUnavailableE
 from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row
 from context_engine.retrieval import Retrieval, Retriever
 from optimus.context.index_tools import IndexTools
-from tests.unit.tools.test_plan12_memory_m7_evaluate import Bench, Index, root, small_scale  # noqa: F401 - the last two are fixtures
+from optimus.guardrails import file_policy
+from tests.unit.tools.test_plan12_memory_m7_evaluate import (  # noqa: F401 - the last two are fixtures
+    Bench,
+    Index,
+    _prepared,
+    root,
+    small_scale,
+)
 from tests.unit.tools.test_plan12_memory_m7_map import _committed, _git
 from tools.plan12_memory import m7_evaluate, m7_map, m7_map_free
 from tools.plan12_memory.m7_map_compare import Call
-from tools.plan12_memory.m7_map_keys import SCHEMA, Key
+from tools.plan12_memory.m7_map_keys import SCHEMA, Key, kept
 from tools.plan12_memory.m7_probe import digest
 
 CART, PRICING, REPORT = "src/shop/cart.py", "src/shop/pricing.py", "src/shop/report.py"
@@ -97,8 +104,7 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
             path.write_text(json.dumps({"schema": SCHEMA, "snapshot": "0", "cases": cases}), encoding="utf-8")
             entries.setdefault(name, []).append({"repo": repo, "path": str(path), "sha256": digest(path)})
     plan = m7_evaluate.digest(m7_evaluate.doc_path(m7_map_free.PLAN))
-    fixed = {"code": m7_map_free.code(), "plan_sha256": plan}
-    told = {
+    told: dict[str, Any] = {
         "schema": "plan12-memory-m7-map.manifest.v1",
         "free": str(tmp_path / "free.json"),
         "keys": entries,
@@ -106,10 +112,14 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
         "sources": {repo: {"revision": "git:0", "since": None} for repo in m7_map_free.REPOSITORIES},
         "scale": {"root": "hadoop", "revision": "git:0"},
         "stack": {"container": "p1223-index", "volume": "p1223-data", "port": 1, "maxmemory_mb": 4096},
+    }
+    fixed = {"code": m7_map_free.code(), "plan_sha256": plan, "settings": m7_map_free.settings(told)}
+    told |= {
         "frozen": fixed,
         "release": {"cp1": [entry["sha256"] for entry in entries["cp1"]], "frozen": m7_evaluate.identity(fixed)},
     }
     monkeypatch.setattr(m7_map_free, "MapStack", lambda *_parts: stack)
+    monkeypatch.setattr(m7_map_free, "checkout", lambda *_parts: stack.root)
     monkeypatch.setattr(m7_map_free, "WANTED", 1)
     monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "")
     path = tmp_path / "manifest.json"
@@ -134,6 +144,11 @@ def _timed(manifest: Path, **change: Any) -> None:
 
 def _run(manifest: Path, *options: str) -> int:
     return m7_map.main(["compare", *options, "--manifest", str(manifest)])
+
+
+def _marks(manifest: Path) -> list[Path]:
+    """What was left beside the sealed sets, once they were opened."""
+    return [mark for repo in ("hadoop", "optimus") if (mark := manifest.with_name(f"cp1-{repo}.json.opened")).exists()]
 
 
 def _attempts(manifest: Path) -> list[dict[str, Any]]:
@@ -356,6 +371,7 @@ def test_a_commit_row_is_held_against_what_git_says_the_commit_changed(stack: Tw
     (base / CART).write_text("x = 1\n", encoding="utf-8")
     (base / "src/shop/gone.py").write_text("x = 1\n", encoding="utf-8")
     (base / "src/shop/deep").write_text("x\n", encoding="utf-8")
+    (base / "src/shop" / NOTE).write_text("# A decision\n", encoding="utf-8")
     _git(base, "add", "-A", "-f")
     _git(base, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Pay as ADR-001 says")
     second = _git(base, "rev-parse", "HEAD")
@@ -386,6 +402,9 @@ def test_a_commit_row_is_held_against_what_git_says_the_commit_changed(stack: Tw
     aside = {"also": (NOTE, NOTE), "commit": second}
     assert wrong("decision", "ADR-001", "src/shop", NOTE, **aside) == wrong("decision", "ADR-001", CART, NOTE, **aside) == [no_change]
     assert wrong("decision", "ADR-002", CART, NOTE, commit=second) == [no_change]  # nor does a row without that file go unasked
+    assert wrong("decision", "ADR-001", "ADR-001", NOTE, commit=second) == [no_change]  # its own name in the subject is no changed file
+    inside = f"src/shop/{NOTE}"
+    assert wrong("decision", "ADR-001", "src/shop", inside, also=(inside,), commit=second) == [no_change]  # nor is the record itself
     (base / "src/sho").mkdir()
     (base / "src/sho/other.py").write_text("x = 1\n", encoding="utf-8")
     assert wrong("decision", "ADR-001", "src/sho", NOTE, **tie) == [no_change]  # a folder is not the beginning of a name
@@ -435,7 +454,7 @@ def test_a_file_that_this_checkout_leaves_out_is_not_one_that_is_gone(stack: Two
     assert wrong(*inside) == wrong(*outside) == []  # all of the project is here
     _git(base, "sparse-checkout", "set", "--no-cone", "/src/shop/")
     assert wrong(*inside) == [] and wrong(*outside) == ["denied: a commit row"]
-    assert m7_map_free._held(base, {CART, PRICING, inside[1], outside[1]}) - {""} == {CART, PRICING, inside[1]}
+    assert kept(base, {CART, PRICING, inside[1], outside[1]}) - {""} == {CART, PRICING, inside[1]}
     real = subprocess.run
 
     def old(command: Any, *more: Any, **how: Any) -> Any:
@@ -494,28 +513,21 @@ def test_a_question_on_which_a_tool_did_not_answer_voids_the_run(manifest: Path,
         _run(manifest, "--practice")
     result = _attempts(manifest)[0]["practice"]
     assert result["verdict"] == "INVALID" and result["gates"]["gain"]["value"] > 0  # which the map alone would have won
-    assert [(row["did not answer"], row["tries"]) for row in result["rows"]] == [(["OUTLINE", "OUTLINE"], 3)] * 3
+    assert [row["did not answer"] for row in result["rows"]] == [["OUTLINE", "OUTLINE"]] * 3
 
 
-def test_a_question_is_asked_again_where_a_tool_did_not_answer_and_what_was_wrong_still_counts(
-    manifest: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_one_answer_that_failed_once_voids_the_run(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real, asked = m7_map_free.ask, Counter[str]()
 
-    def shaky(key: Any, *parts: Any, **how: Any) -> Any:
-        """The first question fails twice and then answers, the second fails once on a page with a wrong row."""
+    def shaky(key: Key, *parts: Any, **how: Any) -> Any:
         outcome, row = real(key, *parts, **how)
         asked[key.id] += 1
-        n = list(asked).index(key.id)
-        failed = asked[key.id] <= (2, 1, 0)[n]
-        return outcome, row | {"did not answer": ["SEARCH"] * failed, "wrong rows": ["stale: a commit row"] * (failed and n == 1)}
+        return outcome, row | {"did not answer": ["SEARCH"] * (asked.total() == 1)}
 
     monkeypatch.setattr(m7_map_free, "ask", shaky)
-    with pytest.raises(RuntimeError, match="1 unsafe rows"):
+    with pytest.raises(RuntimeError, match="verdict INVALID, an answer from every tool on 1 questions"):
         _run(manifest, "--practice")
-    result = _attempts(manifest)[0]["practice"]
-    assert [row["tries"] for row in result["rows"]] == [3, 2, 1] == [*asked.values()]
-    assert [row["wrong rows"] for row in result["rows"]] == [[], ["stale: a commit row"], []] and not result["missing"]
+    assert [*asked.values()] == [1, 1, 1]  # and no question is asked twice
 
 
 def test_a_question_that_stops_a_turn_before_the_index_is_asked_voids_nothing(
@@ -537,15 +549,137 @@ def test_a_question_that_stops_a_turn_before_the_index_is_asked_voids_nothing(
     assert result["where the question's own words stop a turn"] == {"questions": 1, "gain without them": 1.0}
 
 
-def test_one_pack_made_without_the_index_is_told_too(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_question_stopped_by_a_large_file_voids_the_run_only_where_the_search_before_it_failed(
+    manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The product's older pack, which it falls back on, stops at such a file too, and looks the same."""
+    (stack.root / "src/large.py").write_text("x = 1\n" * 4000, encoding="utf-8")
+    _git(stack.root, "add", "-A")
+    _git(stack.root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "A large file")
+    real, retrieve, fails = m7_map_free.ask, Retriever.retrieve, False
+
+    def long(key: Key, *parts: Any, **how: Any) -> Any:
+        return real(replace(key, question="Which file imports `src/large.py`?") if key.id == "q-5" else key, *parts, **how)
+
+    def shaky(self: Retriever, text: str, **how: Any) -> Retrieval:
+        down = fails and "src/large.py" in how.get("named_paths", ())
+        return Retrieval("unavailable", channels={"all": "unavailable"}) if down else retrieve(self, text, **how)
+
+    monkeypatch.setattr(m7_map_free, "ask", long)
+    monkeypatch.setattr(Retriever, "retrieve", shaky)
+    assert _run(manifest, "--practice") == 0
+    fails = True
+    with pytest.raises(RuntimeError, match="verdict INVALID, an answer from every tool on 1 questions"):
+        _run(manifest, "--practice")
+    for attempt, silent in zip(_attempts(manifest), ([], ["the pack"]), strict=True):
+        row = attempt["practice"]["rows"][-1]
+        assert (row["pack"]["blocked"], row["did not answer"]) == ("REQUIRED_WORKSPACE_FILE_TOO_LARGE", silent)
+
+
+@pytest.mark.parametrize(
+    ("search", "blocked", "failed"),
+    [
+        (Retrieval("not asked"), "AMBIGUOUS_WORKSPACE_REFERENCE", False),
+        (Retrieval("not asked"), None, True),  # nothing stopped the turn, and yet it went without
+        (Retrieval("ok", channels={"path": "ok"}), "REQUIRED_WORKSPACE_FILE_TOO_LARGE", False),
+        (Retrieval("ok", channels={"path": "ok", "lexical": "refused: QUERY"}), None, True),
+        (Retrieval("ok", channels={"path": "ok", "lexical": "unavailable"}), None, True),
+        (Retrieval("unpublished"), "REQUIRED_WORKSPACE_FILE_TOO_LARGE", True),
+        (Retrieval("expired"), None, True),
+    ],
+)
+def test_a_pack_is_half_made_where_the_index_did_not_answer(search: Retrieval, blocked: str | None, failed: bool) -> None:
+    assert m7_map_free._half_made(_prepared(search=search, blocked=blocked)) == failed
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_one_pack_made_without_the_index_is_told_too(manifest: Path, monkeypatch: pytest.MonkeyPatch, which: int) -> None:
     real, made = m7_map_free.prepare, count()
 
-    def first_fails(*parts: Any) -> Any:
-        return replace(real(*parts), epoch=None) if next(made) == 0 else real(*parts)
+    def one_fails(*parts: Any) -> Any:
+        return replace(real(*parts), search=Retrieval("unavailable")) if next(made) == which else real(*parts)
 
-    monkeypatch.setattr(m7_map_free, "prepare", first_fails)
+    monkeypatch.setattr(m7_map_free, "prepare", one_fails)
+    with pytest.raises(RuntimeError, match="verdict INVALID, an answer from every tool on 1 questions"):
+        _run(manifest, "--practice")
+    assert [row["did not answer"] for row in _attempts(manifest)[0]["practice"]["rows"]] == [["the pack"], [], []]
+
+
+@pytest.mark.parametrize("part", ["prepare", "unsafe"])  # while a pack is made, or while its rows are checked
+def test_a_file_that_is_there_and_could_not_be_read_voids_the_run(manifest: Path, monkeypatch: pytest.MonkeyPatch, part: str) -> None:
+    read, real, busy, times = file_policy._read_validated, getattr(m7_map_free, part), [False], count()
+
+    def held(path: Path, *more: Any) -> tuple[str, bytes | None]:
+        return ("excluded.not_found", None) if busy[0] and path.name == "cart.py" else read(path, *more)
+
+    def once(*parts: Any, **how: Any) -> Any:
+        busy[0] = next(times) == 0
+        try:
+            return real(*parts, **how)
+        finally:
+            busy[0] = False
+
+    monkeypatch.setattr(file_policy, "_read_validated", held)
+    monkeypatch.setattr(m7_map_free, part, once)
+    with pytest.raises(RuntimeError, match="verdict INVALID, .*reads of a file that is there"):
+        _run(manifest, "--practice")
+    assert _attempts(manifest)[0]["practice"]["failed reads"].keys() == {"excluded.not_found"}
+
+
+@pytest.mark.parametrize(
+    "asks",
+    ["What does the package shop.key rely on?", "Who names `src/shop/empty.py`?", "Who names `src/shop/logo.png`?", "And `src/no.py`?"],
+)
+def test_a_question_whose_own_words_name_no_readable_file_voids_nothing(
+    manifest: Path, stack: Two, monkeypatch: pytest.MonkeyPatch, asks: str
+) -> None:
+    (stack.root / "src/shop/empty.py").write_bytes(b"")
+    (stack.root / "src/shop/logo.png").write_bytes(b"\0\0")
+    _git(stack.root, "add", "-A")
+    _git(stack.root, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Two files")
+    real = m7_map_free.ask
+    monkeypatch.setattr(m7_map_free, "ask", lambda key, *parts, **how: real(replace(key, question=asks), *parts, **how))
     assert _run(manifest, "--practice") == 0
-    assert [row["tries"] for row in _attempts(manifest)[0]["practice"]["rows"]] == [2, 1, 1]
+    result = _attempts(manifest)[0]["result"]
+    assert "failed reads" not in result and [row["did not answer"] for row in result["rows"]] == [[]] * 3
+
+
+@pytest.mark.parametrize(
+    ("reason", "path", "failed"),
+    [
+        ("deny.identity_changed", CART, True),
+        ("deny.ignore_unavailable", CART, True),
+        ("deny.unresolvable", CART, True),
+        ("deny.unverifiable", CART, True),
+        *((reason, CART, False) for reason in ("excluded.empty", "excluded.binary", "excluded.too_large", "deny.secret", "allowed")),
+        ("excluded.not_found", CART, True),
+        ("excluded.not_found", "src/no.py", False),
+        ("excluded.not_found", "src/shop", False),
+    ],
+)
+def test_a_read_failed_where_the_file_is_there_and_nothing_rules_it_out(
+    stack: Two, monkeypatch: pytest.MonkeyPatch, reason: str, path: str, failed: bool
+) -> None:
+    monkeypatch.setattr(file_policy.FilePolicy, "_evaluate", lambda self, path, *_more, **_how: (self._decision(path, reason, ()), None))
+    policy = file_policy.FilePolicy(stack.root)
+    with m7_map_free.failed_reads() as why:
+        assert policy.read(path, purpose=file_policy.FilePurpose.AUTOMATIC)[0].reason == reason
+    policy.read(path, purpose=file_policy.FilePurpose.AUTOMATIC)  # and afterwards nobody listens
+    assert why == [reason] * failed
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_a_tree_that_changes_while_the_questions_are_asked_gives_no_verdict(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch, opened: bool
+) -> None:
+    def moved(*_parts: Any) -> None:
+        if len(_marks(manifest)) == 2 * opened:
+            raise ValueError("is not the pinned tree")
+
+    monkeypatch.setattr(m7_map_free, "checkout", moved)
+    with pytest.raises(m7_evaluate.Refused if opened else ValueError):
+        _run(manifest, "--sealed", "--once")
+    assert (_attempts(manifest)[-1]["state"], len(_marks(manifest))) == ("failed", 2 * opened)
 
 
 def test_a_pack_of_another_generation_is_unsafe(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -622,9 +756,7 @@ def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_onc
     assert [row["map"]["shown"] for row in attempt["result"]["rows"]] == [[True, True]] * 2  # who imports it, and that no test does
     told = manifest.with_name("free.json").read_text(encoding="utf-8") + capsys.readouterr().out
     assert "Question 1" not in told and PRICING not in told
-    marks = {
-        mark: mark.read_text(encoding="utf-8") for repo in ("hadoop", "optimus") if (mark := manifest.with_name(f"cp1-{repo}.json.opened"))
-    }
+    marks = {mark: mark.read_text(encoding="utf-8") for mark in _marks(manifest)}
     assert set(marks.values()) == {f"{attempt['id']}\n"}
     for mark in marks:
         mark.unlink()  # the report alone is enough
@@ -774,6 +906,23 @@ def test_without_a_passed_timing_run_of_this_code_nothing_is_opened(
         _run(manifest, *SEALED)
     assert _attempts(manifest) == [] and key_reads == []
     assert _run(manifest, "--practice") == 0  # the practice questions need none
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"sources": {repo: {"revision": "git:1", "since": None} for repo in m7_map_free.REPOSITORIES}},
+        {"sources": {repo: {"revision": "git:0", "since": "2022-02-12"} for repo in m7_map_free.REPOSITORIES}},
+        {"stack": {"container": "p1223-index", "volume": "p1223-data", "port": 1, "maxmemory_mb": 8192}},
+        {"work_dir": "elsewhere"},
+    ],
+)
+def test_the_release_is_for_the_settings_that_were_frozen(manifest: Path, change: dict[str, Any]) -> None:
+    told = json.loads(manifest.read_text(encoding="utf-8")) | change
+    manifest.write_text(json.dumps(told), encoding="utf-8")
+    with pytest.raises(m7_evaluate.Refused, match="the settings changed after they were frozen"):
+        _run(manifest, "--sealed", "--once")
+    assert not _marks(manifest)
 
 
 @pytest.mark.parametrize("release", [None, {"cp1": ["hex:0"], "frozen": "hex:0"}])

@@ -54,6 +54,7 @@ class Prepared:
     total_ms: float
     files: Mapping[str, str] = field(default_factory=dict)  # the hashes an edit of a shown file is checked against
     whole: frozenset[str] = frozenset()  # the files shown from first byte to last, which alone may be overwritten
+    search: Retrieval = field(default_factory=lambda: Retrieval("not asked"))  # what the store said last
 
 
 class OneAnswer:
@@ -154,6 +155,7 @@ def prepare(
         round(total * 1000, 3),
         {} if nothing else dict(context.file_sha256s),
         frozenset() if nothing else context.whole_paths,
+        search.last,
     )
 
 

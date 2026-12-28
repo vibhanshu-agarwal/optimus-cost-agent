@@ -30,6 +30,7 @@ _DOUBT: Final = re.compile(
     re.IGNORECASE,
 )
 _CLAUSE: Final = re.compile(r"[,;|]|[.!?](?=\s|$)")
+_NEXT: Final = re.compile(rf"{_CLAUSE.pattern}|\s(?:and|but|or|yet|while|whereas)\s(?=(?:the\s)?(?:commit\s)?[`*_(\[]*{_HASH.pattern})")
 
 # --- the map's rows -------------------------------------------------------------------------------------------------------------------------
 
@@ -152,12 +153,16 @@ def _said(fact: Fact, line: str) -> bool:
 
 
 def _beside(line: str) -> list[str]:
-    """The words that go with a commit: all of the line where it prints one, and where it prints several only each one's own clause."""
+    """The words that go with a commit: all of the line where it prints one, and where it prints several or denies something of one, only each
+    one's own clause. After a denial the next commit begins a clause of its own."""
+    if _DENIED.search(line):
+        return _NEXT.split(line)
     return [line] if len({*_HASH.findall(line)}) < 2 else _CLAUSE.split(line)
 
 
 def _prints(words: str, commits: Sequence[str]) -> bool:
-    return any(commit.startswith(one) for one in _HASH.findall(_DENIED.sub(" ", words)) for commit in commits)
+    named, denied = (tuple(_HASH.findall(text)) for text in (words, " ".join(_DENIED.findall(words))))
+    return any(commit.startswith(named) and not commit.startswith(denied) for commit in commits)
 
 
 def _about(line: str, decision: str) -> bool:

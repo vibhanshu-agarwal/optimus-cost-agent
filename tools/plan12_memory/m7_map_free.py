@@ -13,19 +13,19 @@ import statistics
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
+from unittest.mock import patch
 
 from context_engine.project_facts import DECISION
 from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row, _away
-from context_engine.retrieval import Retrieval
 from optimus.agent.index_turn import IndexBlock, keep_newest
 from optimus.context.memory_session import MemorySession
-from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.guardrails.file_policy import FileDecision, FilePolicy, FilePurpose, reachable_path
 from tools.plan12_memory.m7_evaluate import (
     Refused,
     Stack,
@@ -44,7 +44,7 @@ from tools.plan12_memory.m7_evaluate import (
     unsafe,
 )
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
-from tools.plan12_memory.m7_map_keys import Key, checkout, git, load_keys, read_through
+from tools.plan12_memory.m7_map_keys import Key, checkout, git, kept, load_keys, read_through
 from tools.plan12_memory.m7_map_score import Outcome, families, judge, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
 from tools.plan12_memory.m7_map_workspace import SavedFolder
@@ -92,11 +92,34 @@ def _silent(call: Call) -> bool:
     return _NO_ANSWER.search(call.text.partition("\n")[0]) is not None
 
 
-def _half_made(packs: Sequence[Prepared], held: Mapping[Any, Retrieval]) -> bool:
-    """Whether a pack was made without the index, though nothing in the question stopped it, or with one of the index's searches down. Two
-    packs that lack the same do not differ."""
-    down = any(how.startswith(("refused", "unavailable")) for answer in held.values() for how in answer.channels.values())
-    return down or any(pack.epoch is None and pack.blocked is None for pack in packs)
+def _half_made(pack: Prepared) -> bool:
+    """Whether the index did not answer for this pack, or one of its searches was down. A question may also stop a turn by its own words, before
+    the index is asked or after it answered. That is no fault of the store, but a pack that went on without the index can stop in the same words."""
+    if pack.search.state == "not asked":
+        return pack.blocked is None
+    return pack.search.state != "ok" or any(how.startswith(("refused", "unavailable")) for how in pack.search.channels.values())
+
+
+# what the file policy says of a file that it could not read, against one that its name or its bytes rule out
+_FAILED: Final = frozenset({"deny.identity_changed", "deny.ignore_unavailable", "deny.unresolvable", "deny.unverifiable"})
+
+
+@contextmanager
+def failed_reads() -> Iterator[list[str]]:
+    """Why each read of a project's file failed in this process where the file is there and nothing rules it out. The index, the packs, the
+    tools, the map and the check of the rows all read here, and each goes on without the file or calls its row denied."""
+    why: list[str] = []
+    real = FilePolicy.read
+
+    def read(self: FilePolicy, relative_path: str, **how: Any) -> tuple[FileDecision, bytes | None]:
+        decision, data = real(self, relative_path, **how)
+        there = decision.reason == "excluded.not_found" and os.path.isfile(reachable_path(self.root / relative_path))
+        if there or decision.reason in _FAILED:
+            why.append(decision.reason)
+        return decision, data
+
+    with patch.object(FilePolicy, "read", read):
+        yield why
 
 
 def _strict(calls: Sequence[Call]) -> list[Call]:
@@ -119,7 +142,7 @@ class Rows:
             root, "log", "--first-parent", "-m", "--no-renames", "--name-only", "--format=%x00%H %s", "-n", str(LIMITS.commits), "-z"
         )
         self._commits = dict(_change(entry) for entry in re.split(r"\0(?=[0-9a-f]{40} )", listing) if entry.strip("\0"))
-        self._place, self._held = SavedFolder(root).place, _held(root, set().union(*(paths for _subject, paths in self._commits.values())))
+        self._place, self._held = SavedFolder(root).place, kept(root, set().union(*(paths for _subject, paths in self._commits.values())))
         self._lines: dict[str, list[str] | None] = {}
 
     def _read(self, path: str) -> list[str] | None:
@@ -149,7 +172,8 @@ class Rows:
     def _wrong(self, row: Row) -> list[str]:
         """What is wrong with a row: a file that may not be named, words that are no longer there, or a commit that says nothing of the kind."""
         commit = row.source if row.kind == "commit" else row.commit or (row.target if row.kind == "delivered" else "")
-        changed = row.also[-1:] if row.kind == "commit" or row.commit else ()  # what the commit changed may be gone by now
+        # What the commit changed may be gone by now. A decision's own record comes before it, and is not it.
+        changed = row.also if row.kind == "commit" else row.also[1:] if row.commit else ()
         rests_on = {*row.also} - {*changed}
         if row.kind in _LINKS:
             rests_on.add(row.words or row.target)
@@ -176,7 +200,7 @@ class Rows:
         if row.commit and row.source not in DECISION.findall(subject):
             return False
         if not seen:
-            return row.target in paths or row.target in DECISION.findall(subject)
+            return row.target in paths or (not row.commit and row.target in DECISION.findall(subject))
         return paths.issuperset(seen) and all(path == row.target or path.startswith(f"{row.target}/") for path in seen)
 
     def _stands(self, row: Row, lines: Sequence[str]) -> bool:
@@ -195,13 +219,6 @@ class Rows:
         """The build files at this folder and above this file or folder, the nearest first."""
         for place in (PurePosixPath(path), *PurePosixPath(path).parents):
             yield from (name for build in _BUILDS if self._admits(name := (place / build).as_posix()))
-
-
-def _held(root: Path, paths: set[str]) -> set[str]:
-    """Those of the paths that this checkout would hold, by Git's own rules: all of them, unless it leaves some of the project out."""
-    if git(root, "config", "--type=bool", "--default=false", "--get", "core.sparseCheckout").strip() == "false":
-        return paths
-    return {*git(root, "sparse-checkout", "check-rules", "-z", given="\0".join(paths)).split("\0")}
 
 
 def _change(entry: str) -> tuple[str, tuple[str, set[str]]]:
@@ -292,7 +309,7 @@ def ask(
         "page": {"state": pages[0].state, "rows": len(pages[0].rows), "withheld": pages[0].withheld, "late": pages[0].late}
         if pages
         else None,
-        "did not answer": [*(call.tool for call in both.today if _silent(call)), *(["the pack"] if _half_made(packs, held) else [])],
+        "did not answer": [*(call.tool for call in both.today if _silent(call)), *(["the pack"] if any(map(_half_made, packs)) else [])],
         "wrong rows": [what for pack in packs for what in _safe(pack, tree)]
         + rows.wrong((*both.today, *both.map[-1:]), pages[0] if pages else None),
     }
@@ -319,6 +336,7 @@ class Desk:
         self._profile = stack.profiles["haiku"]
         if not self._profile.budget.extra_signatures:
             raise RuntimeError("today's Haiku pack comes without its added entries")
+        self._failed_reads = cleanup.enter_context(failed_reads())
         self._open: dict[str, dict[str, Any]] = {}
         for repo in REPOSITORIES:
             tree = stack.tree(repo, revisions[repo])
@@ -333,18 +351,12 @@ class Desk:
             files = frozenset(file.path for file in catalogue) & frozenset(session.listing())
             self._open[repo] = {"session": session, "tree": tree, "project": project, "files": files, "rows": Rows(tree.root)}
 
-    def _ask(self, key: Key, family: str) -> tuple[Outcome, dict[str, Any]]:
-        """One question. Where a tool did not answer it is asked again, twice at most: that is no outcome, and the sealed questions are opened
-        only once. A row that is wrong in any try counts."""
-        tries: list[tuple[Outcome, dict[str, Any]]] = []
-        while not tries or (tries[-1][1]["did not answer"] and len(tries) < 3):
-            tries.append(ask(key, family, profile=self._profile, **self._open[key.repo]))
-        outcome, row = tries[-1]
-        return outcome, row | {"tries": len(tries), "wrong rows": [what for _outcome, one in tries for what in one["wrong rows"]]}
-
     def compare(self, keys: Sequence[Key], wanted: Mapping[str, int]) -> dict[str, Any]:
         family = families(keys)
-        asked = [self._ask(key, family[key.id]) for key in sorted(keys, key=lambda key: (key.repo, key.id))]
+        asked = [
+            ask(key, family[key.id], profile=self._profile, **self._open[key.repo])
+            for key in sorted(keys, key=lambda key: (key.repo, key.id))
+        ]
         outcomes, rows = [outcome for outcome, _row in asked], [row for _outcome, row in asked]
         wrong = [what for row in rows for what in row["wrong rows"]]
         strict = [
@@ -359,6 +371,12 @@ class Desk:
             result |= {"verdict": "INVALID", "packs that differ": apart}
         if silent := sum(bool(row["did not answer"]) for row in rows):
             result |= {"verdict": "INVALID", "missing": [*result["missing"], f"an answer from every tool on {silent} questions"]}
+        if lost := Counter(self._failed_reads):
+            result |= {
+                "verdict": "INVALID",
+                "missing": [*result["missing"], f"{lost.total()} reads of a file that is there"],
+                "failed reads": lost,
+            }
         return {
             **result,
             "gain without same-package rows": judge(strict, unsafe=wrong, wanted=wanted)["gates"].get("gain", {}).get("value"),
@@ -463,9 +481,16 @@ def _passed(timing: Mapping[str, Any]) -> bool:
     return timing["verdict"] == "PASS" and where["system"].startswith("Windows-") and where["python"].startswith("3.14.")
 
 
+def settings(manifest: Mapping[str, Any]) -> str:
+    """What a comparison runs on, as one digest: everything of the manifest but the two entries that are written from it."""
+    return identity({key: value for key, value in manifest.items() if key not in ("frozen", "release")})
+
+
 def _may_open(manifest: Mapping[str, Any], out: Path, repository: Path) -> list[Path]:
     """The marks to leave beside the sealed sets, so that no other checkout opens them again. Refuses where a set was opened."""
     may_confirm(manifest, _report(out)["attempts"], repository, name=SEALED, plan=PLAN)
+    if manifest["frozen"].get("settings") != settings(manifest):
+        raise Refused("refused: the settings changed after they were frozen")
     timed = _report(out.with_name("scale.json"))["attempts"]
     wanted = {"state": "complete", "code": code(), "tree": manifest["scale"]}
     if not any(wanted.items() <= attempt.items() and _passed(attempt["result"]) for attempt in timed):
@@ -502,6 +527,10 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
     def keys(which: str) -> list[Key]:
         return [key for entry in manifest["keys"][which] for key in load_keys(_recorded(entry, repository), entry["repo"])]
 
+    def still_pinned() -> None:
+        for repo in REPOSITORIES:
+            checkout(manifest, repo, repository)
+
     try:
         with ExitStack() as cleanup:
             attempt["outside_connections"] = cleanup.enter_context(loopback_only())
@@ -512,6 +541,7 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
             result = attempt["practice"] = desk.compare(practice, Counter(key.repo for key in practice))
             if unfit := _unfit(result):
                 raise RuntimeError(f"the practice questions show that the two arms cannot be compared: {', '.join(unfit)}")
+            still_pinned()
             if name == SEALED:
                 if attempt["outside_connections"]:
                     raise RuntimeError("something here tried to reach another machine")
@@ -521,6 +551,7 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
                 attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
                 _record(out, attempt)
                 result = desk.compare(keys(SEALED), dict.fromkeys(REPOSITORIES, WANTED))
+                still_pinned()
             if attempt["outside_connections"]:
                 result |= {"verdict": "INVALID", "missing": [*result["missing"], "a run that tried to reach no other machine"]}
             attempt |= {"state": "complete", "result": result, "service_after": identity_of(stack, manifest)}

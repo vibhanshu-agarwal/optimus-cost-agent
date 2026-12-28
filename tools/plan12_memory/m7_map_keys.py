@@ -358,6 +358,17 @@ def git(root: Path, *args: str, given: str = "") -> str:
     ).stdout.decode("utf-8", "replace")
 
 
+def _sparse(root: Path) -> bool:
+    return git(root, "config", "--type=bool", "--default=false", "--get", "core.sparseCheckout").strip() == "true"
+
+
+def kept(root: Path, paths: set[str]) -> set[str]:
+    """Those of the paths that this checkout would hold, by Git's own rules: all of them, unless it leaves some of the project out."""
+    if not _sparse(root):
+        return paths
+    return {*git(root, "sparse-checkout", "check-rules", "-z", given="\0".join(paths)).split("\0")}
+
+
 def checkout(manifest: Mapping[str, Any], repo: str, repository: Path) -> Path:
     """The pinned commit with its history, holding only the pinned paths. It borrows the objects of the repository it comes from, and is made
     once: one that has since changed is refused, not repaired."""
@@ -374,7 +385,12 @@ def checkout(manifest: Mapping[str, Any], repo: str, repository: Path) -> Path:
         if source["paths"]:
             git(root, "sparse-checkout", "set", "--no-cone", *source["paths"])
         git(root, "checkout", "-q", "--detach", revision)
-    if git(root, "rev-parse", "HEAD").strip() != revision or git(root, "status", "--porcelain").strip():
+    changed = git(root, "rev-parse", "HEAD").strip() != revision or git(root, "status", "--porcelain").strip()
+    # To Git a checkout that holds more or less than the rules say is a clean one.
+    listed = [entry.split(" ", 1) for entry in git(root, "ls-files", "-t", "-z").split("\0") if entry]
+    here = {path for tag, path in listed if tag != "S"}
+    rules = git(root, "sparse-checkout", "list").splitlines() if _sparse(root) else []
+    if changed or rules != source["paths"] or here != kept(root, {path for _tag, path in listed}) - {""}:
         raise ValueError(f"{root} is not the pinned tree")
     return root
 
