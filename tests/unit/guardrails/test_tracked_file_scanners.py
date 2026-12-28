@@ -213,6 +213,8 @@ ALLOWED_NON_REPOSITORY_WALKERS: dict[str, str] = {
     "tests/unit/context/test_dependency_native.py:in_the_runs_own:rglob:*": "Lists the caches a native check made for its tool in the run's scratch folder under tmp_path, to show what the tool would find.",
     "tests/unit/context/test_dependency_native.py:execute:rglob:*": "Reads the scratch copy the native check under test made of a tmp_path workspace, to show what the tool would see.",
     "tests/unit/agent/test_dependency_grounding.py:test_a_change_between_the_check_and_the_replace_refuses:rglob:*.tmp": "Shows the refused replace left no staging file in this test's tmp_path workspace.",
+    "tests/unit/tools/test_plan12_memory_m7_map.py:_bytes:rglob:*.java": "Compares the made-up Java files under tmp_path before and after the timing schedule's edits, to show each edit is undone.",
+    "tools/plan12_memory/m7_map_scale.py:altered:rglob:*": "Compares the manually run timing tool's own Hadoop copy under its ignored work folder with the pinned commit; an untracked file there must be found too.",
     "tests/unit/context_engine/test_project_map.py:names:rglob:*": "The project map tests' stand-in workspace lists the files of its own tmp_path folder.",
 }
 

@@ -46,6 +46,10 @@
   ]
  },
  "plan_sha256": "hex:abb023664e0fd33cf9c51dde0739c716a80188e5f7d3afbb6d67c19fe684406b",
+ "scale": {
+  "revision": "git:9d50c6884666e794e45102260a4017bb31802e1b",
+  "root": "tmp/plan12-m7-map/scale/hadoop"
+ },
  "schema": "plan12-memory-m7-map.manifest.v1",
  "sources": {
   "hadoop": {

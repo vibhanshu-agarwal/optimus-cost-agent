@@ -7,10 +7,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
+import tracemalloc
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import Future
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
@@ -678,6 +682,47 @@ def test_a_reader_that_fails_ends_the_scan_with_a_reason(tmp_path: Path, caplog:
     project.close()
 
 
+def test_reading_a_java_file_keeps_none_of_its_text() -> None:
+    """The parser can take its text in pieces, which would let other threads run, but its binding never lets go of a piece."""
+    text = b"package com.acme.a;\nclass Large { }\n" + b"// a line of text\n" * 6000
+    read_facts(f"{J}/a/Large.java", text)
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        for number in range(20):
+            read_facts(f"{J}/a/Large.java", text + b"// %d\n" % number)
+        gc.collect()
+        assert tracemalloc.get_traced_memory()[0] - before < len(text)
+    finally:
+        tracemalloc.stop()
+
+
+def test_threads_take_short_turns_while_the_map_reads_and_then_as_before(shop: tuple[Folder, ProjectMap]) -> None:
+    """A file call waits a whole turn beside a busy thread, 15 ms on Windows, and one file takes some forty of them."""
+    folder, project = shop
+    usual, seen, looked = sys.getswitchinterval(), [], []
+
+    def watch(path: str) -> None:
+        seen.append(sys.getswitchinterval())
+        if path == "src/shop/order.py" and not looked:
+            looked.append(None)
+            project.lookup("src/shop/cart.py")  # one that ends while the scan still runs
+            looked[0] = sys.getswitchinterval()
+
+    folder.slow = watch
+    project.lookup("src/shop/cart.py")
+    assert len(seen) > 2 and max(seen) < 0.001
+    assert sys.getswitchinterval() == usual
+    seen.clear()
+    looked.clear()
+    other = ProjectMap(folder)
+    other.request_refresh()
+    assert other.wait(30)
+    other.close()
+    assert len(seen) > 2 and max(seen) < 0.001 and looked[0] < 0.001
+    assert sys.getswitchinterval() == usual
+
+
 def test_a_lookups_first_read_ends_before_the_others_start(shop: tuple[Folder, ProjectMap]) -> None:
     """The first read loads the ignore rules the others share; side by side, each would load them."""
     folder, project = shop
@@ -710,6 +755,42 @@ def test_map_limits_a_slow_disk_ends_a_lookup_in_time_and_its_late_rows_are_drop
     assert page.late
     assert ("src/web/page.py", "src/shop/cart.py", 1) not in _found(page, "imports")
     assert "not checked in time" in page.text
+
+
+def test_map_limits_a_lookup_keeps_time_to_write_its_page(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its last wait ends early enough for the page to be there within the 250 ms."""
+    _folder, project = shop
+    ends, real = [], project_map._result
+
+    def watch(future: Future[object], deadline: float) -> object:
+        ends.append(deadline)
+        return real(future, deadline)
+
+    monkeypatch.setattr(project_map, "_result", watch)
+    started = time.perf_counter()
+    project.lookup("src/shop/cart.py")
+    assert ends and max(ends) - started < 0.22
+
+
+def test_map_limits_a_lookup_checks_a_package_once_however_many_rows_need_it(tmp_path: Path) -> None:
+    _write(
+        tmp_path, {**PEERS, **{f"{J}/a/Use{n}.java": "package com.acme.a;\n\nclass Use%d extends Pen<Circle> { }\n" % n for n in range(5)}}
+    )
+    folder = Folder(tmp_path)
+    folder.head = lambda: ""  # type: ignore[method-assign]
+    with closing(ProjectMap(folder)) as project:
+        project.request_refresh()
+        assert project.wait(30)
+        placed: Counter[str] = Counter()
+        real = folder.place
+
+        def place(path: str) -> str:
+            placed[path] += 1
+            return real(path)
+
+        folder.place = place  # type: ignore[method-assign]
+        assert len(_found(project.lookup(f"{J}/a/Pen.java"), "names")) > 5
+        assert max(placed.values()) == 1
 
 
 def test_map_limits_a_cancelled_lookup_stops(shop: tuple[Folder, ProjectMap]) -> None:

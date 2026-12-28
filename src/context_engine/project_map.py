@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -336,6 +337,32 @@ def _records(files: Mapping[str, _File]) -> _Records:
     return _Records(ids, owner, states, {path: tuple(some) for path, some in replaced.items()})
 
 
+class _ShortTurns:
+    """Entered by a scan or a lookup, from any thread: until the last one leaves, Python threads hand over to each other sooner. A file call
+    gives up its turn, and beside a busy thread it waits 5 ms for the next, which Windows makes 15: 325 ms a file, where 3 are enough."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held = 0
+        self._usual = 0.0
+
+    def __enter__(self) -> None:
+        with self._lock:
+            if self._held == 0:
+                self._usual = sys.getswitchinterval()
+                sys.setswitchinterval(min(self._usual, 0.0001))
+            self._held += 1
+
+    def __exit__(self, *_: object) -> None:
+        with self._lock:
+            self._held -= 1
+            if self._held == 0:
+                sys.setswitchinterval(self._usual)
+
+
+_SHORT_TURNS: Final = _ShortTurns()
+
+
 class ProjectMap:
     """One project folder's map. Every method may be called from any thread; only `lookup` and `wait` take time."""
 
@@ -389,7 +416,8 @@ class ProjectMap:
                     return
                 self._wanted = False
             try:
-                self._scan()
+                with _SHORT_TURNS:
+                    self._scan()
             except _Stopped:
                 pass
             except _Refused as exc:
@@ -593,8 +621,12 @@ class ProjectMap:
     # --- a page
 
     def lookup(self, target: str, *, cancelled: Callable[[], bool] = lambda: False) -> Page:
+        with _SHORT_TURNS:
+            return self._lookup(target, cancelled)
+
+    def _lookup(self, target: str, cancelled: Callable[[], bool]) -> Page:
         """The page for one saved file or folder, checked now. It ends within its time, whatever the disk does."""
-        deadline = time.perf_counter() + self._limits.lookup_seconds
+        deadline = time.perf_counter() + 0.8 * self._limits.lookup_seconds  # the rest is for writing the page
         now, ended = self._map, self._ended
         if ended is not None and self._clock() - ended > self._limits.age_seconds:
             self.request_refresh()
@@ -627,7 +659,8 @@ class ProjectMap:
         _result(first, deadline)
         some = (len(paths) + 6) // 8 or 1  # neighbours together: they share more rules
         reads = [self._pool.submit(read, paths[at : at + some]) for at in range(1, len(paths), some)]
-        packages = {item.package: self._pool.submit(_peers, self._workspace, now, item.package, deadline) for item in items if item.package}
+        needed = {item.package for item in items if item.package}
+        packages = {package: self._pool.submit(_peers, workspace, now, package, deadline) for package in needed}
         moved, unsaved = workspace.head() != now.head, workspace.unsaved()
         for one in reads:
             _result(one, deadline)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import platform
 import subprocess
 import sys
 import time
@@ -17,11 +19,13 @@ import pytest
 
 from context_engine.context_pack import assemble_pack
 from context_engine.retrieval import Hit, Ranked
+from optimus.guardrails.file_policy import reachable_path
 from tools.plan12_memory import m7_map, m7_map_scale
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms
 from tools.plan12_memory.m7_map_keys import Fact, Line, Project, check_keys, draw, load_keys, lot, open_project
 from tools.plan12_memory.m7_map_score import Outcome, Part, families, judge, pack_parts, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
+from tools.plan12_memory.m7_map_workspace import SavedFolder
 
 
 def _name(pattern: str, first: str, second: str = "0", third: str = "0") -> str:
@@ -783,3 +787,234 @@ def test_a_fact_is_named_wherever_its_answer_stands() -> None:
     assert named(fact, [], "see a.x")
     assert not named(fact, [Call("LIST", "src/b", "src/b/y.py")], "")
     assert not named(_asked("none", "tests", "src/a/x.py"), [Call("LIST", "src/a", "src/a/x.py")], "")
+
+
+# --- the scale run ----------------------------------------------------------------------------------------------------------------------
+
+
+def _java(root: Path) -> SavedFolder:
+    """Twelve types of one package, each imported by one file of another, and three files that import none of them."""
+    for number in range(12):
+        _put(root, f"a/src/main/java/kit/Tool{number}.java", f"package kit;\npublic class Tool{number} {{}}\n")
+        _put(
+            root,
+            f"a/src/main/java/use/User{number}.java",
+            f"package use;\n\nimport kit.Tool{number};\nclass User{number} {{ Tool{number} tool; }}\n",
+        )
+    for number in range(3):
+        _put(root, f"a/src/main/java/free/Free{number}.java", f"// free\npackage free; // here\nclass Free{number} {{}}\n")
+    _put(root, "a/src/test/java/use/TestTool0.java", "package use;\nimport kit.Tool0;\nclass TestTool0 {}\n")
+    return SavedFolder(root)
+
+
+def _put(root: Path, path: str, text: str) -> None:
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding="utf-8", newline="\n")
+
+
+def _bytes(root: Path) -> dict[str, bytes]:
+    return {str(path): path.read_bytes() for path in root.rglob("*.java")}
+
+
+def test_the_plain_scan_knows_who_imports_a_type(tmp_path: Path) -> None:
+    corpus = m7_map_scale.Corpus(_java(tmp_path))
+    corpus.scan()
+    assert len(corpus.java) == 28
+    assert corpus.importers["a/src/main/java/kit/Tool0.java"] == ["a/src/main/java/use/User0.java", "a/src/test/java/use/TestTool0.java"]
+    assert corpus.expected("a/src/main/java/kit/Tool0.java") == "a/src/main/java/use/User0.java"
+    assert "a/src/main/java/free/Free0.java" not in corpus.importers
+    assert corpus.lines == sum(data.count(b"\n") for data in _bytes(tmp_path).values())
+
+
+@pytest.mark.parametrize("kind", m7_map_scale.CHANGES)
+def test_a_change_is_undone_to_the_byte(tmp_path: Path, kind: str) -> None:
+    corpus = m7_map_scale.Corpus(_java(tmp_path))
+    corpus.scan()
+    before = _bytes(tmp_path)
+    file, target = next(corpus.changes(kind))
+    shown_file, gone, back = m7_map_scale.change(corpus, kind, file, target)
+    text = corpus.place(shown_file).read_text(encoding="utf-8")
+    assert f"import {corpus.types[target]};" in text and text.index("package ") < text.index("import ")
+    assert (gone == file and not corpus.place(file).exists()) if kind == "rename" else gone == ""
+    back()
+    assert _bytes(tmp_path) == before
+
+
+def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "STAND_IN", 4)
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    workspace = _java(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    before = _bytes(tmp_path)
+    found = m7_map_scale.Schedule(workspace, corpus, with_map=True).run(2)
+    assert [one["kind"] for one in found["refreshes"]] == ["save", "save", "add importer", "add importer", "rename", "rename"]
+    assert all(one["published_s"] < 15 for one in found["refreshes"]), found["refreshes"]
+    assert len(found["starts"]) == 2 and all(one["source_s"] <= one["history_s"] for one in found["starts"])
+    assert (found["warm"]["lookups"], found["warm"]["with_expected"], found["warm"]["late"]) == (5, 5, 0)
+    assert found["warm_beside_the_stand_in"]["lookups"] == 5
+    assert found["busy"]["lookups"] >= 6
+    control = m7_map_scale.Schedule(workspace, corpus, with_map=False).run(2)
+    assert control["wake"].keys() == found["wake"].keys() == {"start", "refresh"}
+    assert "warm" not in control
+    assert _bytes(tmp_path) == before
+
+
+def _measured(**change: Any) -> dict[str, Any]:
+    run = {
+        "starts": [{"source_s": 60.0, "history_s": 61.0}] * 5,
+        "refreshes": [{"published_s": 8.0}] * 15,
+        "warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.0, "worst_ms": 240.0},
+        "warm_beside_the_stand_in": {"p95_ms": 249.0, "worst_ms": 250.0},
+        "busy": {"lookups": 20, "worst_ms": 250.0},
+        "wake": {"start": {"p99_ms": 50.0, "worst_ms": 250.0}, "refresh": {"p99_ms": 1.0, "worst_ms": 2.0}},
+        "java": {"files": 12_000, "lines": 1_000_001},
+        "peak_commit_bytes": 484 << 20,
+    }
+    return {**run, **change}
+
+
+CONTROL = {"peak_commit_bytes": 100 << 20}
+HISTORY = {"exit": 0, "peak_commit_bytes": 1}
+
+
+def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
+    assert m7_map_scale.judge_scale(_measured(), CONTROL, HISTORY, 5)["verdict"] == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("change", "mark"),
+    [
+        (
+            {"starts": [{"source_s": 60.0, "history_s": 61.0}] * 4 + [{"source_s": 120.1, "history_s": 121.0}]},
+            "slowest start to source map, s",
+        ),
+        ({"starts": [{"source_s": 60.0, "history_s": 180.1}] * 5}, "slowest history, s"),
+        ({"starts": [{"source_s": 60.0, "history_s": 61.0}] * 4}, "starts"),
+        ({"refreshes": [{"published_s": 8.0}] * 14 + [{"not_shown": []}]}, "slowest refresh, s"),
+        ({"warm": {"lookups": 100, "with_expected": 94, "p95_ms": 1.0, "worst_ms": 1.0}}, "warm lookups with the expected row"),
+        ({"warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.1, "worst_ms": 201.0}}, "warm lookup p95, ms"),
+        ({"busy": {"lookups": 20, "worst_ms": 250.1}}, "slowest lookup, ms"),
+        ({"warm_beside_the_stand_in": {"p95_ms": 1.0, "worst_ms": 250.1}}, "slowest lookup, ms"),
+        ({"busy": {"lookups": 19, "worst_ms": 1.0}}, "lookups during a scan"),
+        ({"wake": {"start": {"p99_ms": 50.1, "worst_ms": 60.0}}}, "wake delay p99, ms"),
+        ({"java": {"files": 1, "lines": 1_000_000}}, "Java lines"),
+        ({"peak_commit_bytes": (484 << 20) + (1 << 18)}, "memory the map adds, MiB"),
+        ({"peak_commit_bytes": None}, "memory the map adds, MiB"),
+    ],
+)
+def test_one_missed_scale_mark_fails_by_itself(change: dict[str, Any], mark: str) -> None:
+    found = m7_map_scale.judge_scale(_measured(**change), CONTROL, HISTORY, 5)
+    assert found["verdict"] == "MISS"
+    assert [name for name, gate in found["gates"].items() if not gate["passes"]] == [mark]
+
+
+def _committed(root: Path) -> None:
+    for command in (["init", "-q", "--template="], ["add", "-A"], ["commit", "-q", "-m", "One"]):
+        _git(root, "-c", "core.longpaths=true", "-c", "commit.gpgsign=false", *command)
+
+
+def test_the_timed_tree_is_the_pinned_one_or_the_run_says_which_files_are_not(tmp_path: Path) -> None:
+    deep = "/".join(["folder" * 8] * 6) + "/Deep.java"  # past the 260 characters Windows opens by default
+    held = {"One.java": "class One {}\n", "Two.java": "class Two {}\n", deep: "class Deep {}\n"}
+    base = Path(reachable_path(tmp_path, room=0))
+    for path, text in held.items():
+        _put(base, path.replace("/", os.sep), text)
+    _committed(tmp_path)
+    assert m7_map_scale.altered(tmp_path, "HEAD") == []
+    _put(tmp_path, "Two.java", "class Two { }\n")
+    _put(tmp_path, "Three.java", "class Three {}\n")
+    (tmp_path / "One.java").unlink()
+    assert m7_map_scale.altered(tmp_path, "HEAD") == ["One.java", "Three.java", "Two.java"]
+
+
+def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> None:
+    _scale_repository(tmp_path)
+    found = m7_map_scale.history_child(SavedFolder(tmp_path))
+    assert found["exit"] == 0 and found["bytes"] > 40  # at least the one commit's id
+    assert (found["peak_commit_bytes"] is not None) == (sys.platform == "win32")
+
+
+def _sides(monkeypatch: pytest.MonkeyPatch, *, code: int = 0, moved: Sequence[str] = ()) -> list[list[str]]:
+    """The scale run with its two processes, Git's command and the tree's check answered here."""
+    started: list[list[str]] = []
+
+    def run(argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        started.append(list(argv))
+        said = _measured() if argv[argv.index("--side") + 1] == "map" else CONTROL
+        return subprocess.CompletedProcess(argv, code, "a line before\n" + json.dumps(said) + "\n", "why")
+
+    monkeypatch.setattr(m7_map_scale, "run_command", run)
+    monkeypatch.setattr(m7_map_scale, "history_child", lambda _workspace: HISTORY)
+    monkeypatch.setattr(m7_map_scale, "altered", lambda _root, _revision: list(moved))
+    return started
+
+
+def test_the_scale_run_starts_two_fresh_processes_with_one_schedule(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    started = _sides(monkeypatch)
+    found = m7_map_scale.scale(tmp_path, "abc", 5)
+    assert found["verdict"] == "PASS" and found["control"] == CONTROL
+    assert [argv[argv.index("--side") + 1 :] for argv in started] == [
+        [name, "--root", str(tmp_path), "--repeats", "5"] for name in ("map", "control")
+    ]
+
+
+@pytest.mark.parametrize(("wrong", "says"), [({"code": 3}, "stderr"), ({"moved": ["A.java"]}, "not the pinned tree")])
+def test_a_scale_run_that_measured_something_else_is_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong: dict[str, Any], says: str
+) -> None:
+    _sides(monkeypatch, **wrong)
+    found = m7_map_scale.scale(tmp_path, "abc", 5)
+    assert found["verdict"] == "INVALID" and says in found
+
+
+def _scale_repository(root: Path) -> list[str]:
+    _put(root, "reports/m.json", json.dumps({"scale": {"root": "tree", "revision": "git:abc"}}))
+    _committed(root)
+    version = ".".join(platform.python_version_tuple()[:2])
+    options = ["--platform", platform.system().lower(), "--python", version, "--repeats", "2"]
+    return ["scale", *options, "--manifest", "reports/m.json", "--repository", str(root)]
+
+
+@pytest.mark.parametrize(("verdict", "code"), [("PASS", 0), ("MISS", 1), ("INVALID", 1)])
+def test_the_scale_command_puts_its_attempt_on_record_before_and_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdict: str, code: int
+) -> None:
+    arguments, record, during = _scale_repository(tmp_path), tmp_path / "reports" / "scale.json", []
+
+    def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
+        during.append((root, revision, repeats, json.loads(record.read_text(encoding="utf-8"))["attempts"][0]["state"]))
+        return {"verdict": verdict, "gates": {}}
+
+    monkeypatch.setattr(m7_map_scale, "scale", scale)
+    assert m7_map.main(arguments) == code
+    assert m7_map.main(arguments) == code
+    assert during[0] == (tmp_path / "tree", "abc", 2, "started")
+    attempts = json.loads(record.read_text(encoding="utf-8"))["attempts"]
+    assert [(one["state"], one["result"]["verdict"]) for one in attempts] == [("complete", verdict)] * 2
+
+
+def test_the_scale_command_records_why_an_attempt_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def scale(*_: object) -> dict[str, Any]:
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(m7_map_scale, "scale", scale)
+    with pytest.raises(OSError, match="full"):
+        m7_map.main(_scale_repository(tmp_path))
+    attempt = json.loads((tmp_path / "reports" / "scale.json").read_text(encoding="utf-8"))["attempts"][0]
+    assert (attempt["state"], attempt["error"]) == ("failed", "OSError: the disk is full")
+
+
+@pytest.mark.parametrize(("option", "value", "why"), [("--platform", "plan9", "not plan9"), ("--python", "2.7", "with 2.7$")])
+def test_the_scale_command_refuses_another_machine_than_it_names(tmp_path: Path, option: str, value: str, why: str) -> None:
+    arguments = _scale_repository(tmp_path)
+    arguments[arguments.index(option) + 1] = value
+    with pytest.raises(SystemExit, match=why):
+        m7_map.main(arguments)
+    assert not (tmp_path / "reports" / "scale.json").exists()
+
+
+def test_the_scale_command_refuses_code_that_is_not_committed(tmp_path: Path) -> None:
+    arguments = _scale_repository(tmp_path)
+    _put(tmp_path, "tools/new.py", "")
+    with pytest.raises(SystemExit, match="changed since the commit"):
+        m7_map.main(arguments)

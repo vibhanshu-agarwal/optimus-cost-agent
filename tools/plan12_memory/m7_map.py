@@ -1,7 +1,9 @@
-"""Plan 12.23 CP1, the project map's harness: `python -m tools.plan12_memory.m7_map keys --validate-manifest`.
+"""Plan 12.23 CP1, the project map's harness: `python -m tools.plan12_memory.m7_map keys --validate-manifest`, then `scale`.
 
 `keys` checks the answer keys and, for their custodian, draws the sealed sets. Whoever builds the map runs it too, so it prints counts and
 digests only; what is wrong with a set goes to the file named by `--detail`, which for a sealed set is the custodian's.
+
+`scale` times the map on all of Hadoop. Every attempt stays on record in `scale.json`, beside the manifest.
 """
 
 from __future__ import annotations
@@ -9,11 +11,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import platform
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from tools.plan12_memory import m7_map_scale
+from tools.plan12_memory.m7_evaluate import _git_out as git_out
+from tools.plan12_memory.m7_evaluate import _record as record
+from tools.plan12_memory.m7_evaluate import code, identity, uncommitted
 from tools.plan12_memory.m7_map_keys import DRAWN, RELATIONS, SCHEMA, check_keys, draw, load_keys, open_project
 from tools.plan12_memory.m7_probe import digest
 
@@ -85,6 +94,41 @@ def _keys(options: argparse.Namespace) -> int:
     return 1 if wrong else 0
 
 
+def _scale(options: argparse.Namespace) -> int:
+    if options.side is not None:  # one of the two processes that the command below starts
+        print(json.dumps(m7_map_scale.side(options.root, options.repeats, with_map=options.side == "map")))
+        return 0
+    here = platform.system().lower(), ".".join(platform.python_version_tuple()[:2])
+    if here != (options.platform, options.python):
+        raise SystemExit(f"refused: this is {here[0]} with Python {here[1]}, not {options.platform} with {options.python}")
+    if uncommitted(options.repository):
+        raise SystemExit("refused: src or tools changed since the commit")
+    manifest = json.loads((options.repository / options.manifest).read_text(encoding="utf-8"))
+    out, began, tree = (options.repository / options.manifest).with_name("scale.json"), datetime.now(UTC), manifest["scale"]
+    attempt: dict[str, Any] = {
+        "id": f"{began.isoformat()} {os.getpid()}",
+        "state": "started",
+        "started": began.isoformat(timespec="seconds"),
+        "head": "hex:" + git_out(options.repository, "rev-parse", "HEAD"),
+        "code": code(),
+        "manifest": identity(manifest),
+        "tree": tree,
+        "repeats": options.repeats,
+    }
+    record(out, attempt)
+    try:
+        result = m7_map_scale.scale(options.repository / tree["root"], tree["revision"].removeprefix("git:"), options.repeats)
+        attempt |= {"state": "complete", "result": result}
+    except BaseException as error:
+        attempt |= {"state": "failed", "error": f"{type(error).__name__}: {error}"}
+        raise
+    finally:
+        attempt["ended"] = datetime.now(UTC).isoformat(timespec="seconds")
+        record(out, attempt)
+    print(json.dumps({"verdict": result["verdict"], "gates": result.get("gates", result)}, indent=1))
+    return 0 if result["verdict"] == "PASS" else 1
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="m7_map", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -96,6 +140,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
     keys.add_argument("--manifest", type=Path, default=MANIFEST)
     keys.add_argument("--repository", type=Path, default=REPOSITORY)
     keys.set_defaults(run=_keys)
+    scale = commands.add_parser("scale", help="time the map on all of Hadoop")
+    scale.add_argument("--platform")
+    scale.add_argument("--python")
+    scale.add_argument("--repeats", type=int, default=5)
+    scale.add_argument("--side", choices=("map", "control"), help=argparse.SUPPRESS)
+    scale.add_argument("--root", type=Path, help=argparse.SUPPRESS)
+    scale.add_argument("--manifest", type=Path, default=MANIFEST)
+    scale.add_argument("--repository", type=Path, default=REPOSITORY)
+    scale.set_defaults(run=_scale)
     options = parser.parse_args(arguments)
     return int(options.run(options))
 

@@ -1,19 +1,40 @@
-"""Plan 12.23 CP1, the scale run: the project map on all of Hadoop."""
+"""Plan 12.23 CP1, the scale run: the project map on all of Hadoop.
+
+Two fresh processes go through one schedule, the first with the map and the second without it, so that what the map adds to the peak of memory can
+be told apart. A page is held against a plain scan of the import lines that shares no code with the map. The tree it edits is its own checkout.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import ctypes
+import gc
+import importlib.metadata
+import json
+import os
+import platform
+import re
+import statistics
+import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator, Sequence
+import time
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import cycle
-from pathlib import Path
-from typing import Final
+from pathlib import Path, PurePosixPath
+from typing import Any, Final
 
 from context_engine.code_index import parse_file
+from context_engine.project_map import LIMITS, Page, ProjectMap, git_command, history_arguments
+from optimus.guardrails.file_policy import reachable_path
 from tools.plan12_memory.m5b_measure import _Memory
+from tools.plan12_memory.m7_evaluate import _is_blob as is_blob
+from tools.plan12_memory.m7_evaluate import nearest_rank
+from tools.plan12_memory.m7_map_keys import lot
+from tools.plan12_memory.m7_map_workspace import SavedFolder
+from tools.plan12_memory.probes import run_command
 
 TICK: Final = 0.005
 
@@ -70,3 +91,329 @@ def parsing(files: Sequence[Path]) -> Iterator[Callable[[], int]]:
     finally:
         stop.set()
         thread.join()
+
+
+# --- the schedule ---------------------------------------------------------------------------------------------------------------------------
+
+CHANGES: Final = ("save", "add importer", "rename")
+LOOKUPS: Final = 100
+STAND_IN: Final = 400  # files the second parsing thread goes round
+_PACKAGE: Final = re.compile(rb"^package\s+([\w.]+)\s*;.*$", re.MULTILINE)
+_IMPORT: Final = re.compile(rb"^import\s+([\w.]+)\s*;", re.MULTILINE)
+
+
+class Corpus:
+    """What a plain scan of the import lines says. It reads the files only when `scan` is called, so that the first start of a map finds them
+    as the last program left them."""
+
+    def __init__(self, workspace: SavedFolder) -> None:
+        self._workspace, self.lines = workspace, 0
+        self.java = sorted((path for path in workspace.reader().names(lambda: None) if path.endswith(".java")), key=lot)
+        self.package: dict[str, str] = {}
+        self.types: dict[str, str] = {}
+        self.importers: dict[str, list[str]] = {}
+
+    def scan(self) -> None:
+        rules = self._workspace.reader()
+        found: dict[str, tuple[str, set[str]]] = {}
+        for path in sorted(self.java):
+            if data := rules.read(path, LIMITS.file):
+                self.lines += data.count(b"\n")
+                package = _PACKAGE.search(data)
+                found[path] = (package[1].decode() if package else "", {name.decode() for name in _IMPORT.findall(data)})
+        owners: dict[str, list[str]] = {}
+        for path, (package, _imports) in found.items():
+            owners.setdefault(f"{package}.{PurePosixPath(path).stem}", []).append(path)
+        back: dict[str, list[str]] = {}
+        for path in sorted(found):
+            for name in found[path][1]:
+                if len(owned := owners.get(name, [])) == 1 and owned[0] != path:
+                    back.setdefault(owned[0], []).append(path)
+        self.package = {path: package for path, (package, _imports) in found.items()}
+        self.types = {paths[0]: name for name, paths in owners.items() if len(paths) == 1}
+        self.importers = {path: back[path] for path in sorted(back, key=lot)}
+
+    def place(self, path: str) -> Path:
+        return Path(self._workspace.place(path))
+
+    def expected(self, target: str) -> str:
+        """The first importer in path order, a test only where there is no other: a page shows the first row of each of its groups."""
+        some = self.importers[target]
+        return next((path for path in some if not _is_test(path)), some[0])
+
+    def changes(self, kind: str) -> Iterator[tuple[str, str]]:
+        """A file to change and a type of another package. Few files import the type, so its page has room for one more."""
+        targets = [path for path, some in self.importers.items() if len(some) <= 3 and not _is_test(path)]
+        if kind == "rename":
+            yield from ((self.expected(target), target) for target in targets if not _is_test(self.expected(target)))
+        files = [path for path in self.java if not _is_test(path) and self.package.get(path)]
+        yield from (
+            (file, target)
+            for file, target in zip(files, reversed(targets), strict=False)
+            if file not in self.importers[target] and self.package[file] != self.package[target]
+        )
+
+
+def _is_test(path: str) -> bool:
+    return "/src/test/" in path or PurePosixPath(path).stem.startswith("Test") or PurePosixPath(path).stem.endswith("Test")
+
+
+def change(corpus: Corpus, kind: str, file: str, target: str) -> tuple[str, str, Callable[[], object]]:
+    """Makes one change on the disk: the file that should now be shown importing the target, the one that no longer may, and the way back."""
+    place = corpus.place(file)
+    if kind == "rename":
+        new = f"{PurePosixPath(file).parent}/MapScaleRenamed.java"
+        place.rename(corpus.place(new))
+        return new, file, lambda: corpus.place(new).rename(place)
+    before = place.read_bytes()
+    package = _PACKAGE.search(before)
+    assert package is not None
+    line = f"\nimport {corpus.types[target]};".encode()
+    if kind == "save":
+        place.write_bytes(before[: package.end()] + line + before[package.end() :])
+        return file, "", lambda: place.write_bytes(before)
+    new = f"{PurePosixPath(file).parent}/MapScaleAdded.java"
+    corpus.place(new).write_bytes(package[0] + line + b"\nclass MapScaleAdded {}\n")
+    return new, "", corpus.place(new).unlink
+
+
+def _shows(page: Page, source: str, target: str) -> bool:
+    return any((row.source, row.target) == (source, target) and row.kind in {"imports", "test imports"} for row in page.rows)
+
+
+class Schedule:
+    """The steps of the run. Without a map each one takes as long as the stand-in needs to go round its files once."""
+
+    def __init__(self, workspace: SavedFolder, corpus: Corpus, *, with_map: bool) -> None:
+        self._workspace, self._corpus, self._with_map = workspace, corpus, with_map
+        self._rounds: Callable[[], int] = lambda: 0
+        self._map: ProjectMap | None = None
+        self._targets = cycle(corpus.java[:LOOKUPS])
+        self.busy: list[tuple[float, Page]] = []  # lookups while a scan ran
+        self.late: dict[str, list[float]] = {"start": [], "refresh": []}
+
+    def lookup(self, target: str) -> tuple[float, Page]:
+        assert self._map is not None
+        began = time.perf_counter()
+        page = self._map.lookup(target)
+        return time.perf_counter() - began, page
+
+    def _look(self) -> tuple[float, Page]:
+        """The next of the fixed targets, asked for while a scan runs."""
+        self.busy.append(self.lookup(next(self._targets)))
+        return self.busy[-1]
+
+    def _while(self, what: str, work: Callable[[], None]) -> None:
+        """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
+        until = self._rounds() + STAND_IN
+
+        def idle() -> None:
+            while self._rounds() < until:
+                time.sleep(TICK)
+
+        self.late[what] += loop_delays(work if self._with_map else idle)
+
+    def start(self) -> dict[str, Any]:
+        """One start with an empty map memory."""
+        said: dict[str, Any] = {}
+        if self._map is not None:
+            self._map.close()
+        self._map = None
+        gc.collect()
+
+        def work() -> None:
+            began = time.perf_counter()
+            self._map = ProjectMap(self._workspace)
+            self._map.request_refresh()
+            while self._look()[1].state == "building":
+                time.sleep(0.25)
+            said["source_s"] = round(time.perf_counter() - began, 2)
+            while not self._map.wait(1.0):
+                self._look()
+            said["history_s"] = round(time.perf_counter() - began, 2)
+            text = self._look()[1].text
+            said["history"] = next((line[line.index("Git history") :] for line in text.splitlines() if "Git history" in line), "")
+
+        self._while("start", work)
+        return said
+
+    def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
+        """One change, from the moment it is on the disk to the first page that shows it."""
+        said: dict[str, Any] = {"kind": kind, "file": file, "target": target}
+        shown, gone, back = change(self._corpus, kind, file, target)
+
+        def work() -> None:
+            assert self._map is not None
+            began = time.perf_counter()
+            page = None
+            while time.perf_counter() - began < LIMITS.refresh_seconds:
+                self._map.request_refresh()
+                while not self._map.wait(1.0):
+                    self._look()
+                page = self.lookup(target)[1]
+                if _shows(page, shown, target) and not (gone and _shows(page, gone, target)):
+                    said["published_s"] = round(time.perf_counter() - began, 2)
+                    return
+            said["not_shown"] = [row[:3] for row in page.rows] if page is not None else []
+
+        try:
+            self._while("refresh", work)
+        finally:
+            back()
+        return said
+
+    def warm(self) -> dict[str, Any]:
+        """The fixed lookups, one after another, with no scan running."""
+        assert self._map is not None
+        self._map.request_refresh()  # what the last change's undoing left
+        self._map.wait(LIMITS.refresh_seconds)
+        targets = list(self._corpus.importers)[:LOOKUPS]
+        asked = [(target, *self.lookup(target)) for target in targets]
+        missing = [target for target, _took, page in asked if not _shows(page, self._corpus.expected(target), target)]
+        took = [seconds for _target, seconds, _page in asked]
+        return {
+            "lookups": len(asked),
+            "p50_ms": _ms(statistics.median(took)),
+            "p95_ms": _ms(nearest_rank(took, 0.95)),
+            "worst_ms": _ms(max(took)),
+            "with_expected": len(asked) - len(missing),
+            "missing": missing,
+            "late": sum(page.late for _target, _took, page in asked),
+        }
+
+    def run(self, repeats: int) -> dict[str, Any]:
+        files = [self._corpus.place(path) for path in self._corpus.java[:STAND_IN]]
+        with parsing(files) as self._rounds:
+            starts = [self.start() for _ in range(repeats)]
+        self._corpus.scan()
+        refreshes = []
+        with parsing(files) as self._rounds:
+            for kind in CHANGES:
+                pairs = self._corpus.changes(kind)
+                refreshes += [self.change(kind, *next(pairs)) for _ in range(repeats)]
+            beside = self.warm() if self._with_map else {}
+        warm = self.warm() if self._with_map else {}
+        result: dict[str, Any] = {"with_map": self._with_map, "java": {"files": len(self._corpus.package), "lines": self._corpus.lines}}
+        if self._with_map:
+            result |= {"starts": starts, "refreshes": refreshes, "warm": warm, "warm_beside_the_stand_in": beside}
+            result["busy"] = {
+                "lookups": len(self.busy),
+                "worst_ms": _ms(max(took for took, _page in self.busy)),
+                "states": dict(Counter(page.state for _took, page in self.busy)),
+            }
+            assert self._map is not None
+            self._map.close()
+        result["wake"] = {
+            what: {"wakes": len(late), "p99_ms": _ms(nearest_rank(late, 0.99)), "worst_ms": _ms(max(late))}
+            for what, late in self.late.items()
+        }
+        return result
+
+
+def _ms(seconds: float) -> float:
+    return round(1000 * seconds, 1)
+
+
+def side(root: Path, repeats: int, *, with_map: bool) -> dict[str, Any]:
+    """One of the two processes, start to end."""
+    workspace = SavedFolder(root)
+    corpus = Corpus(workspace)
+    result = Schedule(workspace, corpus, with_map=with_map).run(repeats)
+    gc.collect()
+    return {**result, "peak_commit_bytes": peak_commit()}
+
+
+def history_child(workspace: SavedFolder) -> dict[str, Any]:
+    """The map's own history command, once, for what that Git process takes at its peak."""
+    began = time.perf_counter()
+    command = git_command(workspace.place(""), *history_arguments(workspace.head(), LIMITS.commits))
+    child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    assert child.stdout is not None
+    with child.stdout as output:
+        size = sum(len(data) for data in iter(lambda: output.read(1 << 16), b""))
+    code = child.wait()
+    peak = peak_commit(int(child._handle)) if sys.platform == "win32" else None  # type: ignore[attr-defined]
+    return {"seconds": round(time.perf_counter() - began, 2), "bytes": size, "exit": code, "peak_commit_bytes": peak}
+
+
+# --- the verdict ----------------------------------------------------------------------------------------------------------------------------
+
+
+def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Mapping[str, Any], repeats: int) -> dict[str, Any]:
+    """Each mark of the plan by itself. What was not measured fails."""
+    published = [one.get("published_s", float("inf")) for one in run["refreshes"]]
+    peaks = run["peak_commit_bytes"], control["peak_commit_bytes"]
+    grown = (peaks[0] - peaks[1]) / (1 << 20) if None not in peaks else float("inf")
+    wakes = [*run["wake"].values()]
+    marks: dict[str, tuple[float, float]] = {
+        "slowest start to source map, s": (max(one["source_s"] for one in run["starts"]), 120.0),
+        "slowest history, s": (max(one["history_s"] for one in run["starts"]), 180.0),
+        "slowest refresh, s": (max(published), 15.0),
+        "warm lookup p95, ms": (run["warm"]["p95_ms"], 200.0),
+        "slowest lookup, ms": (max(run[some]["worst_ms"] for some in ("warm", "warm_beside_the_stand_in", "busy")), 250.0),
+        "wake delay p99, ms": (max(one["p99_ms"] for one in wakes), 50.0),
+        "worst wake delay, ms": (max(one["worst_ms"] for one in wakes), 250.0),
+        "memory the map adds, MiB": (round(grown, 1), 384.0),
+    }
+    gates = {name: {"value": value, "at most": most, "passes": value <= most} for name, (value, most) in marks.items()}
+    least = {
+        "warm lookups with the expected row": (run["warm"]["with_expected"], 0.95 * LOOKUPS),
+        "warm lookups": (run["warm"]["lookups"], LOOKUPS),
+        "lookups during a scan": (run["busy"]["lookups"], 20),
+        "starts": (len(run["starts"]), 5),
+        "refreshes": (len(run["refreshes"]), 5 * len(CHANGES)),
+        "Java lines": (run["java"]["lines"], 1_000_001),
+        "history read": (int(history["exit"] == 0 and history["peak_commit_bytes"] is not None), 1),
+    }
+    gates |= {name: {"value": value, "at least": want, "passes": value >= want} for name, (value, want) in least.items()}
+    return {"verdict": "PASS" if all(gate["passes"] for gate in gates.values()) else "MISS", "gates": gates}
+
+
+def machine(root: Path) -> dict[str, Any]:
+    said: dict[str, Any] = {
+        "system": platform.platform(),
+        "python": platform.python_version(),
+        "processor": platform.processor(),
+        "processors": os.cpu_count(),
+        "packages": {name: importlib.metadata.version(name) for name in ("tree-sitter", "tree-sitter-java", "pathspec")},
+    }
+    if sys.platform == "win32":
+        kernel, installed, kind = ctypes.WinDLL("kernel32"), ctypes.c_ulonglong(), ctypes.create_unicode_buffer(32)
+        kernel.GetPhysicallyInstalledSystemMemory(ctypes.byref(installed))
+        kernel.GetVolumeInformationW(root.resolve().anchor, None, 0, None, None, None, kind, len(kind))
+        said |= {"memory_gib": round(installed.value / (1 << 20), 1), "filesystem": kind.value}
+    return said
+
+
+def altered(root: Path, revision: str) -> list[str]:
+    """The files of the tree that are not the pinned commit's, by Git's own id for their bytes."""
+    listed = run_command(["git", "-C", str(root), "ls-tree", "-r", "-z", revision], 120).stdout.split("\0")
+    blobs = {path: row.split()[2] for row, _, path in (entry.partition("\t") for entry in listed) if path and row.startswith("100")}
+    base = Path(reachable_path(root.resolve(), room=0))  # some of Hadoop's paths are longer than Windows opens by default
+    found = ((path.relative_to(base), path) for path in base.rglob("*") if path.is_file())
+    there = {name.as_posix(): path for name, path in found if name.parts[0] != ".git"}
+    changed = [path for path, blob in blobs.items() if path not in there or not is_blob(there[path].read_bytes(), blob)]
+    return sorted([*changed, *(there.keys() - blobs.keys())])
+
+
+def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
+    """Both processes one after the other, then Git's history command, then the verdict. The tree is compared with its commit only at the end,
+    because that reads all of it."""
+    sides: dict[str, dict[str, Any]] = {}
+    for name in ("map", "control"):
+        argv = [sys.executable, "-X", "utf8", "-m", "tools.plan12_memory.m7_map", "scale", "--side", name, "--root", str(root)]
+        done = run_command([*argv, "--repeats", str(repeats)], 3600)
+        if done.returncode:
+            return {**sides, "verdict": "INVALID", "side": name, "exit": done.returncode, "stderr": done.stderr[-2000:]}
+        sides[name] = json.loads(done.stdout.splitlines()[-1])
+    history = history_child(SavedFolder(root))
+    if moved := altered(root, revision):
+        return {**sides, "verdict": "INVALID", "not the pinned tree": len(moved), "first": moved[:5]}
+    return {
+        "machine": machine(root),
+        "file cache": "left as it was found. The parent process read no file of the tree before the runs, each side only the names and the "
+        f"{STAND_IN} files its stand-in parses. The first start finds what the last program to read the tree left; later ones find it warm.",
+        **sides,
+        "history_child": history,
+        **judge_scale(sides["map"], sides["control"], history, repeats),
+    }

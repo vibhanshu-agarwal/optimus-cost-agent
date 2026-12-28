@@ -9057,6 +9057,22 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "tools.plan12_memory.m7_map:_scale:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): times, counts, sizes, public Hadoop paths and what machine it is, for the run's own report and its parent process.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_puts_its_attempt_on_record_before_and_after",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_scale:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): the verdict and each mark, for the person running the tool.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_puts_its_attempt_on_record_before_and_after",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "tools.plan12_memory.m7_map_scale:parsing:redis_hash_write",
       "policy": "safe-by-construction",
       "rationale": "Inspection (Plan 12.23 scale run): threading.Event.set tells the stand-in parsing thread to stop; nothing is written anywhere.",
