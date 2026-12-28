@@ -318,7 +318,7 @@ def assemble_pack(
     added_tokens = 0
     fallback: Literal["legacy", "without-added"] = "legacy"
     if extra_signature_tokens:
-        most = ceiling if target_tokens is not None else ceiling + extra_signature_tokens
+        most = ceiling if target_tokens is not None else ceiling + extra_signature_tokens  # growing the ceiling is evaluation-only
 
         def whole(section: str) -> int:
             return estimate("\n".join(part for part in (required_text, section, body_text) if part))

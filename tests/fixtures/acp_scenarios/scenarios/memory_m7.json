@@ -59,6 +59,6 @@
     {"id": "why-smaller-2", "prompt": "/why 2", "expect": {"calls": [], "stop": ["end_turn", null], "usage": "none"}},
     {"id": "why-smaller-3", "prompt": "/why 3", "expect": {"calls": [], "stop": ["end_turn", null], "usage": "none"}},
     {"id": "why-smaller-4", "prompt": "/why 4",
-     "expect": {"calls": [], "stop": ["end_turn", null], "explained": ["tokens in the legacy pack; the grown preparation was allowed", "- fit retry: the grown pack did not fit the route"], "usage": "none"}}
+     "expect": {"calls": [], "stop": ["end_turn", null], "explained": ["tokens in the legacy pack; the grown preparation was allowed", "- fit retry: the request with the grown pack exceeded the route's input limit"], "usage": "none"}}
   ]
 }

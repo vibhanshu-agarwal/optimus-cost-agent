@@ -242,7 +242,7 @@ def _budget_policy(config: Mapping[str, Any], show: Callable[[Any], str], allowa
             target += f", allowance {show(allowance)}"
     return (
         f"- pack budget: {show(policy.get('name'))}, ceiling {show(policy.get('ceiling'))}{target} tokens (policy {show(config['budget_policy_version'])}); "
-        "computed once before preparation for the route bound then, so after an Auto escalation it is the pre-escalation route's"
+        "computed once for the route bound before preparation"
     )
 
 
@@ -349,12 +349,12 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
         )
         if retry in smaller:
             lines.append(
-                f"- fit retry: the grown pack did not fit the route, so the request was rebuilt with {smaller[retry]} from the same "
-                "preparation, which fitted"
+                "- fit retry: the request with the grown pack exceeded the route's input limit, "
+                f"so it was rebuilt with {smaller[retry]} from the same preparation, which fitted"
             )
         elif isinstance(retry, str) and (sent := smaller.get(retry.removesuffix("-later"))):
             lines.append(
-                f"- fit retry: a later request in this turn did not fit with the grown pack, so it was rebuilt with {sent} "
+                f"- fit retry: a later request in this turn with the grown pack exceeded the route's input limit, so it was rebuilt with {sent} "
                 "from the same preparation, which fitted; the choices are what the earlier requests carried, which include that pack's files"
             )
     if snapshot.dispatches:

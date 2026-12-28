@@ -1,7 +1,7 @@
 """Plan 12.15 Task 2: the staged budget on production's own paths.
 
 Preparation binds the route's policy from the trusted registry (ordinary and Auto). On the real attached turn, memory turn, runner,
-Guard, binder and in-process Gateway: a grown pack over the destination's fit limit (an escalation to a smaller window) is retried
+Guard, binder and in-process Gateway: a request with the grown pack that exceeds the route's input limit is fitted again
 once with the legacy pack and one request is sent; history, cancellation, an index outage, a missing index or engine and an approved
 stored plan behave as under legacy; and a budget-only change leaves the request's stable prefix and cache breakpoint unchanged.
 """
@@ -149,8 +149,8 @@ def test_ordinary_and_auto_preparation_bind_the_staged_policy_and_other_routes_s
 
 
 def test_a_grown_pack_over_the_destinations_fit_limit_sends_the_legacy_pack_once(tmp_path, workspace, snapshot, packs):  # noqa: F811
-    """An escalation keeps its preparation and applies the destination's fit limit; here that limit admits the legacy request and not
-    the grown one. One request is sent, it carries the legacy pack byte for byte, nothing else is disclosed and the manifest says so."""
+    """The request with the legacy pack fits the route's input limit. The request with the grown pack exceeds it.
+    One request is sent, it carries the legacy pack byte for byte, nothing else is disclosed and the manifest says so."""
     packer = _prepared(workspace, SMALL, usable=FITS_ONLY_LEGACY)
     row, gateway = _send(workspace, packer, snapshot)
 
