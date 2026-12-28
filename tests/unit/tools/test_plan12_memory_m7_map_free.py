@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import traceback
+from collections import Counter
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import replace
@@ -990,10 +991,11 @@ def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_onc
     [attempt] = _attempts(manifest)
     assert (attempt["state"], [row["id"] for row in attempt["result"]["rows"]]) == ("complete", ["q-11", "q-10"])
     assert [row["map"]["shown"] for row in attempt["result"]["rows"]] == [[True, True]] * 2  # who imports it, and that no test does
+    assert not any(mark.with_name(f"{mark.name}.{os.getpid()}").exists() for mark in _marks(manifest))
     told = manifest.with_name("free.json").read_text(encoding="utf-8") + capsys.readouterr().out
     assert "Question 1" not in told and PRICING not in told
     marks = {mark: mark.read_text(encoding="utf-8") for mark in _marks(manifest)}
-    assert set(marks.values()) == {f"{attempt['id']}\n"}
+    assert [json.loads(text) for text in marks.values()] == [attempt["id"]] * 2
     for mark in marks:
         mark.unlink()  # the report alone is enough
     with pytest.raises(m7_evaluate.Refused, match="already opened"):
@@ -1007,36 +1009,47 @@ def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_onc
     assert len(key_reads) == 2 and _attempts(manifest) == []
 
 
-@pytest.mark.parametrize("which", ["first mark", "second mark", "identity of the second mark", "words of the second mark", "record"])
+@pytest.mark.parametrize(
+    ("which", "stuck", "stay"),
+    [
+        ("first words", 0, 0),
+        ("second words", 1, 0),
+        ("first mark", 0, 0),
+        ("second mark", 99, 1),
+        ("second side file", 99, 2),
+        ("record", 0, 0),
+        ("record", 1, 0),
+        ("record", 99, 2),
+    ],
+)
 def test_an_opening_that_cannot_be_written_whole_opens_nothing(
-    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, which: str
+    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, which: str, stuck: int, stay: int
 ) -> None:
-    opens, record, tried = Path.open, m7_map_free._record, count()
+    """Wherever it breaks off, and however often a mark then refuses to go. One that stays holds the id of an attempt without an opening."""
+    save, link, unlink, record = m7_map_free._save, os.link, Path.unlink, m7_map_free._record
+    steps, refused = Counter[str](), Counter[str]()
 
-    class Full:
-        def __init__(self, file: Any) -> None:
-            self.file = file
-
-        def __enter__(self) -> Full:
-            return self
-
-        def __exit__(self, *_error: object) -> None:
-            self.file.close()
-
-        def fileno(self) -> int:
-            if which.startswith("identity"):
-                raise OSError("no space left on device")
-            return int(self.file.fileno())
-
-        def write(self, _text: str) -> None:
+    def breaks(step: str) -> None:
+        steps[step] += 1
+        if which == f"{['first', 'second'][steps[step] - 1]} {step}":
             raise OSError("no space left on device")
 
-    def full_disk(path: Path, *mode: Any, **how: Any) -> Any:
-        at = next(tried) if path.name.endswith(".opened") else -1
-        if (which, at) in (("first mark", 0), ("second mark", 1)):
-            raise OSError("no space left on device")
-        file = opens(path, *mode, **how)
-        return Full(file) if at == 1 and which.endswith("of the second mark") else file
+    def saves(path: Path, value: object) -> None:
+        breaks("words")
+        save(path, value)
+
+    def links(there: Path, mark: Path) -> None:
+        breaks("mark")
+        link(there, mark)
+
+    def goes(path: Path, *how: Any, **more: Any) -> None:
+        if path.name.endswith(".opened"):
+            refused[path.name] += 1
+            if refused[path.name] <= stuck:
+                raise OSError("in use")
+        elif path.name.endswith(f".opened.{os.getpid()}"):
+            breaks("side file")
+        unlink(path, *how, **more)
 
     def refuses(out: Path, attempt: dict[str, Any]) -> None:
         if which == "record" and "opened" in attempt:
@@ -1044,50 +1057,25 @@ def test_an_opening_that_cannot_be_written_whole_opens_nothing(
         record(out, attempt)
 
     with monkeypatch.context() as patched:
-        patched.setattr(Path, "open", full_disk)
+        patched.setattr(m7_map_free, "_save", saves)
+        patched.setattr(os, "link", links)
+        patched.setattr(Path, "unlink", goes)
         patched.setattr(m7_map_free, "_record", refuses)
         with pytest.raises(OSError, match="no space left"):
             _run(manifest, *SEALED)
     [attempt] = _attempts(manifest)
     assert attempt["state"] == "failed" and "opened" not in attempt and "no space left" in attempt["error"]
-    assert key_reads == [] and _marks(manifest) == []
-    assert _run(manifest, *SEALED) == 0  # the one opening is still there
-    assert len(key_reads) == 2
-
-
-@pytest.mark.parametrize("stuck", [1, 99])
-def test_a_mark_that_cannot_be_taken_away_is_tried_again_and_then_told(
-    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, stuck: int
-) -> None:
-    record, unlink, tried = m7_map_free._record, Path.unlink, list[str]()
-
-    def refuses(out: Path, attempt: dict[str, Any]) -> None:
-        if "opened" in attempt:
-            raise OSError("no space left on device")
-        record(out, attempt)
-
-    def busy(path: Path, *how: Any, **more: Any) -> None:
-        if path.name == "cp1-optimus.json.opened":
-            tried.append(path.name)
-            if len(tried) <= stuck:
-                raise OSError("in use")
-        unlink(path, *how, **more)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(Path, "unlink", busy)
-        patched.setattr(m7_map_free, "_record", refuses)
-        with pytest.raises(OSError, match="no space left"):
-            _run(manifest, *SEALED)
-    [attempt] = _attempts(manifest)
-    left = [{"mark": mark.name, "file": mark.stat().st_ino} for mark in _marks(manifest)]
-    assert key_reads == [] and attempt["state"] == "failed" and "opened" not in attempt and "no space left" in attempt["error"]
-    assert (len(tried), left, attempt.get("marks left", [])) == ((2, [], []) if stuck == 1 else (3, left, left))
-    assert len(left) == (stuck > 1)
+    left = _marks(manifest)
+    assert key_reads == [] and len(left) == stay
+    assert sorted(attempt.get("marks left", [])) == sorted(mark.name for mark in left)
+    assert [json.loads(mark.read_text(encoding="utf-8")) for mark in left] == [attempt["id"]] * stay
     if left:
         with pytest.raises(m7_evaluate.Refused, match="already opened"):
             _run(manifest, *SEALED)
-        _marks(manifest)[0].unlink()  # by hand, on what the report says
-    assert _run(manifest, *SEALED) == 0
+        for mark in left:  # by hand, on what the report and the mark say
+            mark.unlink()
+    assert _run(manifest, *SEALED) == 0  # the one opening is still there
+    assert len(key_reads) == 2
 
 
 def test_a_set_that_another_run_opened_meanwhile_keeps_its_mark(

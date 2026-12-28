@@ -35,6 +35,7 @@ from tools.plan12_memory.m7_evaluate import (
     _record,
     _redacted,
     _report,
+    _save,
     code,
     identity,
     loopback_only,
@@ -566,23 +567,27 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
         return [key for entry in manifest["keys"][which] for key in _again(tries, f"the questions of {entry['repo']}", load, entry)]
 
     def open_keys() -> list[Key]:
-        """The one opening. A mark that this run made goes again where the opening could not be written down whole: no question was read."""
-        marks: dict[Path, int] = {}  # each with the file's own identity on the disk
+        """The one opening. A mark that this run made goes again where the opening could not be written down whole: no question was read.
+        One that will not go shuts its set. It holds the id of an attempt that is on record without an opening, so it may be taken away by hand."""
+        marks: list[Path] = []
         try:
             for mark in _may_open(manifest, out, repository):
-                with mark.open("x", encoding="utf-8") as file:
-                    marks[mark] = 0  # from here on it is this run's
-                    marks[mark] = os.fstat(file.fileno()).st_ino
-                    file.write(f"{attempt['id']}\n")
+                whole = mark.with_name(f"{mark.name}.{os.getpid()}")
+                try:
+                    _save(whole, attempt["id"])
+                    os.link(whole, mark)  # fails where a mark stands, and never leaves one without its attempt's id
+                    marks.append(mark)
+                finally:
+                    whole.unlink(missing_ok=True)
             attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
             _record(out, attempt)
         except BaseException:
             attempt.pop("opened", None)
-            for mark, made in marks.items():
+            for mark in marks:
                 try:
                     _again(tries, "a mark", mark.unlink)
-                except OSError:  # it shuts the set, and may be taken away by hand: this attempt is on record without an opening
-                    attempt.setdefault("marks left", []).append({"mark": mark.name, "file": made})
+                except OSError:
+                    attempt.setdefault("marks left", []).append(mark.name)
             raise
         return keys(SEALED)
 
