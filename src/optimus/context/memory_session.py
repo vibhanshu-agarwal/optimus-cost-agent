@@ -697,7 +697,7 @@ def pack_limits(pack_budget: BudgetPolicy | None, usable_input_tokens: int) -> t
     if pack_budget is None:
         return min(share, PACK_MAX_TOKENS), None, None, 0
     extra = pack_budget.extra_signatures
-    if pack_budget.target is None:
+    if pack_budget.target is None:  # a nonzero allowance without a target is evaluation-only
         extra = max(min(extra, share - pack_budget.ceiling), 0)
     return pack_budget.ceiling, pack_budget.target, pack_budget.legacy, extra
 

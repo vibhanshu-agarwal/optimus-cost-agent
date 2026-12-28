@@ -851,7 +851,7 @@ class _GrownMemory:
 
 
 class _FitsOnlyTheLegacyPack(_FakePacker):
-    """The route's capacity after an escalation: the grown pack does not fit, the legacy pack does."""
+    """The route fits the request with the legacy pack after the request with the grown pack exceeds its input limit."""
 
     def __init__(self, envelope: str, memory: _GrownMemory) -> None:
         super().__init__(envelope)

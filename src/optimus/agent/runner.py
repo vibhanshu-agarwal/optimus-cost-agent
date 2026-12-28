@@ -2389,19 +2389,19 @@ class AgentRunner:
                 fallback = workspace_context.fallback_text if context_text != workspace_context.fallback_text else None
                 fitted = context_packer.fit(build, smaller_next=fallback is not None)
                 if fitted is None and fallback is not None and not (halt_requested is not None and halt_requested()):
-                    # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
-                    # preparation, once, before refusing. It sends no extra request.
+                    # The full Chat request, including history and any search results, exceeds the route's input limit. Try the smaller
+                    # pack from the same preparation once. With added entries, this precedes shortening history (ADR-069).
                     context_text = fallback
                     fitted = context_packer.fit(
                         _chat_builder(
                             request, context_text, memory=memory, repo_map=repo_map, index_results=index_results, tools_open=tools_open
                         )
                     )
-                    # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also
-                    # records the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
+                    # Record it only once the smaller pack fits (a halt or gateway failure may still follow); the turn's own hook also
+                    # records the smaller pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
                     record = getattr(context_packer, "record_fit_retry", None) or getattr(memory, "record_fit_retry", None)
-                    # Only before the first send: after one, a request already carried the grown pack, which holds every legacy block,
-                    # so its rows stay the files this turn sent (Fable review of the CP3 fix)
+                    # After the first send, the grown pack has already carried every block in the smaller pack, so keep the rows of the
+                    # files that earlier request carried (Fable review of the CP3 fix).
                     if fitted is not None and rounds == 0 and callable(record):
                         record()
                     elif fitted is not None and rounds > 0 and callable(later := getattr(memory, "record_later_fit_retry", None)):
