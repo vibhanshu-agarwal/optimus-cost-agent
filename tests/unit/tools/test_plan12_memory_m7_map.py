@@ -1396,6 +1396,7 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(
     control = m7_map_scale.Schedule(workspace, corpus, with_map=False).run(2)
     assert len(capsys.readouterr().out.splitlines()) == 8
     assert control["wake"].keys() == found["wake"].keys() == {"start", "refresh"}
+    assert all(one["in_scans"]["wakes"] and "at_an_edge" not in one for one in control["wake"].values())  # it is one scan without an end
     assert "warm" not in control
     assert _bytes(tmp_path) == before
 
@@ -1479,15 +1480,18 @@ PAUSE = 2.0  # seconds: far more than a scan of the small project takes
 @pytest.mark.parametrize(
     ("due", "woken", "told"),
     [
-        (9.0, 9.5, ([], [])),
+        (9.0, 9.25, ([], [])),
+        (9.5, 9.75, ([], [(0.0, 0.25)])),  # asked for, and not yet seen to run
         (9.75, 10.5, ([], [(0.5, 0.75)])),  # not one of the scan's wakes, but held up by it
         (12.0, 12.25, ([(0.25, 0.25)], [])),
         (12.0, 12.0, ([(0.0, 0.0)], [])),  # in time, and counted as such
         (19.75, 20.5, ([(0.25, 0.75)], [])),
-        (20.0, 20.75, ([], [])),
+        (20.0, 20.75, ([], [(0.0, 0.75)])),  # its last map was not there yet, or it was
+        (20.5, 20.75, ([], [])),
         (19.75, 21.5, ([(0.75, 1.75)], [])),  # two scans, and what lay between them
         (20.25, 21.5, ([], [(0.5, 1.25)])),
         (31.0, 42.0, ([(11.0, 11.0)], [])),  # this scan still ran when the step broke off
+        (42.5, 43.0, ([], [(0.0, 0.5)])),  # or had ended by then, and that was not on the list yet
     ],
 )
 def test_a_wake_that_was_due_in_a_scan_is_late_by_what_lay_inside_it_at_least(
@@ -1498,17 +1502,38 @@ def test_a_wake_that_was_due_in_a_scan_is_late_by_what_lay_inside_it_at_least(
     told: tuple[list[tuple[float, float]], list[tuple[float, float]]],
 ) -> None:
     schedule, _corpus, project = _started(tmp_path)
-    project.ran[:] = [[10.0, 20.0], [21.0, 30.0], [30.5, float("inf")]]
+    ran = [(9.25, 10.0, 20.0, 20.5), (20.75, 21.0, 30.0, 30.0), (30.5, 30.5, 42.0, float("inf"))]
     said: dict[str, Any] = {}
 
     def broke_off(_work: object, waits: list[tuple[float, float]]) -> None:
+        project.ran.extend(m7_map_scale.Ran(*stamps) for stamps in ran)
         waits.append((due, woken))
         raise RuntimeError
 
     monkeypatch.setattr(m7_map_scale, "loop_delays", broke_off)
     with pytest.raises(RuntimeError):
         schedule._while("refresh", said, lambda: None)
-    assert (schedule.late["refresh"], schedule.held["refresh"]) == told and said == {"wakes": len(told[0])}
+    assert (schedule.late["refresh"], schedule.edge["refresh"]) == told and said == {"wakes": 0}  # two scans had none
+    schedule._close()
+
+
+def test_a_step_says_how_many_wakes_the_scan_had_that_had_the_fewest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    schedule, _corpus, project = _started(tmp_path)
+    said, waits = dict[str, Any](), [(due, due) for due in (1.0, 2.0, 3.0, 11.0, 12.0, 30.0)]
+
+    def two(_work: object, told: list[tuple[float, float]]) -> None:
+        project.ran.extend([m7_map_scale.Ran(0.0, 0.0, 10.0, 10.0), m7_map_scale.Ran(0.0, 10.0, 20.0, 20.0)])
+        told.extend(waits)
+
+    monkeypatch.setattr(m7_map_scale, "loop_delays", two)
+    schedule._while("refresh", said, lambda: None)
+    assert len(project.ran) == 3 and said == {"wakes": 2}  # that of the step before had none, and is none of this one's
+    monkeypatch.setattr(m7_map_scale, "loop_delays", lambda _work, told: told.extend(waits))
+    schedule._while("refresh", said, lambda: None)
+    assert said == {"wakes": 0}  # no scan began
+    project.ran[-1].most = float("inf")
+    schedule._while("refresh", said, lambda: None)
+    assert said == {"wakes": 2}  # one still ran when the step began
     schedule._close()
 
 
@@ -1517,13 +1542,55 @@ def test_what_is_told_of_the_wakes(tmp_path: Path) -> None:
     workspace = _java(tmp_path)
     schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
     schedule.late["start"] = [(0.0625, 0.125), *[(0.25, 0.25)] * 98]
-    schedule.held["start"] = [(0.0625, 0.0625)]
-    assert schedule.told()["wake"] == {"start": {"wakes": 99, "p99_ms": [250.0, 250.0], "worst_ms": [250.0, 250.0], "due_before_a_scan": 1}}
+    schedule.edge["start"] = [(0.0625, 0.0625)]
+    in_scans, at_an_edge = {"wakes": 99, "p99_ms": [250.0, 250.0], "worst_ms": [250.0, 250.0]}, {"wakes": 1, "worst_ms": [62.5, 62.5]}
+    assert schedule.told()["wake"] == {"start": {"in_scans": in_scans, "at_an_edge": at_an_edge}, "refresh": {}}
     schedule.late["start"] = [(0.0625, 0.0625)] * 98 + [(0.125, 0.25)]
-    schedule.held["start"] = [(0.375, 0.5)] * 2
-    assert schedule.told()["wake"]["start"] == {"wakes": 99, "p99_ms": [125.0, 250.0], "worst_ms": [375.0, 500.0], "due_before_a_scan": 2}
+    schedule.edge["start"] = [(0.375, 0.5)] * 2
+    in_scans, at_an_edge = {"wakes": 99, "p99_ms": [125.0, 500.0], "worst_ms": [125.0, 250.0]}, {"wakes": 2, "worst_ms": [375.0, 500.0]}
+    assert schedule.told()["wake"]["start"] == {"in_scans": in_scans, "at_an_edge": at_an_edge}
     schedule.late["start"] = []
-    assert schedule.told()["wake"] == {}  # and then the work was not done
+    assert schedule.told()["wake"]["start"] == {"at_an_edge": at_an_edge}  # though the work was not done
+
+
+@pytest.mark.parametrize(
+    ("over", "edge", "told"),
+    [
+        (48, [], (0.01, 0.01)),  # of 4,801 wakes the 48 worst may be over the mark
+        (49, [], (0.06, 0.06)),
+        (48, [(0.0, 0.06)], (0.01, 0.06)),  # with this one they are 49 of 4,802, if it is one of them
+        (48, [(0.0, 0.002)] * 120 + [(0.0, 0.06)], (0.01, 0.06)),  # the others do not hide it
+        (49, [(0.0, 0.002)] * 120, (0.01, 0.06)),  # with 120 more in time 49 may be over the mark
+        (49, [(0.06, 0.06)] + [(0.0, 0.002)] * 120, (0.01, 0.06)),  # without the first of them, that is
+        (47, [(0.0, 0.06)], (0.01, 0.01)),
+    ],
+)
+def test_a_wake_that_may_be_one_of_a_scan_counts_for_the_p99_where_that_makes_a_difference(
+    over: int, edge: list[tuple[float, float]], told: tuple[float, float]
+) -> None:
+    late = [(0.06, 0.06)] * over + [(0.01, 0.01)] * (4801 - over)
+    assert m7_map_scale._p99(late, edge) == told
+
+
+def test_scans_that_follow_one_another_were_asked_for_with_the_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A look-up asks for one more while the thread is at work, also right after it took up the request before: which scan that led to is not
+    told, and what lies between the two may belong to either."""
+    _schedule, _corpus, project = _started(tmp_path)
+    scan, asks = ProjectMap._scan, iter([project.request_refresh])
+
+    def asked_again(self: ProjectMap) -> None:
+        for ask in asks:
+            ask()
+        scan(self)
+
+    monkeypatch.setattr(ProjectMap, "_scan", asked_again)
+    project.request_refresh()
+    assert project.wait(30)
+    before, first, second = project.ran
+    assert before.most < first.asked == second.asked <= first.began < first.least <= first.most <= second.began
+    project.request_refresh()
+    assert project.wait(30) and project.ran[-1].asked > second.most
+    project.close()
 
 
 def test_a_scan_ends_with_its_last_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1534,6 +1601,7 @@ def test_a_scan_ends_with_its_last_map(tmp_path: Path, monkeypatch: pytest.Monke
 
     def fails(self: ProjectMap) -> None:
         lingers(self)
+        assert not self._stop.is_set()  # as a scan asks all the time
         raise OSError("no")
 
     def lingers(self: ProjectMap) -> None:
@@ -1543,20 +1611,42 @@ def test_a_scan_ends_with_its_last_map(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(ProjectMap, "_scan", lingers)
     project.request_refresh()
     assert project.wait(30)
-    [*_, (began, ended)] = project.ran
-    assert 0 < ended - began < PAUSE
+    first = project.ran[-1]
+    assert first.asked <= first.began < first.least <= first.most < first.began + PAUSE
     monkeypatch.setattr(ProjectMap, "_scan", fails)
     project.request_refresh()
-    assert project.wait(30) and ended < project.ran[-1][0] < project.ran[-1][1] - PAUSE < float("inf")
+    assert project.wait(30) and first.most < project.ran[-1].asked <= project.ran[-1].began
+    last = project.ran[-1]
+    assert last.began < last.least - PAUSE < last.most - PAUSE < last.least
+    least, last.most = last.least, float("inf")
+    assert not project._stop.is_set() and last.least == least  # only the scan's own thread shows that it is at work
     project.close()
 
 
-@pytest.mark.parametrize(("where", "counts"), [("before the request", False), ("in the scan", True), ("in the look", False)])
+@pytest.mark.parametrize(
+    ("where", "least_counts", "most_counts"),
+    [
+        ("before the request", False, False),
+        ("after the request", False, True),
+        ("before the scan", False, True),
+        ("in the scan", True, True),
+        ("before its last map", False, True),
+        ("after its last map", False, True),
+        ("in the look", False, False),
+    ],
+)
 def test_what_holds_up_the_loop_counts_only_while_a_scan_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, counts: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, least_counts: bool, most_counts: bool
 ) -> None:
+    """Where it cannot be told whether the scan had begun, or whether its last map was there, it may have counted, and that is told."""
     schedule, corpus, project = _started(tmp_path)
-    held = list[float]()
+    held, maps = list[float](), count()
+
+    def set_and_hold(self: ProjectMap, name: str, value: Any) -> None:
+        last = name == "_map" and next(maps) == 1
+        if last and where == "after its last map":
+            object.__setattr__(self, name, value)
+        (holding(object.__setattr__) if last else object.__setattr__)(self, name, value)
 
     def holding(real: Callable[..., Any]) -> Callable[..., Any]:
         def call(*parts: Any) -> Any:
@@ -1572,13 +1662,18 @@ def test_what_holds_up_the_loop_counts_only_while_a_scan_runs(
 
     owner, name = {
         "before the request": (project, "request_refresh"),
-        "in the scan": (ProjectMap, "_scan"),
+        "after the request": (ProjectMap, "request_refresh"),
+        "before the scan": (ProjectMap, "_scan"),
+        "in the scan": (ProjectMap, "_folder"),
         "in the look": (schedule, "lookup"),
-    }[where]
-    monkeypatch.setattr(owner, name, holding(getattr(owner, name)))
+    }.get(where, (None, ""))
+    if owner is None:
+        monkeypatch.setattr(ProjectMap, "__setattr__", set_and_hold, raising=False)
+    else:
+        monkeypatch.setattr(owner, name, holding(getattr(owner, name)))
     schedule.change("save", *next(corpus.changes("save")))
-    least, most = schedule.told()["wake"]["refresh"]["worst_ms"]
-    assert (least > held[0] / 2, most > held[0] / 2) == (counts, counts), (least, most, held)
+    least, most = (max(end) for end in zip(*(one["worst_ms"] for one in schedule.told()["wake"]["refresh"].values()), strict=True))
+    assert (least > held[0] / 2, most > held[0] / 2) == (least_counts, most_counts), (least, most, held)
     schedule._close()
 
 
@@ -1614,6 +1709,7 @@ def test_the_map_of_a_scan_that_the_last_look_asked_for_is_timed_too(tmp_path: P
         ("after the request", False, False),
         ("beside the scan", False, False),
         ("before the look", False, False),
+        ("in the request", False, True),
         ("in the publishing", False, True),
         ("in the scan", True, True),  # this one is the map's own time
     ],
@@ -1648,6 +1744,7 @@ def test_a_pause_of_another_thread_only_widens_what_is_told_of_a_change(
     owner, name, first = {
         "in the making": (m7_map_scale, "change", False),
         "before the request": (m7_map_scale, "loop_delays", True),
+        "in the request": (ProjectMap, "request_refresh", True),
         "after the request": (project, "request_refresh", False),
         "beside the scan": (project, "wait", True),
         "before the look": (schedule, "lookup", True),
@@ -1920,6 +2017,7 @@ def test_a_change_that_no_page_shows_is_told_and_is_no_broken_map(tmp_path: Path
 
     def fails(self: ProjectMap) -> None:
         time.sleep(PAUSE / m7_map_scale.TRIES)
+        assert not self._stop.is_set()  # as a scan asks all the time
         if large:
             self._map = None
             raise _Refused("too large")
@@ -2382,6 +2480,7 @@ def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Pa
         time.sleep(0.5)
         self._map = replace(made, history=None)
         time.sleep(1.0)
+        assert not self._stop.is_set()  # as a scan asks all the time
         if not ended:
             raise OSError("no")
         self._map = replace(made, history=_History("", ended, ""))
@@ -2395,6 +2494,68 @@ def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Pa
     assert 1.4 <= low and (high is None) == (ended != "whole") and said["ended"] == ended
     assert schedule.failed == ([] if ended else ["OSError"])
     schedule._close()
+
+
+@pytest.mark.parametrize(("step", "mapped"), [("start", False), ("start", True), ("change", False)])
+def test_a_scan_that_failed_is_timed_to_its_last_work_and_not_to_when_that_was_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, mapped: bool
+) -> None:
+    schedule, corpus, _project = _started(tmp_path)
+    made, wait = _mapped(schedule._workspace), ProjectMap.wait
+    monkeypatch.setattr(m7_map_scale, "TRIES", 1)
+
+    def scan(self: ProjectMap) -> None:
+        if mapped:
+            self._map = replace(made, history=None)
+        time.sleep(0.5)
+        assert not self._stop.is_set()  # as a scan asks all the time
+        time.sleep(1.0)
+        raise OSError("no")
+
+    monkeypatch.setattr(ProjectMap, "_scan", scan)
+    monkeypatch.setattr(ProjectMap, "wait", lambda self, seconds: (time.sleep(PAUSE), wait(self, seconds))[1])
+    said = schedule.start() if step == "start" else schedule.change("save", *next(corpus.changes("save")))
+    low, high = said["published_s" if step == "change" else "history_s" if mapped else "source_s"]
+    assert 0.4 <= low < 1.4 and high is None
+    schedule._close()
+
+
+def test_no_time_is_the_difference_of_two_clocks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, folder = time.perf_counter, ProjectMap._folder
+    monkeypatch.setattr(time, "perf_counter", lambda: clock() - 1000.0)
+    monkeypatch.setattr(ProjectMap, "_folder", lambda *parts: (time.sleep(0.1), folder(*parts))[1])  # a scan with wakes of its own
+    schedule, corpus, project = _started(tmp_path)
+    schedule.change("save", *next(corpus.changes("save")))
+    told = schedule.told()
+    steps = told["starts"] + told["refreshes"]
+    ends = [end for one in steps for name, some in one.items() if name.endswith("_s") for end in some]
+    assert len(ends) == 6 and all(0 <= end < 900 for end in ends) and all(one["wakes"] for one in steps)
+    assert all(one.asked <= one.began <= one.least <= one.most < one.asked + 900 for one in project.ran)
+    schedule._close()
+
+
+@pytest.mark.parametrize(("name", "instead"), [("request_refresh", Mock()), ("_scan", Mock(side_effect=OSError))])
+def test_a_scan_that_was_never_seen_at_work_has_neither_a_wake_nor_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, instead: Mock
+) -> None:
+    schedule, corpus, _project = _started(tmp_path)
+    monkeypatch.setattr(ProjectMap, name, instead)
+    said = schedule.change("save", *next(corpus.changes("save")))
+    assert (said["wakes"], said["published_s"]) == (0, [0.0, None])
+    schedule._close()
+
+
+def test_a_pause_right_after_a_wake_makes_the_next_one_late() -> None:
+    class Holds(list[tuple[float, float]]):
+        def append(self, one: tuple[float, float]) -> None:
+            super().append(one)
+            if len(self) == 2:
+                time.sleep(0.2)
+
+    waits = Holds()
+    m7_map_scale.loop_delays(lambda: time.sleep(0.5), waits)
+    due, woken = waits[2]
+    assert woken - due > 0.15
 
 
 @pytest.mark.parametrize("step", ["start", "change"])
@@ -2440,7 +2601,8 @@ def test_a_step_that_breaks_off_says_no_end_of_a_time_that_it_did_not_come_to(
     def scan(self: ProjectMap) -> None:
         if mapped:
             self._map = replace(made, history=None)
-        released.wait(60)
+        while not self._stop.is_set() and not released.wait(0.01):  # as a scan asks all the time
+            pass
 
     def lookup(self: Scans, _target: str, **_: Any) -> Page:
         if mapped and not self.published:
@@ -2479,8 +2641,8 @@ SHOWN = {"kind": "rename", "published_s": [8.0, 8.0], "parsed": 400, "wakes": 1}
 OTHERS = [{**SHOWN, "kind": kind} for kind in m7_map_scale.CHANGES for _ in range(5)][:-1]
 
 
-def _wakes(p99: float, worst: float, **other: Any) -> dict[str, Any]:
-    return {"p99_ms": [p99, p99], "worst_ms": [worst, worst], **other}
+def _wakes(p99: float, worst: float, edge: tuple[float, float] = (0.0, 0.0), **other: Any) -> dict[str, Any]:
+    return {"in_scans": {"p99_ms": [p99, p99], "worst_ms": [worst, worst], **other}, "at_an_edge": {"worst_ms": [*edge]}}
 
 
 def _measured(**change: Any) -> dict[str, Any]:
@@ -2528,6 +2690,7 @@ def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
         ({"wake": {"start": _wakes(50.1, 60.0), "refresh": _wakes(1.0, 2.0)}}, "wake delay p99 beside the starts, ms"),
         ({"wake": {"start": _wakes(1.0, 2.0), "refresh": _wakes(50.1, 60.0)}}, "wake delay p99 beside the changes, ms"),
         ({"wake": {"start": _wakes(1.0, 250.1), "refresh": _wakes(1.0, 2.0)}}, "worst wake delay beside the starts, ms"),
+        ({"wake": {"start": _wakes(1.0, 2.0, (250.1, 251.0)), "refresh": _wakes(1.0, 2.0)}}, "worst wake delay beside the starts, ms"),
         ({"peak_commit_bytes": (484 << 20) + (1 << 18)}, "memory the map adds, MiB"),
     ],
 )
@@ -2560,6 +2723,10 @@ def test_one_missed_scale_mark_fails_by_itself(change: dict[str, Any], mark: str
         ({"starts": [_start()] * 4 + [_start(wakes=0)]}, "wakes due in each scan"),
         ({"refreshes": [*OTHERS, {**SHOWN, "wakes": 0}]}, "wakes due in each scan"),
         ({"wake": {"start": _wakes(1.0, 2.0, p99_ms=[49.9, 50.1]), "refresh": _wakes(1.0, 2.0)}}, "wake delay p99 beside the starts, ms"),
+        (
+            {"wake": {"start": _wakes(1.0, 2.0), "refresh": _wakes(1.0, 2.0, (0.0, 251.0))}},
+            "worst wake delay beside the changes, ms",
+        ),
         (
             {"wake": {"start": _wakes(1.0, 2.0), "refresh": _wakes(1.0, 2.0, worst_ms=[249.0, 251.0])}},
             "worst wake delay beside the changes, ms",
