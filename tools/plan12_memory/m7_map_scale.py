@@ -55,7 +55,9 @@ from tools.plan12_memory.m7_map_keys import _sparse, altered, lot, staged
 from tools.plan12_memory.m7_map_workspace import SavedFolder
 from tools.plan12_memory.probes import run_command
 
-TICK: Final = 0.005
+# All times are held against their marks as whole nanoseconds: the difference of two that are fractions can miss a mark that it met.
+SECOND: Final = 1_000_000_000
+TICK: Final = 5_000_000
 
 
 def peak_commit(process: int | None = None) -> int | None:
@@ -81,19 +83,19 @@ def _peak(process: int | None = None) -> dict[str, Any]:
         return {"peak_commit_bytes": None, "peak not read": f"{type(exc).__name__}: {exc}"}
 
 
-def loop_delays(work: Callable[[], object], waits: list[tuple[float, float]]) -> None:
+def loop_delays(work: Callable[[], object], waits: list[tuple[int, int]]) -> None:
     """Adds when an event loop was to wake from each 5 ms sleep while this ran on another thread, and when it did, also where the work broke
     off."""
 
     async def watch() -> None:
         loop = asyncio.get_running_loop()
         running = asyncio.ensure_future(asyncio.to_thread(work))
-        now = loop.time()
+        now = time.monotonic_ns()
         while not running.done():
             due, woken = now + TICK, loop.create_future()  # from the last wake on, so that no pause falls between two waits
-            loop.call_at(due, woken.set_result, None)
+            loop.call_at(due / SECOND, woken.set_result, None)
             await woken
-            now = loop.time()
+            now = max(due, time.monotonic_ns())  # a loop takes what is due by the next tick of its clock
             waits.append((due, now))
         await running
 
@@ -237,8 +239,8 @@ class Published(NamedTuple):
     scan began."""
 
     map: _Map
-    before: float
-    after: float
+    before: int
+    after: int
     parsed: int
 
 
@@ -269,7 +271,7 @@ class Asked(threading.Event):
 
     def is_set(self) -> bool:
         if threading.current_thread().name == THREAD and self._ran and (one := self._ran[-1]).most == math.inf:
-            one.least = time.monotonic()
+            one.least = time.monotonic_ns()
             one.began = min(one.began, one.least)
         return super().is_set()
 
@@ -283,8 +285,8 @@ class Scans(ProjectMap):
     begun = 0
     _fresh = 0
     _parsed = 0  # by the stand-in, when the scan began
-    _asked = 0.0  # when the first of the scans was asked for that its thread is now at work for
-    _left = 0.0, 0.0  # right before and right after the last map was there
+    _asked = 0  # when the first of the scans was asked for that its thread is now at work for
+    _left = 0, 0  # right before and right after the last map was there
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -297,7 +299,7 @@ class Scans(ProjectMap):
 
     def request_refresh(self) -> None:
         if self._idle.is_set():
-            self._asked = time.monotonic()
+            self._asked = time.monotonic_ns()
         super().request_refresh()
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -306,9 +308,9 @@ class Scans(ProjectMap):
             super().__setattr__(name, value)
             return
         parsed = max(0, self.rounds() - self._parsed - 1)  # one of them may have been begun before the scan
-        before = time.monotonic()
+        before = time.monotonic_ns()
         super().__setattr__(name, value)
-        self._left = before, time.monotonic()
+        self._left = before, time.monotonic_ns()
         self.published.append(Published(value, *self._left, parsed))
 
     def _scan(self) -> None:
@@ -326,7 +328,7 @@ class Scans(ProjectMap):
             self.failed.append(type(exc).__name__)
             raise
         finally:
-            seen, now = self.ran[-1], time.monotonic()
+            seen, now = self.ran[-1], time.monotonic_ns()
             seen.least, seen.most = self._left if whole else (seen.least, now)  # without a fault nothing follows its last map
             # A scan sets the map twice, the second time with no more than the history, the deleted paths and the deliveries put in.
             if self._map is not None and self._map is not before:
@@ -390,9 +392,10 @@ class Wakes:
         self._sure: list[tuple[float, float]] = []  # those due in a scan that no course tells anything else of
         self._open: list[list[tuple[float, dict[tuple[int, int], float]]]] = []  # of the others, by step
 
-    def add(self, waits: Sequence[tuple[float, float]], ran: Sequence[Ran]) -> None:
+    def add(self, waits: Sequence[tuple[int, int]], ran: Sequence[Ran]) -> None:
         """The waits of one loop, by when each was due and over. Before each scan, in each and after the last is a turn, so a scan has an odd
-        one. What a wait can have lain in is told by the turns in which it was due and over."""
+        one. What a wait can have lain in is told by the turns in which it was due and over. A scan that it was due in ended after that, by a
+        nanosecond at least."""
         first = [*accumulate([-math.inf, *(at for one in ran for at in (one.asked, one.least)), math.inf], max)]
         last = [*accumulate([math.inf, *(at for one in reversed(ran) for at in (one.most, one.began)), -math.inf], min)][::-1]
 
@@ -403,7 +406,7 @@ class Wakes:
         for due, over in waits:
             ways = {
                 (p, q): sum(
-                    max(0.0, (over if turn == q else first[turn + 1]) - (due if turn == p else last[turn]))
+                    max(int(turn == p < q), (over if turn == q else first[turn + 1]) - (due if turn == p else last[turn]))
                     for turn in range(p | 1, q + 1, 2)
                 )
                 for p, q in product(turns(due), turns(over))
@@ -465,17 +468,17 @@ class Schedule:
         self.starts: list[dict[str, Any]] = []
         self.refreshes: list[dict[str, Any]] = []
         self.series: dict[str, dict[str, Any]] = {"warm": {}, "warm_beside_the_stand_in": {}}
-        self.busy: list[tuple[float, Page, bool]] = []  # lookups beside the scans, and whether one ran and a page came
+        self.busy: list[tuple[int, Page, bool]] = []  # lookups beside the scans, and whether one ran and a page came
         self.wakes = {"start": Wakes(), "refresh": Wakes()}
-        self.slowest = 0.0  # of all lookups, in seconds
+        self.slowest = 0  # of all lookups
 
-    def lookup(self, target: str) -> tuple[float, Page]:
+    def lookup(self, target: str) -> tuple[int, Page]:
         assert self._map is not None
-        began = time.perf_counter()
+        began = time.perf_counter_ns()
         try:
             page = self._map.lookup(target)
         finally:
-            took = time.perf_counter() - began
+            took = time.perf_counter_ns() - began
             self.slowest = max(self.slowest, took)
         return took, page
 
@@ -532,9 +535,9 @@ class Schedule:
 
         def idle() -> None:
             while self._rounds() < until:
-                time.sleep(TICK)
+                time.sleep(TICK / SECOND)
 
-        waits: list[tuple[float, float]] = []
+        waits: list[tuple[int, int]] = []
         try:
             loop_delays(work if self._with_map else idle, waits)
         finally:
@@ -544,16 +547,16 @@ class Schedule:
             self.wakes[what].add(waits, ran)
             said["wakes"] = min((sum(one.began <= due < one.least for due, _woken in waits) for one in ran), default=0)
 
-    def _time(self, said: dict[str, Any], what: str, began: float, asked: list[float], holds: Callable[[_Map], bool]) -> None:
+    def _time(self, said: dict[str, Any], what: str, began: int, asked: list[int], holds: Callable[[_Map], bool]) -> None:
         """How long it took to the first map that holds this, at least and at most: from after the map was first asked, and from before the step
         began. A pause of any thread but the map's own can only widen that. Where none has come it takes longer than any scan was seen at
         work, and nobody knows how long at most."""
         if self._map is None or not asked:
             return
         if (found := next((one for one in self._map.published if holds(one.map)), None)) is None:
-            said[what] = [max([0.0, *(one.least - asked[0] for one in self._map.ran)]), None]
+            said[what] = [max([0, *(one.least - asked[0] for one in self._map.ran)]) / SECOND, None]
         else:
-            said[what] = [max(0.0, found.before - asked[0]), found.after - began]
+            said[what] = [max(0, found.before - asked[0]) / SECOND, (found.after - began) / SECOND]
             said.setdefault("parsed", found.parsed)
 
     def start(self) -> dict[str, Any]:
@@ -562,13 +565,13 @@ class Schedule:
         self._close()
         self._map = None
         gc.collect()
-        began, asked = time.monotonic(), list[float]()
+        began, asked = time.monotonic_ns(), list[int]()
 
         def work() -> None:
             self._map = Scans(self._workspace)
             self._map.failed, self._map.rounds = self.failed, lambda: self._rounds()  # the changes have a stand-in of their own
             self._map.request_refresh()
-            asked.append(time.monotonic())
+            asked.append(time.monotonic_ns())
             said["state"] = "ready"
             while self._map.progress() is None:
                 if (page := self._look()).state == "unavailable":
@@ -596,7 +599,7 @@ class Schedule:
             self._settle()  # a lookup beside the change would ask for a scan of its own
             self._check()
         self.refreshes.append(said)
-        began, asked = time.monotonic(), list[float]()
+        began, asked = time.monotonic_ns(), list[int]()
         shown, data, gone, back = change(self._corpus, kind, file, target)
 
         def work() -> None:
@@ -604,7 +607,7 @@ class Schedule:
             page = Page("", "")
             for _ in range(TRIES):
                 self._map.request_refresh()
-                asked.append(time.monotonic())
+                asked.append(time.monotonic_ns())
                 while not self._map.wait(1.0):
                     self._look()
                 took, page = self.lookup(target)
@@ -644,7 +647,7 @@ class Schedule:
         targets = list(self._corpus.importers)[:LOOKUPS]
         asked = [(target, *self.lookup(target)) for target in targets]
         missing = [target for target, _took, page in asked if not _shows(page, self._corpus.expected(target), target)]
-        took = [seconds for _target, seconds, _page in asked]
+        took = [one for _target, one, _page in asked]
         self.series[name] = said = {
             "lookups": len(asked),
             "p50_ms": _ms(statistics.median(took)),
@@ -697,15 +700,15 @@ class Schedule:
             result["busy"] = {
                 "asked": len(self.busy),
                 "lookups": sum(during for _took, _page, during in self.busy),
-                "worst_ms": _ms(max((took for took, _page, _during in self.busy), default=0.0)),
+                "worst_ms": _ms(max((took for took, _page, _during in self.busy), default=0)),
                 "states": dict(Counter(page.state for _took, page, _during in self.busy)),
             }
         result["wake"] = {what: wakes.told() for what, wakes in self.wakes.items()}
         return result
 
 
-def _ms(seconds: float) -> float:
-    return 1000 * seconds  # as it was measured: a rounded value could pass a mark that it missed
+def _ms(took: float) -> float:
+    return 1000 * took / SECOND  # as it was measured: a rounded value could pass a mark that it missed
 
 
 def side(root: Path, repeats: int, *, with_map: bool) -> dict[str, Any]:
