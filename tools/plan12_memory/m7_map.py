@@ -98,14 +98,15 @@ def _keys(options: argparse.Namespace) -> int:
 
 def _scale(options: argparse.Namespace) -> int:
     if options.side is not None:  # one of the two processes that the command below starts
-        read = identity(code())
-        print(json.dumps({**m7_map_scale.side(options.root, options.repeats, with_map=options.side == "map"), "code": read}))
+        read = m7_map_free.as_read()
+        print(json.dumps({**m7_map_scale.side(options.root, options.repeats, with_map=options.side == "map"), "read": read}))
         return 0
     here = platform.system().lower(), ".".join(platform.python_version_tuple()[:2])
     if here != (options.platform, options.python):
         raise SystemExit(f"refused: this is {here[0]} with Python {here[1]}, not {options.platform} with {options.python}")
     if uncommitted(options.repository):
         raise SystemExit("refused: src or tools changed since the commit")
+    m7_map_free.lain_still()
     manifest = json.loads((options.repository / options.manifest).read_text(encoding="utf-8"))
     out, began, tree = (options.repository / options.manifest).with_name("scale.json"), datetime.now(UTC), manifest["scale"]
     attempt: dict[str, Any] = {
@@ -114,6 +115,7 @@ def _scale(options: argparse.Namespace) -> int:
         "started": began.isoformat(timespec="seconds"),
         "head": "hex:" + git_out(options.repository, "rev-parse", "HEAD"),
         "code": code(),
+        "read": m7_map_free.as_read(),
         "manifest": identity(manifest),
         "tree": tree,
         "repeats": options.repeats,
@@ -123,8 +125,8 @@ def _scale(options: argparse.Namespace) -> int:
         result = m7_map_scale.scale(options.repository / tree["root"], tree["revision"].removeprefix("git:"), options.repeats)
         attempt["result"] = result  # kept, whatever fails from here on
         if result["verdict"] != "INVALID":
-            read = [result["map"]["code"], result["control"]["code"], identity(code())]  # each process read the files when it started
-            if {*read} != {identity(attempt["code"])}:
+            read = [result["map"]["read"], result["control"]["read"], m7_map_free.as_read()]  # each process read the files when it started
+            if {*read} != {attempt["read"]}:
                 result = {**result, "verdict": "INVALID", "not one code": read}
         attempt |= {"state": "complete", "result": result}
         # Said before it is recorded: the disk may fail then.

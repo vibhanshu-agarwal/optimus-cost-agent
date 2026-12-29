@@ -49,12 +49,15 @@ from tools.plan12_memory.m7_map_score import Outcome, families, judge, tool_part
 from tools.plan12_memory.m7_map_shown import named, shown
 from tools.plan12_memory.m7_map_workspace import SavedFolder
 from tools.plan12_memory.m7_search import Held, Prepared, Profile, prepare
+from tools.tracked_repository_files import tracked_repository_files
 
 PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation.md"
 SEALED: Final = "cp1"
 REPOSITORIES: Final = ("optimus", "hadoop")
 WANTED: Final = 40  # sealed questions in each project
 PAUSES: Final = (2.0, 10.0)  # seconds before what asks no question is done again
+ROOT: Final = Path(__file__).resolve().parents[2]
+STILL: Final = 60  # seconds that no file of src and tools was saved before a run begins
 _SAME_PACKAGE: Final = {"names", "test names"}  # rows that say only that a file of the same package uses the name
 _LINKS: Final = {"imports", "test imports", "names", "test names", "relies on", "used by", "document"}
 _STATED: Final = {"mentions", "status", "replaces", "delivered"}
@@ -509,6 +512,23 @@ def identity_of(stack: Stack, manifest: Mapping[str, Any]) -> dict[str, Any]:
     return {**store, "container": config["container"], "port": config["port"]}
 
 
+def last_saved(root: Path = ROOT) -> int:
+    """When a file of src or tools was last saved, in ns. One that was changed and put back holds what it held, but it says so here."""
+    return max(path.stat().st_mtime_ns for path in tracked_repository_files(root, pathspecs=["src", "tools"]))
+
+
+def as_read() -> str:
+    """Which code a process of a run has just read. All of them have to say the same."""
+    return identity({"code": code(), "last saved": last_saved()})
+
+
+def lain_still() -> int:
+    """That time, for a run that begins. This process read its files some seconds ago, so none may have been saved since."""
+    if time.time_ns() - (saved := last_saved()) < STILL * 10**9:
+        raise Refused("refused: src or tools was saved within the last minute, perhaps after this process had read it")
+    return saved
+
+
 def _passed(timing: Mapping[str, Any]) -> bool:
     """Whether the timing run met every mark, on the system and the Python that the plan names."""
     where = timing.get("machine", {"system": "", "python": ""})
@@ -525,13 +545,13 @@ def _may_open(manifest: Mapping[str, Any], out: Path, repository: Path) -> list[
     may_confirm(manifest, _report(out)["attempts"], repository, name=SEALED, plan=PLAN)
     if manifest["frozen"].get("settings") != settings(manifest):
         raise Refused("refused: the settings changed after they were frozen")
-    timed = _report(out.with_name("scale.json"))["attempts"]
-    wanted = {"state": "complete", "code": code(), "tree": manifest["scale"]}
+    timed, now = _report(out.with_name("scale.json"))["attempts"], manifest["frozen"]["code"]  # the code of now, as was just seen
+    wanted = {"state": "complete", "code": now, "tree": manifest["scale"]}
     passed = [one for one in timed if wanted.items() <= one.items() and _passed(one["result"])]
     if not passed:
         raise Refused("refused: no timing run of this code has passed on Windows with Python 3.14")
     # A pass does not take back a run before it that did not: the operator has to have seen that one, and released this all the same.
-    others = {one["id"] for one in timed if one["code"] == code() and one not in passed}
+    others = {one["id"] for one in timed if one["code"] == now and one not in passed}
     if unseen := sorted(others.difference(manifest.get("scale_seen", ()))):
         raise Refused(f"refused: another timing run of this code did not pass, and the operator's release does not name it: {unseen}")
     marks = [repository / f"{entry['path']}.opened" for entry in manifest["keys"][SEALED]]
@@ -545,6 +565,7 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
     shut unless both arms got one pack, every row was sound, every page was there whole and in time, and the store was this plan's own."""
     if uncommitted(repository):
         raise Refused("refused: src or tools changed since the commit")
+    saved = lain_still()
     out = repository / manifest["free"]
     if name == SEALED:
         _may_open(manifest, out, repository)
@@ -581,6 +602,8 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
         """The one opening. It is spent once the report on the disk says `opened`, before any question is read. Where that could not be written, the
         marks of this run go again. One that will not go shuts its set. It holds the id of an attempt that is on record without an opening."""
         marks = _may_open(manifest, out, repository)
+        if last_saved() != saved:  # put back or not: what this run loaded since it began may be the other file
+            raise RuntimeError("src or tools was saved since this run began")
         try:
             for mark in marks:
                 _save(mark, attempt["id"], new=True)  # it is there with its attempt's id or not at all

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import traceback
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -14,6 +15,7 @@ from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -135,6 +137,7 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
     monkeypatch.setattr(m7_map_free, "WANTED", 1)
     monkeypatch.setattr(m7_map_free, "PAUSES", (0, 0))
     monkeypatch.setattr(m7_map_free, "uncommitted", lambda _repository: "")
+    monkeypatch.setattr(m7_map_free, "last_saved", lambda: 0)
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(told), encoding="utf-8")
     _timed(path)
@@ -1287,6 +1290,40 @@ def test_a_pass_does_not_take_back_a_run_before_it_that_did_not(
     assert _attempts(manifest) == [] and key_reads == []
     _timed(manifest, {**other, "id": "seen"}, {**other, "id": "of other code", "code": {"src": "hex:0"}}, {"id": "another pass"})
     assert _run(manifest, *SEALED) == 0
+
+
+def test_an_earlier_run_is_not_overlooked_where_a_file_is_saved_during_the_look(
+    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The code of now is looked at once. Whatever is read after that is another file."""
+    _timed(manifest, {"result": {"verdict": "INVALID"}, "id": "one"})
+    monkeypatch.setattr(m7_map_free, "code", lambda: {"src": "hex:0"})
+    with pytest.raises(m7_evaluate.Refused, match=r"did not pass, and .* \['one'\]"):
+        _run(manifest, *SEALED)
+    assert _attempts(manifest) == [] and key_reads == []
+
+
+def test_code_that_was_changed_and_put_back_since_the_start_opens_nothing(
+    manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What this process loaded meanwhile may be the changed file, though every digest is right again."""
+    times = iter([1])
+    monkeypatch.setattr(m7_map_free, "last_saved", lambda: next(times, 2))
+    with pytest.raises(RuntimeError, match="saved since this run began"):
+        _run(manifest, *SEALED)
+    [attempt] = _attempts(manifest)
+    assert attempt["state"] == "failed" and "opened" not in attempt and key_reads == [] and _marks(manifest) == []
+
+
+@pytest.mark.parametrize("options", [("--practice",), SEALED])
+def test_no_comparison_begins_on_code_that_was_just_saved(
+    manifest: Path, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...]
+) -> None:
+    monkeypatch.setattr(m7_map_free, "last_saved", lambda: time.time_ns() - 59 * 10**9)
+    monkeypatch.setattr(m7_map_free, "MapStack", Mock(side_effect=AssertionError("a run was about to start")))
+    with pytest.raises(m7_evaluate.Refused, match="saved within the last minute"):
+        _run(manifest, *options)
+    assert _attempts(manifest) == []
 
 
 @pytest.mark.parametrize(

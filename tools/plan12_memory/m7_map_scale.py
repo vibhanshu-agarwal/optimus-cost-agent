@@ -69,6 +69,14 @@ def peak_commit(process: int | None = None) -> int | None:
     return int(counters.peak_pagefile)
 
 
+def _peak(process: int | None = None) -> dict[str, Any]:
+    """That peak, for the report. Where it cannot be read there is no verdict, but all else that the process did stays."""
+    try:
+        return {"peak_commit_bytes": peak_commit(process)}
+    except OSError as exc:
+        return {"peak_commit_bytes": None, "peak not read": f"{type(exc).__name__}: {exc}"}
+
+
 def loop_delays(work: Callable[[], object], late: list[float]) -> None:
     """Adds how late an event loop woke from each 5 ms sleep while this ran on another thread, in seconds, also where the work broke off."""
 
@@ -114,6 +122,7 @@ LOOKUPS: Final = 100
 STAND_IN: Final = 400  # files the second parsing thread goes round
 CLOSING: Final = 60.0  # seconds that each thread of a closed map has to end, once its checks have ended
 HISTORY: Final = 300.0  # seconds that Git's history command is given
+PROMPT: Final = 1.0  # seconds in which a change has to be made and its scan be asked for: until then the map has no part in the time
 _PACKAGE: Final = re.compile(rb"^package\s+([\w.]+)\s*;.*$", re.MULTILINE)
 _IMPORT: Final = re.compile(rb"^import\s+([\w.]+)\s*;", re.MULTILINE)
 
@@ -215,6 +224,7 @@ class Scans(ProjectMap):
 
     running = 0
     begun = 0
+    took = 0.0  # the last scan's own seconds
     _fresh = 0
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -225,7 +235,7 @@ class Scans(ProjectMap):
     def _scan(self) -> None:
         self.begun += 1
         self.running = self.begun
-        before, whole = self._map, False
+        before, whole, since = self._map, False, time.perf_counter()
         try:
             super()._scan()
             whole = not self._stop.is_set()
@@ -238,7 +248,7 @@ class Scans(ProjectMap):
             # A scan sets the map twice, the second time with no more than the history, the deleted paths and the deliveries put in.
             if self._map is not None and self._map is not before:
                 self.made.append((self._map, whole, self._fresh))
-            self.running = 0
+            self.took, self.running = time.perf_counter() - since, 0
 
     def _folder(self, path: str, admitted: Collection[str], began: int) -> _Folder:
         self._fresh = began
@@ -300,6 +310,7 @@ class Schedule:
         self.taken_in: dict[str, int] = {}
         self.failed: list[str] = []  # what each scan that failed did so with
         self.wrong: list[str] = []  # what ended the run
+        self.parsed: dict[str, list[int]] = {"start": [], "refresh": []}  # by the stand-in, beside each of them
         self.starts: list[dict[str, Any]] = []
         self.refreshes: list[dict[str, Any]] = []
         self.series: dict[str, dict[str, Any]] = {"warm": {}, "warm_beside_the_stand_in": {}}
@@ -363,13 +374,16 @@ class Schedule:
 
     def _while(self, what: str, work: Callable[[], None]) -> None:
         """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
-        until = self._rounds() + STAND_IN
+        before = self._rounds()
 
         def idle() -> None:
-            while self._rounds() < until:
+            while self._rounds() < before + STAND_IN:
                 time.sleep(TICK)
 
-        loop_delays(work if self._with_map else idle, self.late[what])
+        try:
+            loop_delays(work if self._with_map else idle, self.late[what])
+        finally:
+            self.parsed[what].append(self._rounds() - before)
 
     def start(self) -> dict[str, Any]:
         """One start with an empty map memory."""
@@ -403,16 +417,19 @@ class Schedule:
 
     def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
         """One change, from just before it is made to the first page that shows it."""
-        if self._map is not None and self._map._clock() - (self._map._ended or 0.0) > LIMITS.age_seconds / 2:
-            self._settle()  # a lookup beside the change would ask for a scan of its own, and the change be timed to the end of both
-            self._check()
         said: dict[str, Any] = {"kind": kind, "file": file, "target": target, "lookup_ms": 0.0}
         began = time.perf_counter()
+        while self._map is not None and self._map._clock() - (self._map._ended or 0.0) > LIMITS.age_seconds / 2:
+            self._settle()  # a lookup beside the change would ask for a scan of its own, and the change be timed to the end of both
+            self._check()
+            began = time.perf_counter()  # before the next look at the age, so that no pause between the two goes unseen
         shown, data, gone, back = change(self._corpus, kind, file, target)
 
         def work() -> None:
             assert self._map is not None
-            page = None
+            page, said["asked_ms"] = None, _ms(time.perf_counter() - began)
+            if said["asked_ms"] > _ms(PROMPT):
+                raise TimeoutError(f"a scan was asked for only {said['asked_ms']:.0f} ms after the change began")
             while (passed := time.perf_counter() - began) < LIMITS.refresh_seconds:
                 self._map.request_refresh()
                 while not self._map.wait(1.0):
@@ -427,6 +444,7 @@ class Schedule:
         try:
             self.refreshes.append(said)
             self._while("refresh", work)
+            said["scan_ms"] = _ms(self._map.took) if self._map is not None else 0.0
             moved = os.stat(self._corpus.place(shown).parent).st_mtime_ns
             if self._map is not None and not self._map.wait(CLOSING):  # a lookup asks for a scan too, and that one would see half of each
                 raise TimeoutError("a scan ran on after the change that it was to show")
@@ -498,7 +516,7 @@ class Schedule:
     def told(self) -> dict[str, Any]:
         listed = hashlib.sha256("\n".join(self._corpus.java).encode()).hexdigest()  # in the order in which they are taken
         java = {"files": len(self._corpus.package), "lines": self._corpus.lines, "listed": listed}
-        result: dict[str, Any] = {"with_map": self._with_map, "wrong": self.wrong, "java": java}
+        result: dict[str, Any] = {"with_map": self._with_map, "wrong": self.wrong, "java": java, "parsed": self.parsed}
         if self._with_map:
             result |= {"starts": self.starts, "refreshes": self.refreshes, **self.series}
             result |= {"slowest_lookup_ms": _ms(self.slowest), "taken_in": self.taken_in, "failed_scans": self.failed}
@@ -527,7 +545,7 @@ def side(root: Path, repeats: int, *, with_map: bool) -> dict[str, Any]:
     result = Schedule(workspace, corpus, with_map=with_map).run(repeats)
     gc.collect()
     # Where Git's own program was not found, a launcher starts it for each command, which only takes longer.
-    return {**result, "git": git_command("")[:1], "heads": sorted(workspace.heads), "peak_commit_bytes": peak_commit()}
+    return {**result, "git": git_command("")[:1], "heads": sorted(workspace.heads), **_peak()}
 
 
 def history_child(workspace: SavedFolder) -> dict[str, Any]:
@@ -542,8 +560,8 @@ def history_child(workspace: SavedFolder) -> dict[str, Any]:
         except subprocess.TimeoutExpired:
             child.kill()
             raise
-        peak = peak_commit(int(child._handle)) if sys.platform == "win32" else None  # type: ignore[attr-defined]
-    return {"seconds": round(time.perf_counter() - began, 2), "bytes": len(output), "exit": child.returncode, "peak_commit_bytes": peak}
+        said = {"seconds": round(time.perf_counter() - began, 2), "bytes": len(output), "exit": child.returncode}
+        return said | (_peak(int(child._handle)) if sys.platform == "win32" else {"peak_commit_bytes": None})  # type: ignore[attr-defined]
 
 
 # --- the verdict ----------------------------------------------------------------------------------------------------------------------------
@@ -584,6 +602,7 @@ def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Map
         "refreshes": (sum("published_s" in one or "gave_up_s" in one for one in run["refreshes"]), 5 * len(CHANGES)),
         "warm lookups of each series": (min(run["warm"]["lookups"], run["warm_beside_the_stand_in"]["lookups"]), LOOKUPS),
         "lookups during a scan": (run["busy"]["lookups"], 20),
+        "files parsed beside each step": (min(run["parsed"]["start"] + run["parsed"]["refresh"], default=0), STAND_IN),  # as in the control
         "Java lines": (run["java"]["lines"], 1_000_001),
         "history command ended": (int(history["exit"] == 0), 1),
         "peaks of memory read": (sum(one is not None for one in peaks), 3),

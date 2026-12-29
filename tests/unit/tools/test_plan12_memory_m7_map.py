@@ -28,7 +28,6 @@ from context_engine.project_map import _RACE, LIMITS, THREAD, Page, Progress, Pr
 from context_engine.retrieval import Hit, Ranked
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from tools.plan12_memory import m7_map, m7_map_free, m7_map_scale
-from tools.plan12_memory.m7_evaluate import identity
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
 from tools.plan12_memory.m7_map_keys import Fact, Key, Line, Project, check_keys, draw, load_keys, lot, open_project
 from tools.plan12_memory.m7_map_scale import Scans
@@ -50,6 +49,13 @@ CHANGED = _name("src/shop/price_{}.py", "abcd")
 DECISION = _name("ADR-{:03}", "0123456789abcd", third="02468ace")
 FOLDER = "src/shop"
 COMMITS = tuple(hashlib.sha1(str(n).encode(), usedforsecurity=False).hexdigest() for n in range(4))
+
+
+@pytest.fixture(autouse=True)
+def _any_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests may run right after a file was saved."""
+    monkeypatch.setattr(m7_map_free, "STILL", 0)
+    monkeypatch.setattr(m7_map_scale, "PROMPT", 30.0)  # nor is a busy machine at fault
 
 
 def _import(path: str) -> str:
@@ -812,6 +818,33 @@ def test_the_stand_in_parses_until_it_is_told_to_stop(tmp_path: Path) -> None:
     assert parsed() == done
 
 
+def test_what_the_stand_in_did_beside_each_step_is_told_also_of_one_that_breaks_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(m7_map_scale, "STAND_IN", 4)
+    workspace = _java(tmp_path)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=False)
+    found = schedule.run(2)
+    assert [len(found["parsed"][what]) for what in ("start", "refresh")] == [2, 2 * len(m7_map_scale.CHANGES)]
+    assert min(found["parsed"]["start"] + found["parsed"]["refresh"]) >= 4
+    looks = iter(range(10, 99))  # one file more at each look
+    control = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=False)
+    control._rounds = lambda: next(looks)
+    control._while("refresh", lambda: None)
+    assert control.told()["parsed"] == {"start": [], "refresh": [4 + 1]}  # the last look is the one after it
+    count = iter([10, 10, 17, 17])
+    broken = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    broken._rounds = lambda: next(count)
+
+    def work() -> None:
+        next(count)
+        raise RuntimeError("no")
+
+    with pytest.raises(RuntimeError, match="no"):
+        broken._while("start", work)
+    assert broken.told()["parsed"] == {"start": [7], "refresh": []}
+
+
 def test_a_run_whose_stand_in_broke_off_has_no_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "A.java").write_text("class A {}\n", encoding="utf-8")
     tried = threading.Event()
@@ -1352,18 +1385,26 @@ def test_no_step_follows_a_scan_off_the_clock_that_did_not_end_well(tmp_path: Pa
     project.close()
 
 
-def test_no_change_begins_beside_an_old_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """There a lookup asks for a scan of its own, and the change would be timed to the end of both. Here each step leaves an old map."""
+@pytest.mark.parametrize("again", [False, True])
+def test_no_change_begins_beside_an_old_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, again: bool) -> None:
+    """There a lookup asks for a scan of its own, and the change would be timed to the end of both. Here each step leaves an old map, and the map
+    can age again while it is compared."""
     monkeypatch.setattr(m7_map_scale, "STAND_IN", 4)
     monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
     workspace = _java(tmp_path)
     schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
-    told, change, ages = schedule.told, m7_map_scale.change, list[float]()
+    told, change, check, ages, checks = schedule.told, m7_map_scale.change, schedule._check, list[float](), count()
 
     def long() -> dict[str, Any]:
         assert schedule._map is not None and schedule._map._ended is not None
         schedule._map._ended -= 0.6 * LIMITS.age_seconds  # not yet old, but it would be before the next change is shown
         return told()
+
+    def compared(*parts: Any) -> None:
+        check(*parts)
+        if again and not parts and next(checks) % 2 == 0:
+            assert schedule._map is not None and schedule._map._ended is not None
+            schedule._map._ended -= 0.6 * LIMITS.age_seconds
 
     def begins(*parts: Any) -> Any:
         assert schedule._map is not None and schedule._map._ended is not None and schedule._map.made == []
@@ -1371,9 +1412,64 @@ def test_no_change_begins_beside_an_old_map(tmp_path: Path, monkeypatch: pytest.
         return change(*parts)
 
     monkeypatch.setattr(schedule, "told", long)
+    monkeypatch.setattr(schedule, "_check", compared)
     monkeypatch.setattr(m7_map_scale, "change", begins)
     found = schedule.run(2)
     assert found["wrong"] == [] and len(ages) == 2 * len(m7_map_scale.CHANGES) and max(ages) < LIMITS.age_seconds / 2
+
+
+def test_a_change_is_timed_from_the_last_look_at_the_maps_age(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scan before that look is off the clock."""
+    workspace = _java(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    corpus.scan()
+    schedule = m7_map_scale.Schedule(workspace, corpus, with_map=True)
+    schedule.start()
+    project, settle = schedule._map, schedule._settle
+    assert project is not None and project._ended is not None
+
+    def slowly() -> None:
+        time.sleep(6)
+        settle()
+
+    monkeypatch.setattr(schedule, "_settle", slowly)
+    project._ended -= 0.6 * LIMITS.age_seconds
+    said = schedule.change("save", *next(corpus.changes("save")))
+    assert 0 < said["asked_ms"] < 1000 * said["published_s"] < 6000 and 0 < said["scan_ms"] < 1000 * said["published_s"]
+
+
+@pytest.mark.parametrize("where", ["after the look at the age", "in the making", "before the scan is asked for"])
+def test_a_pause_before_the_map_is_asked_for_a_change_leaves_no_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    """That is no time of the map, so it may be no miss."""
+    workspace = _java(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    corpus.scan()
+    schedule, change, delays = m7_map_scale.Schedule(workspace, corpus, with_map=True), m7_map_scale.change, m7_map_scale.loop_delays
+    schedule.start()
+    project, before = schedule._map, _bytes(tmp_path)
+    assert project is not None
+    clock, armed = project._clock, [where]
+
+    def paused(here: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*parts: Any) -> Any:
+            found = real(*parts) if here != "before the scan is asked for" else None
+            if armed == [here]:
+                armed.clear()
+                time.sleep(1.5)
+            return found if here != "before the scan is asked for" else real(*parts)
+
+        return call
+
+    monkeypatch.setattr(m7_map_scale, "PROMPT", 1.0)
+    monkeypatch.setattr(project, "_clock", paused("after the look at the age", clock))
+    monkeypatch.setattr(m7_map_scale, "change", paused("in the making", change))
+    monkeypatch.setattr(m7_map_scale, "loop_delays", paused("before the scan is asked for", delays))
+    begun = project.begun
+    with pytest.raises(TimeoutError, match="a scan was asked for only"):
+        schedule.change("save", *next(corpus.changes("save")))
+    [said] = schedule.refreshes
+    assert said["asked_ms"] >= 1500 and "published_s" not in said and "gave_up_s" not in said
+    assert project.begun == begun and _bytes(tmp_path) == before
 
 
 def test_look_ups_beside_a_scan_that_began_among_them_are_not_warm_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2123,6 +2219,7 @@ def _measured(**change: Any) -> dict[str, Any]:
         "warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.0},
         "warm_beside_the_stand_in": {"lookups": 100, "p95_ms": 249.0},
         "busy": {"lookups": 20},
+        "parsed": {"start": [400] * 5, "refresh": [400] * 15},
         "slowest_lookup_ms": 250.0,
         "wake": {"start": {"p99_ms": 50.0, "worst_ms": 250.0}, "refresh": {"p99_ms": 1.0, "worst_ms": 2.0}},
         "java": {"files": 12_000, "lines": 1_000_001},
@@ -2184,6 +2281,9 @@ def test_one_missed_scale_mark_fails_by_itself(change: dict[str, Any], mark: str
         ({"warm": {**WARM, "lookups": 99}}, "warm lookups of each series"),
         ({"warm_beside_the_stand_in": {**WARM, "lookups": 99}}, "warm lookups of each series"),
         ({"busy": {"lookups": 19}}, "lookups during a scan"),
+        ({"parsed": {"start": [400] * 4 + [399], "refresh": [400] * 15}}, "files parsed beside each step"),
+        ({"parsed": {"start": [400] * 5, "refresh": [399] + [400] * 14}}, "files parsed beside each step"),
+        ({"parsed": {"start": [], "refresh": []}}, "files parsed beside each step"),
         ({"java": {"files": 1, "lines": 1_000_000}}, "Java lines"),
         ({"peak_commit_bytes": None}, "peaks of memory read"),
         ({"control": {**CONTROL, "peak_commit_bytes": None}}, "peaks of memory read"),
@@ -2287,6 +2387,18 @@ def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> N
     found = m7_map_scale.history_child(SavedFolder(tmp_path))
     assert found["exit"] == 0 and found["bytes"] > 40  # at least the one commit's id
     assert (found["peak_commit_bytes"] is not None) == (sys.platform == "win32")
+    assert (found["peak_commit_bytes"] or 0) < (m7_map_scale.peak_commit() or 1)  # Git's, not this process's
+
+
+def test_what_a_process_did_is_kept_where_its_peak_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = _java(tmp_path)
+    _committed(tmp_path)
+    monkeypatch.setattr(m7_map_scale, "peak_commit", Mock(side_effect=OSError("no")))
+    side = m7_map_scale.side(tmp_path, 1, with_map=False)
+    assert side["java"]["files"] == 28 and (side["peak_commit_bytes"], side["peak not read"]) == (None, "OSError: no")
+    found = m7_map_scale.history_child(workspace)
+    assert found["exit"] == 0 and found["bytes"] > 40 and found["peak_commit_bytes"] is None
+    assert found.get("peak not read") == ("OSError: no" if sys.platform == "win32" else None)
 
 
 def test_a_history_command_that_does_not_end_is_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2408,7 +2520,7 @@ def _scale_repository(root: Path) -> list[str]:
 
 def _scale_said(verdict: str, **other: str) -> dict[str, Any]:
     """What the scale run says, with the code that each of its processes read."""
-    read = {side: {"code": other.get(side, identity(m7_map.code()))} for side in ("map", "control")}
+    read = {side: {"read": other.get(side, m7_map_free.as_read())} for side in ("map", "control")}
     return {"verdict": verdict, "gates": {}, **(read if verdict != "INVALID" else {})}
 
 
@@ -2431,17 +2543,21 @@ def test_the_scale_command_puts_its_attempt_on_record_before_and_after(
 
 
 @pytest.mark.parametrize("verdict", ["PASS", "MISS"])
-@pytest.mark.parametrize("which", ["map", "control", "the first process at the end"])
+@pytest.mark.parametrize("which", ["map", "control", "changed at the end", "put back by the end"])
 def test_a_run_whose_processes_read_different_code_has_no_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, which: str, verdict: str
 ) -> None:
     """A file can be saved before one process starts, and be put back before the next one does."""
-    arguments, code = _scale_repository(tmp_path), m7_map.code()
-    if which in ("map", "control"):
-        monkeypatch.setattr(m7_map_scale, "scale", lambda *_: _scale_said(verdict, **{which: "hex:0"}))
-    else:
-        monkeypatch.setattr(m7_map_scale, "scale", Mock(return_value=_scale_said(verdict)))
-        monkeypatch.setattr(m7_map, "code", Mock(side_effect=[code, {**code, "src": "hex:0"}]))
+    arguments, now = _scale_repository(tmp_path), {"code": m7_map.code(), "saved": 1}
+    monkeypatch.setattr(m7_map_free, "code", lambda: now["code"])
+    monkeypatch.setattr(m7_map_free, "last_saved", lambda: now["saved"])
+    said = _scale_said(verdict, **({which: "hex:0"} if which in ("map", "control") else {}))
+
+    def scale(*_: object) -> dict[str, Any]:
+        now.update({"changed at the end": {"code": {"src": "hex:0"}}, "put back by the end": {"saved": 2}}.get(which, {}))
+        return said
+
+    monkeypatch.setattr(m7_map_scale, "scale", scale)
     assert m7_map.main(arguments) == 1
     [attempt] = json.loads((tmp_path / "reports" / "scale.json").read_text(encoding="utf-8"))["attempts"]
     assert attempt["state"] == "complete" and attempt["result"]["verdict"] == "INVALID" and "not one code" in attempt["result"]
@@ -2451,15 +2567,42 @@ def test_a_run_whose_processes_read_different_code_has_no_result(
 def test_each_process_says_which_code_it_read_before_it_measured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], side: str
 ) -> None:
-    read = m7_map.code()
+    read = m7_map_free.as_read()
 
     def measured(*_: object, with_map: bool) -> dict[str, Any]:
-        monkeypatch.setattr(m7_map, "code", lambda: {"src": "changed since"})
+        monkeypatch.setattr(m7_map_free, "code", lambda: {"src": "changed since"})
         return {"with_map": with_map}
 
     monkeypatch.setattr(m7_map_scale, "side", measured)
     assert m7_map.main(["scale", "--side", side, "--root", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out) == {"with_map": side == "map", "code": identity(read)}
+    assert json.loads(capsys.readouterr().out) == {"with_map": side == "map", "read": read}
+
+
+def test_a_file_that_was_changed_and_put_back_says_so(tmp_path: Path) -> None:
+    for name in ("src/a.py", "tools/b.py", "docs/c.md"):
+        _put(tmp_path, name, "x = 1\n")
+    _committed(tmp_path)
+    for place, when in (("src/a.py", 1000), ("tools/b.py", 2000), ("docs/c.md", 3000)):
+        os.utime(tmp_path / place, (when, when))
+    assert m7_map_free.last_saved(tmp_path) == 2000 * 10**9
+    (tmp_path / "src/a.py").write_bytes((tmp_path / "src/a.py").read_bytes())
+    assert m7_map_free.last_saved(tmp_path) > 3000 * 10**9
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(59, False), (61, True)])
+def test_no_timing_run_begins_on_code_that_was_just_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ago: int, runs: bool) -> None:
+    """This process read its files some seconds ago, and one of them may have been put back since."""
+    arguments, saved, begun = _scale_repository(tmp_path), time.time_ns() - ago * 10**9, Mock()
+    monkeypatch.setattr(m7_map_free, "STILL", 60)
+    monkeypatch.setattr(m7_map_free, "last_saved", lambda: saved)
+    begun.return_value = _scale_said("INVALID")
+    monkeypatch.setattr(m7_map_scale, "scale", begun)
+    if runs:
+        assert m7_map.main(arguments) == 1
+    else:
+        with pytest.raises(SystemExit, match="saved within the last minute"):
+            m7_map.main(arguments)
+    assert begun.called == runs and (tmp_path / "reports" / "scale.json").exists() == runs
 
 
 def test_the_scale_command_times_a_small_project_in_its_two_real_processes(tmp_path: Path) -> None:
@@ -2477,8 +2620,11 @@ def test_the_scale_command_times_a_small_project_in_its_two_real_processes(tmp_p
     [attempt] = json.loads((tmp_path / "reports" / "scale.json").read_text(encoding="utf-8"))["attempts"]
     found = attempt["result"]
     assert attempt["state"] == "complete" and "gates" in found, found
-    assert found["map"]["code"] == found["control"]["code"] == identity(attempt["code"])
+    assert found["map"]["read"] == found["control"]["read"] == attempt["read"]
     assert found["map"]["wrong"] == found["map"]["failed_scans"] == [] and found["history_child"]["exit"] == 0
+    assert [len(found["map"]["parsed"][what]) for what in ("start", "refresh")] == [
+        len(found["map"][what]) for what in ("starts", "refreshes")
+    ]
     assert not found["gates"]["Java lines"]["passes"] and found["gates"]["history command ended"]["passes"]
     assert _bytes(tree) == before
 
@@ -2486,7 +2632,7 @@ def test_the_scale_command_times_a_small_project_in_its_two_real_processes(tmp_p
 def test_what_a_run_measured_is_kept_although_the_look_at_the_code_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     arguments = _scale_repository(tmp_path)
     monkeypatch.setattr(m7_map_scale, "scale", Mock(return_value=_scale_said("MISS")))
-    monkeypatch.setattr(m7_map, "code", Mock(side_effect=[m7_map.code(), OSError("no")]))
+    monkeypatch.setattr(m7_map_free, "as_read", Mock(side_effect=["hex:0", OSError("no")]))
     with pytest.raises(OSError, match="no"):
         m7_map.main(arguments)
     [attempt] = json.loads((tmp_path / "reports" / "scale.json").read_text(encoding="utf-8"))["attempts"]
