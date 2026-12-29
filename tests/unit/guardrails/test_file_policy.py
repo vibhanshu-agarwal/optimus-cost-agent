@@ -6,7 +6,9 @@ import shutil
 import stat
 import subprocess
 import sys
-from contextlib import contextmanager, nullcontext
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1074,6 +1076,28 @@ def test_names_sees_an_ignore_file_that_came_after_its_folder_was_listed(tmp_pat
     assert not policy.read("d/a.py", purpose=AUTO)[0].allowed, "a read by the same policy goes by the same rules"
 
 
+@pytest.mark.parametrize(
+    ("rule", "kept"), [("d/b.py\n", ("d/a.py", "z.py")), ("d/\n", ("d/a.py", "z.py")), ("z.py\n", ("d/a.py", "d/b.py"))]
+)
+def test_names_judges_what_is_left_by_the_new_rules_once_the_ignore_files_are_forgotten(tmp_path, rule, kept):
+    for name in ("d/a.py", "d/b.py", "z.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.log\n")
+    policy, changed = FilePolicy(tmp_path), []
+
+    def check():
+        if not changed and ("d",) in policy._ignore_files:  # d/a.py was judged, by the root's rules and its folder's
+            _write(tmp_path, ".gitignore", rule)
+            policy.forget_ignore_files()
+            changed.append(rule)
+
+    names = policy.names(check)[0]
+
+    fresh = FilePolicy(tmp_path)
+    fresh.names()
+    assert changed and names == (".gitignore", *kept) and policy.revision() == fresh.revision()
+
+
 def test_names_never_looks_for_the_ignore_files_of_an_excluded_folder(tmp_path, monkeypatch):
     for name in ("out/deep/a.py", "d/a.py", "key/server.pem"):
         _write(tmp_path, name, SENTINEL)
@@ -1105,7 +1129,8 @@ def test_names_judges_a_linked_folder_like_the_admitter(tmp_path, monkeypatch, t
         _unlink_folder(root / "linked")
 
     linked = {name for name in names if name.startswith("linked/") and name.endswith(".py")}
-    assert linked == {"inside": {"linked/a.py", "linked/b.py"}, "with its own rules": {"linked/a.py"}}.get(target, set())
+    followed = {"inside": {"linked/a.py", "linked/b.py"}, "with its own rules": {"linked/a.py"}} if WINDOWS else {}
+    assert linked == followed.get(target, set()), "the listing follows a junction and no symbolic link"
 
 
 def test_names_takes_a_linked_ignore_name_for_one_that_cannot_be_evaluated(tmp_path, monkeypatch):
@@ -1150,6 +1175,11 @@ def test_a_folders_rules_are_worked_out_once_in_a_scan(tmp_path, monkeypatch):
 
     assert len(policy.names()[0]) == 5
     assert asked == [(), ("d",), ("d", "e")]
+
+    policy.forget_ignore_files()
+    asked.clear()
+    policy.names(lambda: policy.forget_ignore_files() if len(asked) == 2 else None)
+    assert asked == [(), ("d",), (), ("d",), ("d", "e")], "forgotten once, looked at again once"
 
 
 def test_a_second_scan_matches_only_what_no_scan_has_matched(tmp_path, monkeypatch):
@@ -1219,3 +1249,24 @@ def test_another_thread_may_empty_the_kept_answers_at_any_time(tmp_path, monkeyp
     monkeypatch.setattr(file_policy, "_ANSWERS", Emptied())
     for _scan in range(2):
         assert FilePolicy(tmp_path).names()[0] == (".gitignore", "d/a.py")
+
+
+def test_two_threads_never_keep_more_answers_than_the_bound(tmp_path, monkeypatch):
+    both_looked = threading.Barrier(2)
+
+    class Slow(dict):
+        def __len__(self):
+            size = super().__len__()
+            with suppress(threading.BrokenBarrierError):
+                both_looked.wait(0.5)  # where both may look before either adds, both see room for one
+            return size
+
+    table = Slow({("", False, ""): None})
+    monkeypatch.setattr(file_policy, "_ANSWERS", table)
+    monkeypatch.setattr(file_policy, "_MAX_ANSWERS", 2)
+    _write(tmp_path, ".gitignore", "a.py\n")
+    (rules,) = FilePolicy(tmp_path)._load(())
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(lambda text: rules.answer(text, folded=False), ("a.py", "b.py"))) == [True, None]
+
+    assert dict.__len__(table) <= 2

@@ -22,7 +22,7 @@ Every update lists the project's files and judges each name against the file rul
 |---|---|
 | Today's code | 6.4 to 6.6 s |
 | Each folder's rules worked out once | 5.0 to 5.2 s |
-| Also keeping what a rule said of a name, between updates | 2.2 s |
+| Also keeping what a rule said of a name, between updates | 2.2 s, once a first update had filled the trial version's table, which had no limit |
 
 The names, their order, the count of unlisted folders and the policy revision were equal on Hadoop and on this project. A whole update was not measured. Claude expects 9 to 12 seconds by arithmetic.
 
@@ -60,7 +60,7 @@ It then said what the answer covers:
 ## Decision and authority
 
 1. Plan 12.23 v2, SHA-256 `5abad7416096c83654d1a0520da3fb8ba6ebce6843fbec2bc4f12f7870c2964b`, replaces v1, which moves unchanged to the archive. The marks, the pins, the workload, the timing tool, the scoring, the sealed questions and the implementer stay.
-2. Only the listing of admitted names, `FilePolicy.names()`, gets faster. It must give the same results and read the same ignore files as before. The map is not its only caller: shipped features that list the project's files, such as the memory listing and the dependency commands, use it too. They get the same results, and share a table of kept answers of up to about 36 MiB in the process.
+2. Only the listing of admitted names, `FilePolicy.names()`, gets faster. It must give the same results and read the same ignore files as before. The map is not its only caller: shipped features that list the project's files, such as the memory listing and the dependency commands, use it too. They get the same results, and share a table of at most 131,072 kept answers in the process, an estimated 36 MiB.
 3. Two trial runs come first. Both must finish, meet every mark and show each of the 15 changes at or below 12.0 seconds at its latest time. Otherwise the work stops and the operator decides. A trial never counts as the pass.
 4. The final timing comes last, on reviewed and frozen code that passed the full Windows suite, the live test and the practice comparison. If it misses, is invalid or does not finish, checkpoint 1 ends as evidence only.
 5. The first miss stays on record. It is named to the operator with the question whether to open the sealed questions.

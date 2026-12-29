@@ -27,6 +27,7 @@ import hashlib
 import os
 import stat
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
@@ -50,7 +51,8 @@ _CASE_INSENSITIVE = sys.platform in ("win32", "darwin")
 # What an ignore file's rules said of a text: the file's SHA-256, whether the case-folded rules were asked, and the whole text, with the
 # slash that marks a folder. Nothing else goes into such an answer, so it is as good for the next scan. It is never a decision on a file.
 _ANSWERS: dict[tuple[str, bool, str], bool | None] = {}
-_MAX_ANSWERS = 131_072  # some 36 MiB; a full table is emptied
+_MAX_ANSWERS = 131_072  # some 36 MiB by estimate; a full table is emptied
+_ANSWERS_ADDED = threading.Lock()
 _WINDOWS_PATH_ROOM: Final = 240  # below MAX_PATH, and below the shorter limit on folders
 _EXTENDED: Final = "\\\\?\\"
 _WINDOWS_DEVICES: Final = frozenset(
@@ -109,9 +111,10 @@ class _IgnoreFile:
             return _ANSWERS[key]  # one step: another thread may empty the table at any time
         except KeyError:
             found = (self.folded_spec if folded else self.spec).check_file(text.casefold() if folded else text).include
-        if len(_ANSWERS) >= _MAX_ANSWERS:
-            _ANSWERS.clear()
-        _ANSWERS[key] = found
+        with _ANSWERS_ADDED:  # or two threads could both find room for one more
+            if len(_ANSWERS) >= _MAX_ANSWERS:
+                _ANSWERS.clear()
+            _ANSWERS[key] = found
         return found
 
 
@@ -205,13 +208,15 @@ class FilePolicy:
         """Every file an `admitter` admits, and how many folders could not be listed. A full `walk` reads every file, which takes most of a
         minute on a large repository; this is for what must look at the tree during a person's turn. A path with no link on the way cannot
         resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate. The ignore files of a
-        folder are looked at once, when the first file below it is judged. ``check`` runs for every entry and may raise to stop."""
+        folder are looked at once, when the first file below it is judged, and again once they were forgotten. ``check`` runs for every
+        entry and may raise to stop."""
         links: set[tuple[str, ...]] = set()
         entries = []
         for found in self._listing(_extended(str(self._root)), (), frozenset(), links, check):
             check()
             entries.append(found)
         rules: dict[tuple[str, ...], _Rules | None] = {}
+        judged_by = self._ignore_files
         admits = self.admitter()
         kept: list[str] = []
         for parts in sorted(parts for parts, listed in entries if listed):
@@ -221,6 +226,9 @@ class FilePolicy:
             else:
                 admitted = _relative_parts("/".join(parts)) == parts and _parts_denial(parts) is None
                 if admitted:
+                    held = self._ignore_files
+                    if held is not judged_by:  # `forget_ignore_files` was called meanwhile
+                        rules, judged_by = {}, held
                     judging = self._rules(parts[:-1], rules)
                     admitted = judging is not None and not _excluded(judging, parts, is_dir=False)
             if admitted:
