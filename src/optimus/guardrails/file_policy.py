@@ -47,6 +47,10 @@ _MAX_IGNORE_FILE_BYTES = 1024 * 1024
 # NTFS and APFS treat names case-insensitively, and Git's core.ignorecase there depends on the repository. A file is
 # ignored if either the exact or the case-folded rules ignore it, so neither reading can make more files eligible.
 _CASE_INSENSITIVE = sys.platform in ("win32", "darwin")
+# What an ignore file's rules said of a text: the file's SHA-256, whether the case-folded rules were asked, and the whole text, with the
+# slash that marks a folder. Nothing else goes into such an answer, so it is as good for the next scan. It is never a decision on a file.
+_ANSWERS: dict[tuple[str, bool, str], bool | None] = {}
+_MAX_ANSWERS = 131_072  # some 36 MiB; a full table is emptied
 _WINDOWS_PATH_ROOM: Final = 240  # below MAX_PATH, and below the shorter limit on folders
 _EXTENDED: Final = "\\\\?\\"
 _WINDOWS_DEVICES: Final = frozenset(
@@ -97,6 +101,33 @@ class _IgnoreFile:
     spec: pathspec.GitIgnoreSpec
     folded_spec: pathspec.GitIgnoreSpec
     sha256: str
+
+    def answer(self, text: str, *, folded: bool) -> bool | None:
+        """True where its last matching rule excludes ``text``, False where it includes it, None where no rule matches."""
+        key = (self.sha256, folded, text)
+        try:
+            return _ANSWERS[key]  # one step: another thread may empty the table at any time
+        except KeyError:
+            found = (self.folded_spec if folded else self.spec).check_file(text.casefold() if folded else text).include
+        if len(_ANSWERS) >= _MAX_ANSWERS:
+            _ANSWERS.clear()
+        _ANSWERS[key] = found
+        return found
+
+
+_Rules = tuple[tuple[int, _IgnoreFile], ...]  # each with how many folders deep it lies
+
+
+def _excluded(rules: _Rules, parts: tuple[str, ...], *, is_dir: bool) -> bool:
+    """Whether the last matching rule excludes ``parts``, in either case reading."""
+    for folded in (False, True) if _CASE_INSENSITIVE else (False,):
+        excluded = False
+        for depth, item in rules:
+            found = item.answer("/".join(parts[depth:]) + ("/" if is_dir else ""), folded=folded)
+            excluded = excluded if found is None else found
+        if excluded:
+            return True
+    return False
 
 
 class FilePolicy:
@@ -180,7 +211,7 @@ class FilePolicy:
         for found in self._listing(_extended(str(self._root)), (), frozenset(), links, check):
             check()
             entries.append(found)
-        folders: dict[tuple[tuple[str, ...], bool], str | None] = {}
+        rules: dict[tuple[str, ...], _Rules | None] = {}
         admits = self.admitter()
         kept: list[str] = []
         for parts in sorted(parts for parts, listed in entries if listed):
@@ -188,9 +219,10 @@ class FilePolicy:
             if links and any(parts[:end] in links for end in range(1, len(parts) + 1)):
                 admitted = admits("/".join(parts))
             else:
-                admitted = (
-                    _relative_parts("/".join(parts)) == parts and _parts_denial(parts) is None and self._ignored(parts, folders) is None
-                )
+                admitted = _relative_parts("/".join(parts)) == parts and _parts_denial(parts) is None
+                if admitted:
+                    judging = self._rules(parts[:-1], rules)
+                    admitted = judging is not None and not _excluded(judging, parts, is_dir=False)
             if admitted:
                 kept.append("/".join(parts))
         return tuple(kept), sum(1 for _parts, listed in entries if not listed)
@@ -352,6 +384,15 @@ class FilePolicy:
             if verdict is not None:
                 return verdict
         return None
+
+    def _rules(self, folder: tuple[str, ...], known: dict[tuple[str, ...], _Rules | None]) -> _Rules | None:
+        """What judges the files directly in ``folder``, outermost first, or None where none of them is admitted: it lies in an excluded
+        folder, or an ignore file on the way cannot be evaluated. The order is `_ignored`'s, so an excluded folder's own are never opened."""
+        if folder not in known:
+            above = self._rules(folder[:-1], known) if folder else ()
+            own = None if above is None or (folder and _excluded(above, folder, is_dir=True)) else self._load(folder)
+            known[folder] = None if above is None or own is None else (*above, *((len(folder), item) for item in own))
+        return known[folder]
 
     def _match(self, parts: tuple[str, ...], *, is_dir: bool, folded: bool) -> str | None:
         verdict: str | None = None
