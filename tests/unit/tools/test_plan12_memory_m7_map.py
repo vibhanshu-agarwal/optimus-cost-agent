@@ -24,7 +24,7 @@ import pytest
 
 from context_engine import project_facts, project_map
 from context_engine.context_pack import assemble_pack
-from context_engine.project_map import _RACE, LIMITS, THREAD, Page, ProjectMap, Row, _Map, _Refused
+from context_engine.project_map import _RACE, LIMITS, THREAD, Page, ProjectMap, Row, _History, _Map, _Refused
 from context_engine.retrieval import Hit, Ranked
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from tools.plan12_memory import m7_map, m7_map_free, m7_map_scale
@@ -794,14 +794,14 @@ def test_the_loop_probe_sees_a_thread_that_holds_the_interpreter() -> None:
         while time.perf_counter() < until:
             sum(range(2_000_000))  # one long call that never lets another thread run
 
-    quiet, late, cut = list[float](), list[float](), list[float]()
+    quiet, late, cut = list[tuple[float, float]](), list[tuple[float, float]](), list[tuple[float, float]]()
     m7_map_scale.loop_delays(lambda: time.sleep(0.2), quiet)
     m7_map_scale.loop_delays(work, late)
     with pytest.raises(ZeroDivisionError):
         m7_map_scale.loop_delays(lambda: time.sleep(0.2) or 1 / 0, cut)
     assert len(quiet) >= 5 and len(cut) >= 5  # what it saw is kept, though the work broke off
-    assert max(late) > max(quiet)
-    assert max(late) > 0.01
+    worst = [max(woken - due for due, woken in waits) for waits in (quiet, late)]
+    assert worst[1] > worst[0] and worst[1] > 0.01
 
 
 def test_the_stand_in_parses_until_it_is_told_to_stop(tmp_path: Path) -> None:
@@ -827,7 +827,7 @@ def test_a_step_of_the_control_lasts_until_the_stand_in_went_round_its_files(tmp
         return seen[-1]
 
     control._rounds = one_more
-    control._while("refresh", lambda: None)
+    control._while("refresh", {}, lambda: None)
     assert seen[-1] - seen[0] == 4
 
 
@@ -1477,6 +1477,136 @@ PAUSE = 2.0  # seconds: far more than a scan of the small project takes
 
 
 @pytest.mark.parametrize(
+    ("due", "woken", "told"),
+    [
+        (9.0, 9.5, ([], [])),
+        (9.75, 10.5, ([], [(0.5, 0.75)])),  # not one of the scan's wakes, but held up by it
+        (12.0, 12.25, ([(0.25, 0.25)], [])),
+        (12.0, 12.0, ([(0.0, 0.0)], [])),  # in time, and counted as such
+        (19.75, 20.5, ([(0.25, 0.75)], [])),
+        (20.0, 20.75, ([], [])),
+        (19.75, 21.5, ([(0.75, 1.75)], [])),  # two scans, and what lay between them
+        (20.25, 21.5, ([], [(0.5, 1.25)])),
+        (31.0, 42.0, ([(11.0, 11.0)], [])),  # this scan still ran when the step broke off
+    ],
+)
+def test_a_wake_that_was_due_in_a_scan_is_late_by_what_lay_inside_it_at_least(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    due: float,
+    woken: float,
+    told: tuple[list[tuple[float, float]], list[tuple[float, float]]],
+) -> None:
+    schedule, _corpus, project = _started(tmp_path)
+    project.ran[:] = [[10.0, 20.0], [21.0, 30.0], [30.5, float("inf")]]
+    said: dict[str, Any] = {}
+
+    def broke_off(_work: object, waits: list[tuple[float, float]]) -> None:
+        waits.append((due, woken))
+        raise RuntimeError
+
+    monkeypatch.setattr(m7_map_scale, "loop_delays", broke_off)
+    with pytest.raises(RuntimeError):
+        schedule._while("refresh", said, lambda: None)
+    assert (schedule.late["refresh"], schedule.held["refresh"]) == told and said == {"wakes": len(told[0])}
+    schedule._close()
+
+
+def test_what_is_told_of_the_wakes(tmp_path: Path) -> None:
+    """Of 99 wakes the second worst is the p99, of 100 it would be the third: one that was due before the scan does not thin them out."""
+    workspace = _java(tmp_path)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    schedule.late["start"] = [(0.0625, 0.125), *[(0.25, 0.25)] * 98]
+    schedule.held["start"] = [(0.0625, 0.0625)]
+    assert schedule.told()["wake"] == {"start": {"wakes": 99, "p99_ms": [250.0, 250.0], "worst_ms": [250.0, 250.0], "due_before_a_scan": 1}}
+    schedule.late["start"] = [(0.0625, 0.0625)] * 98 + [(0.125, 0.25)]
+    schedule.held["start"] = [(0.375, 0.5)] * 2
+    assert schedule.told()["wake"]["start"] == {"wakes": 99, "p99_ms": [125.0, 250.0], "worst_ms": [375.0, 500.0], "due_before_a_scan": 2}
+    schedule.late["start"] = []
+    assert schedule.told()["wake"] == {}  # and then the work was not done
+
+
+def test_a_scan_ends_with_its_last_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What its thread does after that, or whether it is held up there, is no part of the build. One that failed worked until then, also where it
+    had left a map before."""
+    _schedule, _corpus, project = _started(tmp_path)
+    scan = ProjectMap._scan
+
+    def fails(self: ProjectMap) -> None:
+        lingers(self)
+        raise OSError("no")
+
+    def lingers(self: ProjectMap) -> None:
+        scan(self)
+        time.sleep(PAUSE)
+
+    monkeypatch.setattr(ProjectMap, "_scan", lingers)
+    project.request_refresh()
+    assert project.wait(30)
+    [*_, (began, ended)] = project.ran
+    assert 0 < ended - began < PAUSE
+    monkeypatch.setattr(ProjectMap, "_scan", fails)
+    project.request_refresh()
+    assert project.wait(30) and ended < project.ran[-1][0] < project.ran[-1][1] - PAUSE < float("inf")
+    project.close()
+
+
+@pytest.mark.parametrize(("where", "counts"), [("before the request", False), ("in the scan", True), ("in the look", False)])
+def test_what_holds_up_the_loop_counts_only_while_a_scan_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, counts: bool
+) -> None:
+    schedule, corpus, project = _started(tmp_path)
+    held = list[float]()
+
+    def holding(real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*parts: Any) -> Any:
+            if not held:
+                time.sleep(0.05)  # so that no wake is due in the same moment as the scan's own end
+                began = time.perf_counter()
+                sum(range(30_000_000))  # one long call that never lets another thread run
+                held.append(1000 * (time.perf_counter() - began))
+                time.sleep(0.05)
+            return real(*parts)
+
+        return call
+
+    owner, name = {
+        "before the request": (project, "request_refresh"),
+        "in the scan": (ProjectMap, "_scan"),
+        "in the look": (schedule, "lookup"),
+    }[where]
+    monkeypatch.setattr(owner, name, holding(getattr(owner, name)))
+    schedule.change("save", *next(corpus.changes("save")))
+    least, most = schedule.told()["wake"]["refresh"]["worst_ms"]
+    assert (least > held[0] / 2, most > held[0] / 2) == (counts, counts), (least, most, held)
+    schedule._close()
+
+
+def test_the_map_of_a_scan_that_the_last_look_asked_for_is_timed_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "TRIES", 1)
+    schedule, corpus, project = _started(tmp_path)
+    scan, lookup, ran = ProjectMap._scan, schedule.lookup, count()
+
+    def fails_once(self: ProjectMap) -> None:
+        if not next(ran):
+            raise TimeoutError
+        time.sleep(PAUSE / 4)
+        scan(self)
+
+    def asks(target: str) -> tuple[float, Page]:
+        try:
+            return lookup(target)
+        finally:
+            project.request_refresh()  # as it does where the map is old
+
+    monkeypatch.setattr(ProjectMap, "_scan", fails_once)
+    monkeypatch.setattr(schedule, "lookup", asks)
+    said = schedule.change("save", *next(corpus.changes("save")))
+    assert said["not_shown"]["state"] == "ready" and said["looks"] == 1 and said["published_s"][0] >= PAUSE / 4 - 0.1
+    schedule._close()
+
+
+@pytest.mark.parametrize(
     ("where", "least", "most"),
     [
         ("in the making", False, True),
@@ -1781,7 +1911,7 @@ def test_a_start_that_understood_less_than_another_is_not_measured(tmp_path: Pat
 
 
 @pytest.mark.parametrize("large", [False, True])
-def test_a_change_that_no_page_shows_is_a_miss_and_no_broken_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, large: bool) -> None:
+def test_a_change_that_no_page_shows_is_told_and_is_no_broken_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, large: bool) -> None:
     """The map in use is the one of the change before, which was undone since, or there is none any more. No scan of this step left one."""
     monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
     schedule, corpus, _project = _started(tmp_path)
@@ -1789,6 +1919,7 @@ def test_a_change_that_no_page_shows_is_a_miss_and_no_broken_map(tmp_path: Path,
     assert schedule.failed == []
 
     def fails(self: ProjectMap) -> None:
+        time.sleep(PAUSE / m7_map_scale.TRIES)
         if large:
             self._map = None
             raise _Refused("too large")
@@ -1796,9 +1927,10 @@ def test_a_change_that_no_page_shows_is_a_miss_and_no_broken_map(tmp_path: Path,
 
     monkeypatch.setattr(ProjectMap, "_scan", fails)
     said = schedule.change("rename", *next(corpus.changes("rename")))
-    assert "published_s" not in said and "not_shown" in said and said["looks"] == m7_map_scale.TRIES
+    low, high = said["published_s"]
+    assert low >= PAUSE - 0.1 and high is None and said["looks"] == m7_map_scale.TRIES  # it took longer than all scans together
+    assert said["not_shown"]["state"] == ("unavailable" if large else "ready")
     assert schedule.failed == ["_Refused" if large else "TimeoutError"] * m7_map_scale.TRIES
-    assert m7_map_scale._marks(schedule.told() | {"warm": {}, "wake": {}}, {})["changes that no page showed"] == (1, 1, 0.0)
     schedule._close()
 
 
@@ -2005,7 +2137,7 @@ def test_a_folder_that_a_late_scan_could_not_list_is_told_apart(tmp_path: Path, 
     schedule._close()
 
 
-def test_a_run_whose_starts_leave_no_map_is_a_miss_whatever_comes_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_run_whose_starts_leave_no_map_goes_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
     workspace = _java(tmp_path)
     corpus = m7_map_scale.Corpus(workspace)
@@ -2015,6 +2147,7 @@ def test_a_run_whose_starts_leave_no_map_is_a_miss_whatever_comes_later(tmp_path
         patched.setattr(ProjectMap, "_scan", Mock(side_effect=TimeoutError))
         assert schedule.start()["state"] == "unavailable"
     assert schedule.failed == ["TimeoutError"]
+    assert schedule.starts[0]["source_s"][1] is schedule.starts[0]["history_s"][1] is None
     for kind in m7_map_scale.CHANGES:
         assert schedule.change(kind, *next(corpus.changes(kind)))["published_s"][1] > 0
     assert schedule.warm()["with_expected"] == 5
@@ -2238,9 +2371,10 @@ def test_a_run_ends_only_when_its_last_scan_did(tmp_path: Path, monkeypatch: pyt
     assert workspace.heads == {"seen late"}
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool) -> None:
-    """A scan that failed between the two left a map, and no history that a time could be told of."""
+@pytest.mark.parametrize("ended", ["whole", "failed", ""])
+def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: str) -> None:
+    """A scan that failed between the two, or whose reading of the history did, left a map and no history to work with: that one takes longer
+    than the scan did, and nobody knows how long."""
     workspace = _java(tmp_path)
     made = _mapped(workspace)
 
@@ -2248,28 +2382,56 @@ def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Pa
         time.sleep(0.5)
         self._map = replace(made, history=None)
         time.sleep(1.0)
-        if fails:
+        if not ended:
             raise OSError("no")
-        self._map = made
+        self._map = replace(made, history=_History("", ended, ""))
 
     monkeypatch.setattr(ProjectMap, "_scan", scan)
     schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
     said = schedule.start()
     low, high = said["source_s"]
     assert 0.4 <= low <= high < 1.4 and high >= 0.5 and said["state"] == "ready"
-    assert ("history_s" in said) != fails and said["ended"] == ("" if fails else "whole")
-    if not fails:
-        low, high = said["history_s"]
-        assert 1.4 <= low <= high
-    assert schedule.failed == (["OSError"] if fails else [])
+    low, high = said["history_s"]
+    assert 1.4 <= low and (high is None) == (ended != "whole") and said["ended"] == ended
+    assert schedule.failed == ([] if ended else ["OSError"])
     schedule._close()
 
 
+@pytest.mark.parametrize("step", ["start", "change"])
+def test_a_step_that_never_asked_for_a_map_says_no_time_of_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    """And what it broke off with is what the run is told, not that there was nothing to time."""
+    schedule, corpus, project = _started(tmp_path)
+    monkeypatch.setattr(ProjectMap, "request_refresh", Mock(side_effect=RuntimeError("no thread")))
+    with pytest.raises(RuntimeError, match="no thread"):
+        schedule.start() if step == "start" else schedule.change("save", *next(corpus.changes("save")))
+    said = schedule.starts[-1] if step == "start" else schedule.refreshes[-1]
+    assert not [name for name in said if name.endswith("_s")]
+    project.close()
+
+
+@pytest.mark.parametrize(
+    ("head", "ended", "commits", "usable"),
+    [
+        ("abc", "whole", 1, True),
+        ("abc", "stopped", 1, True),  # the map reads no more commits than its limit, or for longer
+        ("", "whole", 0, True),  # in no repository
+        ("abc", "whole", 0, False),
+        ("abc", "stopped", 0, False),
+        ("abc", "failed", 1, False),  # though it read some first
+        ("abc", "shallow", 1, False),  # no limit of the map cut it
+        ("abc", "", 1, False),
+    ],
+)
+def test_which_history_the_start_waits_for(head: str, ended: str, commits: int, usable: bool) -> None:
+    assert m7_map_scale._usable(_History(head, ended, "", (("1", "2", "3"),) * commits)) == usable
+    assert not m7_map_scale._usable(None)
+
+
 @pytest.mark.parametrize(("step", "mapped", "times"), [("start", False, set()), ("start", True, {"source_s"}), ("change", False, set())])
-def test_a_step_that_breaks_off_says_only_the_times_that_it_came_to(
+def test_a_step_that_breaks_off_says_no_end_of_a_time_that_it_did_not_come_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, mapped: bool, times: set[str]
 ) -> None:
-    """A lookup raises, before a map was there or after. When it did is not when a map or a history was there."""
+    """A lookup raises, before a map was there or after. By then there was no map, or no history, and that is all that is known."""
     workspace, released = _java(tmp_path), threading.Event()
     made, before = _mapped(workspace), _bytes(tmp_path)
     corpus = m7_map_scale.Corpus(workspace)
@@ -2297,31 +2459,39 @@ def test_a_step_that_breaks_off_says_only_the_times_that_it_came_to(
             schedule._map._ended = schedule._map._clock()
             schedule.change("save", *next(corpus.changes("save")))
     [said] = schedule.starts if step == "start" else schedule.refreshes
-    assert {name for name in said if name.endswith("_s")} == times
+    assert said["wakes"] >= 10  # the scan still runs, whatever map it left by now
+    told = {name: ends for name, ends in said.items() if name.endswith("_s")}
+    assert told.keys() == ({"source_s", "history_s"} if step == "start" else {"published_s"})
+    assert {name for name, (_low, high) in told.items() if high is not None} == times
+    assert all(low >= 0.3 for name, (low, _high) in told.items() if name not in times)
     assert schedule.told()["slowest_lookup_ms"] >= 390.0  # that of the one that raised
-    assert m7_map_scale._marks(schedule.told(), {})["starts without a map or its history"] == (0, 0, 0.0)  # it may have had them later
     assert _bytes(tmp_path) == before
     released.set()
     schedule._close()
 
 
 def _start(source: float = 60.0, history: float = 61.0, **other: Any) -> dict[str, Any]:
-    done = {"state": "ready", "history": "some", "commits": 9, "ended": "whole", "parsed": 400}
+    done = {"state": "ready", "history": "some", "commits": 9, "ended": "whole", "parsed": 400, "wakes": 1}
     return {"source_s": [source, source], "history_s": [history, history], **done, **other}
 
 
-SHOWN = {"published_s": [8.0, 8.0], "parsed": 400}
+SHOWN = {"kind": "rename", "published_s": [8.0, 8.0], "parsed": 400, "wakes": 1}
+OTHERS = [{**SHOWN, "kind": kind} for kind in m7_map_scale.CHANGES for _ in range(5)][:-1]
+
+
+def _wakes(p99: float, worst: float, **other: Any) -> dict[str, Any]:
+    return {"p99_ms": [p99, p99], "worst_ms": [worst, worst], **other}
 
 
 def _measured(**change: Any) -> dict[str, Any]:
     run = {
         "starts": [_start()] * 5,
-        "refreshes": [SHOWN] * 15,
+        "refreshes": [*OTHERS, SHOWN],
         "warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.0},
         "warm_beside_the_stand_in": {"lookups": 100, "p95_ms": 249.0},
         "busy": {"lookups": 20},
         "slowest_lookup_ms": 250.0,
-        "wake": {"start": {"p99_ms": 50.0, "worst_ms": 250.0}, "refresh": {"p99_ms": 1.0, "worst_ms": 2.0}},
+        "wake": {"start": _wakes(50.0, 250.0), "refresh": _wakes(1.0, 2.0)},
         "java": {"files": 12_000, "lines": 1_000_001},
         "taken_in": {"gone": 1},
         "failed_scans": [],
@@ -2338,8 +2508,6 @@ WARM = {"lookups": 100, "with_expected": 95, "p95_ms": 1.0}
 
 def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
     assert m7_map_scale.judge_scale(_measured(), CONTROL, HISTORY)["verdict"] == "PASS"
-    limited = _measured(starts=[_start(ended="stopped")] * 5)  # the map reads no more commits than its limit
-    assert m7_map_scale.judge_scale(limited, CONTROL, HISTORY)["verdict"] == "PASS"
 
 
 @pytest.mark.parametrize(
@@ -2347,23 +2515,20 @@ def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
     [
         ({"starts": [_start()] * 4 + [_start(120.1, 121.0)]}, "slowest start to source map, s"),
         ({"starts": [_start(history=180.1)] * 5}, "slowest history, s"),
-        ({"starts": [_start()] * 4 + [_start(state="unavailable")]}, "starts without a map or its history"),
-        ({"starts": [_start()] * 5 + [_start(commits=0)]}, "starts without a map or its history"),
-        ({"starts": [_start()] * 4 + [_start(commits=0, ended="stopped")]}, "starts without a map or its history"),
-        ({"starts": [_start()] * 4 + [_start(ended="failed")]}, "starts without a map or its history"),  # though it read some first
-        ({"starts": [_start()] * 4 + [_start(ended="")]}, "starts without a map or its history"),
-        ({"starts": [_start()] * 4 + [_start(ended="shallow")]}, "starts without a map or its history"),  # no limit of the map's cut it
+        ({"starts": [_start()] * 4 + [_start(source_s=[120.1, None])]}, "slowest start to source map, s"),  # none came by then
+        ({"starts": [_start()] * 4 + [_start(history_s=[180.1, None])]}, "slowest history, s"),
+        ({"refreshes": [*OTHERS, {**SHOWN, "published_s": [15.1, None]}]}, "slowest refresh, s"),
         ({"starts": [_start()] * 4 + [_start(120.04, 121.0)]}, "slowest start to source map, s"),  # no rounding helps
         ({"warm": {**WARM, "p95_ms": 200.04}}, "warm lookup p95, ms"),
         ({"peak_commit_bytes": (484 << 20) + 1}, "memory the map adds, MiB"),
-        ({"refreshes": [SHOWN] * 14 + [{**SHOWN, "published_s": [15.1, 16.0]}]}, "slowest refresh, s"),
-        ({"refreshes": [SHOWN] * 14 + [{**SHOWN, "not_shown": []}]}, "changes that no page showed"),  # though the map held it
+        ({"refreshes": [*OTHERS, {**SHOWN, "published_s": [15.1, 16.0]}]}, "slowest refresh, s"),
         ({"slowest_lookup_ms": 250.1}, "slowest lookup, ms"),
         ({"warm": {**WARM, "with_expected": 94}}, "warm lookups without the expected row"),
         ({"warm": {**WARM, "p95_ms": 200.1}}, "warm lookup p95, ms"),
-        ({"wake": {"start": {"p99_ms": 50.1, "worst_ms": 60.0}}}, "wake delay p99, ms"),
+        ({"wake": {"start": _wakes(50.1, 60.0), "refresh": _wakes(1.0, 2.0)}}, "wake delay p99 beside the starts, ms"),
+        ({"wake": {"start": _wakes(1.0, 2.0), "refresh": _wakes(50.1, 60.0)}}, "wake delay p99 beside the changes, ms"),
+        ({"wake": {"start": _wakes(1.0, 250.1), "refresh": _wakes(1.0, 2.0)}}, "worst wake delay beside the starts, ms"),
         ({"peak_commit_bytes": (484 << 20) + (1 << 18)}, "memory the map adds, MiB"),
-        ({"failed_scans": ["_Refused"]}, "scans that failed"),
     ],
 )
 def test_one_missed_scale_mark_fails_by_itself(change: dict[str, Any], mark: str) -> None:
@@ -2376,19 +2541,35 @@ def test_one_missed_scale_mark_fails_by_itself(change: dict[str, Any], mark: str
     ("change", "work"),
     [
         ({"starts": [_start()] * 4}, "starts"),
-        ({"starts": [_start()] * 4 + [{"state": "ready", "parsed": 400}]}, "starts"),
+        ({"starts": [_start()] * 4 + [{"state": "ready", "parsed": 400, "wakes": 1}]}, "starts"),
         ({"starts": [_start()] * 4 + [{name: said for name, said in _start().items() if name != "history_s"}]}, "starts"),
         ({"starts": [_start()] * 4 + [_start(source_s=[119.9, 120.1])]}, "slowest start to source map, s"),  # met or missed
         ({"starts": [_start()] * 4 + [_start(history_s=[179.9, 180.1])]}, "slowest history, s"),
-        ({"refreshes": [SHOWN] * 14 + [{**SHOWN, "published_s": [14.9, 15.1]}]}, "slowest refresh, s"),
-        ({"refreshes": [SHOWN] * 14}, "refreshes"),
-        ({"refreshes": [SHOWN] * 14 + [{"parsed": 400}]}, "refreshes"),  # one without a time was not done
+        ({"refreshes": [*OTHERS, {**SHOWN, "published_s": [14.9, 15.1]}]}, "slowest refresh, s"),
+        ({"starts": [_start()] * 4 + [_start(source_s=[30.0, None])]}, "slowest start to source map, s"),  # its scan failed before that
+        ({"starts": [_start()] * 4 + [_start(history_s=[86.0, None])]}, "slowest history, s"),
+        ({"refreshes": [*OTHERS, {**SHOWN, "published_s": [14.9, None]}]}, "slowest refresh, s"),
+        ({"refreshes": OTHERS}, "refreshes of each kind"),
+        (
+            {"refreshes": [*OTHERS, {"kind": "rename", "parsed": 400, "wakes": 1}]},
+            "refreshes of each kind",
+        ),  # one without a time was not done
+        ({"refreshes": [*OTHERS, {**SHOWN, "not_shown": []}]}, "changes that no page showed"),  # though the map held it
+        ({"refreshes": [*OTHERS, {**SHOWN, "kind": "save"}]}, "refreshes of each kind"),
+        ({"failed_scans": ["_Refused"]}, "scans that failed"),  # the plan sets no mark on it
+        ({"starts": [_start()] * 4 + [_start(wakes=0)]}, "wakes due in each scan"),
+        ({"refreshes": [*OTHERS, {**SHOWN, "wakes": 0}]}, "wakes due in each scan"),
+        ({"wake": {"start": _wakes(1.0, 2.0, p99_ms=[49.9, 50.1]), "refresh": _wakes(1.0, 2.0)}}, "wake delay p99 beside the starts, ms"),
+        (
+            {"wake": {"start": _wakes(1.0, 2.0), "refresh": _wakes(1.0, 2.0, worst_ms=[249.0, 251.0])}},
+            "worst wake delay beside the changes, ms",
+        ),
         ({"warm": {**WARM, "lookups": 99}}, "warm lookups of each series"),
         ({"warm_beside_the_stand_in": {**WARM, "lookups": 99}}, "warm lookups of each series"),
         ({"busy": {"lookups": 19}}, "lookups during a scan"),
         ({"starts": [_start()] * 4 + [_start(parsed=399)]}, "files parsed beside each scan"),
-        ({"refreshes": [{**SHOWN, "parsed": 399}] + [SHOWN] * 14}, "files parsed beside each scan"),
-        ({"refreshes": [SHOWN] * 14 + [{"published_s": [8.0, 8.0]}]}, "files parsed beside each scan"),
+        ({"refreshes": [*OTHERS, {**SHOWN, "parsed": 399}]}, "files parsed beside each scan"),
+        ({"refreshes": [*OTHERS, {"kind": "rename", "wakes": 1, "published_s": [8.0, 8.0]}]}, "files parsed beside each scan"),
         ({"java": {"files": 1, "lines": 1_000_000}}, "Java lines"),
         ({"peak_commit_bytes": None}, "peaks of memory read"),
         ({"control": {**CONTROL, "peak_commit_bytes": None}}, "peaks of memory read"),
@@ -2398,18 +2579,22 @@ def test_one_missed_scale_mark_fails_by_itself(change: dict[str, Any], mark: str
 )
 def test_work_that_was_not_done_leaves_no_result_and_takes_no_miss_away(change: dict[str, Any], work: str) -> None:
     others = {"control": CONTROL, "history": HISTORY, **{name: change.pop(name) for name in ("control", "history") if name in change}}
-    for late, verdict in (({}, "INVALID"), ({"failed_scans": ["OSError"]}, "MISS")):
+    for late, verdict in (({}, "INVALID"), ({"slowest_lookup_ms": 250.1}, "MISS")):
         found = m7_map_scale.judge_scale(_measured(**change, **late), **others)
         assert found["verdict"] == verdict
-        assert {name for name, gate in found["gates"].items() if not gate["passes"]} == {*(["scans that failed"] if late else []), work}
-        assert found["missed"] == (["scans that failed"] if late else [])
+        assert {name for name, gate in found["gates"].items() if not gate["passes"]} == {*(["slowest lookup, ms"] if late else []), work}
+        assert found["missed"] == (["slowest lookup, ms"] if late else [])
 
 
 def test_the_ends_of_a_time_can_come_from_two_steps() -> None:
     """The slowest of all took at least as long as each did, and at most as long as the one that may have been the slowest."""
     steps = [{**SHOWN, "published_s": [9.0, 9.5]}, {**SHOWN, "published_s": [1.0, 15.0]}]
-    gate = m7_map_scale.judge_scale(_measured(refreshes=[SHOWN] * 13 + steps), CONTROL, HISTORY)["gates"]["slowest refresh, s"]
+    gate = m7_map_scale.judge_scale(_measured(refreshes=OTHERS[:-1] + steps), CONTROL, HISTORY)["gates"]["slowest refresh, s"]
     assert gate == {"value": [9.0, 15.0], "at most": 15.0, "passes": True}
+    steps = [{**SHOWN, "published_s": [9.0, 9.5]}, {**SHOWN, "published_s": [1.0, None]}]
+    found = m7_map_scale.judge_scale(_measured(refreshes=OTHERS[:-1] + steps), CONTROL, HISTORY)
+    assert found["gates"]["slowest refresh, s"] == {"value": [9.0, None], "at most": 15.0, "passes": False}
+    assert "Infinity" not in json.dumps(found)
 
 
 def _committed(root: Path) -> None:
@@ -2608,6 +2793,8 @@ def test_a_scale_run_that_measured_something_else_is_invalid(
     _sides(monkeypatch, **{**wrong, "run": {**wrong.get("run", {}), "refreshes": [{"published_s": [14.9, 15.1]}]}})
     found = m7_map_scale.scale(tmp_path, "abc", 5)  # a part of a run is not judged, but what stood over its mark is told
     assert (found["verdict"], found["over when it broke off"]) == ("INVALID", {"slowest refresh, s": [14.9, 15.1]}) and says in found
+    _sides(monkeypatch, **{**wrong, "run": {**wrong.get("run", {}), "starts": [{"history_s": [90.0, None]}]}})
+    assert m7_map_scale.scale(tmp_path, "abc", 5)["over when it broke off"] == {"slowest history, s": [90.0, None]}
 
 
 def test_a_run_that_broke_off_says_what_it_left_of_its_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
