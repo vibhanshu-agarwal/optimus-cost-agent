@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
@@ -25,6 +26,7 @@ from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from tools.plan12_memory import m7_map, m7_map_scale
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
 from tools.plan12_memory.m7_map_keys import Fact, Key, Line, Project, check_keys, draw, load_keys, lot, open_project
+from tools.plan12_memory.m7_map_scale import Scans
 from tools.plan12_memory.m7_map_score import Outcome, Part, families, judge, pack_parts, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
 from tools.plan12_memory.m7_map_workspace import SavedFolder
@@ -1244,7 +1246,7 @@ def test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps(tmp_
 
 
 def test_the_schedule_says_that_a_start_left_no_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_map_scale, "ProjectMap", lambda workspace: ProjectMap(workspace, limits=replace(LIMITS, files=1)))
+    monkeypatch.setattr(m7_map_scale, "Scans", lambda workspace: Scans(workspace, limits=replace(LIMITS, files=1)))
     workspace = _java(tmp_path)
     start = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True).start()
     assert (start["state"], start["commits"], start["ended"]) == ("unavailable", 0, "")
@@ -1273,12 +1275,12 @@ def test_look_ups_after_a_scan_that_failed_are_not_those_after_the_last_scan(tmp
     schedule._map.close()
 
 
-class Told(ProjectMap):
+class Told(Scans):
     """A map whose scans end when the test says so. Each lookup takes ten milliseconds of the test's clock."""
 
     def __init__(self) -> None:
-        self.now, self.running, self.states, self.said = 0.0, True, ["ready"], [None]
-        self.turns = False  # whether a scan that runs ends during the next lookup, and one starts where none runs
+        self.now, self.running, self.states, self.said = 0.0, 1, ["ready"], [None]
+        self.after: int | None = None  # the scan that runs after the next lookup, if not the one from before it
 
     def request_refresh(self) -> None:
         pass
@@ -1289,26 +1291,52 @@ class Told(ProjectMap):
 
     def lookup(self, target: str, *, cancelled: Callable[[], bool] = lambda: False) -> Page:
         self.now += 0.01
-        self.running ^= self.turns
+        self.running = self.running if self.after is None else self.after
         return Page(self.states[0] if len(self.states) == 1 else self.states.pop(0), "")
 
     def progress(self) -> Progress | None:
         return self.said[0] if len(self.said) == 1 else self.said.pop(0)  # type: ignore[return-value]
 
 
-def test_a_lookup_counts_as_one_during_a_scan_only_if_one_ran_from_its_start_to_its_end_and_a_page_came(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("before", "after", "state", "counts"),
+    [
+        (1, 1, "ready", True),
+        (1, 1, "building", False),
+        (1, 1, "late", False),
+        (1, 1, "unknown", False),
+        (0, 0, "ready", False),
+        (1, 0, "ready", False),
+        (0, 1, "ready", False),
+        (1, 2, "ready", False),  # the lookup may have fallen between the two
+    ],
+)
+def test_a_lookup_counts_as_one_during_a_scan_only_if_the_same_one_ran_before_and_after_it_and_a_page_came(
+    tmp_path: Path, before: int, after: int, state: str, counts: bool
+) -> None:
     workspace = _java(tmp_path)
     schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
     told = schedule._map = Told()
-    for running, state in ((True, "building"), (True, "late"), (True, "ready"), (False, "ready"), (True, "unknown")):
-        told.running, told.states = running, [state]
-        schedule._look()
-    told.states, told.turns = ["ready"], True
-    for running in (True, False):
-        told.running = running
-        schedule._look()
-    assert [during for _took, _state, during in schedule.busy] == [False, False, True, False, False, False, False]
-    assert len(schedule.busy) == 7  # but the slowest of all of them is what is held against the mark
+    told.running, told.after, told.states = before, after, [state]
+    schedule._look()
+    assert [during for _took, _page, during in schedule.busy] == [counts]  # the slowest of all, counted or not, is held against the mark
+
+
+def test_a_scan_runs_from_its_first_step_to_its_last_however_it_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, seen = Scans(SavedFolder(tmp_path)), list[int]()
+
+    def scan(self: Scans) -> None:
+        seen.append(self.running)
+        if len(seen) == 2:
+            raise OSError("no")
+
+    monkeypatch.setattr(ProjectMap, "_scan", scan)
+    for _ in range(3):
+        with suppress(OSError):
+            project._scan()
+        assert project.running == 0  # though `wait` may say a moment longer that the map is not idle
+    assert seen == [1, 2, 3]
+    project.close()
 
 
 def test_a_check_that_outlives_its_map_still_says_which_commit_it_saw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1340,12 +1368,37 @@ def test_a_check_that_outlives_its_map_still_says_which_commit_it_saw(tmp_path: 
     assert len(closed) == 3 and {*closed} <= workspace.heads
 
 
+def test_a_run_ends_only_when_its_last_scan_did(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scan that is held up in its look at HEAD when the map is closed still says what it saw, or there is no result."""
+    _java(tmp_path)
+    workspace = m7_map_scale.Watched(tmp_path)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    looking, released = threading.Event(), threading.Event()
+
+    def head(_folder: SavedFolder) -> str:
+        looking.set()
+        released.wait(30)
+        return "seen late"
+
+    monkeypatch.setattr(SavedFolder, "head", head)
+    monkeypatch.setattr(m7_map_scale, "CLOSING", 0.2)
+    schedule._map = Scans(workspace)
+    schedule._map.request_refresh()
+    assert looking.wait(30)
+    with pytest.raises(TimeoutError):
+        schedule._close()
+    monkeypatch.setattr(m7_map_scale, "CLOSING", 30.0)
+    threading.Timer(0.5, released.set).start()
+    schedule._close()
+    assert workspace.heads == {"seen late"}
+
+
 def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace, told = _java(tmp_path), Told()
     first, last = Progress("1"), Progress("1", 9, "all 9 commits", "2026-01-01", "whole")
     told.states = ["building"]
     told.said = [None, None, first, last]  # type: ignore[list-item]
-    monkeypatch.setattr(m7_map_scale, "ProjectMap", lambda _workspace: told)
+    monkeypatch.setattr(m7_map_scale, "Scans", lambda _workspace: told)
     monkeypatch.setattr(m7_map_scale, "loop_delays", lambda work: work() or [])
     monkeypatch.setattr(m7_map_scale.time, "perf_counter", lambda: told.now)
     monkeypatch.setattr(m7_map_scale.time, "sleep", lambda seconds: setattr(told, "now", told.now + seconds))

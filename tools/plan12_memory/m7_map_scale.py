@@ -96,6 +96,7 @@ def parsing(files: Sequence[Path]) -> Iterator[Callable[[], int]]:
 CHANGES: Final = ("save", "add importer", "rename")
 LOOKUPS: Final = 100
 STAND_IN: Final = 400  # files the second parsing thread goes round
+CLOSING: Final = 60.0  # seconds that a map has to end its scan once it is closed
 _PACKAGE: Final = re.compile(rb"^package\s+([\w.]+)\s*;.*$", re.MULTILINE)
 _IMPORT: Final = re.compile(rb"^import\s+([\w.]+)\s*;", re.MULTILINE)
 
@@ -179,13 +180,28 @@ def _shows(page: Page, source: str, target: str) -> bool:
     return any((row.source, row.target) == (source, target) and row.kind in {"imports", "test imports"} for row in page.rows)
 
 
+class Scans(ProjectMap):
+    """The map, and which of its scans runs right now, 0 for none. By `wait` one seems to run a moment longer than it does."""
+
+    running = 0
+    _begun = 0
+
+    def _scan(self) -> None:
+        self._begun += 1
+        self.running = self._begun
+        try:
+            super()._scan()
+        finally:
+            self.running = 0
+
+
 class Schedule:
     """The steps of the run. Without a map each one takes as long as the stand-in needs to go round its files once."""
 
     def __init__(self, workspace: SavedFolder, corpus: Corpus, *, with_map: bool) -> None:
         self._workspace, self._corpus, self._with_map = workspace, corpus, with_map
         self._rounds: Callable[[], int] = lambda: 0
-        self._map: ProjectMap | None = None
+        self._map: Scans | None = None
         self._targets = cycle(corpus.java[:LOOKUPS])
         self.busy: list[tuple[float, Page, bool]] = []  # lookups beside the scans, and whether one ran and a page came
         self.late: dict[str, list[float]] = {"start": [], "refresh": []}
@@ -197,18 +213,20 @@ class Schedule:
         return time.perf_counter() - began, page
 
     def _look(self) -> Page:
-        """The next of the fixed targets, asked for while a scan runs. It counts as such only if one ran before it and still does."""
+        """The next of the fixed targets, asked for while a scan runs. It counts as such only if the same one ran before and after it."""
         assert self._map is not None
-        running = not self._map.wait(0)
+        before = self._map.running
         took, page = self.lookup(next(self._targets))
-        self.busy.append((took, page, running and not self._map.wait(0) and page.state == "ready"))
+        self.busy.append((took, page, 0 < before == self._map.running and page.state == "ready"))
         return page
 
     def _close(self) -> None:
-        """Waits for the map's checks too: one that was late still says which commit it saw."""
+        """Waits for the map's checks and its scan too: one that was late still says which commit it saw."""
         if self._map is not None:
             self._map.close()
             self._map._pool.shutdown()
+            if not self._map.wait(CLOSING):
+                raise TimeoutError("a scan ran on after its map was closed")
 
     def _while(self, what: str, work: Callable[[], None]) -> None:
         """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
@@ -229,7 +247,7 @@ class Schedule:
 
         def work() -> None:
             began = time.perf_counter()
-            self._map = ProjectMap(self._workspace)
+            self._map = Scans(self._workspace)
             self._map.request_refresh()
             said["state"] = "ready"
             while self._map.progress() is None:
