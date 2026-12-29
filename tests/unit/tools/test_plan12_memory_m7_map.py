@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from context_engine.context_pack import assemble_pack
-from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, Row
+from context_engine.project_map import LIMITS, THREAD, Page, Progress, ProjectMap, Row
 from context_engine.retrieval import Hit, Ranked
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from tools.plan12_memory import m7_map, m7_map_scale
@@ -1305,10 +1305,12 @@ def test_look_ups_after_a_scan_that_failed_are_not_those_after_the_last_scan(tmp
         raise OSError("no")
 
     monkeypatch.setattr(schedule._map, "_scan", broken)
+    corpus.files |= {"Back.java"}  # the last change was undone, and the map does not know it: too slow, and not another project
     said = schedule.warm()
     assert said["with_expected"] == 5 and not said["settled"]  # the map from before answers all of them
     monkeypatch.undo()
     monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    corpus.files -= {"Back.java"}
     assert schedule.warm()["settled"]
     monkeypatch.setattr(schedule._map, "wait", lambda _seconds: False)  # the scan that was asked for did not end in time
     assert not schedule.warm()["settled"]
@@ -1342,7 +1344,7 @@ class Told(Scans):
     """A map whose scans end when the test says so. Each lookup takes ten milliseconds of the test's clock."""
 
     def __init__(self) -> None:
-        self.now, self.running, self.states, self.said = 0.0, 1, ["ready"], [None]
+        self.now, self.running, self.states, self.said, self._map = 0.0, 1, ["ready"], [None], None
         self.after: int | None = None  # the scan that runs after the next lookup, if not the one from before it
 
     def request_refresh(self) -> None:
@@ -1429,6 +1431,77 @@ def test_a_check_that_outlives_its_map_still_says_which_commit_it_saw(tmp_path: 
     assert closed == ["seen late 0"] and {*closed} <= workspace.heads
     schedule.run(1)
     assert len(closed) == 3 and {*closed} <= workspace.heads
+
+
+@pytest.mark.parametrize(
+    ("measured", "folder", "files"),
+    [
+        ("start", "a/src/test/java/use", 2),
+        ("change", "a/src/test/java/use", 2),
+        ("change", "a/src/main/java/free", 4),  # the changed file is one of them, so no page ever shows the change
+        ("warm", "a/src/test/java/use", 2),
+    ],
+)
+def test_a_map_that_left_out_a_part_of_the_project_is_not_measured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, measured: str, folder: str, files: int
+) -> None:
+    """One ignore file cannot be read while that one scan runs. The scans before it are whole, and so is the plain list."""
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    workspace = _java(tmp_path)
+    _put(tmp_path, f"{folder}/.gitignore", "*.class\n")
+    _committed(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    corpus.scan()
+    schedule = m7_map_scale.Schedule(workspace, corpus, with_map=True)
+    file, target = next(corpus.changes("save"))
+    assert file.startswith("a/src/main/java/free/")
+    steps: dict[str, Callable[[], dict[str, Any]]] = {
+        "start": schedule.start,
+        "change": lambda: schedule.change("save", file, target),
+        "warm": schedule.warm,
+    }
+    before = _bytes(tmp_path)
+    for step in steps.values():
+        step()
+    read = FilePolicy._read_ignore_file
+
+    def locked(self: FilePolicy, parts: tuple[str, ...], name: str) -> tuple[str, bytes | None]:
+        return ("unavailable", None) if "/".join(parts) == folder and name == ".gitignore" else read(self, parts, name)
+
+    monkeypatch.setattr(FilePolicy, "_read_ignore_file", locked)
+    if files == 4:
+        monkeypatch.setattr(m7_map_scale, "LIMITS", replace(LIMITS, refresh_seconds=2.0))
+    with pytest.raises(OSError, match=rf"{files} files .*{folder}/\.gitignore"):
+        steps[measured]()
+    assert _bytes(tmp_path) == before
+    schedule._close()
+
+
+def test_a_map_with_a_file_that_the_project_does_not_have_is_not_measured(tmp_path: Path) -> None:
+    workspace = _java(tmp_path)
+    _committed(tmp_path)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    _put(tmp_path, "a/Left.java", "class Left {}\n")
+    with pytest.raises(OSError, match=r"1 files .*a/Left\.java"):
+        schedule.start()
+    schedule._close()
+
+
+def test_a_closed_map_has_ended_all_that_it_began(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read that a failed scan left behind ends before the memory is noted, or there is no result."""
+    workspace = _java(tmp_path)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    schedule._map = Scans(workspace)
+    released = threading.Event()
+    left = threading.Thread(target=released.wait, args=(30,), name=f"{THREAD}-read_0", daemon=True)
+    left.start()
+    monkeypatch.setattr(m7_map_scale, "CLOSING", 0.2)
+    with pytest.raises(TimeoutError):
+        schedule._close()
+    monkeypatch.setattr(m7_map_scale, "CLOSING", 30.0)
+    threading.Timer(0.5, released.set).start()
+    schedule._close()
+    assert released.is_set() and not left.is_alive()
 
 
 def test_a_run_ends_only_when_its_last_scan_did(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

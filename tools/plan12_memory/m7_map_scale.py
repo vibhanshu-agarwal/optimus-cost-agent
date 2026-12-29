@@ -29,7 +29,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from context_engine.code_index import parse_file
-from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, git_command, history_arguments
+from context_engine.project_map import LIMITS, THREAD, Page, Progress, ProjectMap, git_command, history_arguments
 from tools.plan12_memory.m5b_measure import _Memory
 from tools.plan12_memory.m7_evaluate import nearest_rank
 from tools.plan12_memory.m7_map_keys import _sparse, altered, lot
@@ -99,7 +99,7 @@ def parsing(files: Sequence[Path]) -> Iterator[Callable[[], int]]:
 CHANGES: Final = ("save", "add importer", "rename")
 LOOKUPS: Final = 100
 STAND_IN: Final = 400  # files the second parsing thread goes round
-CLOSING: Final = 60.0  # seconds that a closed map has to end its scan, once its checks have ended
+CLOSING: Final = 60.0  # seconds that each thread of a closed map has to end, once its checks have ended
 _PACKAGE: Final = re.compile(rb"^package\s+([\w.]+)\s*;.*$", re.MULTILINE)
 _IMPORT: Final = re.compile(rb"^import\s+([\w.]+)\s*;", re.MULTILINE)
 
@@ -115,6 +115,7 @@ class Corpus:
         # What lies under an ignore file that could not be read is left out without a word.
         if unlisted or None in rules._policy._ignore_files.values():
             raise OSError("a part of the project could not be listed")
+        self.files = frozenset(names)
         self.java = sorted((path for path in names if path.endswith(".java")), key=lot)
         self.package: dict[str, str] = {}
         self.types: dict[str, str] = {}
@@ -232,12 +233,22 @@ class Schedule:
         return page
 
     def _close(self) -> None:
-        """Waits for the map's checks and its scan too: one that was late still says which commit it saw."""
+        """Waits for all that the map began: a late look at HEAD still says which commit it saw, and a late read still takes memory."""
         if self._map is not None:
             self._map.close()
             self._map._pool.shutdown()
-            if not self._map.wait(CLOSING):
-                raise TimeoutError("a scan ran on after its map was closed")
+            for thread in threading.enumerate():
+                if thread.name.startswith(THREAD) and not thread.name.startswith(f"{THREAD}-check"):
+                    thread.join(CLOSING)
+                    if thread.is_alive():
+                        raise TimeoutError(f"{thread.name} ran on after its map was closed")
+
+    def _whole(self, *moved: str) -> None:
+        """A map that is measured holds the project's files, all of them and no others, but for one that just came or went. A fault that
+        passed while it was made would have left it less to do."""
+        made = self._map._map if self._map is not None else None
+        if made is not None and (wrong := (made.files.keys() ^ self._corpus.files) - {*moved}):
+            raise OSError(f"a map that was measured is wrong about {len(wrong)} files of the project, such as {min(wrong)}")
 
     def _while(self, what: str, work: Callable[[], None]) -> None:
         """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
@@ -274,6 +285,7 @@ class Schedule:
             said.update(commits=told.commits, ended=told.ended, history=told.reach)
 
         self._while("start", work)
+        self._whole()
         return said
 
     def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
@@ -300,6 +312,7 @@ class Schedule:
             self._while("refresh", work)
         finally:
             back()
+        self._whole(gone, *{shown} - self._corpus.files)
         return said
 
     def warm(self) -> dict[str, Any]:
@@ -308,6 +321,8 @@ class Schedule:
         self._map.request_refresh()  # what the last change's undoing left
         # A failed scan ends too, and leaves the map from before it. Only one that published leaves no reason behind.
         settled = self._map.wait(LIMITS.refresh_seconds) and not self._map._refused
+        if settled:
+            self._whole()
         scans = self._map.begun
         targets = list(self._corpus.importers)[:LOOKUPS]
         asked = [(target, *self.lookup(target)) for target in targets]
