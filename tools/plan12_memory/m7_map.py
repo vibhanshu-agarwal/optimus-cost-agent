@@ -104,6 +104,8 @@ def _scale(options: argparse.Namespace) -> int:
     here = platform.system().lower(), ".".join(platform.python_version_tuple()[:2])
     if here != (options.platform, options.python):
         raise SystemExit(f"refused: this is {here[0]} with Python {here[1]}, not {options.platform} with {options.python}")
+    # Read before the two looks: a file that is saved after this is refused by one of them, or is not what the processes read.
+    read = {"code": code(), "read": m7_map_free.as_read()}
     if uncommitted(options.repository):
         raise SystemExit("refused: src or tools changed since the commit")
     m7_map_free.lain_still()
@@ -114,8 +116,7 @@ def _scale(options: argparse.Namespace) -> int:
         "state": "started",
         "started": began.isoformat(timespec="seconds"),
         "head": "hex:" + git_out(options.repository, "rev-parse", "HEAD"),
-        "code": code(),
-        "read": m7_map_free.as_read(),
+        **read,
         "manifest": identity(manifest),
         "tree": tree,
         "repeats": options.repeats,
@@ -125,9 +126,10 @@ def _scale(options: argparse.Namespace) -> int:
         result = m7_map_scale.scale(options.repository / tree["root"], tree["revision"].removeprefix("git:"), options.repeats)
         attempt["result"] = result  # kept, whatever fails from here on
         if result["verdict"] != "INVALID":
-            read = [result["map"]["read"], result["control"]["read"], m7_map_free.as_read()]  # each process read the files when it started
-            if {*read} != {attempt["read"]}:
-                result = {**result, "verdict": "INVALID", "not one code": read}
+            # Each process read the files when it started.
+            others = [result["map"]["read"], result["control"]["read"], m7_map_free.as_read()]
+            if {*others} != {attempt["read"]}:
+                result = {**result, "verdict": "INVALID", "not one code": others}
         attempt |= {"state": "complete", "result": result}
         # Said before it is recorded: the disk may fail then.
         print(json.dumps({"verdict": result["verdict"], "gates": result.get("gates", result)}, indent=1), flush=True)

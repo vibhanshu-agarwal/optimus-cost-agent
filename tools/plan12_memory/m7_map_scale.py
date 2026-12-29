@@ -28,10 +28,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import cycle
 from pathlib import Path, PurePosixPath
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from context_engine.code_index import parse_file
-from context_engine.project_facts import read_facts
+from context_engine.project_facts import IMPORT, read_facts
 from context_engine.project_map import (
     _RACE,
     LIMITS,
@@ -84,8 +84,9 @@ def loop_delays(work: Callable[[], object], late: list[float]) -> None:
         loop = asyncio.get_running_loop()
         running = asyncio.ensure_future(asyncio.to_thread(work))
         while not running.done():
-            due = loop.time() + TICK
-            await asyncio.sleep(TICK)
+            due, woken = loop.time() + TICK, loop.create_future()
+            loop.call_at(due, woken.set_result, None)
+            await woken
             late.append(loop.time() - due)
         await running
 
@@ -122,7 +123,7 @@ LOOKUPS: Final = 100
 STAND_IN: Final = 400  # files the second parsing thread goes round
 CLOSING: Final = 60.0  # seconds that each thread of a closed map has to end, once its checks have ended
 HISTORY: Final = 300.0  # seconds that Git's history command is given
-PROMPT: Final = 1.0  # seconds in which a change has to be made and its scan be asked for: until then the map has no part in the time
+TRIES: Final = 5  # scans after a change, each with a look at the page that has to show it
 _PACKAGE: Final = re.compile(rb"^package\s+([\w.]+)\s*;.*$", re.MULTILINE)
 _IMPORT: Final = re.compile(rb"^import\s+([\w.]+)\s*;", re.MULTILINE)
 
@@ -213,8 +214,25 @@ def change(corpus: Corpus, kind: str, file: str, target: str) -> tuple[str, byte
     return new, data, "", corpus.place(new).unlink
 
 
+def _holds(made: _Map, shown: str, data: bytes, gone: str, target: str) -> bool:
+    """Whether this map holds the change: that file with these bytes and its import of the target, and the other one no longer."""
+    file = made.files.get(shown)
+    imports = any((row.kind, row.source) == (IMPORT, shown) for row in made.links.back.get(target, ()))
+    return imports and file is not None and file.digest == hashlib.sha256(data).digest() and gone not in made.files
+
+
 def _shows(page: Page, source: str, target: str) -> bool:
     return any((row.source, row.target) == (source, target) and row.kind in {"imports", "test imports"} for row in page.rows)
+
+
+class Published(NamedTuple):
+    """A map that a scan put in use, the time right before that and right after it, and how many files the stand-in began and ended since the
+    scan began."""
+
+    map: _Map
+    before: float
+    after: float
+    parsed: int
 
 
 class Scans(ProjectMap):
@@ -224,18 +242,31 @@ class Scans(ProjectMap):
 
     running = 0
     begun = 0
-    took = 0.0  # the last scan's own seconds
     _fresh = 0
+    _parsed = 0  # by the stand-in, when the scan began
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.made: list[tuple[_Map, bool, int]] = []
+        self.published: list[Published] = []
         self.failed: list[str] = []
+        self.rounds: Callable[[], int] = lambda: 0
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """The scan publishes a map by this one assignment, on its own thread. No pause of another thread can move these stamps."""
+        if name != "_map" or value is None:
+            super().__setattr__(name, value)
+            return
+        parsed = max(0, self.rounds() - self._parsed - 1)  # one of them may have been begun before the scan
+        before = time.perf_counter()
+        super().__setattr__(name, value)
+        self.published.append(Published(value, before, time.perf_counter(), parsed))
 
     def _scan(self) -> None:
         self.begun += 1
         self.running = self.begun
-        before, whole, since = self._map, False, time.perf_counter()
+        self._parsed = self.rounds()
+        before, whole = self._map, False
         try:
             super()._scan()
             whole = not self._stop.is_set()
@@ -248,7 +279,7 @@ class Scans(ProjectMap):
             # A scan sets the map twice, the second time with no more than the history, the deleted paths and the deliveries put in.
             if self._map is not None and self._map is not before:
                 self.made.append((self._map, whole, self._fresh))
-            self.took, self.running = time.perf_counter() - since, 0
+            self.running = 0
 
     def _folder(self, path: str, admitted: Collection[str], began: int) -> _Folder:
         self._fresh = began
@@ -310,7 +341,6 @@ class Schedule:
         self.taken_in: dict[str, int] = {}
         self.failed: list[str] = []  # what each scan that failed did so with
         self.wrong: list[str] = []  # what ended the run
-        self.parsed: dict[str, list[int]] = {"start": [], "refresh": []}  # by the stand-in, beside each of them
         self.starts: list[dict[str, Any]] = []
         self.refreshes: list[dict[str, Any]] = []
         self.series: dict[str, dict[str, Any]] = {"warm": {}, "warm_beside_the_stand_in": {}}
@@ -371,19 +401,26 @@ class Schedule:
                 some = sorted(wrong, key=lambda name: (name.endswith("/"), name))[:5]
                 raise OSError(f"a map that was measured took in something else of {len(wrong)} parts of the project, such as {some}")
             self._first = {**found, **known}
+        if self._map is not None:
+            self._map.published.clear()  # they would keep maps in memory that nothing uses any more
 
     def _while(self, what: str, work: Callable[[], None]) -> None:
         """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
-        before = self._rounds()
+        until = self._rounds() + STAND_IN
 
         def idle() -> None:
-            while self._rounds() < before + STAND_IN:
+            while self._rounds() < until:
                 time.sleep(TICK)
 
-        try:
-            loop_delays(work if self._with_map else idle, self.late[what])
-        finally:
-            self.parsed[what].append(self._rounds() - before)
+        loop_delays(work if self._with_map else idle, self.late[what])
+
+    def _time(self, said: dict[str, Any], what: str, began: float, asked: list[float], holds: Callable[[_Map], bool]) -> None:
+        """How long it took to the first map that holds this, at least and at most: from after the map was first asked, and from before the step
+        began. A pause of any thread but the map's own can only widen that. None is told of a map that never came, or was never asked."""
+        published = self._map.published if self._map is not None and asked else []
+        if (found := next((one for one in published if holds(one.map)), None)) is not None:
+            said[what] = [max(0.0, found.before - asked[0]), found.after - began]
+            said.setdefault("parsed", found.parsed)
 
     def start(self) -> dict[str, Any]:
         """One start with an empty map memory."""
@@ -391,60 +428,62 @@ class Schedule:
         self._close()
         self._map = None
         gc.collect()
+        began, asked = time.perf_counter(), list[float]()
 
         def work() -> None:
-            began = time.perf_counter()
             self._map = Scans(self._workspace)
-            self._map.failed = self.failed
+            self._map.failed, self._map.rounds = self.failed, lambda: self._rounds()  # the changes have a stand-in of their own
             self._map.request_refresh()
+            asked.append(time.perf_counter())
             said["state"] = "ready"
             while self._map.progress() is None:
                 if (page := self._look()).state == "unavailable":
                     said["state"] = page.state
                     break
                 time.sleep(0.25)
-            said["source_s"] = time.perf_counter() - began
             while not self._map.wait(1.0):
                 self._look()
-            said["history_s"] = time.perf_counter() - began
             told = self._map.progress() or Progress("")
             said.update(commits=told.commits, ended=told.ended, history=told.reach)
 
         self.starts.append(said)
-        self._while("start", work)
+        try:
+            self._while("start", work)
+        finally:
+            self._time(said, "source_s", began, asked, lambda _made: True)
+            self._time(said, "history_s", began, asked, lambda made: made.history is not None)
         self._check()
         return said
 
     def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
-        """One change, from just before it is made to the first page that shows it."""
-        said: dict[str, Any] = {"kind": kind, "file": file, "target": target, "lookup_ms": 0.0}
-        began = time.perf_counter()
-        while self._map is not None and self._map._clock() - (self._map._ended or 0.0) > LIMITS.age_seconds / 2:
-            self._settle()  # a lookup beside the change would ask for a scan of its own, and the change be timed to the end of both
+        """One change, from just before it is made to the first map that holds it, and whether a page then shows it."""
+        said: dict[str, Any] = {"kind": kind, "file": file, "target": target, "looks": 0, "lookup_ms": 0.0}
+        if self._map is not None and self._map._clock() - (self._map._ended or 0.0) > LIMITS.age_seconds / 2:
+            self._settle()  # a lookup beside the change would ask for a scan of its own
             self._check()
-            began = time.perf_counter()  # before the next look at the age, so that no pause between the two goes unseen
+        self.refreshes.append(said)
+        began, asked = time.perf_counter(), list[float]()
         shown, data, gone, back = change(self._corpus, kind, file, target)
 
         def work() -> None:
             assert self._map is not None
-            page, said["asked_ms"] = None, _ms(time.perf_counter() - began)
-            if said["asked_ms"] > _ms(PROMPT):
-                raise TimeoutError(f"a scan was asked for only {said['asked_ms']:.0f} ms after the change began")
-            while (passed := time.perf_counter() - began) < LIMITS.refresh_seconds:
+            page = Page("", "")
+            for _ in range(TRIES):
                 self._map.request_refresh()
+                asked.append(time.perf_counter())
                 while not self._map.wait(1.0):
                     self._look()
                 took, page = self.lookup(target)
-                said["lookup_ms"] = max(said["lookup_ms"], _ms(took))
+                said.update(looks=said["looks"] + 1, lookup_ms=max(said["lookup_ms"], _ms(took)))
                 if _shows(page, shown, target) and not (gone and _shows(page, gone, target)):
-                    said["published_s"] = time.perf_counter() - began
                     return
-            said.update(not_shown=[row[:3] for row in page.rows] if page is not None else [], gave_up_s=passed)
+            said["not_shown"] = [row[:3] for row in page.rows]
 
         try:
-            self.refreshes.append(said)
-            self._while("refresh", work)
-            said["scan_ms"] = _ms(self._map.took) if self._map is not None else 0.0
+            try:
+                self._while("refresh", work)
+            finally:
+                self._time(said, "published_s", began, asked, lambda made: _holds(made, shown, data, gone, target))
             moved = os.stat(self._corpus.place(shown).parent).st_mtime_ns
             if self._map is not None and not self._map.wait(CLOSING):  # a lookup asks for a scan too, and that one would see half of each
                 raise TimeoutError("a scan ran on after the change that it was to show")
@@ -516,7 +555,7 @@ class Schedule:
     def told(self) -> dict[str, Any]:
         listed = hashlib.sha256("\n".join(self._corpus.java).encode()).hexdigest()  # in the order in which they are taken
         java = {"files": len(self._corpus.package), "lines": self._corpus.lines, "listed": listed}
-        result: dict[str, Any] = {"with_map": self._with_map, "wrong": self.wrong, "java": java, "parsed": self.parsed}
+        result: dict[str, Any] = {"with_map": self._with_map, "wrong": self.wrong, "java": java}
         if self._with_map:
             result |= {"starts": self.starts, "refreshes": self.refreshes, **self.series}
             result |= {"slowest_lookup_ms": _ms(self.slowest), "taken_in": self.taken_in, "failed_scans": self.failed}
@@ -567,16 +606,22 @@ def history_child(workspace: SavedFolder) -> dict[str, Any]:
 # --- the verdict ----------------------------------------------------------------------------------------------------------------------------
 
 
-def _marks(run: Mapping[str, Any], control: Mapping[str, Any]) -> dict[str, tuple[float, float]]:
-    """What the map can miss, with the most that is allowed. Of a run that broke off it tells no more than what was measured by then."""
+def _marks(run: Mapping[str, Any], control: Mapping[str, Any]) -> dict[str, tuple[float, float, float]]:
+    """What the map can miss: at least, at most, and the most that is allowed. Of a run that broke off it tells no more than what was measured
+    by then."""
     starts, warm, wakes = run["starts"], run["warm"], [*run["wake"].values()]
     ended = [one for one in starts if "ended" in one]
     whole = [one for one in ended if one["state"] == "ready" and one["commits"] and one["ended"] in {"whole", "stopped"}]
     peaks = run.get("peak_commit_bytes"), control.get("peak_commit_bytes")
-    return {
-        "slowest start to source map, s": (max((one.get("source_s", 0.0) for one in starts), default=0.0), 120.0),
-        "slowest history, s": (max((one.get("history_s", 0.0) for one in starts), default=0.0), 180.0),
-        "slowest refresh, s": (max((one.get("published_s", one.get("gave_up_s", 0.0)) for one in run["refreshes"]), default=0.0), 15.0),
+    slowest: dict[str, tuple[float, float, float]] = {}
+    for name, steps, what, most in (
+        ("slowest start to source map, s", starts, "source_s", 120.0),
+        ("slowest history, s", starts, "history_s", 180.0),
+        ("slowest refresh, s", run["refreshes"], "published_s", 15.0),
+    ):
+        told = [one[what] for one in steps if what in one] or [(0.0, 0.0)]
+        slowest[name] = max(low for low, _high in told), max(high for _low, high in told), most
+    others = {
         "warm lookup p95, ms": (warm.get("p95_ms", 0.0), 200.0),
         "slowest lookup, ms": (run["slowest_lookup_ms"], 250.0),
         "wake delay p99, ms": (max((one["p99_ms"] for one in wakes), default=0.0), 50.0),
@@ -585,24 +630,31 @@ def _marks(run: Mapping[str, Any], control: Mapping[str, Any]) -> dict[str, tupl
         "starts without a map or its history": (len(ended) - len(whole), 0.0),
         "scans that failed": (len(run["failed_scans"]), 0.0),  # a map can be left all the same, without what the scan did not come to
         "warm lookups without the expected row": (warm.get("lookups", 0) - warm.get("with_expected", 0), 0.05 * LOOKUPS),
+        "changes that no page showed": (sum("not_shown" in one for one in run["refreshes"]), 0.0),
     }
+    return slowest | {name: (value, value, most) for name, (value, most) in others.items()}
+
+
+def _told(least: float, most: float) -> float | list[float]:
+    return least if least == most else [least, most]
 
 
 def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Mapping[str, Any]) -> dict[str, Any]:
-    """Each mark of the plan by itself, for a run that came to its end. One that is missed is a miss. Work that was not done leaves no result,
-    but takes no miss away."""
+    """Each mark of the plan by itself, for a run that came to its end. One that is missed is a miss. One that a time may have missed or met, and
+    work that was not done, leave no result, but take no miss away."""
     marks = _marks(run, control)
     gates: dict[str, dict[str, Any]] = {
-        name: {"value": value, "at most": most, "passes": value <= most} for name, (value, most) in marks.items()
+        name: {"value": _told(low, high), "at most": most, "passes": high <= most} for name, (low, high, most) in marks.items()
     }
-    missed = [name for name, gate in gates.items() if not gate["passes"]]
+    missed = [name for name, (low, _high, most) in marks.items() if low > most]
     peaks = [one["peak_commit_bytes"] for one in (run, control, history)]
     least = {
         "starts": (sum(one.keys() >= {"source_s", "history_s"} for one in run["starts"]), 5),
-        "refreshes": (sum("published_s" in one or "gave_up_s" in one for one in run["refreshes"]), 5 * len(CHANGES)),
+        "refreshes": (sum("published_s" in one for one in run["refreshes"]), 5 * len(CHANGES)),
         "warm lookups of each series": (min(run["warm"]["lookups"], run["warm_beside_the_stand_in"]["lookups"]), LOOKUPS),
         "lookups during a scan": (run["busy"]["lookups"], 20),
-        "files parsed beside each step": (min(run["parsed"]["start"] + run["parsed"]["refresh"], default=0), STAND_IN),  # as in the control
+        # As many as a step of the control takes.
+        "files parsed beside each scan": (min((one.get("parsed", 0) for one in run["starts"] + run["refreshes"]), default=0), STAND_IN),
         "Java lines": (run["java"]["lines"], 1_000_001),
         "history command ended": (int(history["exit"] == 0), 1),
         "peaks of memory read": (sum(one is not None for one in peaks), 3),
@@ -658,8 +710,16 @@ def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
 
     def none(**wrong: Any) -> dict[str, Any]:
         marks = _marks(sides["map"], sides.get("control", {})) if "map" in sides else {}
-        over = {name: value for name, (value, most) in marks.items() if value > most}
+        over = {name: _told(low, high) for name, (low, high, most) in marks.items() if high > most}
         return {**sides, "verdict": "INVALID", "over when it broke off": over, **wrong}
+
+    def left() -> dict[str, Any]:
+        """What a process that broke off left of its change: the tree is not to be used again before that is put right."""
+        try:
+            moved = altered(root, revision, ())
+        except Exception as exc:
+            return {"the tree could not be looked at": f"{type(exc).__name__}: {exc}"}
+        return {"not the pinned tree": len(moved), "first": moved[:5]} if moved else {}
 
     try:
         for name in ("map", "control"):
@@ -672,7 +732,7 @@ def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
             if found := _figures(output):
                 sides[name] = found
             if code or not found or found["wrong"]:
-                return none(side=name, exit=code, stderr=why[-2000:])
+                return none(side=name, exit=code, stderr=why[-2000:], **left())
         if sides["map"]["java"] != sides["control"]["java"]:
             return none(**{"not the same files": [side["java"] for side in sides.values()]})
         if sides["map"]["taken_in"].get("gone") == 0:  # each scan alike went without them, so no two of them differ
