@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:e31613db907cfe1a3d49dd0227024b97053b620709872369c75fc8bb1843d2c0",
+  "source_sha256": "sha256:1bcb1c7c0319812c6223e5763569f456994ab1646149b5edf174a0d604eafad7",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -8903,7 +8903,7 @@
       "path": "src/optimus_gateway/memory_index.py",
       "symbol": "optimus_gateway.memory_index.build_index_service",
       "kind": "except",
-      "line": 704,
+      "line": 857,
       "column": 5,
       "fingerprint": "sha256:c961be26ca877e6f87fcd51c7de4680499efb2b93a97c40e2418dd7c3cd41310",
       "occurrence": 1,
