@@ -120,13 +120,14 @@ def _scale(options: argparse.Namespace) -> int:
     try:
         result = m7_map_scale.scale(options.repository / tree["root"], tree["revision"].removeprefix("git:"), options.repeats)
         attempt |= {"state": "complete", "result": result}
+        # Said before it is recorded: the disk may fail then.
+        print(json.dumps({"verdict": result["verdict"], "gates": result.get("gates", result)}, indent=1), flush=True)
     except BaseException as error:
         attempt |= {"state": "failed", "error": f"{type(error).__name__}: {error}"}
         raise
     finally:
         attempt["ended"] = datetime.now(UTC).isoformat(timespec="seconds")
         record(out, attempt)
-    print(json.dumps({"verdict": result["verdict"], "gates": result.get("gates", result)}, indent=1))
     return 0 if result["verdict"] == "PASS" else 1
 
 
