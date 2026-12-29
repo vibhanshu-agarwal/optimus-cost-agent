@@ -13,7 +13,7 @@ import time
 import tracemalloc
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -1482,6 +1482,34 @@ def test_freshness_what_is_known_to_be_wrong_is_not_called_late(shop: tuple[Fold
     released.set()
     assert page.late and page.withheld == 2 and "HEAD could not be read" not in page.text  # the record names the file, and has a status
     assert "0 rows" not in page.text
+
+
+def test_freshness_a_check_that_ends_while_its_page_is_made_changes_nothing_on_it(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The late file is open with unsaved changes. What its check says after its time must neither break the page nor bring its row back."""
+    folder, project = shop
+    target, late = "src/shop/cart.py", "src/web/page.py"
+    assert (late, target, 1) in _found(project.lookup(target), "imports")
+    released, tasks, submit = threading.Event(), list[Future[Any]](), project._pool.submit
+
+    def submitted(*task: Any) -> Future[Any]:
+        tasks.append(submit(*task))
+        return tasks[-1]
+
+    class Open(set[str]):
+        def __contains__(self, path: object) -> bool:
+            released.set()
+            assert not wait(tasks, 30).not_done  # all that was late has written what it found
+            return super().__contains__(path)
+
+    monkeypatch.setattr(project._pool, "submit", submitted)
+    folder.slow = lambda path: released.wait(30) if path == late else None
+    folder.open_files = Open({late})
+    project._limits = replace(LIMITS, lookup_seconds=3.0)
+    page = project.lookup(target)
+    assert released.is_set() and page.late and page.rows and "not checked in time" in page.text
+    assert (late, target, 1) not in _found(page, "imports")
 
 
 def test_freshness_a_folder_whose_own_files_are_gone_is_not_shown_by_what_lies_below_it(shop: tuple[Folder, ProjectMap]) -> None:

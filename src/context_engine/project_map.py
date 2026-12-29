@@ -755,7 +755,8 @@ class ProjectMap:
         chosen = _choose(now, self._limits, name, draft.head, groups)
         items = [item for some in chosen for item in some]
         read = {name} & now.files.keys() | {path for item in items for path in item.same}
-        states: dict[str, str] = {}  # of files that were read: same, changed or refused
+        # These three are written by the checks, one that is late included, so the page is made from one copy of each.
+        compared: dict[str, str] = {}  # of files that were read: same, changed or refused
         shared: dict[str, bool] = {}  # whether what must be there is, and may be shown
         may_name: dict[str, bool] = {}
         readers: list[Reader] = []
@@ -767,7 +768,7 @@ class ProjectMap:
             for path in paths:
                 if late():
                     return
-                states[path] = _state(now.files[path], readers[0], path, self._limits.file)
+                compared[path] = _state(now.files[path], readers[0], path, self._limits.file)
 
         def shares(paths: Iterable[str]) -> bool | None:
             """Whether one of these files is still shared, or None where time ran out."""
@@ -793,7 +794,7 @@ class ProjectMap:
             readers.append(workspace.reader())
             if name in now.files:
                 compare([name])
-                return states[name] != "refused" if name in states else None
+                return compared[name] != "refused" if name in compared else None
             return shares(draft.files)
 
         # The page's own files go first: without them there is no page.
@@ -823,7 +824,7 @@ class ProjectMap:
         unsaved = workspace.unsaved()
         for one in checks:
             _result(one, deadline)
-        states |= {path: "changed" for path, state in states.items() if state == "same" and path in unsaved}
+        states = {path: "changed" if state == "same" and path in unsaved else state for path, state in dict(compared).items()}
         known = shared | {path: state != "refused" for path, state in states.items()}
         named = dict(may_name)
         at_head = _result(commit, deadline)
