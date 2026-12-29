@@ -1271,6 +1271,8 @@ def test_without_a_passed_timing_run_of_this_code_nothing_is_opened(
     [
         {"state": "started", "result": {}},  # it died
         {"state": "failed", "result": {}},
+        {"state": "failed"},  # after its verdict
+        {"tree": {"root": "another", "revision": "git:0"}},
         {"result": {"verdict": "INVALID"}},
         {"result": {"verdict": "MISS", "machine": MACHINE}},
     ],

@@ -403,6 +403,9 @@ class Schedule:
 
     def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
         """One change, from just before it is made to the first page that shows it."""
+        if self._map is not None and self._map._clock() - (self._map._ended or 0.0) > LIMITS.age_seconds / 2:
+            self._settle()  # a lookup beside the change would ask for a scan of its own, and the change be timed to the end of both
+            self._check()
         said: dict[str, Any] = {"kind": kind, "file": file, "target": target, "lookup_ms": 0.0}
         began = time.perf_counter()
         shown, data, gone, back = change(self._corpus, kind, file, target)
@@ -433,24 +436,24 @@ class Schedule:
         time.sleep(2 * _RACE / 1e9)  # so that the next scan finds no folder that changed just before it
         return said
 
-    def _settle(self) -> bool:
+    def _settle(self) -> None:
         """One scan off the clock, for what the last undoing left. A failed one ends too, and leaves the map from before it: only one that
-        published leaves no reason behind."""
+        published leaves no reason behind. Without it the next step would not be what it is said to be, and that is no miss."""
         assert self._map is not None
         self._map.request_refresh()
-        return self._map.wait(LIMITS.refresh_seconds) and not self._map._refused
+        if not self._map.wait(LIMITS.refresh_seconds) or self._map._refused:
+            raise RuntimeError(f"the scan before the next step did not end well: {self._map._refused or 'it still runs'}")
 
     def warm(self, name: str = "warm") -> dict[str, Any]:
         """The fixed lookups, one after another, with no scan running."""
         assert self._map is not None
-        settled = self._settle()
+        self._settle()
         scans = self._map.begun
         targets = list(self._corpus.importers)[:LOOKUPS]
         asked = [(target, *self.lookup(target)) for target in targets]
         missing = [target for target, _took, page in asked if not _shows(page, self._corpus.expected(target), target)]
         took = [seconds for _target, seconds, _page in asked]
         self.series[name] = said = {
-            "settled": settled and self._map.begun == scans,  # a lookup asks for a scan where the map is old
             "lookups": len(asked),
             "p50_ms": _ms(statistics.median(took)),
             "p95_ms": _ms(nearest_rank(took, 0.95)),
@@ -460,6 +463,8 @@ class Schedule:
             "late": sum(page.late for _target, _took, page in asked),
         }
         self._check()
+        if self._map.begun != scans:  # a lookup asks for one where the map is old
+            raise RuntimeError("a scan began among the warm lookups")
         return said
 
     def _steps(self, repeats: int) -> Iterator[None]:
@@ -468,9 +473,6 @@ class Schedule:
             for _ in range(repeats):
                 yield self.start()
         self._corpus.scan()
-        if self._with_map:  # it is old by now, so a lookup beside the first change would ask for one scan more
-            self._settle()
-            self._check()
         with parsing(files) as self._rounds:
             for kind in CHANGES:
                 pairs = self._corpus.changes(kind)
@@ -565,7 +567,6 @@ def _marks(run: Mapping[str, Any], control: Mapping[str, Any]) -> dict[str, tupl
         "starts without a map or its history": (len(ended) - len(whole), 0.0),
         "scans that failed": (len(run["failed_scans"]), 0.0),  # a map can be left all the same, without what the scan did not come to
         "warm lookups without the expected row": (warm.get("lookups", 0) - warm.get("with_expected", 0), 0.05 * LOOKUPS),
-        "warm series beside a scan": (sum(one.get("settled") is False for one in (warm, run["warm_beside_the_stand_in"])), 0.0),
     }
 
 
@@ -658,7 +659,7 @@ def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
         if sides["map"]["taken_in"].get("gone") == 0:  # each scan alike went without them, so no two of them differ
             return none(**{"no deleted path": "Git did not list what it tracks, or the history deletes nothing"})
         workspace = Watched(root)
-        history = history_child(workspace)
+        history = sides["history_child"] = history_child(workspace)
         seen = {*sides["map"]["heads"], *workspace.heads}
         if moved := altered(root, revision, seen):
             return none(**{"not the pinned tree": len(moved), "first": moved[:5]})
@@ -667,7 +668,6 @@ def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
             "file cache": "left as it was found. Before the runs the parent process had Git compare its index with the commit and read no file of the tree, each side only the names and the "
             f"{STAND_IN} files its stand-in parses. The first start finds what the last program to read the tree left; later ones find it warm.",
             **sides,
-            "history_child": history,
             **judge_scale(sides["map"], sides["control"], history),
         }
     except Exception as exc:

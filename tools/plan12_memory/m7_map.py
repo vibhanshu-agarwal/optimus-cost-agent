@@ -98,7 +98,8 @@ def _keys(options: argparse.Namespace) -> int:
 
 def _scale(options: argparse.Namespace) -> int:
     if options.side is not None:  # one of the two processes that the command below starts
-        print(json.dumps(m7_map_scale.side(options.root, options.repeats, with_map=options.side == "map")))
+        read = identity(code())
+        print(json.dumps({**m7_map_scale.side(options.root, options.repeats, with_map=options.side == "map"), "code": read}))
         return 0
     here = platform.system().lower(), ".".join(platform.python_version_tuple()[:2])
     if here != (options.platform, options.python):
@@ -120,8 +121,11 @@ def _scale(options: argparse.Namespace) -> int:
     record(out, attempt)
     try:
         result = m7_map_scale.scale(options.repository / tree["root"], tree["revision"].removeprefix("git:"), options.repeats)
-        if uncommitted(options.repository) or not attempt["code"].items() <= code().items():  # each process read it when it started
-            result = {**result, "verdict": "INVALID", "not one code": "src or tools changed during the run"}
+        attempt["result"] = result  # kept, whatever fails from here on
+        if result["verdict"] != "INVALID":
+            read = [result["map"]["code"], result["control"]["code"], identity(code())]  # each process read the files when it started
+            if {*read} != {identity(attempt["code"])}:
+                result = {**result, "verdict": "INVALID", "not one code": read}
         attempt |= {"state": "complete", "result": result}
         # Said before it is recorded: the disk may fail then.
         print(json.dumps({"verdict": result["verdict"], "gates": result.get("gates", result)}, indent=1), flush=True)

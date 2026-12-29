@@ -527,14 +527,13 @@ def _may_open(manifest: Mapping[str, Any], out: Path, repository: Path) -> list[
         raise Refused("refused: the settings changed after they were frozen")
     timed = _report(out.with_name("scale.json"))["attempts"]
     wanted = {"state": "complete", "code": code(), "tree": manifest["scale"]}
-    if not any(wanted.items() <= attempt.items() and _passed(attempt["result"]) for attempt in timed):
+    passed = [one for one in timed if wanted.items() <= one.items() and _passed(one["result"])]
+    if not passed:
         raise Refused("refused: no timing run of this code has passed on Windows with Python 3.14")
-    # A pass does not take back a run before it that failed or broke off: the operator has to have seen that one, and released this all the same.
-    unseen = {one["id"] for one in timed if one["code"] == code() and one.get("result", {}).get("verdict") != "PASS"}
-    if unseen := unseen.difference(manifest.get("scale_seen", ())):
-        raise Refused(
-            f"refused: another timing run of this code did not pass, and the operator's release does not name it: {sorted(unseen)}"
-        )
+    # A pass does not take back a run before it that did not: the operator has to have seen that one, and released this all the same.
+    others = {one["id"] for one in timed if one["code"] == code() and one not in passed}
+    if unseen := sorted(others.difference(manifest.get("scale_seen", ()))):
+        raise Refused(f"refused: another timing run of this code did not pass, and the operator's release does not name it: {unseen}")
     marks = [repository / f"{entry['path']}.opened" for entry in manifest["keys"][SEALED]]
     if any(mark.exists() for mark in marks):
         raise Refused("refused: the sealed questions were already opened")
