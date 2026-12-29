@@ -384,16 +384,21 @@ def pinned(root: Path, revision: str) -> dict[str, str]:
     return {path: blob for path, blob in blobs.items() if path in held}
 
 
+def staged(root: Path, revision: str) -> list[str]:
+    """The index, where it does not list the pinned commit's files, also those that the checkout leaves out: each scan asks for that list."""
+    return ["index"] if git(root, "diff-index", "--cached", "--name-only", "--ignore-submodules=none", revision) else []
+
+
 def altered(root: Path, revision: str, seen: Iterable[str] = ()) -> list[str]:
     """The files of the checkout that are not the pinned commit's, by their bytes: Git's own word for it can be switched off file by file.
-    HEAD is named where it is another commit, or was one while a run went on, since the history that was read is HEAD's."""
+    HEAD is named where it is another commit, or was one while a run went on, since the history that was read is HEAD's; so is the index."""
     head, wanted = (git(root, "rev-parse", f"{name}^{{commit}}").strip() for name in ("HEAD", revision))
     blobs = pinned(root, revision)
     base = Path(reachable_path(root.resolve(), room=0))  # some of Hadoop's paths are longer than Windows opens by default
     found = ((path.relative_to(base), path) for path in base.rglob("*") if path.is_file())
     there = {name.as_posix(): path for name, path in found if name.parts[0] != ".git"}
     changed = [path for path, blob in blobs.items() if path not in there or not is_blob(there[path].read_bytes(), blob)]
-    return [*(["HEAD"] if {head, *seen} != {wanted} else []), *sorted([*changed, *(there.keys() - blobs.keys())])]
+    return [*(["HEAD"] if {head, *seen} != {wanted} else []), *staged(root, revision), *sorted([*changed, *(there.keys() - blobs.keys())])]
 
 
 def checkout(manifest: Mapping[str, Any], repo: str, repository: Path) -> Path:

@@ -29,10 +29,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from context_engine.code_index import parse_file
-from context_engine.project_map import LIMITS, THREAD, Page, Progress, ProjectMap, git_command, history_arguments
+from context_engine.project_facts import read_facts
+from context_engine.project_map import _RACE, LIMITS, THREAD, Page, Progress, ProjectMap, _Map, _Stopped, git_command, history_arguments
 from tools.plan12_memory.m5b_measure import _Memory
 from tools.plan12_memory.m7_evaluate import nearest_rank
-from tools.plan12_memory.m7_map_keys import _sparse, altered, lot
+from tools.plan12_memory.m7_map_keys import _sparse, altered, lot, staged
 from tools.plan12_memory.m7_map_workspace import SavedFolder
 from tools.plan12_memory.probes import run_command
 
@@ -169,23 +170,25 @@ def _is_test(path: str) -> bool:
     return "/src/test/" in path or PurePosixPath(path).stem.startswith("Test") or PurePosixPath(path).stem.endswith("Test")
 
 
-def change(corpus: Corpus, kind: str, file: str, target: str) -> tuple[str, str, Callable[[], object]]:
-    """Makes one change on the disk: the file that should now be shown importing the target, the one that no longer may, and the way back."""
+def change(corpus: Corpus, kind: str, file: str, target: str) -> tuple[str, bytes, str, Callable[[], object]]:
+    """Makes one change on the disk: the file that should now be shown importing the target and what was to be in it, the one that no longer
+    may, and the way back."""
     place = corpus.place(file)
+    before = place.read_bytes()
     if kind == "rename":
         new = f"{PurePosixPath(file).parent}/MapScaleRenamed.java"
         place.rename(corpus.place(new))
-        return new, file, lambda: corpus.place(new).rename(place)
-    before = place.read_bytes()
+        return new, before, file, lambda: corpus.place(new).rename(place)
     package = _PACKAGE.search(before)
     assert package is not None
     line = f"\nimport {corpus.types[target]};".encode()
     if kind == "save":
-        place.write_bytes(before[: package.end()] + line + before[package.end() :])
-        return file, "", lambda: place.write_bytes(before)
-    new = f"{PurePosixPath(file).parent}/MapScaleAdded.java"
-    corpus.place(new).write_bytes(package[0] + line + b"\nclass MapScaleAdded {}\n")
-    return new, "", corpus.place(new).unlink
+        data = before[: package.end()] + line + before[package.end() :]
+        place.write_bytes(data)
+        return file, data, "", lambda: place.write_bytes(before)
+    new, data = f"{PurePosixPath(file).parent}/MapScaleAdded.java", package[0] + line + b"\nclass MapScaleAdded {}\n"
+    corpus.place(new).write_bytes(data)
+    return new, data, "", corpus.place(new).unlink
 
 
 def _shows(page: Page, source: str, target: str) -> bool:
@@ -193,18 +196,74 @@ def _shows(page: Page, source: str, target: str) -> bool:
 
 
 class Scans(ProjectMap):
-    """The map, and which of its scans runs right now, 0 for none. By `wait` one seems to run a moment longer than it does."""
+    """The map, which of its scans runs right now, 0 for none, and what became of those that ran: the map that each left, with whether the scan
+    went on to its end, and what the others failed with. By `wait` one seems to run a moment longer than it does."""
 
     running = 0
     begun = 0
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.made: list[tuple[_Map, bool]] = []
+        self.failed: list[str] = []
+
     def _scan(self) -> None:
         self.begun += 1
         self.running = self.begun
+        before, whole = self._map, False
         try:
             super()._scan()
+            whole = not self._stop.is_set()
+        except _Stopped:
+            raise  # the map was closed
+        except Exception as exc:
+            self.failed.append(type(exc).__name__)
+            raise
         finally:
+            # A scan sets the map twice, the second time with no more than the history, the deleted paths and the deliveries put in.
+            if self._map is not None and self._map is not before:
+                self.made.append((self._map, whole))
             self.running = 0
+
+
+_LATE: Final = frozenset({"//history", "//gone", "//delivered"})  # a map can be without them, and then another mark judges the scan
+
+
+def _mark(what: object) -> bytes:
+    return hashlib.blake2b(repr(what).encode("utf-8", "surrogatepass"), digest_size=8).digest()
+
+
+def _taken(made: _Map, whole: bool) -> dict[str, bytes]:
+    """A mark of each thing that a map took from the disk or from Git, but for the times: by file, by folder with a slash behind, and by part
+    with two before. All else in it is worked out from these. A folder with no time of its own is listed again by each lookup."""
+    said: dict[str, object] = {path: (one.size, one.digest, one.facts) for path, one in made.files.items()}
+    said |= {f"{path}/": (one.changed < 0, sorted(one.names)) for path, one in made.folders.items()}
+    said["//counts"] = made.head, made.missed, sorted(made.unread), made.unlisted
+    if (history := made.history) is not None and (history.ended == "whole" or len(history.commits) == LIMITS.commits):
+        said |= {"//history": history, "//gone": sorted(made.gone.items())}  # one that its time cut is as long as the machine was fast
+    if whole:
+        said["//delivered"] = sorted(made.delivered.items())
+    return {name: _mark(what) for name, what in said.items()}
+
+
+def _undone(made: _Map, found: dict[str, bytes], known: Mapping[str, bytes], shown: str, data: bytes, gone: str) -> dict[str, bytes]:
+    """The marks of a map as they are without the change on the disk, where the map holds that change to the byte. Where it holds less of it,
+    or the state from before, that file has a mark that no other map has."""
+    found = {**found}
+    if found.pop(shown, None) != _mark((len(data), hashlib.sha256(data).digest(), read_facts(shown, data))):
+        found[shown] = b""
+    elif shown in known:
+        found[shown] = known[shown]
+    if gone:
+        found[gone] = b"" if gone in found else known[gone]
+    above, _, name = shown.rpartition("/")
+    if shown not in known and (one := made.folders.get(above)) is not None:
+        within = {path.removeprefix(f"{above}/").split("/")[0] for path in made.files if path.startswith(f"{above}/")}
+        if one.changed >= 0:
+            found[f"{above}/"] = _mark((False, sorted(one.names ^ {name, *([PurePosixPath(gone).name] if gone else [])})))
+        elif one.names == within:  # it changed just before the scan, so the map holds only what it shares of it
+            found[f"{above}/"] = known[f"{above}/"]
+    return found
 
 
 class Schedule:
@@ -215,6 +274,9 @@ class Schedule:
         self._rounds: Callable[[], int] = lambda: 0
         self._map: Scans | None = None
         self._targets = cycle(corpus.java[:LOOKUPS])
+        self._first: dict[str, bytes] = {}  # what the first start took in
+        self.taken_in: dict[str, int] = {}
+        self.failed: tuple[str, ...] = ()  # what each scan that failed did so with
         self.busy: list[tuple[float, Page, bool]] = []  # lookups beside the scans, and whether one ran and a page came
         self.late: dict[str, list[float]] = {"start": [], "refresh": []}
 
@@ -234,21 +296,43 @@ class Schedule:
 
     def _close(self) -> None:
         """Waits for all that the map began: a late look at HEAD still says which commit it saw, and a late read still takes memory."""
-        if self._map is not None:
-            self._map.close()
-            self._map._pool.shutdown()
-            for thread in threading.enumerate():
-                if thread.name.startswith(THREAD) and not thread.name.startswith(f"{THREAD}-check"):
-                    thread.join(CLOSING)
-                    if thread.is_alive():
-                        raise TimeoutError(f"{thread.name} ran on after its map was closed")
+        if self._map is None:
+            return
+        self._map.close()
+        self._map._pool.shutdown()
 
-    def _whole(self, *moved: str) -> None:
-        """A map that is measured holds the project's files, all of them and no others, but for one that just came or went. A fault that
-        passed while it was made would have left it less to do."""
-        made = self._map._map if self._map is not None else None
-        if made is not None and (wrong := (made.files.keys() ^ self._corpus.files) - {*moved}):
-            raise OSError(f"a map that was measured is wrong about {len(wrong)} files of the project, such as {min(wrong)}")
+        def left() -> list[threading.Thread]:
+            some = [one for one in threading.enumerate() if one.name.startswith(THREAD) or isinstance(one, threading.Timer)]  # Git's timers
+            return [one for one in some if not one.name.startswith(f"{THREAD}-check")]
+
+        while some := left():  # looked for again after each: a scan can begin a read while it is waited for
+            some[0].join(CLOSING)
+            if some[0].is_alive():
+                raise TimeoutError(f"{some[0].name} ran on after its map was closed")
+
+    def _check(self, shown: str = "", data: bytes = b"", gone: str = "") -> None:
+        """Holds each map that a scan has left since the last look against the first start's, off the clock. It took in the same of the project
+        and of Git, but for the change that is on the disk, and the files are those of the plain list. Where one took in something else, for
+        whatever reason, its time is not the project's, and there is no result. A scan that left no map is only too slow."""
+        if self._map is None:
+            return
+        while self._map.failed:
+            self.failed += (self._map.failed.pop(0),)
+        while self._map.made:
+            made, whole = self._map.made.pop(0)
+            found = _taken(made, whole)
+            if shown and not self._first:
+                continue  # no start left a map, which is a miss, and this one is no measure for the others
+            known = self._first or found
+            if "//gone" in found:
+                self.taken_in = self.taken_in or {"files": len(made.files), "folders": len(made.folders), "gone": len(made.gone)}
+            found = _undone(made, found, known, shown, data, gone) if shown else found
+            wrong = (known.keys() ^ found.keys()) - _LATE | {name for name in known.keys() & found.keys() if known[name] != found[name]}
+            wrong |= {name for name in found if not name.endswith("/") and not name.startswith("//")} ^ self._corpus.files
+            if wrong:
+                some = sorted(wrong, key=lambda name: (name.endswith("/"), name))[:5]
+                raise OSError(f"a map that was measured took in something else of {len(wrong)} parts of the project, such as {some}")
+            self._first = {**found, **known}
 
     def _while(self, what: str, work: Callable[[], None]) -> None:
         """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
@@ -285,14 +369,14 @@ class Schedule:
             said.update(commits=told.commits, ended=told.ended, history=told.reach)
 
         self._while("start", work)
-        self._whole()
+        self._check()
         return said
 
     def change(self, kind: str, file: str, target: str) -> dict[str, Any]:
         """One change, from just before it is made to the first page that shows it."""
         said: dict[str, Any] = {"kind": kind, "file": file, "target": target, "lookup_ms": 0.0}
         began = time.perf_counter()
-        shown, gone, back = change(self._corpus, kind, file, target)
+        shown, data, gone, back = change(self._corpus, kind, file, target)
 
         def work() -> None:
             assert self._map is not None
@@ -310,9 +394,12 @@ class Schedule:
 
         try:
             self._while("refresh", work)
+            if self._map is not None and not self._map.wait(CLOSING):  # a lookup asks for a scan too, and that one would see half of each
+                raise TimeoutError("a scan ran on after the change that it was to show")
         finally:
             back()
-        self._whole(gone, *{shown} - self._corpus.files)
+        self._check(shown, data, gone)
+        time.sleep(2 * _RACE / 1e9)  # so that the next scan finds no folder that changed just before it
         return said
 
     def warm(self) -> dict[str, Any]:
@@ -321,13 +408,12 @@ class Schedule:
         self._map.request_refresh()  # what the last change's undoing left
         # A failed scan ends too, and leaves the map from before it. Only one that published leaves no reason behind.
         settled = self._map.wait(LIMITS.refresh_seconds) and not self._map._refused
-        if settled:
-            self._whole()
         scans = self._map.begun
         targets = list(self._corpus.importers)[:LOOKUPS]
         asked = [(target, *self.lookup(target)) for target in targets]
         missing = [target for target, _took, page in asked if not _shows(page, self._corpus.expected(target), target)]
         took = [seconds for _target, seconds, _page in asked]
+        self._check()
         return {
             "settled": settled and self._map.begun == scans,  # a lookup asks for a scan where the map is old
             "lookups": len(asked),
@@ -363,6 +449,7 @@ class Schedule:
                 "states": dict(Counter(page.state for _took, page, _during in self.busy)),
             }
             self._close()
+            result |= {"taken_in": self.taken_in, "failed_scans": [*self.failed]}
         result["wake"] = {
             what: {"wakes": len(late), "p99_ms": _ms(nearest_rank(late, 0.99)), "worst_ms": _ms(max(late))}
             for what, late in self.late.items()
@@ -417,6 +504,7 @@ def judge_scale(run: Mapping[str, Any], control: Mapping[str, Any], history: Map
         "wake delay p99, ms": (max(one["p99_ms"] for one in wakes), 50.0),
         "worst wake delay, ms": (max(one["worst_ms"] for one in wakes), 250.0),
         "memory the map adds, MiB": (grown, 384.0),
+        "scans that failed": (len(run["failed_scans"]), 0.0),  # a map can be left all the same, without what the scan did not come to
     }
     gates = {name: {"value": value, "at most": most, "passes": value <= most} for name, (value, most) in marks.items()}
     least = {
@@ -463,8 +551,10 @@ class Watched(SavedFolder):
 
 
 def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
-    """Both processes one after the other, then Git's history command, then the verdict. The tree is compared with its commit only at the end,
-    because that reads all of it."""
+    """Both processes one after the other, then Git's history command, then the verdict. The files are compared with their commit only at the
+    end, because that reads all of them."""
+    if other := ["sparse checkout"] if _sparse(root) else staged(root, revision):  # a part of the project can be all it should hold
+        return {"verdict": "INVALID", "not the pinned tree": len(other), "first": other}
     sides: dict[str, dict[str, Any]] = {}
     for name in ("map", "control"):
         argv = [sys.executable, "-X", "utf8", "-m", "tools.plan12_memory.m7_map", "scale", "--side", name, "--root", str(root)]
@@ -474,14 +564,16 @@ def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
         sides[name] = json.loads(done.stdout.splitlines()[-1])
     if sides["map"]["java"] != sides["control"]["java"]:
         return {**sides, "verdict": "INVALID", "not the same files": [side["java"] for side in sides.values()]}
+    if sides["map"]["taken_in"].get("gone") == 0:  # each scan alike went without them, so no two of them differ
+        return {**sides, "verdict": "INVALID", "no deleted path": "Git did not list what it tracks, or the history deletes nothing"}
     workspace = Watched(root)
     history = history_child(workspace)
     seen = {*sides["map"]["heads"], *workspace.heads}
-    if moved := ["sparse checkout"] if _sparse(root) else altered(root, revision, seen):  # a part of the project can be all it should hold
+    if moved := altered(root, revision, seen):
         return {**sides, "verdict": "INVALID", "not the pinned tree": len(moved), "first": moved[:5]}
     return {
         "machine": machine(root),
-        "file cache": "left as it was found. The parent process read no file of the tree before the runs, each side only the names and the "
+        "file cache": "left as it was found. Before the runs the parent process had Git compare its index with the commit and read no file of the tree, each side only the names and the "
         f"{STAND_IN} files its stand-in parses. The first start finds what the last program to read the tree left; later ones find it warm.",
         **sides,
         "history_child": history,
