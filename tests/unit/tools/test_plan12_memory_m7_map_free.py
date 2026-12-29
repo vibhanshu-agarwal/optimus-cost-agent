@@ -1068,7 +1068,7 @@ def test_wherever_the_disk_fails_an_opening_is_whole_or_undone_or_told(
     wrong, places, spent = [], [], 0
     for place in count():
         report.write_text(json.dumps({"attempts": [{"id": "earlier", "phase": "cp1", "state": "failed"}]}), encoding="utf-8")
-        at, broken = count(), place
+        looks, at, broken = count(), count(), place
         fired.clear()
         key_reads.clear()
         try:
@@ -1109,18 +1109,19 @@ def test_wherever_the_disk_fails_an_opening_is_whole_or_undone_or_told(
 def test_a_set_that_another_run_opened_meanwhile_keeps_its_mark(
     manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = m7_map_free._may_open
+    real, another = m7_map_free._may_open, ""
 
     def late(*parts: Any) -> list[Path]:
+        nonlocal another
         marks = real(*parts)
         if _attempts(manifest):  # the second look, right before the marks are written
-            marks[1].write_text("another run\n", encoding="utf-8")
+            marks[1].write_text(another := json.dumps(f"{_attempts(manifest)[-1]['id']}0") + "\n", encoding="utf-8")
         return marks
 
     monkeypatch.setattr(m7_map_free, "_may_open", late)
     with pytest.raises(FileExistsError):
         _run(manifest, *SEALED)
-    assert key_reads == [] and [mark.read_text(encoding="utf-8") for mark in _marks(manifest)] == ["another run\n"]
+    assert key_reads == [] and [mark.read_text(encoding="utf-8") for mark in _marks(manifest)] == [another]
 
 
 def _differs(monkeypatch: pytest.MonkeyPatch, _stack: Two) -> None:

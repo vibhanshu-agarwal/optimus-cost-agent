@@ -569,7 +569,7 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
     def take_away(mark: Path) -> None:
         """This run's own mark. Another run's stays."""
         with suppress(FileNotFoundError):
-            if attempt["id"] in mark.read_text(encoding="utf-8"):
+            if mark.read_text(encoding="utf-8").strip('"\n') == attempt["id"]:
                 mark.unlink()
 
     def open_keys() -> list[Key]:
