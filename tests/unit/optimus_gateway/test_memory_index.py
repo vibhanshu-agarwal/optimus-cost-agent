@@ -9,7 +9,9 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -176,6 +178,192 @@ def test_a_store_given_an_expired_deadline_does_no_work_at_all() -> None:
     with pytest.raises(mic.IndexRequestError) as refused:
         store.dispatch({"op": "coverage", "scope": _SCOPE}, deadline=time.monotonic() - 1)
     assert refused.value.code == "INDEX_TIMEOUT"
+
+
+def test_lexical_term_counts_use_the_ranking_visibility_and_kinds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(memory_index, "time", SimpleNamespace(monotonic=lambda: 0.0))
+    redis = MagicMock()
+    redis.hgetall.return_value = {b"dimensions": b"8", b"building": b"4"}
+    redis.get.return_value = b'{"epoch": 3}'
+    redis.hget.side_effect = [b"4", b"1"]
+    pipe = redis.pipeline.return_value.__enter__.return_value
+    pipe.execute.return_value = [[13], [12], [1]]
+    redis.execute_command.return_value = [0]
+    store = memory_index.IndexStore(redis, cursor_key=b"c" * 32)
+
+    reply = store.dispatch(
+        {"op": "query", "mode": "lexical", "scope": _SCOPE, "epoch": 2, "kinds": ["file"], "terms": ["rare", "common"], "k": 4}
+    )
+
+    selector = f"@scope:{{{_SCOPE}}} @epoch_added:[-inf 2] @epoch_removed:[(2 +inf] @kind:{{file}}"
+    expected = [selector, f"{selector} @terms:(common)", f"{selector} @terms:(rare)"]
+    assert [command.args for command in pipe.execute_command.call_args_list] == [
+        ("FT.SEARCH", "oidx:idx:8", query, "LIMIT", "0", "0", "DIALECT", "2", "TIMEOUT", "5000") for query in expected
+    ]
+    assert redis.execute_command.call_args.args[2].startswith(selector + " ")
+    assert redis.execute_command.call_args.args[-2:] == ("TIMEOUT", "5000")
+    assert reply["epoch"] == 2
+
+
+@pytest.mark.parametrize(("floor", "reason"), [(b"3", "EPOCH_EXPIRED"), (b"1", "INDEX_STORAGE_ERROR")])
+def test_lexical_inconsistent_counts_refuse_without_ranking(floor: bytes, reason: str) -> None:
+    redis = MagicMock()
+    redis.hgetall.return_value = {b"dimensions": b"8"}
+    redis.get.return_value = b'{"epoch": 3}'
+    redis.hget.side_effect = [None, floor]
+    redis.pipeline.return_value.__enter__.return_value.execute.return_value = [[4], [10], [1]]
+    store = memory_index.IndexStore(redis, cursor_key=b"c" * 32)
+    request = {"op": "query", "mode": "lexical", "scope": _SCOPE, "epoch": 2, "terms": ["rare", "common"], "k": 4}
+
+    with pytest.raises(mic.IndexRequestError) as refused:
+        store.dispatch(request)
+
+    assert refused.value.code == reason
+    redis.execute_command.assert_not_called()
+
+
+def test_lexical_counts_stop_between_batches_after_the_request_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    redis = MagicMock()
+    redis.hgetall.return_value = {b"dimensions": b"8"}
+    redis.get.return_value = b'{"epoch": 3}'
+    pipe = redis.pipeline.return_value.__enter__.return_value
+    clock = SimpleNamespace(now=0.0)
+
+    def finish_count_batch() -> list[list[int]]:
+        clock.now = 2.0
+        return [[1]] * pipe.execute_command.call_count
+
+    pipe.execute.side_effect = finish_count_batch
+    monkeypatch.setattr(memory_index, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    request = {"op": "query", "mode": "lexical", "scope": _SCOPE, "terms": [f"term{n}" for n in range(64)], "k": 4}
+    store = memory_index.IndexStore(redis, cursor_key=b"c" * 32)
+
+    with pytest.raises(mic.IndexRequestError) as refused:
+        store.dispatch(request, deadline=1.0)
+
+    assert refused.value.code == "INDEX_TIMEOUT"
+    assert 0 < pipe.execute_command.call_count < len(request["terms"])
+    assert pipe.execute.call_count == 1
+    redis.execute_command.assert_not_called()
+
+
+def test_lexical_ranks_compact_seeds_then_restores_only_present_wire_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    redis = MagicMock()
+    redis.hgetall.return_value = {b"dimensions": b"8"}
+    redis.get.return_value = b'{"epoch": 3}'
+    redis.hget.return_value = b"1"
+    pipe = redis.pipeline.return_value.__enter__.return_value
+    pipe.execute.return_value = [[5], [2], [2]]
+    scope = _SCOPE.encode()
+    a, z, long, gone = [b"oidx:rec:8:" + scope + b":3:" + label for label in (b"a", b"z", b"long", b"gone")]
+    clock = SimpleNamespace(now=0.25)
+
+    def lookup(*args: Any) -> list[Any]:
+        if "INKEYS" not in args:
+            return [4, gone, b"9", long, b"4", z, b"4", a, b"4"]
+        if args[2] == "@epoch_added:[-inf +inf]":
+            clock.now = 2.5
+            return [4, a, b"1", z, b"1", long, b"0.01639344262295082", gone, b"1"]
+        return [3, z, [b"path", b"z.py"], long, [b"path", b"long.py"], a, [b"path", b"a.py"]]
+
+    redis.execute_command.side_effect = lookup
+    monkeypatch.setattr(memory_index, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    store = memory_index.IndexStore(redis, cursor_key=b"c" * 32)
+
+    request = {"op": "query", "mode": "lexical", "scope": _SCOPE, "terms": ["target", "other"], "k": 4}
+    reply = store.dispatch(request, deadline=3.0)
+
+    assert [row["path"] for row in reply["records"]] == ["a.py", "z.py", "long.py"]
+    assert [row["id"] for row in reply["records"]] == ["a", "z", "long"]
+    first, second, third = [row["score"] for row in reply["records"]]
+    assert first == second > third > 0
+    assert all("terms" not in row for row in reply["records"])
+    seed, norms, final = [call.args for call in redis.execute_command.call_args_list]
+    assert norms[3:9] == ("INKEYS", "4", gone, long, z, a)
+    assert norms[9:13] == ("SCORER", "TFIDF.DOCNORM", "NOCONTENT", "WITHSCORES")
+    assert final[3:9] == ("INKEYS", "4", gone, a, z, long)
+    assert seed[-2:] == norms[-2:] == ("TIMEOUT", "2750")
+    assert final[-2:] == ("TIMEOUT", "500")
+    pipe.hget.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("norms", "floor", "reason"),
+    [
+        ([1, b"other-key", b"1"], b"3", "INDEX_STORAGE_ERROR"),
+        ([0], b"4", "EPOCH_EXPIRED"),
+        ([1, b"seed", b"0"], b"3", "INDEX_STORAGE_ERROR"),
+        ([1, b"seed", b"nan"], b"3", "INDEX_STORAGE_ERROR"),
+        ([1, b"seed", b"inf"], b"3", "INDEX_STORAGE_ERROR"),
+        ([1, b"seed", b"0.7"], b"3", "INDEX_STORAGE_ERROR"),
+        ([1, b"seed", b"unparseable"], b"3", "INDEX_STORAGE_ERROR"),
+    ],
+)
+def test_lexical_inconsistent_native_lengths_refuse_before_metadata(norms: list[Any], floor: bytes, reason: str) -> None:
+    redis = MagicMock()
+    redis.hgetall.return_value = {b"dimensions": b"8"}
+    redis.get.return_value = b'{"epoch": 3}'
+    redis.hget.return_value = floor
+    redis.pipeline.return_value.__enter__.return_value.execute.return_value = [[2], [1], [1]]
+    redis.execute_command.side_effect = [[1, b"seed", b"4"], norms]
+    store = memory_index.IndexStore(redis, cursor_key=b"c" * 32)
+
+    with pytest.raises(mic.IndexRequestError) as refused:
+        store.dispatch({"op": "query", "mode": "lexical", "scope": _SCOPE, "terms": ["target", "other"], "k": 4})
+
+    assert refused.value.code == reason
+    assert redis.execute_command.call_count == 2
+
+
+def test_lexical_native_length_lookup_that_consumes_the_deadline_stops_before_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    redis = MagicMock()
+    redis.hgetall.return_value = {b"dimensions": b"8"}
+    redis.get.return_value = b'{"epoch": 3}'
+    redis.pipeline.return_value.__enter__.return_value.execute.return_value = [[2], [1], [1]]
+    clock = SimpleNamespace(now=0.0)
+
+    def execute(*args: Any) -> list[Any]:
+        if "INKEYS" in args:
+            clock.now = 2.0
+            return [1, b"seed", b"1"]
+        return [1, b"seed", b"4"]
+
+    redis.execute_command.side_effect = execute
+    monkeypatch.setattr(memory_index, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    store = memory_index.IndexStore(redis, cursor_key=b"c" * 32)
+
+    with pytest.raises(mic.IndexRequestError) as refused:
+        store.dispatch({"op": "query", "mode": "lexical", "scope": _SCOPE, "terms": ["target", "other"], "k": 4}, deadline=1.0)
+
+    assert refused.value.code == "INDEX_TIMEOUT"
+    assert redis.execute_command.call_count == 2
+
+
+def test_lexical_metadata_that_reaches_the_rounded_deadline_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    redis = MagicMock()
+    redis.hgetall.return_value = {b"dimensions": b"8"}
+    redis.get.return_value = b'{"epoch": 3}'
+    redis.pipeline.return_value.__enter__.return_value.execute.return_value = [[2], [1], [1]]
+    clock = SimpleNamespace(now=0.0)
+
+    def execute(*args: Any) -> list[Any]:
+        if "INKEYS" not in args:
+            return [1, b"seed", b"4"]
+        if args[2] == "@epoch_added:[-inf +inf]":
+            return [1, b"seed", b"1"]
+        clock.now = 0.0015
+        return [1, b"seed", [b"path", b"seed.py"]]
+
+    redis.execute_command.side_effect = execute
+    monkeypatch.setattr(memory_index, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    store = memory_index.IndexStore(redis, cursor_key=b"c" * 32)
+    request = {"op": "query", "mode": "lexical", "scope": _SCOPE, "terms": ["target", "other"], "k": 1}
+
+    with pytest.raises(mic.IndexRequestError) as refused:
+        store.dispatch(request, deadline=0.0015)
+
+    assert refused.value.code == "INDEX_TIMEOUT"
+    assert [call.args[-2:] for call in redis.execute_command.call_args_list] == [("TIMEOUT", "2")] * 3
 
 
 def test_the_deadline_reaches_the_store() -> None:
