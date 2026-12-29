@@ -23,12 +23,13 @@ import sys
 import threading
 import time
 import traceback
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
-from itertools import cycle
+from itertools import accumulate, chain, cycle, product
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, NamedTuple
 
@@ -380,14 +381,73 @@ def _undone(
     return found
 
 
-def _p99(late: Sequence[tuple[float, float]], edge: Sequence[tuple[float, float]]) -> tuple[float, float]:
-    """Of the wakes of all scans, at least and at most, whichever of those at an edge were due in one."""
-    least, most = (list(end) for end in zip(*late, strict=True))
-    fast, slow = sorted(low for low, _high in edge), sorted((high for _low, high in edge), reverse=True)
-    return (
-        min(nearest_rank([*least, *fast[:some]], 0.99) for some in range(len(edge) + 1)),
-        max(nearest_rank([*most, *slow[:some]], 0.99) for some in range(len(edge) + 1)),
-    )
+class Wakes:
+    """How late the wakes beside some scans were, at least and at most, over every course of the scans that their stamps leave open. A course
+    says when each one began, from when it was asked for to when it was first seen at work, and when it ended; none begins before the one before
+    it has ended. A wake that was due while one ran is one of the scan's, late by what lay in a scan at least and by all of it at most."""
+
+    def __init__(self) -> None:
+        self._sure: list[tuple[float, float]] = []  # those due in a scan that no course tells anything else of
+        self._open: list[list[tuple[float, dict[tuple[int, int], float]]]] = []  # of the others, by step
+
+    def add(self, waits: Sequence[tuple[float, float]], ran: Sequence[Ran]) -> None:
+        """The waits of one loop, by when each was due and over. Before each scan, in each and after the last is a turn, so a scan has an odd
+        one. What a wait can have lain in is told by the turns in which it was due and over."""
+        first = [*accumulate([-math.inf, *(at for one in ran for at in (one.asked, one.least)), math.inf], max)]
+        last = [*accumulate([math.inf, *(at for one in reversed(ran) for at in (one.most, one.began)), -math.inf], min)][::-1]
+
+        def turns(at: float) -> list[int]:
+            return [turn for turn in range(len(first) - 1) if first[turn] <= at < last[turn + 1]]
+
+        some = []
+        for due, over in waits:
+            ways = {
+                (p, q): sum(
+                    max(0.0, (over if turn == q else first[turn + 1]) - (due if turn == p else last[turn]))
+                    for turn in range(p | 1, q + 1, 2)
+                )
+                for p, q in product(turns(due), turns(over))
+                if p <= q
+            }
+            if len(ways) == 1 and all(p % 2 for p, _q in ways):
+                self._sure.append((*ways.values(), over - due))
+            elif any(p % 2 or p < q for p, q in ways):
+                some.append((over - due, ways))
+        self._open.append(some)
+
+    def _p99(self, end: int) -> float:
+        """The first value that no more than one wake in a hundred is later than, by the course that makes it least, or most."""
+        pick = (min, max)[end]
+
+        def holds(value: float) -> bool:
+            score = sum(100 * (one[end] > value) - 1 for one in self._sure)
+            for some in self._open:
+                best = {0: 0}  # by the turn in which the wait before was over
+                for whole, ways in some:
+                    after: dict[int, int] = {}
+                    for (p, q), inside in ways.items():
+                        own = p % 2 * (100 * ((inside, whole)[end] > value) - 1)
+                        had = pick(before for turn, before in best.items() if turn <= p) + own
+                        after[q] = pick(had, after.get(q, had))
+                    best = after
+                score += pick(best.values())
+            return score <= 0
+
+        others = (late for whole, ways in chain.from_iterable(self._open) for late in (whole, *ways.values()))
+        values = sorted({*chain.from_iterable(self._sure), *others})
+        return values[bisect_left(values, True, key=holds)]
+
+    def told(self) -> dict[str, dict[str, Any]]:
+        groups: dict[str, list[tuple[float, float]]] = {"in_scans": [*self._sure], "at_an_edge": [], "before_a_scan": []}
+        for whole, ways in chain.from_iterable(self._open):
+            due = {p % 2 for p, _q in ways}
+            groups["in_scans" if due == {1} else "at_an_edge" if 1 in due else "before_a_scan"].append((min(ways.values()), whole))
+        return {
+            name: {"wakes": len(some), "worst_ms": [_ms(max(end)) for end in zip(*some, strict=True)]}
+            | ({"p99_ms": [_ms(self._p99(end)) for end in (0, 1)]} if name == "in_scans" else {})
+            for name, some in groups.items()
+            if some
+        }
 
 
 class Schedule:
@@ -406,9 +466,7 @@ class Schedule:
         self.refreshes: list[dict[str, Any]] = []
         self.series: dict[str, dict[str, Any]] = {"warm": {}, "warm_beside_the_stand_in": {}}
         self.busy: list[tuple[float, Page, bool]] = []  # lookups beside the scans, and whether one ran and a page came
-        self.late: dict[str, list[tuple[float, float]]] = {"start": [], "refresh": []}  # of the wakes due in a scan, at least and at most
-        self.edge: dict[str, list[tuple[float, float]]] = {"start": [], "refresh": []}  # of those that may have been
-        self.held: dict[str, list[tuple[float, float]]] = {"start": [], "refresh": []}  # of those due right before one
+        self.wakes = {"start": Wakes(), "refresh": Wakes()}
         self.slowest = 0.0  # of all lookups, in seconds
 
     def lookup(self, target: str) -> tuple[float, Page]:
@@ -468,9 +526,7 @@ class Schedule:
             self._map.published.clear()  # they would keep maps in memory that nothing uses any more
 
     def _while(self, what: str, said: dict[str, Any], work: Callable[[], None]) -> None:
-        """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more. A wake
-        that was due while a scan ran for certain is one of that scan's. Each is late by what lay inside a scan for certain at least, and by all
-        of it at most."""
+        """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
         until = self._rounds() + STAND_IN
         before = sum(one.most < math.inf for one in self._map.ran) if self._map is not None else 0  # they are none of this step's
 
@@ -485,14 +541,7 @@ class Schedule:
             ran = self._map.ran[before:] if self._map is not None else []
             if not self._with_map:
                 ran = [Ran(-math.inf, -math.inf, math.inf)]
-            for due, woken in waits:
-                late = sum(max(0.0, min(woken, one.least) - max(due, one.began)) for one in ran), woken - due
-                if any(one.began <= due < one.least for one in ran):
-                    self.late[what].append(late)
-                elif any(one.asked <= due < one.most for one in ran):
-                    self.edge[what].append(late)
-                elif any(due < one.asked < woken for one in ran):
-                    self.held[what].append(late)
+            self.wakes[what].add(waits, ran)
             said["wakes"] = min((sum(one.began <= due < one.least for due, _woken in waits) for one in ran), default=0)
 
     def _time(self, said: dict[str, Any], what: str, began: float, asked: list[float], holds: Callable[[_Map], bool]) -> None:
@@ -651,15 +700,7 @@ class Schedule:
                 "worst_ms": _ms(max((took for took, _page, _during in self.busy), default=0.0)),
                 "states": dict(Counter(page.state for _took, page, _during in self.busy)),
             }
-        result["wake"] = {
-            what: {
-                group: {"wakes": len(some), "worst_ms": [_ms(max(end)) for end in zip(*some, strict=True)]}
-                | ({"p99_ms": [_ms(end) for end in _p99(late, self.edge[what])]} if some is late else {})
-                for group, some in (("in_scans", late), ("at_an_edge", self.edge[what]), ("before_a_scan", self.held[what]))
-                if some
-            }
-            for what, late in self.late.items()
-        }
+        result["wake"] = {what: wakes.told() for what, wakes in self.wakes.items()}
         return result
 
 

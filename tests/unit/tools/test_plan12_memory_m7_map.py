@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import platform
+import random
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import fields, replace
-from itertools import count, product
+from itertools import batched, count, product
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -28,6 +30,7 @@ from context_engine.project_map import _RACE, LIMITS, THREAD, Page, ProjectMap, 
 from context_engine.retrieval import Hit, Ranked
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
 from tools.plan12_memory import m7_map, m7_map_free, m7_map_scale
+from tools.plan12_memory.m7_evaluate import nearest_rank
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
 from tools.plan12_memory.m7_map_keys import Fact, Key, Line, Project, check_keys, draw, load_keys, lot, open_project
 from tools.plan12_memory.m7_map_scale import Scans
@@ -1480,7 +1483,7 @@ PAUSE = 2.0  # seconds: far more than a scan of the small project takes
 @pytest.mark.parametrize(
     ("due", "woken", "told"),
     [
-        (9.0, 9.25, ([], [], [])),
+        (9.0, 9.125, ([], [], [])),
         (9.0, 9.5, ([], [], [(0.0, 0.5)])),  # due before the scan was asked for, so none of its own
         (9.0, 10.5, ([], [], [(0.5, 1.5)])),  # and held up by it
         (9.25, 9.5, ([], [(0.0, 0.25)], [])),  # asked for, and not yet seen to run
@@ -1489,7 +1492,7 @@ PAUSE = 2.0  # seconds: far more than a scan of the small project takes
         (12.0, 12.0, ([(0.0, 0.0)], [], [])),  # in time, and counted as such
         (19.75, 20.5, ([(0.25, 0.75)], [], [])),
         (20.0, 20.75, ([], [(0.0, 0.75)], [])),  # its last map was not there yet, or it was
-        (20.5, 20.75, ([], [], [])),
+        (20.5, 20.625, ([], [], [])),
         (20.5, 21.5, ([], [], [(0.5, 1.0)])),
         (19.75, 21.5, ([(0.75, 1.75)], [], [])),  # two scans, and what lay between them
         (20.25, 21.5, ([], [(0.5, 1.25)], [])),
@@ -1516,7 +1519,10 @@ def test_a_wake_that_was_due_in_a_scan_is_late_by_what_lay_inside_it_at_least(
     monkeypatch.setattr(m7_map_scale, "loop_delays", broke_off)
     with pytest.raises(RuntimeError):
         schedule._while("refresh", said, lambda: None)
-    assert (schedule.late["refresh"], schedule.edge["refresh"], schedule.held["refresh"]) == told
+    groups = zip(("in_scans", "at_an_edge", "before_a_scan"), told, strict=True)
+    ends = {name: [1000 * end for end in some[0]] for name, some in groups if some}
+    more = {name: {"p99_ms": some} if name == "in_scans" else {} for name, some in ends.items()}
+    assert schedule.told()["wake"]["refresh"] == {name: {"wakes": 1, "worst_ms": some} | more[name] for name, some in ends.items()}
     assert said == {"wakes": 0}  # two scans had none
     schedule._close()
 
@@ -1541,43 +1547,113 @@ def test_a_step_says_how_many_wakes_the_scan_had_that_had_the_fewest(tmp_path: P
     schedule._close()
 
 
+def _row(since: float, delays: Iterable[float]) -> list[tuple[float, float]]:
+    """Waits of a loop, one after the other."""
+    waits = []
+    for delay in delays:
+        waits.append((since, since + delay))
+        since += delay + 1.0
+    return waits
+
+
+ENDLESS = m7_map_scale.Ran(-math.inf, -math.inf, math.inf)
+
+
 def test_what_is_told_of_the_wakes(tmp_path: Path) -> None:
-    """Of 99 wakes the second worst is the p99, of 100 it would be the third: one that was due before the scan does not thin them out."""
     workspace = _java(tmp_path)
     schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
-    schedule.late["start"] = [(0.0625, 0.125), *[(0.25, 0.25)] * 98]
-    schedule.edge["start"] = [(0.0625, 0.0625)]
-    in_scans, at_an_edge = {"wakes": 99, "p99_ms": [250.0, 250.0], "worst_ms": [250.0, 250.0]}, {"wakes": 1, "worst_ms": [62.5, 62.5]}
-    assert schedule.told()["wake"] == {"start": {"in_scans": in_scans, "at_an_edge": at_an_edge}, "refresh": {}}
-    schedule.late["start"] = [(0.0625, 0.0625)] * 98 + [(0.125, 0.25)]
-    schedule.edge["start"] = [(0.375, 0.5)] * 2
-    in_scans, at_an_edge = {"wakes": 99, "p99_ms": [125.0, 500.0], "worst_ms": [125.0, 250.0]}, {"wakes": 2, "worst_ms": [375.0, 500.0]}
-    assert schedule.told()["wake"]["start"] == {"in_scans": in_scans, "at_an_edge": at_an_edge}
-    schedule.late["start"] = []
-    assert schedule.told()["wake"]["start"] == {"at_an_edge": at_an_edge}  # though the work was not done
-    schedule.late["refresh"] = [(0.0625, 0.0625)] * 50 + [(0.03125, 0.03125)] * 4949  # one too many of 4,999, but not of 5,000
-    schedule.held["refresh"] = [(0.0, 0.125)]
-    told = schedule.told()["wake"]["refresh"]
-    assert told["in_scans"]["p99_ms"] == [62.5, 62.5] and told["before_a_scan"] == {"wakes": 1, "worst_ms": [0.0, 125.0]}
+    assert schedule.told()["wake"] == {"start": {}, "refresh": {}}
+    scan = m7_map_scale.Ran(1.0, 2.0, 1000.0, 1000.0)
+    for _step in range(2):
+        schedule.wakes["start"].add([(0.5, 1.5), (1.75, 1.8125)], [scan])
+    edges = {"at_an_edge": {"wakes": 2, "worst_ms": [0.0, 62.5]}, "before_a_scan": {"wakes": 2, "worst_ms": [0.0, 1000.0]}}
+    assert schedule.told()["wake"] == {"start": edges, "refresh": {}}  # though the work was not done
+    schedule.wakes["start"].add(_row(2.0, [0.0625] * 196 + [0.125] * 2), [scan])
+    in_scans = {"wakes": 198, "p99_ms": [62.5, 125.0], "worst_ms": [125.0, 125.0]}  # two of 200 may be later, and it takes both steps
+    assert schedule.told()["wake"]["start"] == {"in_scans": in_scans, **edges}
 
 
 @pytest.mark.parametrize(
-    ("over", "edge", "told"),
+    ("over", "wakes", "scan", "others", "told"),
     [
-        (48, [], (0.01, 0.01)),  # of 4,801 wakes the 48 worst may be over the mark
-        (49, [], (0.06, 0.06)),
-        (48, [(0.0, 0.06)], (0.01, 0.06)),  # with this one they are 49 of 4,802, if it is one of them
-        (48, [(0.0, 0.002)] * 120 + [(0.0, 0.06)], (0.01, 0.06)),  # the others do not hide it
-        (49, [(0.0, 0.002)] * 120, (0.01, 0.06)),  # with 120 more in time 49 may be over the mark
-        (49, [(0.06, 0.06)] + [(0.0, 0.002)] * 120, (0.01, 0.06)),  # without the first of them, that is
-        (47, [(0.0, 0.06)], (0.01, 0.01)),
+        (48, 4801, (0, 40, 9999), [], (10, 10)),  # of 4,801 wakes the 48 worst may be over the mark
+        (49, 4801, (0, 40, 9999), [], (60, 60)),
+        (48, 4801, (0, 40, 9999), [(5, 70)], (10, 60)),  # with this one they are 49 of 4,802, if it is one of them
+        (47, 4801, (0, 40, 9999), [(5, 70)], (10, 10)),
+        (48, 4801, (0, 400, 9999), [*_row(5, [0] * 120), (130, 190)], (10, 60)),  # the others do not hide it
+        (49, 4801, (0, 400, 9999), _row(5, [0] * 120), (10, 60)),  # with 120 more in time 49 may be over the mark
+        (49, 4801, (0, 400, 9999), [(5, 65), *_row(70, [0] * 120)], (10, 60)),  # without the first of them, that is
+        (50, 4999, (0, 40, 9999), [(-3, 1)], (60, 60)),  # one from before the request is none of them and thins nothing out
+        (125, 12499, (0, 40, 9999), [(5, 6), (11, 100)], (60, 60)),  # nor can the first be one of them and the second not
+        (125, 12499, (0, 40, 9999), [(5, 6), (11, 60)], (49, 60)),  # with the second there is a hundred more, and it is late by all of it
+        (48, 4798, (0, 0, 1000, 1100), [(997, 1097), (1098, 1099)], (60, 60)),  # if the second is one, all of the first lay in the scan
+        (48, 4798, (0, 0, 1000, 1100), [(1001, 1002), (1003, 1004)], (10, 60)),
     ],
 )
-def test_a_wake_that_may_be_one_of_a_scan_counts_for_the_p99_where_that_makes_a_difference(
-    over: int, edge: list[tuple[float, float]], told: tuple[float, float]
+def test_the_p99_is_that_of_a_course_which_the_scans_can_have_taken(
+    over: int, wakes: int, scan: tuple[float, ...], others: list[tuple[float, float]], told: tuple[float, float]
 ) -> None:
-    late = [(0.06, 0.06)] * over + [(0.01, 0.01)] * (4801 - over)
-    assert m7_map_scale._p99(late, edge) == told
+    beside = m7_map_scale.Wakes()
+    beside.add(_row(0, [60] * over + [10] * (wakes - over)), [ENDLESS])
+    beside.add(others, [m7_map_scale.Ran(*scan, *scan[2:3] * (4 - len(scan)))])
+    assert beside.told()["in_scans"]["p99_ms"] == [1000 * end for end in told]
+
+
+def _courses(windows: list[tuple[float, float]], end: float, since: float = 0) -> Iterator[list[float]]:
+    """When the scans can have begun and ended, by turns: at each whole number and right after it, as all else happens at whole numbers."""
+    if not windows:
+        yield []
+        return
+    low, high = windows[0]
+    for at in (whole + more for whole in range(int(max(low, since)), int(min(high, end)) + 1) for more in (0, 0.25)):
+        if since <= at <= high:
+            yield from ([at, *others] for others in _courses(windows[1:], end, at))
+
+
+def test_the_wakes_are_told_as_all_courses_of_the_scans_have_them() -> None:
+    """Held against each course by itself, with no more than the plain meaning of the words."""
+    rng, inf, scans = random.Random(1223), math.inf, Counter[int]()
+    for _ in range(200):
+        waits, ran, now = _row(rng.randint(0, 1), [rng.choice([0, 0, 1, 1, 2, 4]) for _ in range(rng.randint(1, 8))]), [], 0
+        for _ in range(rng.choice([1, 1, 1, 2, 2, 3])):
+            asked = rng.randint(max(0, now - 2), now + 2)
+            began = max(now, asked) + rng.randint(0, 3)
+            least = began + rng.randint(0, 5)
+            now = least + rng.randint(0, 2)
+            unseen = rng.random() < 0.12
+            ran.append(m7_map_scale.Ran(asked, *((inf, -inf) if unseen else (began, least)), now))
+        if rng.random() < 0.15:
+            ran[-1].most = inf  # it still runs
+        scans[len(ran)] += 1
+        slow = rng.randint(0, 2)
+        sure = [0.0] * (100 * slow - rng.randint(-1, 9)) + [rng.randint(1, 3)] * slow  # a few more make a difference
+        beside = m7_map_scale.Wakes()
+        beside.add(_row(0, sure), [ENDLESS])
+        beside.add(waits, ran)
+        seen, due, near = set[tuple[tuple[float, ...], tuple[float, ...], float]](), list[set[int]](), set[int]()
+        windows = [ends for one in ran for ends in ((one.asked, one.began), (one.least, one.most))]
+        for cuts in _courses(windows, max(now, waits[-1][1]) + 1):
+            course = list(batched(cuts, 2, strict=True))
+            inside = [sum(max(0.0, min(woken, end) - max(since, at)) for at, end in course) for since, woken in waits]
+            own = {n for n, (since, _woken) in enumerate(waits) if any(at <= since < end for at, end in course)}
+            near |= {n for n, (since, woken) in enumerate(waits) if any(at <= woken and since < end for at, end in course)}
+            due.append(own)
+            seen.add((tuple(inside[n] for n in own), tuple(waits[n][1] - waits[n][0] for n in own), max(inside)))
+        told = beside.told()
+        always, ever = set.intersection(*due), set.union(*due)
+        groups = {"in_scans": always, "at_an_edge": ever - always, "before_a_scan": near - ever}
+        count = {name: len(some) for name, some in groups.items()} | {"in_scans": len(always) + len(sure)}
+        assert {name: one["wakes"] for name, one in told.items()} == {name: some for name, some in count.items() if some}
+        if not told:
+            continue
+        lows, highs = zip(*(one["worst_ms"] for one in told.values()), strict=True)
+        assert max(lows) == 1000 * max([*sure, min(worst for *_, worst in seen)])
+        assert max(highs) == 1000 * max([*sure, *(waits[n][1] - waits[n][0] for n in near)])
+        if sure:  # a scan ends right after a wake that is just in it: a quarter, and nothing in truth
+            least = min(nearest_rank([*sure, *inside], 0.99) for inside, _whole, _worst in seen)
+            most = max(nearest_rank([*sure, *whole], 0.99) for _inside, whole, _worst in seen)
+            assert told["in_scans"]["p99_ms"] == [1000 * math.floor(least), 1000 * most], (waits, ran, sure)
+    assert min(scans[1], scans[2], scans[3]) > 20
 
 
 def test_scans_that_follow_one_another_were_asked_for_with_the_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
