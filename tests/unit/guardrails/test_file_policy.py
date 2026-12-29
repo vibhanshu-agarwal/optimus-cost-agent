@@ -753,6 +753,52 @@ def test_one_folders_verdict_is_shared_within_a_walk_and_its_answers_do_not_chan
     assert calls.count(True) <= 8, "each folder is judged once in each case mode"
 
 
+def test_full_walk_reuses_ancestor_matches_without_changing_file_decisions(tmp_path, monkeypatch):
+    paths = {
+        ".gitignore": "skip/\n",
+        "src/.optimusignore": "ignored.py\n",
+        "src/a.py": "allowed\n",
+        "src/b.py": "allowed\n",
+        "src/ignored.py": SENTINEL,
+        "src/sub/c.py": "allowed\n",
+        "src/sub/d.py": "allowed\n",
+        "skip/a.py": SENTINEL,
+        "skip/b.py": SENTINEL,
+        "src/empty.py": "",
+    }
+    for path, text in paths.items():
+        _write(tmp_path, path, text)
+    policy = FilePolicy(tmp_path)
+    reference = FilePolicy(tmp_path)
+    expected = [reference.decide(path, purpose=AUTO) for path in sorted(paths)]
+    calls = []
+    original_match = policy._match
+
+    def record_match(parts, *, is_dir, folded):
+        if is_dir:
+            calls.append((parts, folded))
+        return original_match(parts, is_dir=is_dir, folded=folded)
+
+    monkeypatch.setattr(policy, "_match", record_match)
+
+    assert list(policy.walk(purpose=AUTO)) == expected
+    assert policy.revision() == reference.revision()
+    assert calls and len(calls) == len(set(calls)), "a folder must be matched once in each case mode"
+
+
+def test_full_walk_forgets_folder_matches_when_ignore_files_are_refreshed(tmp_path):
+    _write(tmp_path, "src/a.py")
+    _write(tmp_path, "src/b.py")
+    policy = FilePolicy(tmp_path)
+    walk = policy.walk(purpose=AUTO)
+    assert next(walk).allowed
+
+    _write(tmp_path, ".optimusignore", "src/\n")
+    policy.forget_ignore_files()
+
+    assert [(row.relative_path, row.reason) for row in walk] == [("src/b.py", "ignored.optimusignore")]
+
+
 def test_names_counts_a_folder_it_cannot_list(tmp_path, monkeypatch):
     _write(tmp_path, "keep.py", SENTINEL)
     _write(tmp_path, "locked/hidden.py", SENTINEL)

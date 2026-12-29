@@ -170,7 +170,7 @@ def test_an_index_turn_shows_its_choices_ranks_fit_and_grounding_but_no_bodies()
     assert why.HISTORICAL in text
 
 
-def test_a_v2_manifest_names_its_budget_policy_and_the_pre_escalation_route():
+def test_a_v2_manifest_names_its_budget_policy_and_preparation_route():
     """Plan 12.14 Task 2: the budget is computed once before preparation, so /why says whose route it is."""
     config = {"budget_policy_version": "m2b-v1", "budget_policy": {"name": "model-aware", "ceiling": 32768, "target": 13107}}
     text = _text(
@@ -180,8 +180,8 @@ def test_a_v2_manifest_names_its_budget_policy_and_the_pre_escalation_route():
         )
     )
     assert (
-        "- pack budget: model-aware, ceiling 32768, target 13107 tokens (policy m2b-v1); computed once before preparation for the route "
-        "bound then, so after an Auto escalation it is the pre-escalation route's"
+        "- pack budget: model-aware, ceiling 32768, target 13107 tokens (policy m2b-v1); "
+        "computed once for the route bound before preparation"
     ) in _plain(text)
     legacy = {"budget_policy_version": "m2b-v1", "budget_policy": {"name": "legacy", "ceiling": 16384, "target": None}}
     text = _plain(_text(_snapshot(index="used", manifest={"config": legacy, "budget": {"tokens": 1, "budget_tokens": 16384}})))
@@ -793,9 +793,12 @@ def test_a_retry_names_the_pack_that_was_sent():
     manifest = {"config": ADDED, "budget": {"tokens": 19000, "budget_tokens": 27852, "added_tokens": 0}, "fit_retry": "without-added"}
     text = _plain(_text(_snapshot(index="used", manifest=manifest)))
     assert "- index pack: 19000 tokens in the pack without the added one-line entries; the grown preparation was allowed 27852" in text
-    assert "so the request was rebuilt with the pack without the added one-line entries from the same preparation, which fitted" in text
+    assert "so it was rebuilt with the pack without the added one-line entries from the same preparation, which fitted" in text
     later = _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": "without-added-later"})))
-    assert "a later request in this turn did not fit with the grown pack, so it was rebuilt with the pack without the added" in later
+    assert (
+        "a later request in this turn with the grown pack exceeded the route's input limit, "
+        "so it was rebuilt with the pack without the added" in later
+    )
     assert "in the legacy pack" not in text + later and "with the legacy pack" not in text + later
 
 
@@ -844,14 +847,14 @@ def test_a_fit_retry_says_the_legacy_pack_fitted_and_whose_allowance_is_shown():
     }
     text = _plain(_text(_snapshot(index="used", manifest=manifest)))
     assert (
-        "- fit retry: the grown pack did not fit the route, so the request was rebuilt with the legacy pack from the same preparation, "
-        "which fitted"
+        "- fit retry: the request with the grown pack exceeded the route's input limit, "
+        "so it was rebuilt with the legacy pack from the same preparation, which fitted"
     ) in text
     assert "- index pack: 15000 tokens in the legacy pack; the grown preparation was allowed 19660" in text
     assert "was used" not in text and "15000 of 19660" not in text
     later = _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": "legacy-later"})))
     assert (
-        "- fit retry: a later request in this turn did not fit with the grown pack" in later
+        "- fit retry: a later request in this turn with the grown pack exceeded the route's input limit" in later
         and "- index pack: 15000 of 19660 tokens" in later
     )
     assert "fit retry" not in _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": None})))

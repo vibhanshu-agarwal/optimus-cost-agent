@@ -320,6 +320,37 @@ def test_small_priority_file_not_blamed_when_filler_names_dominate_budget(tmp_pa
     assert result.used_bytes <= 120
 
 
+def test_large_omission_marker_renders_only_the_fitting_utf8_prefix(monkeypatch):
+    candidates = ["a.py", "é🌿 (old).py", *(f"module-{index:04d}.py" for index in range(1300))]
+    fitting = "--- omitted (size cap): a.py, é🌿 (old).py ---"
+    size = len(fitting.encode("utf-8"))
+    original_line = workspace_context._truncation_line
+    rendered = []
+
+    def render(names):
+        rendered.append(len(names))
+        return original_line(names)
+
+    monkeypatch.setattr(workspace_context, "_truncation_line", render)
+
+    assert workspace_context._truncation_line_fitting_budget(7, 8 + size, needs_separator=True, omitted_candidates=candidates) == (
+        fitting,
+        candidates[:2],
+    )
+    assert workspace_context._truncation_line_fitting_budget(7, 7 + size, needs_separator=True, omitted_candidates=candidates) == (
+        "--- omitted (size cap): a.py ---",
+        candidates[:1],
+    )
+    assert (len(rendered), max(rendered)) == (2, 2)
+
+
+def test_omission_marker_preserves_invalid_utf8_name_handling():
+    candidates = ["a.py", "invalid-\udcff.py"]
+    with pytest.raises(UnicodeEncodeError):
+        workspace_context._truncation_line_fitting_budget(0, 32, needs_separator=False, omitted_candidates=candidates)
+    assert workspace_context._truncation_line_fitting_budget(0, 0, needs_separator=False, omitted_candidates=candidates) == ("", [])
+
+
 def test_gather_workspace_context_includes_text_files(tmp_path):
     (tmp_path / "example.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
     (tmp_path / "notes.txt").write_text("hello\n", encoding="utf-8")
@@ -834,6 +865,129 @@ def test_a_filler_file_that_vanishes_before_packing_is_counted(tmp_path, monkeyp
 
     assert result.blocking_stop_reason is None and "--- app.py ---" in result.text
     assert result.excluded_counts == {"excluded.not_found": 1}
+
+
+def test_pack_keeps_the_original_root_when_the_workspace_is_replaced(tmp_path, monkeypatch):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    _source(root, "app.py")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "app.py").write_text("outside text\n", encoding="utf-8")
+    original_pack = workspace_context._pack_workspace_context
+
+    def packing(*args, **kwargs):
+        original = root.rename(tmp_path / "original")
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(outside), str(root))
+        else:
+            root.symlink_to(outside, target_is_directory=True)
+        try:
+            return original_pack(*args, **kwargs)
+        finally:
+            if sys.platform == "win32":
+                root.rmdir()
+            else:
+                root.unlink()
+            original.rename(root)
+
+    monkeypatch.setattr(workspace_context, "_pack_workspace_context", packing)
+
+    result = assemble_workspace_context_for_prompt(root, task="Explain app.py")
+
+    assert result.text == ""
+    assert result.blocking_stop_reason == "WORKSPACE_REFERENCE_NOT_READABLE"
+    assert result.diagnostics[0].reason == "deny.outside_workspace"
+
+
+def test_pack_checks_ignore_rules_again_for_each_required_file(tmp_path, monkeypatch):
+    _source(tmp_path, "a.py")
+    _source(tmp_path, "b.py")
+    folder = tmp_path / "unshown"
+    folder.mkdir()
+    (folder / ".gitignore").write_text("hidden.py\n", encoding="utf-8")
+    (folder / "hidden.py").write_text("pass\n", encoding="utf-8")
+    ignored = tmp_path / ".optimusignore"
+    ignored.write_text("# initially allowed\n", encoding="utf-8")
+    selection = file_policy.FilePolicy(tmp_path)
+    list(selection.walk(purpose=file_policy.FilePurpose.AUTOMATIC))
+    original_read = file_policy.FilePolicy.read
+
+    def read(policy, relative, **kwargs):
+        result = original_read(policy, relative, **kwargs)
+        if relative == "a.py":
+            ignored.write_text("b.py\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(file_policy.FilePolicy, "read", read)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Compare a.py and b.py")
+
+    assert result.text == ""
+    assert result.blocking_stop_reason == "WORKSPACE_REFERENCE_NOT_READABLE"
+    assert result.diagnostics[-1].reason == "ignored.optimusignore"
+    assert result.excluded_counts == {"ignored.gitignore": 1, "ignored.optimusignore": 1}
+    assert result.policy_revision == selection.revision()
+
+
+def test_pack_does_not_name_an_omitted_file_after_a_new_ignore_rule(tmp_path, monkeypatch):
+    _source(tmp_path, "a.py")
+    (tmp_path / "b-filler.py").write_text("x" * 400, encoding="utf-8")
+    _source(tmp_path, "private (new).py")
+    _source(tmp_path, "z-visible.py")
+    ignored = tmp_path / ".optimusignore"
+    original_read = file_policy.FilePolicy.read
+
+    def read(policy, relative, **kwargs):
+        result = original_read(policy, relative, **kwargs)
+        if relative == "a.py":
+            ignored.write_text("private (new).py\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(file_policy.FilePolicy, "read", read)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Explain a.py", max_total_bytes=180)
+
+    assert result.blocking_stop_reason is None
+    assert "--- a.py ---" in result.text
+    assert "private (new).py" not in result.text and "private (new).py" not in result.omitted_paths
+    assert "z-visible.py" in result.text and "z-visible.py" in result.omitted_paths
+
+
+def test_pack_suppresses_every_omitted_name_without_changing_exclusion_counts(tmp_path, monkeypatch):
+    """Counts cover scan exclusions and refused content reads. Metadata-only suppression leaves them unchanged."""
+    _source(tmp_path, "a.py")
+    _source(tmp_path, "b-blocked.py")
+    (tmp_path / "b-filler.py").write_text("x" * 400, encoding="utf-8")
+    (tmp_path / "empty.md").touch()
+    _source(tmp_path, "private (new).py")
+    _source(tmp_path, "staged copy.py")
+
+    before = assemble_workspace_context_for_prompt(tmp_path, task="Explain a.py", max_total_bytes=220)
+    assert before.omitted_paths == ("private (new).py", "staged copy.py")
+    assert before.excluded_counts == {"excluded.empty": 1}
+
+    ignored = tmp_path / ".optimusignore"
+    original_read = file_policy.FilePolicy.read
+
+    def read(policy, relative, **kwargs):
+        result = original_read(policy, relative, **kwargs)
+        if relative == "a.py":
+            ignored.write_text("b-blocked.py\nprivate (new).py\nstaged copy.py\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(file_policy.FilePolicy, "read", read)
+
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Explain a.py", max_total_bytes=220)
+
+    assert result.blocking_stop_reason is None
+    assert "--- a.py ---" in result.text and "--- b-filler.py ---" in result.text
+    assert all(name not in result.text for name in ("b-blocked.py", *before.omitted_paths))
+    assert "--- omitted (size cap):" not in result.text
+    assert result.omitted_paths == ()
+    assert result.excluded_counts == {"excluded.empty": 1, "ignored.optimusignore": 1}
 
 
 def test_where_no_opened_handle_can_be_verified_automatic_context_is_empty_and_says_why(tmp_path, monkeypatch):

@@ -2161,17 +2161,17 @@ class _PlanningIterationRunner:
             fallback = self._initial_workspace_fallback if planning_turn == 1 else None
             fitted = self._context_packer.fit(build, smaller_next=fallback is not None)
             if fitted is None and fallback is not None and not self._halt_requested():
-                # Plan 12.15: the grown pack does not fit the route (an escalation can shrink it): the legacy pack from the same
-                # preparation, once, before refusing; build() reads it at call time. It sends no extra request.
+                # The first planning request, including history, exceeds the route's input limit. Try the smaller pack from the same
+                # preparation once. With added entries, this precedes shortening history (ADR-069).
                 self._initial_workspace_context, self._initial_workspace_fallback = fallback, None
                 fitted = self._context_packer.fit(build)
-                # recorded only once the legacy pack fits (a halt or gateway failure may still follow); the turn's own hook also records
-                # the legacy pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
+                # Record it only once the smaller pack fits (a halt or gateway failure may still follow); the turn's own hook also records
+                # the smaller pack's files in lineage and /why (Codex CP3); a packer without one leaves it to the index
                 record = getattr(self._context_packer, "record_fit_retry", None) or getattr(self._memory, "record_fit_retry", None)
                 if fitted is not None:
                     legacy = record() if callable(record) else None
-                    # turn 1's edit evidence is the files the legacy pack showed, never the grown pack's (Fable review of the CP3 fix);
-                    # without the legacy context nothing is claimed shown, so an edit must read its source first
+                    # Use the smaller pack's files as edit evidence for turn 1 (Fable review of the CP3 fix). Without that context,
+                    # nothing is claimed shown, so an edit must read its source first.
                     self._initial_workspace_sha256s = dict(getattr(legacy, "file_sha256s", None) or {})
                     self._initial_whole_paths = getattr(legacy, "whole_paths", None) or frozenset()
             # Each round's preparation, sent or not, for /why (Plan 12.13, frozen case E09; Codex CP3 review 2, finding 1).
