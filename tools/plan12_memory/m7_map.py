@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from context_engine import project_map
 from tools.plan12_memory import m7_map_free, m7_map_scale
 from tools.plan12_memory.m7_evaluate import _git_out as git_out
 from tools.plan12_memory.m7_evaluate import _record as record
@@ -119,6 +120,8 @@ def _scale(options: argparse.Namespace) -> int:
     record(out, attempt)
     try:
         result = m7_map_scale.scale(options.repository / tree["root"], tree["revision"].removeprefix("git:"), options.repeats)
+        if uncommitted(options.repository) or not attempt["code"].items() <= code().items():  # each process read it when it started
+            result = {**result, "verdict": "INVALID", "not one code": "src or tools changed during the run"}
         attempt |= {"state": "complete", "result": result}
         # Said before it is recorded: the disk may fail then.
         print(json.dumps({"verdict": result["verdict"], "gates": result.get("gates", result)}, indent=1), flush=True)
@@ -168,6 +171,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     compare.add_argument("--repository", type=Path, default=REPOSITORY)
     compare.set_defaults(run=_compare)
     options = parser.parse_args(arguments)
+    if Path(str(project_map.__file__)).resolve() != REPOSITORY / "src/context_engine/project_map.py":
+        raise SystemExit("refused: the map that would be measured is not the one of this checkout")
     return int(options.run(options))
 
 

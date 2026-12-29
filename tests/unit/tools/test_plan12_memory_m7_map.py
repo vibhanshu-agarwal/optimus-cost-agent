@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,12 +22,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from context_engine import project_facts
+from context_engine import project_facts, project_map
 from context_engine.context_pack import assemble_pack
 from context_engine.project_map import _RACE, LIMITS, THREAD, Page, Progress, ProjectMap, Row, _Map
 from context_engine.retrieval import Hit, Ranked
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
-from tools.plan12_memory import m7_map, m7_map_scale
+from tools.plan12_memory import m7_map, m7_map_free, m7_map_scale
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
 from tools.plan12_memory.m7_map_keys import Fact, Key, Line, Project, check_keys, draw, load_keys, lot, open_project
 from tools.plan12_memory.m7_map_scale import Scans
@@ -1347,6 +1348,31 @@ def test_look_ups_after_a_scan_that_failed_are_not_those_after_the_last_scan(tmp
     schedule._map.close()
 
 
+def test_no_change_begins_beside_an_old_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """There a lookup asks for a scan of its own, and the change would be timed to the end of both."""
+    monkeypatch.setattr(m7_map_scale, "STAND_IN", 4)
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    workspace = _java(tmp_path)
+    corpus, change, ages = m7_map_scale.Corpus(workspace), m7_map_scale.change, list[float]()
+    schedule = m7_map_scale.Schedule(workspace, corpus, with_map=True)
+    scan = corpus.scan
+
+    def long() -> None:
+        scan()
+        assert schedule._map is not None and schedule._map._ended is not None
+        schedule._map._ended -= 1000.0
+
+    def begins(*parts: Any) -> Any:
+        assert schedule._map is not None and schedule._map._ended is not None
+        ages.append(schedule._map._clock() - schedule._map._ended)
+        return change(*parts)
+
+    monkeypatch.setattr(corpus, "scan", long)
+    monkeypatch.setattr(m7_map_scale, "change", begins)
+    found = schedule.run(1)
+    assert found["wrong"] == [] and len(ages) == len(m7_map_scale.CHANGES) and max(ages) < LIMITS.age_seconds
+
+
 def test_look_ups_beside_a_scan_that_began_among_them_are_not_warm_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
     workspace = _java(tmp_path)
@@ -1562,7 +1588,7 @@ def test_a_change_that_came_too_late_is_a_miss_and_no_broken_map(tmp_path: Path,
     monkeypatch.setattr(m7_map_scale, "LIMITS", replace(LIMITS, refresh_seconds=0.5))
     monkeypatch.setattr(ProjectMap, "_scan", Mock(side_effect=TimeoutError))
     said = schedule.change("rename", *next(corpus.changes("rename")))
-    assert "published_s" not in said and "not_shown" in said
+    assert "published_s" not in said and "not_shown" in said and said["gave_up_s"] >= 0.5
     assert {*schedule.failed} == {"TimeoutError"}
     schedule._close()
 
@@ -1740,7 +1766,8 @@ def test_a_folder_that_changed_just_before_the_scan_is_no_other_project(tmp_path
 
 @pytest.mark.parametrize("kind", ["add importer", "rename"])
 def test_a_folder_that_a_late_scan_could_not_list_is_told_apart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
-    real, listed = m7_map_scale.change, os.listdir
+    """The scan is late by its own clock, which it reads some time after it was asked for."""
+    real, listed, scan = m7_map_scale.change, os.listdir, ProjectMap._scan
     workspace = _java(tmp_path)
     corpus = m7_map_scale.Corpus(workspace)
     corpus.scan()
@@ -1750,8 +1777,16 @@ def test_a_folder_that_a_late_scan_could_not_list_is_told_apart(tmp_path: Path, 
     def broken(*args: Any) -> tuple[str, bytes, str, Callable[[], None]]:
         found = real(*args)
         folder = corpus.place(found[0]).parent
+        moved = time.time_ns() + 500_000_000
+        os.utime(folder, ns=(moved, moved))
+
+        def late(self: ProjectMap) -> None:
+            while time.time_ns() <= moved + _RACE:
+                time.sleep(0.01)
+            scan(self)
+
+        monkeypatch.setattr(ProjectMap, "_scan", late)
         monkeypatch.setattr(os, "listdir", lambda place: listed(tmp_path / "none" if Path(place) == folder else place))
-        time.sleep(0.2)
         return found
 
     monkeypatch.setattr(m7_map_scale, "change", broken)
@@ -2010,28 +2045,25 @@ def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    ("step", "mapped", "breaks", "took", "missed"),
+    ("step", "mapped", "breaks", "times"),
     [
-        ("start", 999.0, 5.0, 0.01, []),
-        ("start", 999.0, 121.0, 0.01, ["slowest start to source map, s"]),
-        ("start", 121.0, 122.0, 0.01, ["slowest start to source map, s"]),
-        ("start", 100.0, 181.0, 0.01, ["slowest history, s"]),
-        ("change", 0.0, 5.0, 0.01, []),
-        ("change", 0.0, 16.0, 0.01, ["slowest refresh, s"]),
-        ("change", 0.0, 0.0, 0.3, ["slowest lookup, ms"]),
+        ("start", 999.0, 121.0, set()),
+        ("start", 100.0, 181.0, {"source_s"}),
+        ("change", 0.0, 16.0, set()),
     ],
 )
-def test_a_step_that_breaks_off_has_missed_what_had_taken_too_long_by_then(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, mapped: float, breaks: float, took: float, missed: list[str]
+def test_a_step_that_breaks_off_says_only_the_times_that_it_came_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, mapped: float, breaks: float, times: set[str]
 ) -> None:
-    """The map is there from the one time on, and at the other a lookup raises."""
+    """The map is there from the one time on, and at the other a lookup raises. When it did is not when a map or a history was there."""
     workspace, told = _java(tmp_path), Told()
     corpus = m7_map_scale.Corpus(workspace)
     corpus.scan()
 
     def lookup(_target: str) -> Page:
-        told.now += took
+        told.now += 0.3
         if told.now > breaks:
+            told.now += 0.1
             raise RuntimeError("no")
         return Page("building", "")
 
@@ -2048,7 +2080,10 @@ def test_a_step_that_breaks_off_has_missed_what_had_taken_too_long_by_then(
         else:
             schedule._map = told
             schedule.change("save", *next(corpus.changes("save")))
-    assert [name for name, (value, most) in m7_map_scale._marks(schedule.told(), {}).items() if value > most] == missed
+    [said] = schedule.starts if step == "start" else schedule.refreshes
+    assert {name for name in said if name.endswith("_s")} == times
+    assert schedule.told()["slowest_lookup_ms"] == pytest.approx(400.0)  # that of the one that raised
+    assert m7_map_scale._marks(schedule.told(), {})["starts without a map or its history"] == (0, 0.0)  # it may have had them later
 
 
 def test_a_refresh_is_timed_from_before_the_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2078,7 +2113,7 @@ def _start(source: float = 60.0, history: float = 61.0, state: str = "ready", co
 def _measured(**change: Any) -> dict[str, Any]:
     run = {
         "starts": [_start()] * 5,
-        "refreshes": [{"published_s": 8.0, "ended_s": 8.0}] * 15,
+        "refreshes": [{"published_s": 8.0}] * 15,
         "warm": {"lookups": 100, "with_expected": 95, "p95_ms": 200.0, "settled": True},
         "warm_beside_the_stand_in": {"lookups": 100, "p95_ms": 249.0, "settled": True},
         "busy": {"lookups": 20},
@@ -2120,7 +2155,7 @@ def test_a_scale_run_that_just_meets_every_mark_passes() -> None:
         ({"peak_commit_bytes": (484 << 20) + 1}, "memory the map adds, MiB"),
         ({"warm": {**WARM, "settled": False}}, "warm series beside a scan"),
         ({"warm_beside_the_stand_in": {**WARM, "settled": False}}, "warm series beside a scan"),
-        ({"refreshes": [{"published_s": 8.0, "ended_s": 8.0}] * 14 + [{"not_shown": [], "ended_s": 60.0}]}, "slowest refresh, s"),
+        ({"refreshes": [{"published_s": 8.0}] * 14 + [{"not_shown": [], "gave_up_s": 60.0}]}, "slowest refresh, s"),
         ({"slowest_lookup_ms": 250.1}, "slowest lookup, ms"),
         ({"warm": {**WARM, "with_expected": 94}}, "warm lookups without the expected row"),
         ({"warm": {**WARM, "p95_ms": 200.1}}, "warm lookup p95, ms"),
@@ -2139,7 +2174,9 @@ def test_one_missed_scale_mark_fails_by_itself(change: dict[str, Any], mark: str
     ("change", "work"),
     [
         ({"starts": [_start()] * 4}, "starts"),
+        ({"starts": [_start()] * 4 + [{"state": "ready"}]}, "starts"),
         ({"refreshes": [{"published_s": 8.0}] * 14}, "refreshes"),
+        ({"refreshes": [{"published_s": 8.0}] * 14 + [{"not_shown": []}]}, "refreshes"),  # one without a time was not done
         ({"warm": {**WARM, "lookups": 99}}, "warm lookups of each series"),
         ({"warm_beside_the_stand_in": {**WARM, "lookups": 99}}, "warm lookups of each series"),
         ({"busy": {"lookups": 19}}, "lookups during a scan"),
@@ -2248,6 +2285,23 @@ def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> N
     assert (found["peak_commit_bytes"] is not None) == (sys.platform == "win32")
 
 
+def test_a_history_command_that_does_not_end_is_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hangs = [sys.executable, "-c", "import sys, time; sys.stdout.write('half'); sys.stdout.flush(); time.sleep(60)"]
+    monkeypatch.setattr(m7_map_scale, "git_command", lambda *_: hangs)
+    monkeypatch.setattr(m7_map_scale, "HISTORY", 1.0, raising=False)
+    began = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        m7_map_scale.history_child(SavedFolder(tmp_path))
+    assert time.monotonic() - began < 30
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only there one program starts Git's own")
+def test_the_peak_of_a_program_that_starts_git_is_not_taken_for_gits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "git_command", lambda *_: [shutil.which("git"), "--version"])
+    with pytest.raises(OSError, match="not Git's"):
+        m7_map_scale.history_child(SavedFolder(tmp_path))
+
+
 def _sides(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -2321,22 +2375,22 @@ def test_a_scale_run_that_measured_something_else_is_invalid(
 ) -> None:
     _sides(monkeypatch, **wrong)
     found = m7_map_scale.scale(tmp_path, "abc", 5)
-    assert (found["verdict"], found["missed"]) == ("INVALID", []) and says in found
+    assert (found["verdict"], found["over when it broke off"]) == ("INVALID", {}) and says in found
     _sides(monkeypatch, **{**wrong, "run": {**wrong.get("run", {}), "refreshes": [{"published_s": 15.1}]}})
-    found = m7_map_scale.scale(tmp_path, "abc", 5)
-    assert (found["verdict"], found["missed"]) == ("MISS", ["slowest refresh, s"]) and says in found
+    found = m7_map_scale.scale(tmp_path, "abc", 5)  # a part of a run is not judged, but what stood over its mark is told
+    assert (found["verdict"], found["over when it broke off"]) == ("INVALID", {"slowest refresh, s": 15.1}) and says in found
 
 
-def test_a_run_that_went_wrong_after_both_sides_still_missed_its_mark_of_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_run_that_broke_off_after_both_sides_tells_what_the_map_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _sides(monkeypatch, fails="altered", run={"peak_commit_bytes": 600 << 20})
     found = m7_map_scale.scale(tmp_path, "abc", 5)
-    assert (found["verdict"], found["missed"]) == ("MISS", ["memory the map adds, MiB"])
+    assert found["verdict"] == "INVALID" and found["over when it broke off"].keys() == {"memory the map adds, MiB"}
 
 
 def test_a_side_that_said_nothing_leaves_no_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     started = _sides(monkeypatch, silent=True)
     found = m7_map_scale.scale(tmp_path, "abc", 5)
-    assert (found["verdict"], found["missed"], found["side"], len(started)) == ("INVALID", [], "map", 1)
+    assert (found["verdict"], found["over when it broke off"], found["side"], len(started)) == ("INVALID", {}, "map", 1)
 
 
 def _scale_repository(root: Path) -> list[str]:
@@ -2363,6 +2417,30 @@ def test_the_scale_command_puts_its_attempt_on_record_before_and_after(
     assert during[0] == (tmp_path / "tree", "abc", 2, "started")
     attempts = json.loads(record.read_text(encoding="utf-8"))["attempts"]
     assert [(one["state"], one["result"]["verdict"]) for one in attempts] == [("complete", verdict)] * 2
+
+
+def test_a_run_during_which_the_code_changed_has_no_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its second process may have read other code than its first."""
+    arguments = _scale_repository(tmp_path)
+    monkeypatch.setattr(m7_map_scale, "scale", lambda *_: _put(tmp_path, "tools/new.py", "") or {"verdict": "PASS", "gates": {}})
+    assert m7_map.main(arguments) == 1
+    [attempt] = json.loads((tmp_path / "reports" / "scale.json").read_text(encoding="utf-8"))["attempts"]
+    assert attempt["state"] == "complete" and attempt["result"]["verdict"] == "INVALID" and "not one code" in attempt["result"]
+    (tmp_path / "tools/new.py").unlink()
+    monkeypatch.setattr(m7_map, "code", Mock(side_effect=[{"m7_map.py": "1"}, {"m7_map.py": "2"}]))
+    monkeypatch.setattr(m7_map_scale, "scale", lambda *_: {"verdict": "PASS", "gates": {}})
+    assert m7_map.main(arguments) == 1
+
+
+@pytest.mark.parametrize("command", [["scale", "--side", "map", "--root", "none"], ["compare", "--practice"]])
+def test_no_map_of_another_checkout_is_measured(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: list[str]) -> None:
+    """As it would be where the environment names another folder for it."""
+    begun = Mock(side_effect=AssertionError("a real run was about to start"))
+    monkeypatch.setattr(m7_map_scale, "side", begun)
+    monkeypatch.setattr(m7_map_free, "measure", begun)
+    monkeypatch.setattr(project_map, "__file__", str(tmp_path / "src/context_engine/project_map.py"))
+    with pytest.raises(SystemExit, match="not the one of this checkout"):
+        m7_map.main(command)
 
 
 def test_the_scale_command_records_why_an_attempt_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -123,6 +123,7 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
         "sources": {repo: {"revision": "git:0", "since": None} for repo in m7_map_free.REPOSITORIES},
         "scale": {"root": "hadoop", "revision": "git:0"},
         "stack": {"container": "p1223-index", "volume": "p1223-data", "port": 1, "maxmemory_mb": 4096},
+        "scale_seen": ["seen"],
     }
     fixed = {"code": m7_map_free.code(), "plan_sha256": plan, "settings": m7_map_free.settings(told)}
     told |= {
@@ -143,15 +144,18 @@ def manifest(tmp_path: Path, stack: Two, monkeypatch: pytest.MonkeyPatch) -> Pat
 MACHINE = {"system": "Windows-11-10.0.26300-SP0", "python": "3.14.2"}
 
 
-def _timed(manifest: Path, **change: Any) -> None:
-    """Puts one attempt of the timing run on record, as `scale` leaves it."""
+def _timed(manifest: Path, *before: dict[str, Any], **change: Any) -> None:
+    """Puts one attempt of the timing run on record, as `scale` leaves it, and those before it."""
     attempt = {
+        "id": "last",
         "state": "complete",
         "code": m7_map_free.code(),
         "tree": json.loads(manifest.read_text(encoding="utf-8"))["scale"],
         "result": {"verdict": "PASS", "machine": MACHINE},
     }
-    manifest.with_name("scale.json").write_text(json.dumps({"attempts": [attempt | change]}), encoding="utf-8")
+    manifest.with_name("scale.json").write_text(
+        json.dumps({"attempts": [*(attempt | one for one in before), attempt | change]}), encoding="utf-8"
+    )
 
 
 def _run(manifest: Path, *options: str) -> int:
@@ -1260,6 +1264,27 @@ def test_without_a_passed_timing_run_of_this_code_nothing_is_opened(
         _run(manifest, *SEALED)
     assert _attempts(manifest) == [] and key_reads == []
     assert _run(manifest, "--practice") == 0  # the practice questions need none
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"state": "started", "result": {}},  # it died
+        {"state": "failed", "result": {}},
+        {"result": {"verdict": "INVALID"}},
+        {"result": {"verdict": "MISS", "machine": MACHINE}},
+    ],
+)
+def test_a_pass_does_not_take_back_a_run_before_it_that_did_not(
+    manifest: Path, key_reads: list[dict[str, Any]], other: dict[str, Any]
+) -> None:
+    """The operator has to have seen it, and names it in what is released."""
+    _timed(manifest, {**other, "id": "one"})
+    with pytest.raises(m7_evaluate.Refused, match=r"did not pass, and .* \['one'\]"):
+        _run(manifest, *SEALED)
+    assert _attempts(manifest) == [] and key_reads == []
+    _timed(manifest, {**other, "id": "seen"}, {**other, "id": "of other code", "code": {"src": "hex:0"}}, {"id": "another pass"})
+    assert _run(manifest, *SEALED) == 0
 
 
 @pytest.mark.parametrize(
