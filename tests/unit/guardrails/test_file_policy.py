@@ -1098,6 +1098,66 @@ def test_names_judges_what_is_left_by_the_new_rules_once_the_ignore_files_are_fo
     assert changed and names == (".gitignore", *kept) and policy.revision() == fresh.revision()
 
 
+@contextmanager
+def _another_thread_loading_the_root_rules(policy: FilePolicy, monkeypatch, *, held: str):
+    """Another thread that found no rules kept for the root and is held before or after it reads them, until the block lets it go on."""
+    waiting, go_on, real = threading.Event(), threading.Event(), policy._read_ignore_file
+
+    def read(folder, name):
+        mine = threading.current_thread() is thread and name == {"before": ".gitignore", "after": ".optimusignore"}[held]
+        if mine:
+            waiting.set()
+            assert go_on.wait(10)
+        return real(folder, name)
+
+    def finish():
+        go_on.set()
+        thread.join(10)
+        assert not thread.is_alive()
+
+    monkeypatch.setattr(policy, "_read_ignore_file", read)
+    thread = threading.Thread(target=policy._load, args=((),))
+    thread.start()
+    try:
+        assert waiting.wait(10)
+        yield finish
+    finally:
+        go_on.set()
+        thread.join(10)
+
+
+def test_names_and_every_later_look_go_by_the_same_rules_when_two_threads_load_them_at_once(tmp_path, monkeypatch):
+    for name in ("a.py", "b.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.log\n")
+    policy = FilePolicy(tmp_path)
+    with _another_thread_loading_the_root_rules(policy, monkeypatch, held="before") as finish:
+
+        def check():
+            if () in policy._ignore_files and "*.log" in (tmp_path / ".gitignore").read_text():
+                _write(tmp_path, ".gitignore", "b.py\n")
+                finish()  # it reads the new rules, after this thread kept the old ones
+
+        names = policy.names(check)[0]
+
+    assert (tmp_path / ".gitignore").read_text() == "b.py\n"
+    assert names == tuple(name for name in (".gitignore", "a.py", "b.py") if policy.decide(name, purpose=AUTO).allowed)
+    assert names == policy.names()[0]
+
+
+def test_rules_that_were_being_read_when_they_were_forgotten_are_not_kept(tmp_path, monkeypatch):
+    for name in ("a.py", "b.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.log\n")
+    policy = FilePolicy(tmp_path)
+    with _another_thread_loading_the_root_rules(policy, monkeypatch, held="after") as finish:
+        _write(tmp_path, ".gitignore", "b.py\n")
+        policy.forget_ignore_files()
+        finish()
+
+    assert policy.names()[0] == (".gitignore", "a.py")
+
+
 def test_names_never_looks_for_the_ignore_files_of_an_excluded_folder(tmp_path, monkeypatch):
     for name in ("out/deep/a.py", "d/a.py", "key/server.pem"):
         _write(tmp_path, name, SENTINEL)

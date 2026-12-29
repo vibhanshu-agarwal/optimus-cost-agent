@@ -414,9 +414,11 @@ class FilePolicy:
         return verdict
 
     def _load(self, folder: tuple[str, ...]) -> tuple[_IgnoreFile, ...] | None:
-        """The folder's ignore files, or None when one exists but cannot be evaluated safely."""
-        if folder in self._ignore_files:
-            return self._ignore_files[folder]
+        """The folder's ignore files, or None when one exists but cannot be evaluated safely. Threads may share a policy: what is loaded goes
+        into the table that was looked in, never into one that replaced it, and the first to be kept stays until they are forgotten."""
+        held = self._ignore_files
+        if folder in held:
+            return held[folder]
         loaded: list[_IgnoreFile] | None = []
         for name in IGNORE_FILE_NAMES:
             state, data = self._read_ignore_file(folder, name)
@@ -434,8 +436,7 @@ class FilePolicy:
                     sha256=hashlib.sha256(data).hexdigest(),
                 )
             )
-        self._ignore_files[folder] = None if loaded is None else tuple(loaded)
-        return self._ignore_files[folder]
+        return held.setdefault(folder, None if loaded is None else tuple(loaded))
 
     def _read_ignore_file(self, folder: tuple[str, ...], name: str) -> tuple[str, bytes | None]:
         """("absent", None), ("present", bytes), or ("unavailable", None) when it exists but cannot be evaluated: an
