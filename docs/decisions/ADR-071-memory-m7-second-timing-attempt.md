@@ -12,6 +12,8 @@
 
 The timing of 2026-12-29 missed one mark ([scale.json](../../reports/plan12-memory-m7-map/scale.json), attempt `2026-12-29T16:16:47.012908+00:00 56512`, code `ebe1e27`). The slowest of its 15 changes took up to 16.4 seconds to reach the map, and 15 are allowed. Between seven and ten of the 15 were over, depending on which end of the measured range is read. Every other mark was met. The sealed questions stay unopened.
 
+As the plan asks, a second thread parsed other files beside the map all the time. In a separate check without it, the same kind of update took 4.4 to 4.7 seconds.
+
 An earlier run with the same product code took 13.97 seconds at most. Why the later run was slower is not established: neither run recorded the free memory.
 
 Every update lists the project's files and judges each name against the file rules. Claude measured a trial version of that step on Hadoop's 15,499 admitted names, beside a second parsing thread. These are sizing checks, not checkpoint evidence:
@@ -58,8 +60,8 @@ It then said what the answer covers:
 ## Decision and authority
 
 1. Plan 12.23 v2, SHA-256 `5abad7416096c83654d1a0520da3fb8ba6ebce6843fbec2bc4f12f7870c2964b`, replaces v1, which moves unchanged to the archive. The marks, the pins, the workload, the timing tool, the scoring, the sealed questions and the implementer stay.
-2. Only the listing of admitted names, `FilePolicy.names()`, gets faster. It must give the same results and read the same ignore files as before.
-3. Two trial runs come first. Each must meet every mark and show each of the 15 changes at or below 12.0 seconds. Otherwise the work stops and the operator decides.
+2. Only the listing of admitted names, `FilePolicy.names()`, gets faster. It must give the same results and read the same ignore files as before. The map is not its only caller: shipped features that list the project's files, such as the memory listing and the dependency commands, use it too. They get the same results, and share a table of kept answers of up to about 36 MiB in the process.
+3. Two trial runs come first. Both must finish, meet every mark and show each of the 15 changes at or below 12.0 seconds at its latest time. Otherwise the work stops and the operator decides. A trial never counts as the pass.
 4. The final timing comes last, on reviewed and frozen code that passed the full Windows suite, the live test and the practice comparison. If it misses, is invalid or does not finish, checkpoint 1 ends as evidence only.
 5. The first miss stays on record. It is named to the operator with the question whether to open the sealed questions.
 

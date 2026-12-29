@@ -1210,7 +1210,7 @@ def test_another_thread_may_empty_the_kept_answers_at_any_time(tmp_path, monkeyp
     class Emptied(dict):
         def __contains__(self, key):
             if found := super().__contains__(key):
-                self.clear()  # what another thread's full table does between this look and the read after it
+                self.clear()  # `answer` reads in one step and never looks first; if it did, another thread could do this in between
             return found
 
     for name in ("d/a.py", "d/b.py"):

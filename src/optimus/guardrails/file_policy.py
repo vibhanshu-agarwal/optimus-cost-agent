@@ -204,8 +204,8 @@ class FilePolicy:
     def names(self, check: Callable[[], None] = lambda: None) -> tuple[tuple[str, ...], int]:
         """Every file an `admitter` admits, and how many folders could not be listed. A full `walk` reads every file, which takes most of a
         minute on a large repository; this is for what must look at the tree during a person's turn. A path with no link on the way cannot
-        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate. ``check`` runs for every entry and
-        may raise to stop."""
+        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate. The ignore files of a
+        folder are looked at once, when the first file below it is judged. ``check`` runs for every entry and may raise to stop."""
         links: set[tuple[str, ...]] = set()
         entries = []
         for found in self._listing(_extended(str(self._root)), (), frozenset(), links, check):
