@@ -1227,8 +1227,20 @@ def test_the_plain_scan_takes_no_part_of_the_project_for_the_whole(tmp_path: Pat
     (tmp_path / "a/src/main/java/use/User0.java").unlink()
     with pytest.raises(OSError, match="could not be read"):
         corpus.scan()
-    names = Rules.names
-    monkeypatch.setattr(Rules, "names", lambda self, check: (names(self, check)[0], 1))
+    with monkeypatch.context() as patch:
+        names = Rules.names
+        patch.setattr(Rules, "names", lambda self, check: (names(self, check)[0], 1))
+        with pytest.raises(OSError, match="could not be listed"):
+            m7_map_scale.Corpus(workspace)
+    _put(tmp_path, "a/src/main/java/use/.gitignore", "*.class\n")
+    whole = m7_map_scale.Corpus(workspace).java
+    read = FilePolicy._read_ignore_file
+
+    def locked(self: FilePolicy, folder: tuple[str, ...], name: str) -> tuple[str, bytes | None]:
+        return ("unavailable", None) if folder[-1:] == ("use",) and name == ".gitignore" else read(self, folder, name)
+
+    monkeypatch.setattr(FilePolicy, "_read_ignore_file", locked)
+    assert len(whole) > sum(path.endswith(".java") for path in workspace.reader().names(lambda: None)[0])  # and no folder is reported
     with pytest.raises(OSError, match="could not be listed"):
         m7_map_scale.Corpus(workspace)
 
@@ -1497,7 +1509,7 @@ def _measured(**change: Any) -> dict[str, Any]:
     return {**run, **change}
 
 
-CONTROL = {"peak_commit_bytes": 100 << 20}
+CONTROL = {"peak_commit_bytes": 100 << 20, "java": {"files": 12_000, "lines": 1_000_001}}
 HISTORY = {"exit": 0, "peak_commit_bytes": 1}
 WARM = {"lookups": 100, "with_expected": 95, "p95_ms": 1.0, "worst_ms": 1.0, "settled": True}
 
@@ -1582,6 +1594,17 @@ def test_a_checkout_of_a_part_of_the_project_is_not_timed_as_all_of_it(tmp_path:
     assert (found["verdict"], found["first"]) == ("INVALID", ["sparse checkout"])
 
 
+def test_both_sides_say_which_files_they_went_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "STAND_IN", 4)
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    _java(tmp_path)
+    first, control = (m7_map_scale.side(tmp_path, 1, with_map=on)["java"] for on in (True, False))
+    assert first == control and first["files"] == 28
+    (tmp_path / "a/src/main/java/free/Free0.java").rename(tmp_path / "a/src/main/java/free/Free9.java")
+    other = m7_map_scale.side(tmp_path, 1, with_map=False)["java"]
+    assert (other["files"], other["lines"]) == (first["files"], first["lines"]) and other != first
+
+
 def test_the_timing_run_remembers_every_commit_that_it_read_a_history_of(tmp_path: Path) -> None:
     _java(tmp_path)
     _committed(tmp_path)
@@ -1617,14 +1640,14 @@ def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> N
 
 
 def _sides(
-    monkeypatch: pytest.MonkeyPatch, *, code: int = 0, moved: Sequence[str] = (), heads: tuple[str, str] = ("abc", "abc")
+    monkeypatch: pytest.MonkeyPatch, *, code: int = 0, moved: Sequence[str] = (), heads: tuple[str, str] = ("abc", "abc"), **other: Any
 ) -> list[list[str]]:
     """The scale run with its two processes, Git's command and the tree's check answered here."""
     started: list[list[str]] = []
 
     def run(argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
         started.append(list(argv))
-        said = _measured(heads=heads[:1]) if argv[argv.index("--side") + 1] == "map" else CONTROL
+        said = _measured(heads=heads[:1]) if argv[argv.index("--side") + 1] == "map" else {**CONTROL, **other}
         return subprocess.CompletedProcess(argv, code, "a line before\n" + json.dumps(said) + "\n", "why")
 
     monkeypatch.setattr(m7_map_scale, "run_command", run)
@@ -1649,6 +1672,7 @@ def test_the_scale_run_starts_two_fresh_processes_with_one_schedule(tmp_path: Pa
         ({"moved": ["A.java"]}, "not the pinned tree"),
         ({"heads": ("abd", "abc")}, "not the pinned tree"),  # the map read the history of another commit
         ({"heads": ("abc", "abd")}, "not the pinned tree"),  # or Git's own command did
+        ({"java": {"files": 12_000, "lines": 1_000_002}}, "not the same files"),
     ],
 )
 def test_a_scale_run_that_measured_something_else_is_invalid(

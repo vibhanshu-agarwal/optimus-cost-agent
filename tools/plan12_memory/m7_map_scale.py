@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import gc
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -109,9 +110,11 @@ class Corpus:
 
     def __init__(self, workspace: SavedFolder) -> None:
         self._workspace, self.lines = workspace, 0
-        names, unlisted = workspace.reader().names(lambda: None)
-        if unlisted:
-            raise OSError(f"{unlisted} folders could not be listed")
+        rules = workspace.reader()
+        names, unlisted = rules.names(lambda: None)
+        # What lies under an ignore file that could not be read is left out without a word.
+        if unlisted or None in rules._policy._ignore_files.values():
+            raise OSError("a part of the project could not be listed")
         self.java = sorted((path for path in names if path.endswith(".java")), key=lot)
         self.package: dict[str, str] = {}
         self.types: dict[str, str] = {}
@@ -333,7 +336,9 @@ class Schedule:
                 refreshes += [self.change(kind, *next(pairs)) for _ in range(repeats)]
             beside = self.warm() if self._with_map else {}
         warm = self.warm() if self._with_map else {}
-        result: dict[str, Any] = {"with_map": self._with_map, "java": {"files": len(self._corpus.package), "lines": self._corpus.lines}}
+        listed = hashlib.sha256("\n".join(self._corpus.java).encode()).hexdigest()  # in the order in which they are taken
+        java = {"files": len(self._corpus.package), "lines": self._corpus.lines, "listed": listed}
+        result: dict[str, Any] = {"with_map": self._with_map, "java": java}
         if self._with_map:
             result |= {"starts": starts, "refreshes": refreshes, "warm": warm, "warm_beside_the_stand_in": beside}
             result["busy"] = {
@@ -452,6 +457,8 @@ def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
         if done.returncode:
             return {**sides, "verdict": "INVALID", "side": name, "exit": done.returncode, "stderr": done.stderr[-2000:]}
         sides[name] = json.loads(done.stdout.splitlines()[-1])
+    if sides["map"]["java"] != sides["control"]["java"]:
+        return {**sides, "verdict": "INVALID", "not the same files": [side["java"] for side in sides.values()]}
     workspace = Watched(root)
     history = history_child(workspace)
     seen = {*sides["map"]["heads"], *workspace.heads}
