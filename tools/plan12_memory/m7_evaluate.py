@@ -26,7 +26,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -1059,7 +1059,10 @@ class Stack:
 
 
 def _report(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": f"plan12-memory-m7.{path.stem}.v1", "attempts": []}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:  # and nothing else: a report that cannot be read is not an empty one
+        return {"schema": f"plan12-memory-m7.{path.stem}.v1", "attempts": []}
 
 
 def _record(path: Path, attempt: Mapping[str, Any]) -> None:
@@ -1150,8 +1153,9 @@ def _redacted(error: BaseException) -> str:
     return f"{type(error).__name__} in {Path(last.filename).name}:{last.lineno}"
 
 
-def _save(path: Path, value: object) -> None:
-    """The whole file or none of it, on the disk before this returns: an opening must never be lost or half written."""
+def _save(path: Path, value: object, *, new: bool = False) -> None:
+    """The whole file or none of it, on the disk before this returns: an opening must never be lost or half written. A `new` one replaces none.
+    Once the file has its name nothing here fails any more, so an error means that it was not written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
     try:
@@ -1159,9 +1163,10 @@ def _save(path: Path, value: object) -> None:
             file.write(json.dumps(value, indent=1, sort_keys=True) + "\n")
             file.flush()
             os.fsync(file.fileno())
-        os.replace(partial, path)
+        (os.link if new else os.replace)(partial, path)
     finally:
-        partial.unlink(missing_ok=True)
+        with suppress(OSError):  # what stays of the partial file is read by nobody
+            partial.unlink(missing_ok=True)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

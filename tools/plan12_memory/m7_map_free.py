@@ -572,13 +572,8 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
         marks: list[Path] = []
         try:
             for mark in _may_open(manifest, out, repository):
-                whole = mark.with_name(f"{mark.name}.{os.getpid()}")
-                try:
-                    _save(whole, attempt["id"])
-                    os.link(whole, mark)  # fails where a mark stands, and never leaves one without its attempt's id
-                    marks.append(mark)
-                finally:
-                    whole.unlink(missing_ok=True)
+                _save(mark, attempt["id"], new=True)  # it is there with its attempt's id or not at all
+                marks.append(mark)
             attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
             _record(out, attempt)
         except BaseException:
