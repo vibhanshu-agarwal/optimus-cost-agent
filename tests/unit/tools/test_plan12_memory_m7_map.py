@@ -1480,18 +1480,21 @@ PAUSE = 2.0  # seconds: far more than a scan of the small project takes
 @pytest.mark.parametrize(
     ("due", "woken", "told"),
     [
-        (9.0, 9.25, ([], [])),
-        (9.5, 9.75, ([], [(0.0, 0.25)])),  # asked for, and not yet seen to run
-        (9.75, 10.5, ([], [(0.5, 0.75)])),  # not one of the scan's wakes, but held up by it
-        (12.0, 12.25, ([(0.25, 0.25)], [])),
-        (12.0, 12.0, ([(0.0, 0.0)], [])),  # in time, and counted as such
-        (19.75, 20.5, ([(0.25, 0.75)], [])),
-        (20.0, 20.75, ([], [(0.0, 0.75)])),  # its last map was not there yet, or it was
-        (20.5, 20.75, ([], [])),
-        (19.75, 21.5, ([(0.75, 1.75)], [])),  # two scans, and what lay between them
-        (20.25, 21.5, ([], [(0.5, 1.25)])),
-        (31.0, 42.0, ([(11.0, 11.0)], [])),  # this scan still ran when the step broke off
-        (42.5, 43.0, ([], [(0.0, 0.5)])),  # or had ended by then, and that was not on the list yet
+        (9.0, 9.25, ([], [], [])),
+        (9.0, 9.5, ([], [], [(0.0, 0.5)])),  # due before the scan was asked for, so none of its own
+        (9.0, 10.5, ([], [], [(0.5, 1.5)])),  # and held up by it
+        (9.25, 9.5, ([], [(0.0, 0.25)], [])),  # asked for, and not yet seen to run
+        (9.75, 10.5, ([], [(0.5, 0.75)], [])),
+        (12.0, 12.25, ([(0.25, 0.25)], [], [])),
+        (12.0, 12.0, ([(0.0, 0.0)], [], [])),  # in time, and counted as such
+        (19.75, 20.5, ([(0.25, 0.75)], [], [])),
+        (20.0, 20.75, ([], [(0.0, 0.75)], [])),  # its last map was not there yet, or it was
+        (20.5, 20.75, ([], [], [])),
+        (20.5, 21.5, ([], [], [(0.5, 1.0)])),
+        (19.75, 21.5, ([(0.75, 1.75)], [], [])),  # two scans, and what lay between them
+        (20.25, 21.5, ([], [(0.5, 1.25)], [])),
+        (31.0, 42.0, ([(11.0, 11.0)], [], [])),  # this scan still ran when the step broke off
+        (42.5, 43.0, ([], [(0.0, 0.5)], [])),  # or had ended by then, and that was not on the list yet
     ],
 )
 def test_a_wake_that_was_due_in_a_scan_is_late_by_what_lay_inside_it_at_least(
@@ -1499,7 +1502,7 @@ def test_a_wake_that_was_due_in_a_scan_is_late_by_what_lay_inside_it_at_least(
     monkeypatch: pytest.MonkeyPatch,
     due: float,
     woken: float,
-    told: tuple[list[tuple[float, float]], list[tuple[float, float]]],
+    told: tuple[list[tuple[float, float]], list[tuple[float, float]], list[tuple[float, float]]],
 ) -> None:
     schedule, _corpus, project = _started(tmp_path)
     ran = [(9.25, 10.0, 20.0, 20.5), (20.75, 21.0, 30.0, 30.0), (30.5, 30.5, 42.0, float("inf"))]
@@ -1513,7 +1516,8 @@ def test_a_wake_that_was_due_in_a_scan_is_late_by_what_lay_inside_it_at_least(
     monkeypatch.setattr(m7_map_scale, "loop_delays", broke_off)
     with pytest.raises(RuntimeError):
         schedule._while("refresh", said, lambda: None)
-    assert (schedule.late["refresh"], schedule.edge["refresh"]) == told and said == {"wakes": 0}  # two scans had none
+    assert (schedule.late["refresh"], schedule.edge["refresh"], schedule.held["refresh"]) == told
+    assert said == {"wakes": 0}  # two scans had none
     schedule._close()
 
 
@@ -1551,6 +1555,10 @@ def test_what_is_told_of_the_wakes(tmp_path: Path) -> None:
     assert schedule.told()["wake"]["start"] == {"in_scans": in_scans, "at_an_edge": at_an_edge}
     schedule.late["start"] = []
     assert schedule.told()["wake"]["start"] == {"at_an_edge": at_an_edge}  # though the work was not done
+    schedule.late["refresh"] = [(0.0625, 0.0625)] * 50 + [(0.03125, 0.03125)] * 4949  # one too many of 4,999, but not of 5,000
+    schedule.held["refresh"] = [(0.0, 0.125)]
+    told = schedule.told()["wake"]["refresh"]
+    assert told["in_scans"]["p99_ms"] == [62.5, 62.5] and told["before_a_scan"] == {"wakes": 1, "worst_ms": [0.0, 125.0]}
 
 
 @pytest.mark.parametrize(
@@ -2496,15 +2504,18 @@ def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Pa
     schedule._close()
 
 
-@pytest.mark.parametrize(("step", "mapped"), [("start", False), ("start", True), ("change", False)])
+@pytest.mark.parametrize(("step", "mapped", "tries"), [("start", False, 1), ("start", True, 1), ("change", False, 1), ("change", False, 3)])
 def test_a_scan_that_failed_is_timed_to_its_last_work_and_not_to_when_that_was_seen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, mapped: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str, mapped: bool, tries: int
 ) -> None:
+    """Nor do later ones that fail before they are seen at work take that away."""
     schedule, corpus, _project = _started(tmp_path)
-    made, wait = _mapped(schedule._workspace), ProjectMap.wait
-    monkeypatch.setattr(m7_map_scale, "TRIES", 1)
+    made, wait, ran = _mapped(schedule._workspace), ProjectMap.wait, count()
+    monkeypatch.setattr(m7_map_scale, "TRIES", tries)
 
     def scan(self: ProjectMap) -> None:
+        if next(ran):
+            raise OSError("at once")
         if mapped:
             self._map = replace(made, history=None)
         time.sleep(0.5)

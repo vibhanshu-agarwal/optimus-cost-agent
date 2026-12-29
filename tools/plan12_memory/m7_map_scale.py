@@ -381,7 +381,7 @@ def _undone(
 
 
 def _p99(late: Sequence[tuple[float, float]], edge: Sequence[tuple[float, float]]) -> tuple[float, float]:
-    """Of the wakes of all scans, at least and at most, whichever of those at an edge were among them."""
+    """Of the wakes of all scans, at least and at most, whichever of those at an edge were due in one."""
     least, most = (list(end) for end in zip(*late, strict=True))
     fast, slow = sorted(low for low, _high in edge), sorted((high for _low, high in edge), reverse=True)
     return (
@@ -407,7 +407,8 @@ class Schedule:
         self.series: dict[str, dict[str, Any]] = {"warm": {}, "warm_beside_the_stand_in": {}}
         self.busy: list[tuple[float, Page, bool]] = []  # lookups beside the scans, and whether one ran and a page came
         self.late: dict[str, list[tuple[float, float]]] = {"start": [], "refresh": []}  # of the wakes due in a scan, at least and at most
-        self.edge: dict[str, list[tuple[float, float]]] = {"start": [], "refresh": []}  # of those that only touch one, or may do so
+        self.edge: dict[str, list[tuple[float, float]]] = {"start": [], "refresh": []}  # of those that may have been
+        self.held: dict[str, list[tuple[float, float]]] = {"start": [], "refresh": []}  # of those due right before one
         self.slowest = 0.0  # of all lookups, in seconds
 
     def lookup(self, target: str) -> tuple[float, Page]:
@@ -488,18 +489,20 @@ class Schedule:
                 late = sum(max(0.0, min(woken, one.least) - max(due, one.began)) for one in ran), woken - due
                 if any(one.began <= due < one.least for one in ran):
                     self.late[what].append(late)
-                elif any(due < one.most and woken > one.asked for one in ran):
+                elif any(one.asked <= due < one.most for one in ran):
                     self.edge[what].append(late)
+                elif any(due < one.asked < woken for one in ran):
+                    self.held[what].append(late)
             said["wakes"] = min((sum(one.began <= due < one.least for due, _woken in waits) for one in ran), default=0)
 
     def _time(self, said: dict[str, Any], what: str, began: float, asked: list[float], holds: Callable[[_Map], bool]) -> None:
         """How long it took to the first map that holds this, at least and at most: from after the map was first asked, and from before the step
-        began. A pause of any thread but the map's own can only widen that. Where none has come it takes longer than the last scan was at work,
-        and nobody knows how long at most."""
+        began. A pause of any thread but the map's own can only widen that. Where none has come it takes longer than any scan was seen at
+        work, and nobody knows how long at most."""
         if self._map is None or not asked:
             return
         if (found := next((one for one in self._map.published if holds(one.map)), None)) is None:
-            said[what] = [max([0.0, *(one.least - asked[0] for one in self._map.ran[-1:])]), None]
+            said[what] = [max([0.0, *(one.least - asked[0] for one in self._map.ran)]), None]
         else:
             said[what] = [max(0.0, found.before - asked[0]), found.after - began]
             said.setdefault("parsed", found.parsed)
@@ -652,7 +655,7 @@ class Schedule:
             what: {
                 group: {"wakes": len(some), "worst_ms": [_ms(max(end)) for end in zip(*some, strict=True)]}
                 | ({"p99_ms": [_ms(end) for end in _p99(late, self.edge[what])]} if some is late else {})
-                for group, some in (("in_scans", late), ("at_an_edge", self.edge[what]))
+                for group, some in (("in_scans", late), ("at_an_edge", self.edge[what]), ("before_a_scan", self.held[what]))
                 if some
             }
             for what, late in self.late.items()
