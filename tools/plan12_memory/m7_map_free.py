@@ -14,7 +14,7 @@ import statistics
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import takewhile
@@ -566,23 +566,28 @@ def measure(name: str, manifest: Mapping[str, Any], repository: Path) -> dict[st
     def keys(which: str) -> list[Key]:
         return [key for entry in manifest["keys"][which] for key in _again(tries, f"the questions of {entry['repo']}", load, entry)]
 
+    def take_away(mark: Path) -> None:
+        """This run's own mark. Another run's stays."""
+        with suppress(FileNotFoundError):
+            if attempt["id"] in mark.read_text(encoding="utf-8"):
+                mark.unlink()
+
     def open_keys() -> list[Key]:
-        """The one opening. A mark that this run made goes again where the opening could not be written down whole: no question was read.
-        One that will not go shuts its set. It holds the id of an attempt that is on record without an opening, so it may be taken away by hand."""
-        marks: list[Path] = []
+        """The one opening. It is spent once the report on the disk says `opened`, before any question is read. Where that could not be written, the
+        marks of this run go again. One that will not go shuts its set. It holds the id of an attempt that is on record without an opening."""
+        marks = _may_open(manifest, out, repository)
         try:
-            for mark in _may_open(manifest, out, repository):
+            for mark in marks:
                 _save(mark, attempt["id"], new=True)  # it is there with its attempt's id or not at all
-                marks.append(mark)
             attempt["opened"] = datetime.now(UTC).isoformat(timespec="seconds")
             _record(out, attempt)
         except BaseException:
             attempt.pop("opened", None)
             for mark in marks:
                 try:
-                    _again(tries, "a mark", mark.unlink)
+                    _again(tries, "a mark", take_away, mark)
                 except OSError:
-                    attempt.setdefault("marks left", []).append(mark.name)
+                    attempt.setdefault("marks not settled", []).append(mark.name)
             raise
         return keys(SEALED)
 

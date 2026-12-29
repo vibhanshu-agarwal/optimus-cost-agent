@@ -1008,36 +1008,41 @@ def test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_onc
     assert len(key_reads) == 2 and _attempts(manifest) == []
 
 
-@pytest.mark.parametrize("lasts", [1, 2, 4, 7, 99])
+@pytest.mark.parametrize("lasts", [1, 2, 3, 4, 7, 99])
 @pytest.mark.parametrize("done", [False, True])
 def test_wherever_the_disk_fails_an_opening_is_whole_or_undone_or_told(
     manifest: Path, key_reads: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, done: bool, lasts: int
 ) -> None:
-    """Each file operation of the opening fails in turn, with its work done or not, and so many operations on end. Where no question was read,
-    the disk never says that one was, and a mark that stays holds the id of that attempt."""
+    """Each file operation from the last look before the opening fails in turn, and so many on end, all with their work done or none. Where no
+    question was read, the disk never says that one was, and a mark that stays holds the id of that attempt and is named in its report."""
     fixed, look, report = m7_map_free.code(), m7_map_free._may_open, manifest.with_name("free.json")
     looks, at, broken = count(), count(), -1
-    armed, fired = False, list[str]()
+    armed, inside, fired = False, False, list[str]()
 
     def may_open(*parts: Any) -> list[Path]:
         nonlocal armed
-        marks = look(*parts)
         armed = next(looks) % 2 == 1  # the second look, right before the marks are written
-        return marks
+        return look(*parts)
 
     def breaks(owner: Any, name: str) -> None:
         real = getattr(owner, name)
 
-        def operation(*parts: Any, **how: Any) -> Any:
-            if not armed or len(fired) == lasts:
+        def whole(*parts: Any, **how: Any) -> Any:
+            nonlocal inside
+            inside = True  # reading a file opens it: that is one operation
+            try:
                 return real(*parts, **how)
-            if not fired:
-                if next(at) != broken:
-                    return real(*parts, **how)
-                onto_report = name == "replace" and Path(parts[1]) == report
-                if done and not (onto_report and lasts == 99):  # no one can tell a rename that was made and failed, if no write follows
-                    real(*parts, **how)
+            finally:
+                inside = False
+
+        def operation(*parts: Any, **how: Any) -> Any:
+            if not armed or inside:
+                return real(*parts, **how)
+            if len(fired) == lasts or (not fired and next(at) != broken):
+                return whole(*parts, **how)
             fired.append(name)
+            if done:
+                whole(*parts, **how)
             if name == "exists":
                 return False  # as a look that failed is told
             raise OSError(f"fault {len(fired)}")
@@ -1060,7 +1065,7 @@ def test_wherever_the_disk_fails_an_opening_is_whole_or_undone_or_told(
         breaks(Path, name)
     for name in ("fsync", "replace", "link"):
         breaks(os, name)
-    wrong, places = [], []
+    wrong, places, spent = [], [], 0
     for place in count():
         report.write_text(json.dumps({"attempts": [{"id": "earlier", "phase": "cp1", "state": "failed"}]}), encoding="utf-8")
         at, broken = count(), place
@@ -1080,16 +1085,23 @@ def test_wherever_the_disk_fails_an_opening_is_whole_or_undone_or_told(
         if key_reads:
             fine = ended == "returned 0" and "opened" in attempt and len(left) == 2
         else:
-            unseen = done and fired[0] == "link"  # a mark that is there although making it failed: its text alone tells whose it is
-            fine = "opened" not in attempt and (lasts > 2 or (attempt["state"] == "failed" and (unseen or not left)))
-            if attempt["state"] == "failed":
-                named = sorted(attempt.get("marks left", [])) == sorted(mark.name for mark in left)
-                first = next(number for number, name in enumerate(fired, 1) if name != "unlink")  # a clean-up that failed stops nothing
-                fine = fine and ended == f"fault {first}" and ended in attempt["error"] and (unseen or named)
+            named = attempt.get("marks not settled", [])  # one that could not be looked at is named too
+            stops = (number for number, name in enumerate(fired, 1) if name not in ("exists", "unlink"))  # the others stop nothing
+            fine = "opened" not in attempt and (lasts > 2 or not left and not named)
+            if (done, lasts, fired[0]) == (True, 99, "replace") and "opened" in attempt:
+                spent += 1  # the rename was made and said that it failed, and no write followed: the set counts as opened
+                with pytest.raises(m7_evaluate.Refused, match="already opened"):
+                    _run(manifest, *SEALED)
+                fine = key_reads == []
+            elif attempt["state"] == "failed":
+                fine = fine and {mark.name for mark in left} <= set(named) and f"fault {next(stops)}" in attempt["error"]
+            else:  # the last report was not written either, and the disk failed to the end
+                fine = fine and lasts > 2 and ended == f"fault {len(fired)}"
         if not (both and fine) or said != [attempt["id"]] * len(left):
             wrong.append((place, fired[0], ended, sorted(attempt), said))
         for mark in left:
             mark.unlink()
+    assert spent == (done and lasts == 99)
     assert ended == "returned 0"  # what is there where nothing fails, after all that was undone or taken away by hand
     assert wrong == [] and len(places) > 15 and {"read_text", "open", "fsync", "replace", "link", "unlink"} <= set(places)
 
