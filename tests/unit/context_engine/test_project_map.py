@@ -1491,24 +1491,38 @@ def test_freshness_a_check_that_ends_while_its_page_is_made_changes_nothing_on_i
     folder, project = shop
     target, late = "src/shop/cart.py", "src/web/page.py"
     assert (late, target, 1) in _found(project.lookup(target), "imports")
-    released, tasks, submit = threading.Event(), list[Future[Any]](), project._pool.submit
+    reading, released, held = threading.Event(), threading.Event(), list[Future[Any]]()
+    submit, result = project._pool.submit, project_map._result
 
-    def submitted(*task: Any) -> Future[Any]:
-        tasks.append(submit(*task))
-        return tasks[-1]
+    def submitted(work: Callable[..., Any], *args: Any) -> Future[Any]:
+        future = submit(work, *args)
+        if work.__name__ == "compare" and late in args[0]:
+            held.append(future)
+        return future
+
+    def ended(future: Future[Any], deadline: float) -> Any:
+        """For that one check, time is up while it reads the file, however fast or slow this machine is."""
+        if future not in held:
+            return result(future, deadline)
+        assert reading.wait(30)
+        return None
+
+    def slow(path: str) -> None:
+        if path == late:
+            reading.set()
+            released.wait(30)
 
     class Open(set[str]):
         def __contains__(self, path: object) -> bool:
             released.set()
-            assert not wait(tasks, 30).not_done  # all that was late has written what it found
+            assert not wait(held, 30).not_done  # it has written what it found
             return super().__contains__(path)
 
     monkeypatch.setattr(project._pool, "submit", submitted)
-    folder.slow = lambda path: released.wait(30) if path == late else None
-    folder.open_files = Open({late})
-    project._limits = replace(LIMITS, lookup_seconds=3.0)
+    monkeypatch.setattr(project_map, "_result", ended)
+    folder.slow, folder.open_files = slow, Open({late})
     page = project.lookup(target)
-    assert released.is_set() and page.late and page.rows and "not checked in time" in page.text
+    assert len(held) == 1 and released.is_set() and page.late and page.rows and "not checked in time" in page.text
     assert (late, target, 1) not in _found(page, "imports")
 
 

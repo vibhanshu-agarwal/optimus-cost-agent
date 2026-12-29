@@ -197,12 +197,18 @@ class Schedule:
         return time.perf_counter() - began, page
 
     def _look(self) -> Page:
-        """The next of the fixed targets, asked for while a scan runs."""
+        """The next of the fixed targets, asked for while a scan runs. It counts as such only if one ran before it and still does."""
         assert self._map is not None
         running = not self._map.wait(0)
         took, page = self.lookup(next(self._targets))
-        self.busy.append((took, page, running and page.state == "ready"))
+        self.busy.append((took, page, running and not self._map.wait(0) and page.state == "ready"))
         return page
+
+    def _close(self) -> None:
+        """Waits for the map's checks too: one that was late still says which commit it saw."""
+        if self._map is not None:
+            self._map.close()
+            self._map._pool.shutdown()
 
     def _while(self, what: str, work: Callable[[], None]) -> None:
         """Runs the work beside an event loop and the stand-in; without a map, until the stand-in has parsed all of its files once more."""
@@ -217,8 +223,7 @@ class Schedule:
     def start(self) -> dict[str, Any]:
         """One start with an empty map memory."""
         said: dict[str, Any] = {}
-        if self._map is not None:
-            self._map.close()
+        self._close()
         self._map = None
         gc.collect()
 
@@ -310,8 +315,7 @@ class Schedule:
                 "worst_ms": _ms(max(took for took, _page, _during in self.busy)),
                 "states": dict(Counter(page.state for _took, page, _during in self.busy)),
             }
-            assert self._map is not None
-            self._map.close()
+            self._close()
         result["wake"] = {
             what: {"wakes": len(late), "p99_ms": _ms(nearest_rank(late, 0.99)), "worst_ms": _ms(max(late))}
             for what, late in self.late.items()

@@ -8,6 +8,7 @@ import os
 import platform
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -1277,6 +1278,7 @@ class Told(ProjectMap):
 
     def __init__(self) -> None:
         self.now, self.running, self.states, self.said = 0.0, True, ["ready"], [None]
+        self.turns = False  # whether a scan that runs ends during the next lookup, and one starts where none runs
 
     def request_refresh(self) -> None:
         pass
@@ -1287,21 +1289,55 @@ class Told(ProjectMap):
 
     def lookup(self, target: str, *, cancelled: Callable[[], bool] = lambda: False) -> Page:
         self.now += 0.01
+        self.running ^= self.turns
         return Page(self.states[0] if len(self.states) == 1 else self.states.pop(0), "")
 
     def progress(self) -> Progress | None:
         return self.said[0] if len(self.said) == 1 else self.said.pop(0)  # type: ignore[return-value]
 
 
-def test_a_lookup_counts_as_one_during_a_scan_only_if_one_ran_and_a_page_came(tmp_path: Path) -> None:
+def test_a_lookup_counts_as_one_during_a_scan_only_if_one_ran_from_its_start_to_its_end_and_a_page_came(tmp_path: Path) -> None:
     workspace = _java(tmp_path)
     schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
     told = schedule._map = Told()
     for running, state in ((True, "building"), (True, "late"), (True, "ready"), (False, "ready"), (True, "unknown")):
         told.running, told.states = running, [state]
         schedule._look()
-    assert [during for _took, _state, during in schedule.busy] == [False, False, True, False, False]
-    assert len(schedule.busy) == 5  # but the slowest of all of them is what is held against the mark
+    told.states, told.turns = ["ready"], True
+    for running in (True, False):
+        told.running = running
+        schedule._look()
+    assert [during for _took, _state, during in schedule.busy] == [False, False, True, False, False, False, False]
+    assert len(schedule.busy) == 7  # but the slowest of all of them is what is held against the mark
+
+
+def test_a_check_that_outlives_its_map_still_says_which_commit_it_saw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Such a check runs on whenever a map is closed. The commit it saw is on the list once the next map starts or the run ends."""
+    monkeypatch.setattr(m7_map_scale, "STAND_IN", 4)
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    _java(tmp_path)
+    workspace, close, closed = m7_map_scale.Watched(tmp_path), ProjectMap.close, list[str]()
+
+    def closing(project: ProjectMap) -> None:
+        started, name = threading.Event(), f"seen late {len(closed)}"
+        closed.append(name)
+
+        def late() -> None:
+            started.set()
+            time.sleep(0.5)
+            workspace.heads.add(name)
+
+        project._pool.submit(late)
+        assert started.wait(30)
+        close(project)
+
+    monkeypatch.setattr(ProjectMap, "close", closing)
+    schedule = m7_map_scale.Schedule(workspace, m7_map_scale.Corpus(workspace), with_map=True)
+    schedule.start()
+    schedule.start()
+    assert closed == ["seen late 0"] and {*closed} <= workspace.heads
+    schedule.run(1)
+    assert len(closed) == 3 and {*closed} <= workspace.heads
 
 
 def test_a_start_is_timed_to_its_first_map_and_to_its_first_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
