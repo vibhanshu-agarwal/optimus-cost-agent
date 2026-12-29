@@ -21,6 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import cycle
 from pathlib import Path, PurePosixPath
@@ -30,7 +31,7 @@ from context_engine.code_index import parse_file
 from context_engine.project_map import LIMITS, Page, Progress, ProjectMap, git_command, history_arguments
 from tools.plan12_memory.m5b_measure import _Memory
 from tools.plan12_memory.m7_evaluate import nearest_rank
-from tools.plan12_memory.m7_map_keys import altered, lot
+from tools.plan12_memory.m7_map_keys import _sparse, altered, lot
 from tools.plan12_memory.m7_map_workspace import SavedFolder
 from tools.plan12_memory.probes import run_command
 
@@ -71,7 +72,8 @@ def loop_delays(work: Callable[[], object]) -> list[float]:
 
 @contextmanager
 def parsing(files: Sequence[Path]) -> Iterator[Callable[[], int]]:
-    """A second thread that parses these files round and round, as the search index build would; how many it has done."""
+    """A second thread that parses these files round and round, as the search index build would; how many it has done. Where it broke off,
+    what was measured beside it has no result."""
     contents = [(path.name, path.read_bytes()) for path in files]
     stop, done = threading.Event(), [0]
 
@@ -82,13 +84,13 @@ def parsing(files: Sequence[Path]) -> Iterator[Callable[[], int]]:
             parse_file(name, data)
             done[0] += 1
 
-    thread = threading.Thread(target=run, name="stand-in-parser", daemon=True)
-    thread.start()
-    try:
-        yield lambda: done[0]
-    finally:
-        stop.set()
-        thread.join()
+    with ThreadPoolExecutor(1, thread_name_prefix="stand-in-parser") as pool:
+        parser = pool.submit(run)
+        try:
+            yield lambda: done[0]
+        finally:
+            stop.set()
+        parser.result()
 
 
 # --- the schedule ---------------------------------------------------------------------------------------------------------------------------
@@ -96,7 +98,7 @@ def parsing(files: Sequence[Path]) -> Iterator[Callable[[], int]]:
 CHANGES: Final = ("save", "add importer", "rename")
 LOOKUPS: Final = 100
 STAND_IN: Final = 400  # files the second parsing thread goes round
-CLOSING: Final = 60.0  # seconds that a map has to end its scan once it is closed
+CLOSING: Final = 60.0  # seconds that a closed map has to end its scan, once its checks have ended
 _PACKAGE: Final = re.compile(rb"^package\s+([\w.]+)\s*;.*$", re.MULTILINE)
 _IMPORT: Final = re.compile(rb"^import\s+([\w.]+)\s*;", re.MULTILINE)
 
@@ -107,7 +109,10 @@ class Corpus:
 
     def __init__(self, workspace: SavedFolder) -> None:
         self._workspace, self.lines = workspace, 0
-        self.java = sorted((path for path in workspace.reader().names(lambda: None)[0] if path.endswith(".java")), key=lot)
+        names, unlisted = workspace.reader().names(lambda: None)
+        if unlisted:
+            raise OSError(f"{unlisted} folders could not be listed")
+        self.java = sorted((path for path in names if path.endswith(".java")), key=lot)
         self.package: dict[str, str] = {}
         self.types: dict[str, str] = {}
         self.importers: dict[str, list[str]] = {}
@@ -116,7 +121,10 @@ class Corpus:
         rules = self._workspace.reader()
         found: dict[str, tuple[str, set[str]]] = {}
         for path in sorted(self.java):
-            if data := rules.read(path, LIMITS.file):
+            data = rules.read(path, LIMITS.file)
+            if data is None:  # without it another file could pass for the one that a page has to show
+                raise OSError(f"{path} could not be read")
+            if data:
                 self.lines += data.count(b"\n")
                 package = _PACKAGE.search(data)
                 found[path] = (package[1].decode() if package else "", {name.decode() for name in _IMPORT.findall(data)})
@@ -184,11 +192,11 @@ class Scans(ProjectMap):
     """The map, and which of its scans runs right now, 0 for none. By `wait` one seems to run a moment longer than it does."""
 
     running = 0
-    _begun = 0
+    begun = 0
 
     def _scan(self) -> None:
-        self._begun += 1
-        self.running = self._begun
+        self.begun += 1
+        self.running = self.begun
         try:
             super()._scan()
         finally:
@@ -297,12 +305,13 @@ class Schedule:
         self._map.request_refresh()  # what the last change's undoing left
         # A failed scan ends too, and leaves the map from before it. Only one that published leaves no reason behind.
         settled = self._map.wait(LIMITS.refresh_seconds) and not self._map._refused
+        scans = self._map.begun
         targets = list(self._corpus.importers)[:LOOKUPS]
         asked = [(target, *self.lookup(target)) for target in targets]
         missing = [target for target, _took, page in asked if not _shows(page, self._corpus.expected(target), target)]
         took = [seconds for _target, seconds, _page in asked]
         return {
-            "settled": settled,
+            "settled": settled and self._map.begun == scans,  # a lookup asks for a scan where the map is old
             "lookups": len(asked),
             "p50_ms": _ms(statistics.median(took)),
             "p95_ms": _ms(nearest_rank(took, 0.95)),
@@ -445,7 +454,8 @@ def scale(root: Path, revision: str, repeats: int) -> dict[str, Any]:
         sides[name] = json.loads(done.stdout.splitlines()[-1])
     workspace = Watched(root)
     history = history_child(workspace)
-    if moved := altered(root, revision, {*sides["map"]["heads"], *workspace.heads}):
+    seen = {*sides["map"]["heads"], *workspace.heads}
+    if moved := ["sparse checkout"] if _sparse(root) else altered(root, revision, seen):  # a part of the project can be all it should hold
         return {**sides, "verdict": "INVALID", "not the pinned tree": len(moved), "first": moved[:5]}
     return {
         "machine": machine(root),

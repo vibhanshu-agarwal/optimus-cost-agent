@@ -29,7 +29,7 @@ from tools.plan12_memory.m7_map_keys import Fact, Key, Line, Project, check_keys
 from tools.plan12_memory.m7_map_scale import Scans
 from tools.plan12_memory.m7_map_score import Outcome, Part, families, judge, pack_parts, tool_parts
 from tools.plan12_memory.m7_map_shown import named, shown
-from tools.plan12_memory.m7_map_workspace import SavedFolder
+from tools.plan12_memory.m7_map_workspace import Rules, SavedFolder
 
 
 def _name(pattern: str, first: str, second: str = "0", third: str = "0") -> str:
@@ -804,6 +804,19 @@ def test_the_stand_in_parses_until_it_is_told_to_stop(tmp_path: Path) -> None:
     assert parsed() == done
 
 
+def test_a_run_whose_stand_in_broke_off_has_no_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "A.java").write_text("class A {}\n", encoding="utf-8")
+    tried = threading.Event()
+
+    def broken(_name: str, _data: bytes) -> None:
+        tried.set()
+        raise ValueError("no")
+
+    monkeypatch.setattr(m7_map_scale, "parse_file", broken)
+    with pytest.raises(ValueError, match="no"), m7_map_scale.parsing([tmp_path / "A.java"]):
+        assert tried.wait(30)
+
+
 # --- whether an arm showed a fact -------------------------------------------------------------------------------------------------------
 
 HASH = "4c04818d" * 5
@@ -1205,6 +1218,21 @@ def test_the_plain_scan_knows_who_imports_a_type(tmp_path: Path) -> None:
     assert corpus.lines == sum(data.count(b"\n") for data in _bytes(tmp_path).values())
 
 
+def test_the_plain_scan_takes_no_part_of_the_project_for_the_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = _java(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    _put(tmp_path, "a/src/main/java/use/User0.java", "")  # an empty file was read, and says nothing
+    corpus.scan()
+    assert corpus.expected("a/src/main/java/kit/Tool0.java") == "a/src/test/java/use/TestTool0.java"
+    (tmp_path / "a/src/main/java/use/User0.java").unlink()
+    with pytest.raises(OSError, match="could not be read"):
+        corpus.scan()
+    names = Rules.names
+    monkeypatch.setattr(Rules, "names", lambda self, check: (names(self, check)[0], 1))
+    with pytest.raises(OSError, match="could not be listed"):
+        m7_map_scale.Corpus(workspace)
+
+
 @pytest.mark.parametrize("kind", m7_map_scale.CHANGES)
 def test_a_change_is_undone_to_the_byte(tmp_path: Path, kind: str) -> None:
     corpus = m7_map_scale.Corpus(_java(tmp_path))
@@ -1273,6 +1301,29 @@ def test_look_ups_after_a_scan_that_failed_are_not_those_after_the_last_scan(tmp
     monkeypatch.setattr(schedule._map, "wait", lambda _seconds: False)  # the scan that was asked for did not end in time
     assert not schedule.warm()["settled"]
     schedule._map.close()
+
+
+def test_look_ups_beside_a_scan_that_began_among_them_are_not_warm_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(m7_map_scale, "LOOKUPS", 5)
+    workspace = _java(tmp_path)
+    corpus = m7_map_scale.Corpus(workspace)
+    corpus.scan()
+    schedule = m7_map_scale.Schedule(workspace, corpus, with_map=True)
+    schedule.start()
+    project = schedule._map
+    assert project is not None and schedule.warm()["settled"]
+    lookup = project.lookup
+
+    def aged(target: str) -> Page:
+        """The map is old by now, so the lookup asks for a scan, which has ended when the last lookup is made."""
+        project.request_refresh()
+        assert project.wait(30)
+        return lookup(target)
+
+    monkeypatch.setattr(project, "lookup", aged)
+    said = schedule.warm()
+    assert said["with_expected"] == 5 and not said["settled"]
+    project.close()
 
 
 class Told(Scans):
@@ -1515,6 +1566,20 @@ def test_the_timed_tree_is_the_pinned_one_or_the_run_says_which_files_are_not(tm
     _put(tmp_path, "Three.java", "class Three {}\n")
     (tmp_path / "One.java").unlink()
     assert m7_map_scale.altered(tmp_path, "HEAD") == ["One.java", "Three.java", "Two.java"]
+
+
+def test_a_checkout_of_a_part_of_the_project_is_not_timed_as_all_of_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    altered = m7_map_scale.altered
+    _sides(monkeypatch, heads=("", ""))
+    monkeypatch.setattr(m7_map_scale, "altered", lambda root, revision, _seen: altered(root, revision))
+    for path in ("README.txt", "src/One.java"):
+        _put(tmp_path, path, "text\n")
+    _committed(tmp_path)
+    assert m7_map_scale.scale(tmp_path, "HEAD", 5)["verdict"] == "PASS"
+    _git(tmp_path, "sparse-checkout", "set", "--no-cone", "/src/")
+    assert not (tmp_path / "README.txt").exists() and altered(tmp_path, "HEAD") == []  # it is all that this checkout would hold
+    found = m7_map_scale.scale(tmp_path, "HEAD", 5)
+    assert (found["verdict"], found["first"]) == ("INVALID", ["sparse checkout"])
 
 
 def test_the_timing_run_remembers_every_commit_that_it_read_a_history_of(tmp_path: Path) -> None:
