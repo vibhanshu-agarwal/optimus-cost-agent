@@ -5,6 +5,7 @@ import ntpath
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -258,12 +259,12 @@ def assemble_workspace_context_for_prompt(
 
     policy = FilePolicy(root)
     decisions = list(policy.walk(purpose=FilePurpose.AUTOMATIC))
-    candidate_paths = [root / decision.relative_path for decision in decisions if decision.allowed]
+    candidate_paths = [decision.relative_path for decision in decisions if decision.allowed]
     excluded_counts: dict[str, int] = {}
     for decision in decisions:
         if not decision.allowed:
             excluded_counts[decision.reason] = excluded_counts.get(decision.reason, 0) + 1
-    index = _build_eligible_file_index(candidate_paths, root)
+    index = _build_eligible_file_index([root / path for path in candidate_paths], root)
     if literal_search_skipped(index.by_relative):  # the text is read as before; the record says why (#701)
         excluded_counts[LITERAL_SEARCH_SKIPPED] = len(_unspellable(index.by_relative))
     references = _extract_file_references(task, _exists_in(root, index), index.by_relative)
@@ -396,7 +397,7 @@ def _unattachable_alone(policy: FilePolicy, relative: str, max_total_bytes: int)
     "too_large" if it alone is over the cap, None if it can be attached."""
     refused: dict[str, str] = {}
     blocking = _pack_workspace_context(
-        policy, [policy.root / relative], max_total_bytes=max_total_bytes, priority_relative=(relative,), file_sha256s={}, refused=refused
+        policy, [relative], max_total_bytes=max_total_bytes, priority_relative=(relative,), file_sha256s={}, refused=refused
     )[3]
     return "not_readable" if refused else "too_large" if blocking else None
 
@@ -851,17 +852,22 @@ def _truncation_line_fitting_budget(
     if available <= 0 or not omitted_candidates:
         return "", []
 
-    for count in range(len(omitted_candidates), 0, -1):
-        omitted = omitted_candidates[:count]
-        marker = _truncation_line(omitted)
-        if len(marker.encode("utf-8")) <= available:
-            return marker, omitted
-    return "", []
+    # Measure every name once with the same strict UTF-8 encoding as the marker. Then find its longest fitting prefix.
+    name_sizes = [len(path.encode("utf-8")) for path in omitted_candidates]
+    remaining = available - len(_TRUNCATION_PREFIX) - len(" ---")
+    count = 0
+    for name_size in name_sizes:
+        remaining -= name_size + (2 if count else 0)  # the ", " between paths
+        if remaining < 0:
+            break
+        count += 1
+    omitted = omitted_candidates[:count]
+    return _truncation_line(omitted), omitted
 
 
 def _pack_workspace_context(
-    policy: FilePolicy,
-    candidate_paths: list[Path],
+    selection_policy: FilePolicy,
+    candidate_paths: list[str],
     *,
     max_total_bytes: int,
     priority_relative: tuple[str, ...],
@@ -876,17 +882,17 @@ def _pack_workspace_context(
     unavailable since listing. A refused required file ends packing at once; the caller stops preparation."""
     if not candidate_paths and not priority_relative:
         return "", 0, (), False
-    root = policy.root
-
-    path_by_relative = {path.relative_to(root).as_posix(): path for path in candidate_paths}
+    # Keep the root already bound by selection. Refresh ignores on this copy so the full selection revision stays intact.
+    policy = copy(selection_policy)
+    candidates = set(candidate_paths)
     priority_set = set(priority_relative)
-    priority_paths = [path_by_relative[relative] for relative in priority_relative if relative in path_by_relative]
-    filler_paths = [path for path in candidate_paths if path.relative_to(root).as_posix() not in priority_set]
+    priority_paths = [relative for relative in priority_relative if relative in candidates]
+    filler_paths = [relative for relative in candidate_paths if relative not in priority_set]
 
     priority_blocks: list[str] = []
     priority_bytes = 0
-    for path in priority_paths:
-        relative_posix = path.relative_to(root).as_posix()
+    for relative_posix in priority_paths:
+        policy.forget_ignore_files()
         decision, data = policy.read(relative_posix, purpose=FilePurpose.AUTOMATIC)
         if data is None:
             refused[relative_posix] = decision.reason
@@ -909,10 +915,9 @@ def _pack_workspace_context(
     lines = list(priority_blocks)
     used_bytes = len("\n".join(lines).encode("utf-8")) if lines else 0
     omitted: list[str] = []
-    filler_relatives = [path.relative_to(root).as_posix() for path in filler_paths]
 
-    for index, path in enumerate(filler_paths):
-        relative_posix = path.relative_to(root).as_posix()
+    for index, relative_posix in enumerate(filler_paths):
+        policy.forget_ignore_files()
         decision, data = policy.read(relative_posix, purpose=FilePurpose.AUTOMATIC)
         if data is None:
             refused[relative_posix] = decision.reason
@@ -923,8 +928,8 @@ def _pack_workspace_context(
         block_bytes = len(block.encode("utf-8"))
         separator_bytes = 1 if lines else 0
 
-        omitted_if_skip_current = filler_relatives[index:]
-        marker_if_skip, _ = _truncation_line_fitting_budget(
+        omitted_if_skip_current = filler_paths[index:]
+        marker_if_skip, fitting_if_skip = _truncation_line_fitting_budget(
             used_bytes,
             max_total_bytes,
             needs_separator=bool(lines),
@@ -933,15 +938,10 @@ def _pack_workspace_context(
         reserve_if_skip = _reserve_bytes(marker_if_skip)
         remaining_if_skip = max_total_bytes - used_bytes - reserve_if_skip - separator_bytes
         if remaining_if_skip <= 0:
-            _, omitted = _truncation_line_fitting_budget(
-                used_bytes,
-                max_total_bytes,
-                needs_separator=bool(lines),
-                omitted_candidates=omitted_if_skip_current,
-            )
+            omitted = fitting_if_skip
             break
 
-        pending_omitted = filler_relatives[index + 1 :]
+        pending_omitted = filler_paths[index + 1 :]
         marker_if_include, _ = _truncation_line_fitting_budget(
             used_bytes,
             max_total_bytes,
@@ -972,18 +972,17 @@ def _pack_workspace_context(
             )
             break
 
-        _, omitted = _truncation_line_fitting_budget(
-            used_bytes,
-            max_total_bytes,
-            needs_separator=bool(lines),
-            omitted_candidates=omitted_if_skip_current,
-        )
+        omitted = fitting_if_skip
         break
 
     if not lines and not omitted:
         return "", 0, (), False
 
     if omitted:
+        # Names in the omission marker are also disclosed. Keep only still-admitted names from the original prefix.
+        policy.forget_ignore_files()
+        admits = policy.admitter()
+        omitted = [path for path in omitted if admits(path)]
         marker, omitted = _truncation_line_fitting_budget(
             used_bytes,
             max_total_bytes,
