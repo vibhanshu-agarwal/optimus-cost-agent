@@ -1247,6 +1247,11 @@ tier = "proc"
 nodes = ["tests/unit/file_lock/test_file_lock.py::test_another_process_holds_it_until_it_releases_or_dies"]
 why = "#532: a real child process holds the lock until it releases it or is killed; serial, never on xdist workers."
 
+[[rules]]
+tier = "proc"
+nodes = ["tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_times_a_small_project_in_its_two_real_processes"]
+why = "Plan 12.23: the scale command runs in a process of its own, which starts its two real timing processes; serial, never on xdist workers."
+
 [[tags]]
 name = "concurrency"
 nodes = [

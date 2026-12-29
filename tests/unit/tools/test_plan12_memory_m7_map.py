@@ -30,6 +30,7 @@ from context_engine.context_pack import assemble_pack
 from context_engine.project_map import _RACE, LIMITS, THREAD, Page, ProjectMap, Row, _History, _Map, _Refused
 from context_engine.retrieval import Hit, Ranked
 from optimus.guardrails.file_policy import FilePolicy, reachable_path
+from tests.support import child_tripwire
 from tools.plan12_memory import m7_map, m7_map_free, m7_map_scale
 from tools.plan12_memory.m7_evaluate import nearest_rank
 from tools.plan12_memory.m7_map_compare import Arms, Call, arms, listed
@@ -3258,7 +3259,19 @@ def test_the_scale_command_times_a_small_project_in_its_two_real_processes(tmp_p
     pin = {"scale": {"root": "tree", "revision": "git:" + _git(tree, "rev-parse", "HEAD")}}
     _put(tmp_path, "reports/m.json", json.dumps(pin))
     before = _bytes(tree)
-    assert m7_map.main([*arguments, "--repeats", "1"]) == 1
+    # In a process of its own, as it is used: what a run read is every file of the harness that is loaded, and other tests load more of them.
+    start = "import sys; from tools.plan12_memory import m7_map, m7_map_free; m7_map_free.STILL = 0; sys.exit(m7_map.main(sys.argv[1:]))"
+    ran = subprocess.run(
+        [sys.executable, "-c", child_tripwire.PRELUDE + start, *arguments, "--repeats", "1"],
+        cwd=m7_map.REPOSITORY,
+        env=child_tripwire.environment(os.environ.copy(), tmp_path / "child.jsonl"),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert ran.returncode == 1, ran.stderr
+    child_tripwire.assert_no_real_adapter_access(tmp_path / "child.jsonl")
     [attempt] = json.loads((tmp_path / "reports" / "scale.json").read_text(encoding="utf-8"))["attempts"]
     found = attempt["result"]
     assert attempt["state"] == "complete" and "gates" in found, found
