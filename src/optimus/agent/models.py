@@ -35,6 +35,7 @@ class AgentApproval(BaseModel):
     # evidence was bound, the receipt id. The client's response never chooses these.
     record_version: int | None = None
     dependency_receipt_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    destination_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")  # #906: held for permission, like the receipt id
 
     @model_validator(mode="after")
     def require_bound_approval(self) -> "AgentApproval":
@@ -227,6 +228,7 @@ class AgentRunResult(BaseModel):
     context_digest: str | None = Field(default=None, exclude=True)
     record_version: int | None = Field(default=None, exclude=True)
     dependency_receipt_id: str | None = Field(default=None, exclude=True)
+    destination_id: str | None = Field(default=None, exclude=True)
     history_dropped: int = 0  # #555: how many references only earlier messages made this turn left out (session/prompt's notice)
 
 

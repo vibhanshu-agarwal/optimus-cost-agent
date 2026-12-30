@@ -160,6 +160,7 @@ QUOTED_PATHS_RECORD_VERSION = 3
 # or flag: it never falls back to a legacy default, and application refuses it. Version 5 binds a WRITE to its file's digest or absence
 # (#258): a runtime before it would read that header as prose, so each side refuses the other's record and the person plans again.
 DEPENDENCY_RECEIPT_RECORD_VERSION = 5
+RESOLVED_DESTINATION_RECORD_VERSION = 6  # #906: a file mutation binds the resolved workspace-relative destination
 NO_DEPENDENCY_RECEIPT = "none"
 _DEPENDENCY_FIELDS = ("dependency_bound", "dependency_receipt")
 
@@ -192,6 +193,7 @@ class AgentPlanRecord(BaseModel):
     cost_complete: bool | None = None
     dependency_bound: bool | None = None
     dependency_receipt: str | None = None
+    resolved_destination: str | None = Field(default=None, min_length=1, pattern=r"^[^\x00]*$")
 
     @field_serializer("cost_usd")
     def serialize_cost_usd(self, value: Decimal) -> str:
@@ -685,6 +687,7 @@ def _record_from_mapping(mapping: dict[str, str]) -> AgentPlanRecord:
         cost_complete=_optional_bool(mapping.get("cost_complete")),
         dependency_bound=_dependency_flag(mapping),
         dependency_receipt=mapping.get("dependency_receipt"),
+        resolved_destination=mapping.get("resolved_destination"),
     )
 
 
@@ -692,7 +695,7 @@ def _record_version(mapping: dict[str, str]) -> int:
     """The stored version as written. A record that names dependency fields keeps that era: a missing or malformed version or flag
     reads as 0, never as the legacy default."""
     raw = mapping.get("record_version")
-    if any(name in mapping for name in _DEPENDENCY_FIELDS):
+    if "resolved_destination" in mapping or any(name in mapping for name in _DEPENDENCY_FIELDS):
         flag = mapping.get("dependency_bound")
         if raw is None or not (raw.isascii() and raw.isdigit() and len(raw) <= 9) or str(int(raw)) != raw or flag not in {"True", "False"}:
             return 0

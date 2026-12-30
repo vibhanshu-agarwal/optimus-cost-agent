@@ -88,7 +88,8 @@ def test_an_unchanged_workspace_applies_the_bound_plan_through_ordinary_acp(onli
     asyncio.run(run.turn("Bump org.x:a and set VALUE", then="/why"))
     assert "**Dependency evidence**" in run.texts() and "sent in 1 model request(s): why " in run.texts()  # /why, body-free
     [record] = run.records()
-    assert record.record_version == 5 and record.dependency_bound is True  # bound at dispatch through the adapter's own turn
+    assert record.record_version == 6 and record.dependency_bound is True  # bound at dispatch through the adapter's own turn
+    assert record.resolved_destination == "pkg/b.py"
     assert "DEPS: " in run.gateway.inputs[0] and "org.x:a:1" in run.gateway.inputs[1]
     assert run.written(), run.texts()
     assert len(run.gateway.inputs) == 2  # application made no model call

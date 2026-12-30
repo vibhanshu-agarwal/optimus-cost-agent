@@ -119,7 +119,14 @@ def test_plan_record_schema_and_persisted_mapping_are_functional_only():
     # Plan 12.2 Task 9: the admitted context digest is functional (it binds application to the
     # context the plan was made on). A record without one persists no such field.
     record = plan_record().model_copy(
-        update={"context_digest": "c" * 64, "cost_complete": True, "dependency_bound": False, "dependency_receipt": "none"}
+        update={
+            "context_digest": "c" * 64,
+            "cost_complete": True,
+            "dependency_bound": False,
+            "dependency_receipt": "none",
+            "resolved_destination": "example.py",
+            "record_version": 6,
+        }
     )
 
     assert set(AgentPlanRecord.model_fields) == {
@@ -143,12 +150,16 @@ def test_plan_record_schema_and_persisted_mapping_are_functional_only():
         "cost_complete",
         "dependency_bound",
         "dependency_receipt",
+        "resolved_destination",
     }
 
     fake = FakeRedis()
-    RedisAgentStateStore(client=fake.checked).save_plan(record)
+    store = RedisAgentStateStore(client=fake.checked)
+    store.save_plan(record)
     persisted_fields = set(fake.hsets[0][1])
     assert persisted_fields == set(AgentPlanRecord.model_fields)
+    restored = store.load_plan(run_id=record.run_id, plan_hash=record.plan_hash)
+    assert restored.record_version == 6 and restored.resolved_destination == "example.py"
 
 
 def test_redis_store_writes_hash_and_ttl():

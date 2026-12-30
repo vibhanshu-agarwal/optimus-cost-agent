@@ -561,7 +561,7 @@ class AcpPromptTurn:
     # Plan 12.17 Task 4: an indexed Chat or Agent turn's dependency evidence, and the binding the host holds for its permission call:
     # (final context digest, receipt id, plan hash, record version, run id, session id). The client's response never chooses it.
     dependencies: Any = None
-    permission_binding: tuple[str | None, str | None, str | None, int | None, str, str | None] | None = None
+    permission_binding: tuple[str | None, str | None, str | None, int | None, str, str | None, str | None] | None = None
     # Codex CP3 ruling R4: the turn's request binder for the trusted planning/answer route, captured
     # before any await. None while no route policy is configured (registry enforcement inactive).
     route_binder: TurnRouteBinder | None = None
@@ -2929,6 +2929,7 @@ class AcpDuplexAdapter:
                             plan_hash=binding[2] or "",
                             record_version=binding[3],
                             dependency_receipt_id=binding[1],
+                            destination_id=binding[6],
                         ),
                     }
                 )
@@ -4314,6 +4315,7 @@ class AcpDuplexAdapter:
             result.record_version,
             result.run_id,
             result.session_id,
+            result.destination_id,
         )
         params = build_request_permission_params(
             session_id=turn.session_id,

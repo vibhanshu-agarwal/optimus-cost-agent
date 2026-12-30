@@ -43,6 +43,7 @@ class AgentGoldenTaskHarness(GoldenTaskHarness):
                 plan_hash=plan_result.plan_hash,
                 record_version=plan_result.record_version,
                 dependency_receipt_id=plan_result.dependency_receipt_id,
+                destination_id=plan_result.destination_id,
             )
             context_digest = plan_result.context_digest
         else:

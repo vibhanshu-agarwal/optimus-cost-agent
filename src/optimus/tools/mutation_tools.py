@@ -75,6 +75,19 @@ class WriteSourceChanged(MutationForbidden):
     no_effect = True
 
 
+class WriteDestinationChanged(MutationForbidden):
+    """The approved destination changed before the mutation opened a file (#906)."""
+
+
+def assert_write_destination(named: Path, resolved: Path, expected: Path | None) -> None:
+    """Check the destination the guard considered and the current resolution of the requested path."""
+    if expected is None:
+        return
+    current = resolve_target(named)
+    if current is None or current.as_posix() != expected.as_posix() or resolved.as_posix() != expected.as_posix():
+        raise WriteDestinationChanged("the file path no longer leads to the approved destination")
+
+
 ABSENT = "absent"  # the state of a path that names nothing, beside a file's SHA-256 (#258)
 
 
@@ -113,6 +126,8 @@ def write_file(
     target_unresolved: bool = False,
     newline: str | None = "",
     expected_sha256: str | None = None,
+    expected_destination: Path | None = None,
+    named: Path | None = None,
 ) -> None:
     """Write exactly `content` after the mutation gate and the guard allow it. The two optional fields carry a model's
     requested path and an unresolvable target to the guard (Plan 12.2 W); without them the check is exactly as before.
@@ -120,13 +135,14 @@ def write_file(
     ``newline`` defaults to ``""``: no platform newline translation, for every caller (#410). ``expected_sha256`` is
     re-checked against the target's bytes after the guard allows the write and immediately before it: a mismatch
     raises ``WriteSourceChanged`` (#407); it is checked again just before the file is replaced (#691). Neither excludes a
-    concurrent external writer."""
+    concurrent external writer. If supplied, ``expected_destination`` is checked after the guard and before the file is opened."""
     if newline not in (None, "", "\n", "\r", "\r\n"):  # what `write_text` accepted
         raise ValueError(f"illegal newline value: {newline!r}")
     _authorize_file_mutation(
         path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved
     )
     real = _resolved_now(Path(path))
+    assert_write_destination(named or Path(path), real, expected_destination)
 
     def base_unchanged() -> None:
         try:
@@ -157,6 +173,7 @@ def write_file_keeping_line_endings(
     workspace_root: Path | None = None,
     expected_state: str | None = None,
     named: Path | None = None,
+    expected_destination: Path | None = None,
 ) -> None:
     """An Agent WRITE (#410): only after the gate and the guard allow it is the target read, as bytes; the body then
     takes the file's line endings, final newline and BOM. A mixed-ending file is refused, unchanged.
@@ -167,12 +184,14 @@ def write_file_keeping_line_endings(
 
     ``expected_state`` (#258) is the approved SHA-256 or ``ABSENT``: another state, a file at a path planned as new included, raises
     ``WriteSourceChanged`` before anything is created and again just before the file is replaced. ``named`` is the path as the
-    plan names it, before links are followed: with ``ABSENT`` it must name nothing either."""
+    plan names it, before links are followed: with ``ABSENT`` it must name nothing either. If supplied, ``expected_destination``
+    is checked after the guard and before the file is opened."""
     _authorize_file_mutation(
         path, context=context, guard=guard, requested_relative_path=requested_relative_path, target_unresolved=target_unresolved
     )
     real = _resolved_now(Path(path))
     target = Path(path)
+    assert_write_destination(named or target, real, expected_destination)
 
     def as_approved() -> None:
         if expected_state is not None and not in_state(target, expected_state):
