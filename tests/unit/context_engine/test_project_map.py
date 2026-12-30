@@ -1951,11 +1951,24 @@ def test_reading_a_java_file_keeps_none_of_its_text() -> None:
         tracemalloc.stop()
 
 
+_USUAL_TURN = sys.getswitchinterval()
+
+
+def _as_before(*, collecting: bool = True) -> bool:
+    """Whether threads take their usual turns again and Python collects cycles by itself again. After a lookup a thread sees to it."""
+    end = time.perf_counter() + 30
+    while time.perf_counter() < end:
+        if sys.getswitchinterval() == _USUAL_TURN and gc.isenabled() is collecting:
+            return True
+        time.sleep(0.002)
+    return False
+
+
 def test_threads_take_short_turns_while_the_map_reads_and_then_as_before(shop: tuple[Folder, ProjectMap]) -> None:
     """A file call waits a whole turn beside a busy thread, 15 ms on Windows, and one file takes some forty of them."""
     folder, project = shop
-    usual, seen, looked = sys.getswitchinterval(), [], []
-    assert usual > 0.001  # the scan that has already ended put it back
+    seen, looked = [], []
+    assert _USUAL_TURN > 0.001 and _as_before()  # the scan that has already ended put it back
 
     def watch(path: str) -> None:
         seen.append(sys.getswitchinterval())
@@ -1967,7 +1980,7 @@ def test_threads_take_short_turns_while_the_map_reads_and_then_as_before(shop: t
     folder.slow = watch
     project.lookup("src/shop/cart.py")
     assert len(seen) > 2 and max(seen) < 0.001
-    assert project.wait(30) and sys.getswitchinterval() == usual
+    assert project.wait(30) and _as_before()
     seen.clear()
     looked.clear()
     other = ProjectMap(folder, limits=PATIENT)
@@ -1975,13 +1988,13 @@ def test_threads_take_short_turns_while_the_map_reads_and_then_as_before(shop: t
     assert other.wait(30)
     other.close()
     assert len(seen) > 2 and max(seen) < 0.001 and looked[0] < 0.001
-    assert project.wait(30) and sys.getswitchinterval() == usual
+    assert project.wait(30) and _as_before()
 
 
 @pytest.fixture
 def collecting() -> Iterator[None]:
     """Whatever a test leaves behind, the next one has Python collect cycles by itself."""
-    assert gc.isenabled()
+    assert _as_before()
     yield
     gc.enable()
 
@@ -1998,7 +2011,7 @@ def test_no_collection_starts_by_itself_from_a_lookups_first_step_to_its_last(
     folder.slow = lambda path: seen.update({path: gc.isenabled()})
     assert project.lookup("src/shop/cart.py").state == "ready"
     assert len(seen) > 2 and "page" in seen and not any(seen.values())
-    assert gc.isenabled()
+    assert _as_before()
 
 
 @pytest.mark.usefixtures("collecting")
@@ -2041,17 +2054,236 @@ def test_the_collection_comes_back_with_the_last_of_the_lookups_that_overlap(sho
                 for one in go:
                     one.set()
             assert last.result(30).state == "ready"
-        assert gc.isenabled()
+        assert _as_before()
 
 
-def test_the_collection_comes_back_while_turns_are_still_short(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Once they have their usual length again, any further step may cost the lookup one, which is 5 ms or more."""
+@pytest.mark.usefixtures("collecting")
+def test_a_lookup_returns_with_both_held_and_they_come_back_a_moment_later(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Set back within the lookup, a collection that was put off begins inside it, and each further step may cost it a whole turn."""
     _folder, project = shop
-    usual, turns = sys.getswitchinterval(), []
-    calls = SimpleNamespace(isenabled=lambda: True, disable=lambda: None, enable=lambda: turns.append(sys.getswitchinterval()))
-    monkeypatch.setattr(project_map, "gc", calls)
-    assert project.lookup("src/shop/cart.py").state == "ready"
-    assert len(turns) == 1 and turns[0] < usual == sys.getswitchinterval()
+    monkeypatch.setattr(project_map, "_GRACE", 0.5)
+    asked: list[float] = []
+
+    def cancelled() -> bool:
+        asked.append(time.perf_counter())
+        return False
+
+    assert project.lookup("src/shop/cart.py", cancelled=cancelled).state == "ready"
+    held = not gc.isenabled() and sys.getswitchinterval() < 0.001
+    assert held or time.perf_counter() - asked[-1] > 0.5  # a computer so busy that the moment has passed shows nothing
+    assert _as_before() and time.perf_counter() - asked[-1] > 0.45
+
+
+@pytest.mark.usefixtures("collecting")
+def test_the_moment_is_counted_from_the_last_lookup_and_once_for_all_of_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended, waited = [0.0], []
+
+    def enable() -> None:
+        waited.append(time.perf_counter() - ended[0])
+        gc.enable()
+
+    monkeypatch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=gc.disable, enable=enable))
+    monkeypatch.setattr(project_map, "_GRACE", 0.4)
+    quiet, begun = project_map._Quiet(), time.perf_counter()
+    for pause in (0.25, *[0.0] * 50):
+        with quiet:
+            ended[0] = time.perf_counter()
+        time.sleep(pause)
+    assert _as_before() and min(waited) > 0.35
+    assert time.perf_counter() - begun < 10  # and not once for each
+
+
+def test_the_waiting_thread_begins_with_the_first_lookup_and_ends_with_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[threading.Thread] = []
+
+    class Thread(threading.Thread):
+        def start(self) -> None:
+            made.append(self)
+            super().start()
+
+    monkeypatch.setattr(project_map, "threading", SimpleNamespace(**{**vars(threading), "Thread": Thread}))
+    quiet = project_map._Quiet()
+    with quiet.scan():
+        assert not made
+    for _ in range(3):
+        with quiet:
+            pass
+    assert len(made) == 1 and made[0].daemon and _as_before()
+
+
+@pytest.mark.usefixtures("collecting")
+def test_the_last_lookup_sets_both_back_itself_when_no_thread_is_to_be_had(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refused(**_kw: object) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(project_map, "threading", SimpleNamespace(**{**vars(threading), "Thread": refused}))
+    quiet = project_map._Quiet()
+    with quiet, quiet:
+        assert not gc.isenabled()
+    assert gc.isenabled() and sys.getswitchinterval() == _USUAL_TURN
+    assert [record.getMessage() for record in caplog.records][:1] == ["project map: no thread to end a lookup's quiet: RuntimeError"]
+
+
+@pytest.mark.usefixtures("collecting")
+def test_a_lookup_that_cannot_be_kept_quiet_fails_and_holds_nothing_for_good(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refused() -> None:
+        raise MemoryError
+
+    quiet = project_map._Quiet()
+    with monkeypatch.context() as patch:
+        patch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=refused, enable=gc.enable))
+        with pytest.raises(MemoryError), quiet:
+            pytest.fail("it began")
+    assert "project map: setting a lookup's quiet failed and is tried again: MemoryError" in caplog.messages
+    with quiet:
+        assert not gc.isenabled()
+    assert _as_before()
+
+
+@pytest.mark.usefixtures("collecting")
+def test_a_waiting_thread_that_fails_sets_both_back_and_says_so(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    class Condition(threading.Condition):
+        def wait(self, timeout: float | None = None) -> bool:
+            raise MemoryError
+
+    monkeypatch.setattr(project_map, "threading", SimpleNamespace(**{**vars(threading), "Condition": Condition}))
+    with project_map._Quiet():
+        pass
+    assert _as_before()
+    assert "project map: the thread that ends a lookup's quiet has failed: MemoryError" in caplog.messages
+
+
+def _one(quiet: Any, held: Callable[[], bool]) -> None:
+    with quiet:
+        assert held()
+
+
+def _two_that_overlap(quiet: Any, held: Callable[[], bool]) -> None:
+    quiet.__enter__()
+    quiet.__enter__()
+    quiet.__exit__()
+    time.sleep(0.02)
+    assert held()
+    quiet.__exit__()
+
+
+def _one_that_follows_and_goes_on(quiet: Any, held: Callable[[], bool]) -> None:
+    with quiet:
+        pass
+    with quiet:
+        time.sleep(0.02)
+        assert held()
+
+
+def _one_beside_a_scan(quiet: Any, held: Callable[[], bool]) -> None:
+    with quiet.scan():
+        with quiet:
+            assert held()
+        end = time.perf_counter() + 30
+        while not gc.isenabled() and time.perf_counter() < end:
+            time.sleep(0.002)
+        time.sleep(0.02)
+        assert gc.isenabled() and sys.getswitchinterval() < 0.001
+
+
+def _one_that_outlasts_a_scan(quiet: Any, held: Callable[[], bool]) -> None:
+    with quiet:
+        with quiet.scan():
+            pass
+        assert held()
+
+
+def _one_with_the_collection_off_before(quiet: Any, held: Callable[[], bool]) -> None:
+    gc.disable()
+    with quiet:
+        assert held()
+    assert _as_before(collecting=False)
+    gc.enable()
+
+
+@pytest.mark.usefixtures("collecting")
+@pytest.mark.parametrize(
+    "course",
+    [
+        _one,
+        _two_that_overlap,
+        _one_that_follows_and_goes_on,
+        _one_beside_a_scan,
+        _one_that_outlasts_a_scan,
+        _one_with_the_collection_off_before,
+    ],
+)
+def test_any_one_call_may_fail_and_both_are_held_and_come_back(course: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every call to `gc`, `sys` and `Thread` and every wait fails once, before and after its effect, wherever the course makes it."""
+    calls, fails, failed = 0, (0, False), []
+
+    def may_fail(name: str, does: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            mine = calls == fails[0]
+            if mine:
+                failed.append(name)
+            if mine and not fails[1]:
+                raise MemoryError
+            got = does(*args, **kwargs)
+            if mine:
+                raise MemoryError
+            return got
+
+        return call
+
+    made: list[threading.Thread] = []
+
+    class Thread(threading.Thread):
+        def start(self) -> None:
+            made.append(self)
+            may_fail("start", super().start)()
+
+    class Condition(threading.Condition):
+        def wait(self, timeout: float | None = None) -> bool:
+            return may_fail("wait", super().wait)(timeout)
+
+    def failing(module: ModuleType, *names: str) -> SimpleNamespace:
+        return SimpleNamespace(**{**vars(module), **{name: may_fail(name, getattr(module, name)) for name in names}})
+
+    monkeypatch.setattr(project_map, "gc", failing(gc, "isenabled", "enable", "disable"))
+    monkeypatch.setattr(project_map, "sys", failing(sys, "getswitchinterval", "setswitchinterval"))
+    threads = {**vars(threading), "Thread": may_fail("Thread", Thread), "Condition": Condition}
+    monkeypatch.setattr(project_map, "threading", SimpleNamespace(**threads))
+    monkeypatch.setattr(project_map, "_GRACE", 0.001)
+
+    def held() -> bool:
+        return not gc.isenabled() and sys.getswitchinterval() < 0.001
+
+    seen = set()
+    for number in range(1, 60):
+        before = len(failed)
+        for after in (False, True):
+            calls, fails = 0, (number, after)
+            made.clear()
+            quiet = project_map._Quiet()
+            course(quiet, held)
+            assert _as_before(), (number, after, failed[-1:])
+            _one(quiet, held)
+            assert _as_before(), (number, after, failed[-1:])
+            with quiet._changed:
+                waiter, state = quiet._waiter, (quiet._scans, quiet._lookups, quiet._owed, quiet._turn, quiet._off)
+            assert state == (0, 0, False, None, False), (number, after, failed[-1:])
+            for thread in made:
+                if thread is not waiter and thread.ident is not None:
+                    thread.join(30)
+                    assert not thread.is_alive(), (number, after, failed[-1:])
+        seen.update(failed)
+        if len(failed) == before:
+            break
+    assert seen == {"isenabled", "enable", "disable", "getswitchinterval", "setswitchinterval", "Thread", "start", "wait"}
 
 
 @pytest.mark.usefixtures("collecting")
@@ -2075,7 +2307,7 @@ def test_a_lookup_leaves_the_collection_as_it_was(shop: tuple[Folder, ProjectMap
     else:
         assert project.lookup("src/shop/cart.py", cancelled=cancelled).state == ("ready" if ends == "with a page" else "cancelled")
     assert during and not any(during)
-    assert gc.isenabled() is was_on
+    assert _as_before(collecting=was_on)
 
 
 @pytest.mark.usefixtures("collecting")
@@ -2107,7 +2339,7 @@ def test_the_collection_stays_back_while_a_lookup_runs_on_that_nobody_waits_for(
         finally:
             go.set()
     assert still and page.state == "ready"
-    assert gc.isenabled()
+    assert _as_before()
 
 
 def test_a_lookups_first_read_ends_before_the_others_start(shop: tuple[Folder, ProjectMap]) -> None:

@@ -49,6 +49,30 @@
       "evidence_tier": "unit"
     },
     {
+      "key": "context_engine.project_map:_Quiet.__enter__:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence and an exception's type name; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_the_last_lookup_sets_both_back_itself_when_no_thread_is_to_be_had",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:_Quiet._settle:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence and an exception's type name; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_lookup_that_cannot_be_kept_quiet_fails_and_holds_nothing_for_good",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:_Quiet._wait:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence and an exception's type name; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_waiting_thread_that_fails_sets_both_back_and_says_so",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.tools.regular_file:read_regular_file_bytes:file_open",
       "policy": "safe-by-construction",
       "rationale": "Opens an already selected workspace file read-only and returns its bytes for functional planning reads and hash verification; this site does not persist or export diagnostic bodies.",

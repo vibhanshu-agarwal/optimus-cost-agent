@@ -51,7 +51,7 @@ from tools.plan12_memory.m7_map_workspace import SavedFolder
 from tools.plan12_memory.m7_search import Held, Prepared, Profile, prepare
 from tools.tracked_repository_files import tracked_repository_files
 
-PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation_v3.md"
+PLAN: Final = "2026-12-28-plan-12-23-memory-m7-project-map-implementation_v4.md"
 SEALED: Final = "cp1"
 REPOSITORIES: Final = ("optimus", "hadoop")
 WANTED: Final = 40  # sealed questions in each project

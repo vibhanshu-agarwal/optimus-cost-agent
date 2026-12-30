@@ -22,6 +22,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -394,56 +395,112 @@ def _records(files: Mapping[str, _File]) -> _Records:
     return _Records(ids, owner, states, {path: tuple(some) for path, some in replaced.items()})
 
 
-class _ShortTurns:
-    """Entered by a scan or a lookup, from any thread: until the last one leaves, Python threads hand over to each other sooner. A file call
-    gives up its turn, and beside a busy thread it waits 5 ms for the next, which Windows makes 15: 325 ms a file, where 3 are enough."""
+_GRACE: Final = 0.02  # seconds from the last lookup's end until its quiet ends
+
+
+class _Quiet:
+    """What scans and lookups ask of the whole process, from any thread.
+
+    While either runs, Python threads hand over to each other sooner. A file call gives up its turn, and beside a busy thread it waits
+    5 ms for the next, which Windows makes 15: 325 ms a file, where 3 are enough. While a lookup runs, Python also starts no collection
+    of cycles by itself. One stops every thread, for up to 150 ms with a large map in memory, and a lookup keeps 50 ms for its page.
+
+    A lookup that ends sets nothing back: what was put off could then begin inside it. A waiting thread does it a moment later. Both
+    settings follow from who runs, and every step sets them anew, so one that failed leaves nothing wrong behind. The waiting thread is
+    not in a forked process, which must not use a map that it inherits."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._held = 0
-        self._usual = 0.0
+        self._changed = threading.Condition(threading.Lock())
+        self._scans = self._lookups = self._ends = 0
+        self._owed = False  # a lookup has ended, and the waiting thread is still to end its quiet
+        self._turn: float | None = None  # the usual one, while turns are short
+        self._off = False  # this has switched the collection off
+        self._waiter: threading.Thread | None = None
 
-    def __enter__(self) -> None:
-        with self._lock:
-            if self._held == 0:
-                self._usual = sys.getswitchinterval()
-                sys.setswitchinterval(min(self._usual, 0.0001))
-            self._held += 1
-
-    def __exit__(self, *_: object) -> None:
-        with self._lock:
-            self._held -= 1
-            if self._held == 0:
-                sys.setswitchinterval(self._usual)
-
-
-_SHORT_TURNS: Final = _ShortTurns()
-
-
-class _NoCollection:
-    """Entered by a lookup, from any thread: until the last one leaves, Python starts no collection of cycles by itself. One stops every
-    thread, for up to 150 ms with a large map in memory, and a lookup keeps 50 ms for its page."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._held = 0
-        self._usual = False
-
-    def __enter__(self) -> None:
-        with self._lock:
-            if self._held == 0:
-                self._usual = gc.isenabled()
+    def _set(self) -> None:
+        asked = self._lookups or self._owed
+        if asked or self._scans:
+            if self._turn is None:
+                self._turn = sys.getswitchinterval()
+            sys.setswitchinterval(min(self._turn, 0.0001))
+        elif self._turn is not None:
+            sys.setswitchinterval(self._turn)
+            self._turn = None
+        if asked:
+            if gc.isenabled():
+                self._off = True
                 gc.disable()
-            self._held += 1
+        elif self._off:
+            gc.enable()
+            self._off = False
+
+    def _settle(self) -> None:
+        try:
+            self._set()
+        except (RuntimeError, MemoryError) as exc:
+            _LOG.warning("project map: setting a lookup's quiet failed and is tried again: %s", type(exc).__name__)
+            self._set()
+
+    @contextmanager
+    def scan(self) -> Iterator[None]:
+        with self._changed:
+            self._scans += 1
+        try:
+            with self._changed:
+                self._settle()
+            yield
+        finally:
+            with self._changed:
+                self._scans -= 1
+                self._settle()
+
+    def __enter__(self) -> None:
+        with self._changed:
+            self._lookups += 1
+            try:
+                self._settle()
+            except RuntimeError, MemoryError:
+                self._lookups -= 1
+                raise
+            if self._waiter is None:
+                try:
+                    self._waiter = threading.Thread(target=self._wait, name="project-map-quiet", daemon=True)
+                    self._waiter.start()
+                except (RuntimeError, MemoryError) as exc:  # the last lookup ends it itself
+                    _LOG.warning("project map: no thread to end a lookup's quiet: %s", type(exc).__name__)
+                    self._waiter = None
 
     def __exit__(self, *_: object) -> None:
-        with self._lock:
-            self._held -= 1
-            if self._held == 0 and self._usual:
-                gc.enable()
+        with self._changed:
+            self._lookups -= 1
+            self._ends += 1
+            self._owed = self._waiter is not None
+            if self._owed:
+                self._changed.notify()
+            else:
+                self._settle()
+
+    def _wait(self) -> None:
+        with self._changed:
+            if self._waiter is not threading.current_thread():  # it runs, but starting it failed
+                return
+        try:
+            with self._changed:
+                while True:
+                    ends = self._ends
+                    self._changed.wait(_GRACE if self._owed else None)
+                    if self._owed and ends == self._ends:
+                        self._owed = False
+                        self._settle()
+        except (RuntimeError, MemoryError) as exc:  # the next lookup starts another
+            _LOG.warning("project map: the thread that ends a lookup's quiet has failed: %s", type(exc).__name__)
+        finally:
+            with self._changed:
+                self._waiter, self._owed = None, False
+                self._settle()
 
 
-_NO_COLLECTION: Final = _NoCollection()
+_QUIET: Final = _Quiet()
 
 
 class ProjectMap:
@@ -507,7 +564,7 @@ class ProjectMap:
                     return
                 self._wanted = False
             try:
-                with _SHORT_TURNS:
+                with _QUIET.scan():
                     self._scan()
             except _Stopped:
                 pass
@@ -758,8 +815,7 @@ class ProjectMap:
     # --- a page
 
     def lookup(self, target: str, *, cancelled: Callable[[], bool] = lambda: False) -> Page:
-        # In this order: once turns have their usual length again, any further step may cost one.
-        with _SHORT_TURNS, _NO_COLLECTION:
+        with _QUIET:
             return self._lookup(target, cancelled)
 
     def _lookup(self, target: str, cancelled: Callable[[], bool]) -> Page:

@@ -1,4 +1,4 @@
-# ADR-071: Plan 12.23 v3 allows one second attempt at the project map's Hadoop timing, and one correction after its first trial
+# ADR-071: Plan 12.23 v4 allows one second attempt at the project map's Hadoop timing, and one correction after its first trial
 
 **Status.** Accepted-with-open-items. Effective as a repository record on operator-approved merge.
 
@@ -37,7 +37,19 @@ Claude then measured the same lookups on Hadoop beside a second parsing thread. 
 
 The trial kept no record of collections, so it is not proven that its own slow lookup was one.
 
-Both rows end the clock before the hold-back is undone. The first version Claude built, on 2026-12-30, undid it inside the clock and too late: 3 of 900 lookups went over 250 ms, and 0 of 900 without it. Claude changed the order of the two closing steps before any trial. The ten slowest lookups, 750 times each way while the operator used the computer, then gave 1 over 250 ms (258 ms) with the hold-back and 8 (slowest 438 ms) without. So a trial can still miss.
+Both rows end the clock before the hold-back is undone. The correction of v3, built on 2026-12-30 (code `25ca878`), undid it as the last step of the lookup, inside the clock. There a collection that had been put off could still start: 3 of 2,400 lookups on all 100 targets went over 250 ms (272, 279 and 295 ms). No trial of that code ran.
+
+An earlier draft of this record compared 750 lookups with the hold-back and 750 without. Claude withdraws both figures. The two ways had taken turns lookup by lookup, so one did collections that the other had put off.
+
+Claude then measured prototypes that undo the hold-back on another thread, after the lookup has returned. In blocks of their own, while the operator used the computer, these are sizing checks too:
+
+| Undone by a waiting thread, 20 ms after the last lookup | Lookups | Over 250 ms | Slowest |
+|---|---|---|---|
+| The ten slowest targets, without a pause | 500 | 0 | 225 ms |
+| All 100 targets, with pauses of 0 to 60 ms | 1,000 | 0 | 222 ms |
+| The ten slowest targets, during four map updates | 115 | 0 | 229 ms |
+
+The pause of a collection does not go away; it mostly comes after the answer. In the first row 277 of 500 lookups ran out of time for checking all their rows, in the second 50 of 1,000. Why is not established. The form that was built after these runs is not timed in them. So a trial can still miss.
 
 ## Operator selections
 
@@ -65,11 +77,27 @@ After the first trial had stopped the attempt:
 
 - To “Allow the look-up fix and two new trials, under version 3 of the plan?”, offered with “Allow the fix” and “Stop here”: “We need the fix but the computer would be busy during this time. A quiet period will not be possible until the end of the day” (2026-12-30T02:17:49Z)
 
-Claude read this as “Allow the fix”, with the runs that need a quiet computer held until the end of the operator's day, and told the operator so. Claude's message with the question named v3 by its SHA-256, the code change, its reviews, two new trials, the full Windows test run, the final timing and the temporary test database as covered. It also said:
+Claude read this as “Allow the fix” for v3, with the runs that need a quiet computer held until the end of the operator's day, and told the operator so. Claude's message with the question named v3 by its SHA-256, the code change, its reviews, two new trials, the full Windows test run, the final timing and the temporary test database as covered. It also said:
 
 > **If a new trial or the final timing misses, breaks off or is invalid, checkpoint 1 ends without a pass.** I won't ask for another fix.
 >
 > **Not covered:** opening the 80 questions, pushing, or a PR. I'll ask about those separately.
+
+After the studies had shown that v3's correction was not enough:
+
+- To “Do you approve version 4 of the plan?”, offered with “Approve version 4” and “Stop here”: “Approve version 4” (2026-12-30T05:29:53Z)
+
+Claude's message with the question said, among other things:
+
+> 1. **The fix:** Python's memory clean-up is switched back on by a separate thread, 20 ms after the last look-up ends, so it no longer falls inside a look-up. The pause itself doesn't go away; it mostly comes after the answer.
+> 2. **A long check before the first trial:** all 30,000 look-ups, plus those during ten map updates, must stay at or under 250 ms. It takes a bit over an hour, and you can keep working meanwhile.
+
+It then said what the approval covers:
+
+> - **Today:** filing version 4 locally, building the fix, both reviews and the long check.
+> - **At the end of your day, on your word:** two trials, the full Windows test run, the live test with its temporary database, the practice run and the final timing. That's about 4 hours, plus up to 1½ if the long check has to be repeated on a quiet computer.
+>
+> **It doesn't cover** opening the 80 questions, pushing or a PR. As before, if a trial or the final timing misses, checkpoint 1 ends without a pass. If the long check fails for good, no trial starts and I come back to you.
 
 ## Options and trade-offs
 
@@ -91,16 +119,24 @@ After the first trial (recommended by Claude and Codex, who also agreed the text
 | Raise the limit | No work. It moves the goal after a miss. Offered as not recommended. Passed over. |
 | Stop here | No further work. Nobody learns whether the map helps. Offered as not recommended. Passed over. |
 
+After the studies of v3's correction (recommended by Claude and Codex, who also agreed the text of v4; Fable 5.2 agreed with the principle before its last form):
+
+| Option | Trade-off and disposition |
+|---|---|
+| Undo the hold-back on a waiting thread, and check 30,000 lookups before the first trial | Goes at the measured cause and shows problems before a trial counts. More work, and only about 20 ms to spare. Recommended. Selected. |
+| Trials of v3's correction as it is | No further building. By the studies a trial would more likely miss, and that ends checkpoint 1. Offered as not recommended. Passed over. |
+| Stop here | No further work. Checkpoint 1 ends without a pass. Offered as an alternative. Passed over. |
+
 ## Decision and authority
 
-1. Plan 12.23 v3, SHA-256 `d6911e8ea690a1286b0104cc71a1612caf0b938e8f887b66bbecdbbc319ba7b9`, replaces v2, SHA-256 `5abad7416096c83654d1a0520da3fb8ba6ebce6843fbec2bc4f12f7870c2964b`. v1 and v2 move unchanged to the archive. The marks, the pins, the workload, the timing tool, the scoring, the sealed questions and the implementer stay.
+1. Plan 12.23 v4, SHA-256 `87bf3acdc927fd2b6e45933033a198651dca28217c60597d7d419f8735608303`, replaces v3, SHA-256 `d6911e8ea690a1286b0104cc71a1612caf0b938e8f887b66bbecdbbc319ba7b9`, which replaced v2, SHA-256 `5abad7416096c83654d1a0520da3fb8ba6ebce6843fbec2bc4f12f7870c2964b`. v1, v2 and v3 move unchanged to the archive. The marks, the pins, the workload, the timing tool, the scoring, the sealed questions and the implementer stay.
 2. The listing of admitted names, `FilePolicy.names()`, gets faster. It must give the same results and read the same ignore files as before. The map is not its only caller: shipped features that list the project's files, such as the memory listing and the dependency commands, use it too. They get the same results, and share a table of at most 131,072 kept answers in the process, an estimated 36 MiB.
-3. While `ProjectMap.lookup()` runs, Python's automatic collection of cycles is held back in the whole process. Its limits and the rules for its checks and its page stay. Which rows are checked in time can change. Nothing else in the product changes for the timing.
-4. Two trial runs of the corrected code come first. Both must finish, meet every mark and show each of the 15 changes at or below 12.0 seconds at its latest time. A started trial that misses any of this, is invalid or does not finish ends checkpoint 1 as evidence only, without another correction. A trial never counts as the pass.
+3. While `ProjectMap.lookup()` runs, Python's automatic collection of cycles is held back in the whole process. A waiting thread undoes that, and the short thread turns of a lookup, no earlier than 20 ms after the last lookup has ended. Lookups that follow each other closely can put this off without end, so checkpoint 2 must limit that time before Chat or `/map` can use the map. A lookup's limits and the rules for its checks and its page stay. Which rows are checked in time can change. Nothing else in the product changes for the timing.
+4. Before the first new trial, 30,000 lookups and those during ten map updates must all stay at or under 250 ms, with no long collection inside one. If this check fails for good, no trial starts and the operator decides. Two trial runs of the corrected code follow. Both must finish, meet every mark and show each of the 15 changes at or below 12.0 seconds at its latest time. A started trial that misses any of this, is invalid or does not finish ends checkpoint 1 as evidence only, without another correction. A trial never counts as the pass.
 5. The final timing comes last, on reviewed and frozen code that passed the full Windows suite, the live test and the practice comparison. If it misses, is invalid or does not finish, checkpoint 1 ends as evidence only.
 6. The first miss and the stopped trial stay on record. Both are named to the operator with the question whether to open the sealed questions.
 
-The 12.0-second limit, the number of trials, the memory and load limits and the order of the runs are agent-selected values that the operator accepted with the plan. They are not operator requirements.
+The 12.0-second limit, the 20 ms, the size of the long check, the number of trials, the memory and load limits and the order of the runs are agent-selected values that the operator accepted with the plan. They are not operator requirements.
 
 The approval covers the local work named above. Pushing, opening or merging a PR, opening the sealed questions, checkpoint 2, other services, acpx, Zed and keyring actions, paid calls and turning the map on each require separate approval.
 
