@@ -178,7 +178,7 @@ After the studies of v3's correction (recommended by Claude and Codex, who also 
 | Trials of v3's correction as it is | No further building. The studies showed a real risk of a miss, and a miss ends checkpoint 1. Offered as not recommended. Passed over. |
 | Stop here | No further work. Checkpoint 1 ends without a pass. Offered as an alternative. Passed over. |
 
-After the failed long check (recommended by Claude, Fable 5.2 and Codex; the last two also checked the text of v5):
+After the failed long check (recommended by Claude, Fable 5.2 and Codex; Codex also checked the text of v5, Fable 5.2 a draft of it, and the filed text holds what Fable asked for):
 
 | Option | Trade-off and disposition |
 |---|---|
