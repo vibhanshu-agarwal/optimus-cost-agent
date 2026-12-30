@@ -16,6 +16,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -34,6 +35,10 @@ _RECORD_PREFIX: Final = f"{_PREFIX}:rec:"
 _COLD_SLOT: Final = f"{_PREFIX}:lease:cold"
 _WATCH_ATTEMPTS: Final = 3
 _CLEANUP_STEP: Final = 512
+_LEXICAL_COUNT_BATCH: Final = 16
+_LEXICAL_CANDIDATES: Final = 2_048
+_LEXICAL_LENGTH_PIVOT: Final = 64
+_LEXICAL_MAX_WORDS: Final = 16_384  # The wire terms field admits at most this many characters.
 _SEARCH_FIELDS: Final = (
     "path",
     "path_id",
@@ -465,23 +470,8 @@ class IndexStore:
             )
             return self._reply(reply, epoch, current, score_field="distance")
         if mode == "lexical":
-            terms = "|".join(mic.query_terms(body["terms"]))
-            command = (
-                "FT.SEARCH",
-                name,
-                f"{live} @terms:({terms})",
-                "SCORER",
-                "BM25STD",
-                "WITHSCORES",
-                "RETURN",
-                *returned,
-                "LIMIT",
-                "0",
-                str(k),
-                "DIALECT",
-                "2",
-            )
-            return self._reply(self._redis.execute_command(*command), epoch, current, with_scores=True)
+            reply = self._lexical_search(name, scope, epoch, live, mic.query_terms(body["terms"]), k, has_kinds=bool(kinds))
+            return self._reply(reply, epoch, current, with_scores=True)
         if mode == "symbol":
             symbol_id = hashlib.sha256(body["symbol"].encode("utf-8")).hexdigest()
             selector = f"{live} @symbol_id:{{{symbol_id}}}"
@@ -489,6 +479,169 @@ class IndexStore:
             selector = f"{live} @path_id:{{{body['path_id']}}}"
         reply = self._redis.execute_command("FT.SEARCH", name, selector, "RETURN", *returned, "LIMIT", "0", str(k), "DIALECT", "2")
         return self._reply(reply, epoch, current)
+
+    def _lexical_options(self) -> tuple[str, ...]:
+        # Redis can return partial results when its query timeout is shorter than our remaining request time.
+        # Round up before sending the command and recheck the enclosing deadline on receipt.
+        timeout_ms = math.ceil((self._request.deadline - time.monotonic()) * 1_000)
+        if timeout_ms <= 0:
+            raise mic.IndexRequestError("INDEX_TIMEOUT", 503)
+        return "DIALECT", "2", "TIMEOUT", str(timeout_ms)
+
+    def _lexical_weights(self, name: str, scope: str, epoch: int, live: str, terms: list[str]) -> dict[str, float]:
+        unique = sorted(set(terms))
+        if len(unique) == 1:
+            return {unique[0]: 1.0}
+
+        # Count only the documents searchable in this request. The built-in BM25 statistics also include other views.
+        selectors = [live, *(f"{live} @terms:({term})" for term in unique)]
+        counts: list[int] = []
+        for start in range(0, len(selectors), _LEXICAL_COUNT_BATCH):
+            options = self._lexical_options()
+            with self._redis.pipeline(transaction=False) as pipe:
+                for selector in selectors[start : start + _LEXICAL_COUNT_BATCH]:
+                    pipe.execute_command("FT.SEARCH", name, selector, "LIMIT", "0", "0", *options)
+                replies = pipe.execute()
+            self._on_time()
+            counts.extend(reply[0] for reply in replies)
+
+        population, *frequencies = counts
+        if max(frequencies) > population:
+            # A prune or drop can overtake separate counts. Preserve the stale-view refusal before using the counts.
+            self._still_readable(scope, {"epoch": epoch})
+            raise mic.IndexRequestError("INDEX_STORAGE_ERROR", 503)
+        present = {term: count for term, count in zip(unique, frequencies, strict=True) if count}
+        if len(present) == 1:
+            return {next(iter(present)): 1.0}
+        return {term: math.log1p((population - count + 0.5) / (count + 0.5)) for term, count in present.items()}
+
+    def _lexical_search(self, name: str, scope: str, epoch: int, live: str, terms: list[str], k: int, *, has_kinds: bool) -> list[Any]:
+        if self._request.deadline is None:
+            self._request.deadline = time.monotonic() + mic.DEADLINE_SECONDS
+        weights = self._lexical_weights(name, scope, epoch, live, terms)
+        if not weights:
+            return [0]
+
+        matches = f"@terms:({'|'.join(weights)})"
+        if len(weights) == 1:
+            # Match the term and tags at zero weight. The two numeric epoch filters supply constant
+            # contributions, so native length and position normalization rank every match without corpus IDF.
+            filters = " ".join(
+                f"({clause})=>{{$weight:0;}}" if clause.startswith(("@scope:", "@kind:")) else clause for clause in live.split()
+            )
+            reply = self._redis.execute_command(
+                "FT.SEARCH",
+                name,
+                f"{filters} ({matches})=>{{$weight:0;}}",
+                "SCORER",
+                "TFIDF.DOCNORM",
+                "WITHSCORES",
+                "RETURN",
+                str(len(_SEARCH_FIELDS)),
+                *_SEARCH_FIELDS,
+                "LIMIT",
+                "0",
+                str(k),
+                *self._lexical_options(),
+            )
+            self._on_time()
+            return reply
+
+        # DISMAX sums required clauses and takes the strongest arm of each union. A zero-weight scope arm
+        # allows each record to match any one term while earning all its scoped weights.
+        scope_arm = f"(@scope:{{{scope}}})=>{{$weight:0;}}"
+        clauses = " ".join(f"((@terms:({term}))=>{{$weight:{weight:.10f};}}|{scope_arm})" for term, weight in weights.items())
+        selector = f"{live} ({matches})=>{{$weight:0;}} {clauses}"
+        found = self._redis.execute_command(
+            "FT.SEARCH",
+            name,
+            selector,
+            "SCORER",
+            "DISMAX",
+            "NOCONTENT",
+            "WITHSCORES",
+            "LIMIT",
+            "0",
+            str(_LEXICAL_CANDIDATES),
+            *self._lexical_options(),
+        )
+        self._on_time()
+        candidates = dict(zip(found[1::2], found[2::2], strict=True))
+        if not candidates:
+            return [0]
+
+        lengths = self._lexical_lengths(name, scope, epoch, candidates)
+        # The visibility filters each contribute one constant DISMAX point. Keep the fixed length pivot
+        # for BM25-style normalization of the bounded weighted match set.
+        filter_score = 3 + has_kinds
+        scored = []
+        for key, score in candidates.items():
+            normalized = (float(score) - filter_score) * 2.2 / (1.3 + 0.9 * lengths[key] / _LEXICAL_LENGTH_PIVOT)
+            scored.append((-normalized, key))
+        top = sorted(scored)[:k]
+
+        # Fetch only the requested wire fields for the selected records, and restore the local rank after Redis's lookup.
+        keys = [key for _, key in top]
+        reply = self._redis.execute_command(
+            "FT.SEARCH",
+            name,
+            live,
+            "INKEYS",
+            str(len(keys)),
+            *keys,
+            "RETURN",
+            str(len(_SEARCH_FIELDS)),
+            *_SEARCH_FIELDS,
+            "LIMIT",
+            "0",
+            str(len(keys)),
+            *self._lexical_options(),
+        )
+        self._on_time()
+        fields = dict(zip(reply[1::2], reply[2::2], strict=True))
+        ranked: list[Any] = [len(fields)]
+        for negative_score, key in top:
+            if key in fields:
+                ranked.extend((key, str(-negative_score), fields[key]))
+        return ranked
+
+    def _lexical_lengths(self, name: str, scope: str, epoch: int, candidates: dict[bytes, bytes]) -> dict[bytes, int]:
+        # The keys came exclusively from the scoped lexical search. A single numeric match contributes one
+        # score point, which TFIDF.DOCNORM divides by the document's indexed length without consulting IDF.
+        reply = self._redis.execute_command(
+            "FT.SEARCH",
+            name,
+            "@epoch_added:[-inf +inf]",
+            "INKEYS",
+            str(len(candidates)),
+            *candidates,
+            "SCORER",
+            "TFIDF.DOCNORM",
+            "NOCONTENT",
+            "WITHSCORES",
+            "LIMIT",
+            "0",
+            str(len(candidates)),
+            *self._lexical_options(),
+        )
+        self._on_time()
+        lengths: dict[bytes, int] = {}
+        if len(reply) == 1 + 2 * len(candidates) and reply[0] == len(candidates):
+            for key, score in zip(reply[1::2], reply[2::2], strict=True):
+                try:
+                    reciprocal = float(score)
+                except TypeError, ValueError:
+                    break
+                if not 1 / _LEXICAL_MAX_WORDS <= reciprocal <= 1:
+                    break
+                length = round(1 / reciprocal)
+                if not math.isclose(reciprocal * length, 1.0, rel_tol=1e-12):
+                    break
+                lengths[key] = length
+        if lengths.keys() != candidates.keys():
+            self._still_readable(scope, {"epoch": epoch})
+            raise mic.IndexRequestError("INDEX_STORAGE_ERROR", 503)
+        return lengths
 
     @staticmethod
     def _reply(

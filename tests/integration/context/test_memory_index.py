@@ -840,3 +840,187 @@ def test_a_different_resource_is_refused_at_startup(client: redis.Redis) -> None
         memory_index.verify_resource(client, "another")
     assert raised.value.code == "INDEX_REDIS_RESOURCE_MISMATCH"
     client.delete("oidx:resource")
+
+
+def test_lexical_top_k_does_not_change_when_another_project_publishes(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
+    rare = "projectcobalt"
+    common = "projectzircon"
+    records = [
+        _file("rare.py", "1" * 64, terms=rare),
+        _file("common.py", "1" * 64, terms=common),
+        *[_file(f"common{n}.py", "1" * 64, terms=common) for n in range(10)],
+    ]
+    rpc.ok("batch", token=token, epoch=epoch, records=records)
+    rpc.publish(token, epoch, files=len(records))
+    query = {"mode": "lexical", "terms": [rare, common], "k": 2, "epoch": epoch}
+    before = rpc.ok("query", **query)["records"]
+    assert before[0]["path"] == "rare.py"
+
+    other = Rpc(rpc.port)
+    other_token = other.open_line()
+    other_epoch = other.ok("generation", action="begin", token=other_token)["epoch"]
+    records = [
+        _file("rare.py", "2" * 64, terms=rare),
+        *[_file(f"other{n}.py", "2" * 64, terms=rare) for n in range(127)],
+    ]
+    other.ok("batch", token=other_token, epoch=other_epoch, records=records)
+    other.publish(other_token, other_epoch, files=len(records))
+    own = other.ok("query", mode="path", path_id=_h("rare.py"), k=1)["records"]
+    assert [row["file_hash"] for row in own] == ["2" * 64]
+    assert rpc.ok("query", **query)["records"] == before
+
+
+def test_lexical_ranking_survives_pruning_retired_records(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    first = rpc.ok("generation", action="begin", token=token)["epoch"]
+    rare = "prunecobalt"
+    common = "prunezircon"
+    kept = [
+        _file("rare.py", "1" * 64, terms=rare),
+        *[_file(f"common{n}.py", "1" * 64, terms=common) for n in range(10)],
+    ]
+    replaced = [f"changed{n}.py" for n in range(128)]
+    rpc.ok("batch", token=token, epoch=first, records=[*kept, *[_file(path, "1" * 64, terms=rare) for path in replaced]])
+    rpc.publish(token, first, files=len(kept) + len(replaced))
+
+    second = rpc.ok("generation", action="begin", token=token)["epoch"]
+    rpc.ok(
+        "batch",
+        token=token,
+        epoch=second,
+        records=[_file(path, "2" * 64, terms="neutral") for path in replaced],
+        removals=[{"path_id": _h(path), "keep_hash": "2" * 64} for path in replaced],
+    )
+    rpc.publish(token, second, files=len(kept) + len(replaced))
+    query = {"mode": "lexical", "terms": [rare, common], "k": 2, "epoch": second}
+    before = rpc.ok("query", **query)["records"]
+
+    removed, cursor = 0, None
+    while True:
+        step = rpc.ok("cleanup", token=token, action="prune", **({"cursor": cursor} if cursor else {}))
+        removed += step["removed"]
+        cursor = step["cursor"]
+        assert rpc.ok("query", **query)["records"] == before
+        if cursor is None:
+            break
+    assert removed == len(replaced)
+    assert before[0]["path"] == "rare.py"
+
+
+def test_lexical_ties_and_duplicates_keep_the_same_bounded_prefix(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
+    term = "equalresults"
+    records = [_file(f"tie{n}.py", "1" * 64, terms=term) for n in range(25)]
+    rpc.ok("batch", token=token, epoch=epoch, records=records)
+    rpc.publish(token, epoch, files=len(records))
+
+    top = rpc.ok("query", mode="lexical", terms=[term], k=3)["records"]
+    more = rpc.ok("query", mode="lexical", terms=[term], k=15)["records"]
+    widest = rpc.ok("query", mode="lexical", terms=[term, *[f"absent{n}" for n in range(62)], term], k=3)["records"]
+
+    assert len(top) == 3
+    assert len(more) == 15
+    assert top == more[:3] == widest
+    assert rpc.ok("query", mode="lexical", terms=["missing"], k=3)["records"] == []
+
+
+def test_single_term_finds_the_short_match_beyond_the_multi_term_candidate_pool(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
+    term = "commoncutoff"
+    long_terms = " ".join([term, *[f"distractor{n}" for n in range(20)]])
+    count = 2_080
+    for start in range(0, count, mic.MAX_RECORDS):
+        records = [_file(f"large{n}.py", "1" * 64, terms=long_terms) for n in range(start, min(start + mic.MAX_RECORDS, count))]
+        rpc.ok("batch", token=token, epoch=epoch, records=records)
+    rpc.ok("batch", token=token, epoch=epoch, records=[_file("focused.py", "1" * 64, terms=term.upper())])
+    rpc.publish(token, epoch, files=count + 1)
+
+    one = rpc.ok("query", mode="lexical", terms=[term], k=1)["records"]
+    greatest = rpc.ok("query", mode="lexical", terms=[term], k=mic.MAX_QUERY_RESULTS)["records"]
+    assert [row["path"] for row in one] == ["focused.py"]
+    assert 0 < greatest[1]["score"] < one[0]["score"]
+    assert greatest[:1] == one
+
+
+def test_lexical_dismax_rewards_overlap_as_well_as_rare_terms(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
+    rare, common = "overlapcobalt", "overlapzircon"
+    records = [
+        _file("single.py", "1" * 64, terms=rare),
+        _file("both.py", "1" * 64, terms=f"{rare} {common}"),
+        *[_file(f"common{n}.py", "1" * 64, terms=common) for n in range(10)],
+    ]
+    rpc.ok("batch", token=token, epoch=epoch, records=records)
+    rpc.publish(token, epoch, files=len(records))
+
+    results = rpc.ok("query", mode="lexical", terms=[common, rare], k=3)["records"]
+    assert [row["path"] for row in results[:2]] == ["both.py", "single.py"]
+    assert results[0]["score"] > results[1]["score"] > results[2]["score"]
+
+
+def test_lexical_length_normalization_rewards_focused_matches(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
+    terms = ["focuscobalt", "focuszircon"]
+    extras = [f"distraction{n}" for n in range(100)]
+    records = [
+        _file("long.py", "1" * 64, terms=" ".join(terms + extras)),
+        _file("focused.py", "1" * 64, terms="FocusCobalt, focusZircon!"),
+    ]
+    rpc.ok("batch", token=token, epoch=epoch, records=records)
+    rpc.publish(token, epoch, files=len(records))
+
+    result = rpc.ok("query", mode="lexical", terms=terms, k=2)["records"]
+    assert [row["path"] for row in result] == ["focused.py", "long.py"]
+    assert result[0]["score"] > result[1]["score"] > 0
+    assert all("terms" not in row for row in result)
+
+
+def test_lexical_accepts_64_distinct_present_terms(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    epoch = rpc.ok("generation", action="begin", token=token)["epoch"]
+    terms = [f"widelexical{n:02}" for n in range(64)]
+    records = [
+        *[_file(f"term{n}.py", "1" * 64, terms=term) for n, term in enumerate(terms)],
+        _file("all.py", "1" * 64, terms=" ".join(terms)),
+    ]
+    rpc.ok("batch", token=token, epoch=epoch, records=records)
+    rpc.publish(token, epoch, files=len(records))
+
+    result = rpc.ok("query", mode="lexical", terms=terms, k=2)["records"]
+    reversed_query = rpc.ok("query", mode="lexical", terms=terms[::-1], k=2)["records"]
+    assert result[0]["path"] == "all.py"
+    assert result == reversed_query
+    assert len(result) == 2
+    expanded = rpc.ok("query", mode="lexical", terms=terms, k=mic.MAX_QUERY_RESULTS)["records"]
+    assert len(expanded) == len(records)
+    assert expanded[:2] == result
+    assert rpc.ok("query", mode="lexical", terms=["absentleft", "absentright"], k=3)["records"] == []
+
+
+def test_lexical_file_weights_exclude_symbols_in_the_same_scope(rpc: Rpc) -> None:
+    token = rpc.open_line()
+    first = rpc.ok("generation", action="begin", token=token)["epoch"]
+    rare = "kindcobalt"
+    common = "kindzircon"
+    records = [
+        _file("rare.py", "1" * 64, terms=rare),
+        *[_file(f"common{n}.py", "1" * 64, terms=common) for n in range(12)],
+    ]
+    rpc.ok("batch", token=token, epoch=first, records=records)
+    rpc.publish(token, first, files=len(records))
+    query = {"mode": "lexical", "terms": [rare, common], "kinds": ["file"], "k": 2}
+    before = rpc.ok("query", **query)["records"]
+
+    second = rpc.ok("generation", action="begin", token=token)["epoch"]
+    symbols = [_symbol("rare.py", "1" * 64, f"named{n}", rare, _vector(1)) for n in range(128)]
+    rpc.ok("batch", token=token, epoch=second, records=symbols)
+    rpc.publish(token, second, files=len(records))
+
+    assert before[0]["path"] == "rare.py"
+    assert rpc.ok("query", **query)["records"] == before
