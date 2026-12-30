@@ -21,6 +21,7 @@ from tests.unit.acp.test_context_engine_admission import (
     session_of,
 )
 from tests.unit.acp.test_guard_refusal_ends_turn import _drive
+from tests.unit.agent.test_runner import directory_alias as directory_alias
 
 FINAL = "f" * 64
 RECEIPT = "d" * 64
@@ -52,12 +53,21 @@ async def _approve(tmp_path, runner: Runner, response: dict[str, Any] | None = N
 
 
 async def test_the_approved_request_carries_the_binding_held_for_the_permission_call(tmp_path):
-    runner = _BoundRunner(binding={"context_digest": FINAL, "record_version": 5, "dependency_receipt_id": RECEIPT})
-    # a client that tries to choose the binding in its response is ignored
-    response = {"outcome": {"outcome": "selected", "optionId": "approve"}, "dependencyReceiptId": "0" * 64, "contextDigest": "0" * 64}
+    destination_id = "e" * 64
+    runner = _BoundRunner(
+        binding={"context_digest": FINAL, "record_version": 6, "dependency_receipt_id": RECEIPT, "destination_id": destination_id}
+    )
+    # A client that tries to choose the binding in its response is ignored.
+    response = {
+        "outcome": {"outcome": "selected", "optionId": "approve"},
+        "dependencyReceiptId": "0" * 64,
+        "contextDigest": "0" * 64,
+        "destinationId": "0" * 64,
+    }
     planning, applied = await _approve(tmp_path, runner, response)
     assert applied.approval.approved and applied.context_digest == FINAL != planning.context_digest
-    assert (applied.approval.record_version, applied.approval.dependency_receipt_id) == (5, RECEIPT)
+    assert (applied.approval.record_version, applied.approval.dependency_receipt_id) == (6, RECEIPT)
+    assert applied.approval.destination_id == destination_id
 
 
 async def test_an_unbound_version_4_plan_is_approved_with_its_version_and_no_receipt(tmp_path):
@@ -89,6 +99,22 @@ async def test_a_plan_with_no_record_version_is_approved_as_before(tmp_path):
     planning, applied = await _approve(tmp_path, _BoundRunner(binding=None))
     assert applied.approval.record_version is None and applied.approval.dependency_receipt_id is None
     assert applied.model_dump(exclude={"approval"}) == planning.model_dump(exclude={"approval"})
+
+
+async def test_the_adapter_applies_an_approved_write_through_a_directory_alias(tmp_path, directory_alias):
+    target = tmp_path / "actual"
+    target.mkdir()
+    alias = tmp_path / "alias"
+    directory_alias(alias, target)
+    assert alias.resolve() == target.resolve()
+
+    response, outbound, runner, _records = await _drive(tmp_path, "WRITE alias/small.py\nVALUE = 2\n")
+
+    [request] = [r for r in outbound.requests if r["method"] == "session/request_permission"]
+    assert "WRITE alias/small.py base_sha256=absent" in request["params"]["toolCall"]["content"][0]["content"]["text"]
+    assert response["result"]["stopReason"] == "end_turn"
+    assert (target / "small.py").read_bytes() == b"VALUE = 2\n"
+    assert not runner.commands
 
 
 @pytest.mark.parametrize("path, before, bound", [("small.py", b"old\n", "base_sha256="), ("new.py", None, "base_sha256=absent")])

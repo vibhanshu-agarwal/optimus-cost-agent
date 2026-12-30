@@ -452,6 +452,7 @@ def test_unreachable_pre_approved_branch_threads_the_control(tmp_path: Path) -> 
         provider="test",
         operation_control=control,
         bound_plan_text=bind_write_base(WRITE_THEN_TEST, base=source),
+        planned_destination=tmp_path.resolve() / "example.py",
     )
 
     assert result.status is AgentRunStatus.COMPLETED
@@ -528,6 +529,7 @@ def test_the_unreachable_pre_approved_branch_refuses_the_same_way(tmp_path: Path
         provider="test",
         operation_control=control,
         bound_plan_text=bind_write_base(WRITE_THEN_TEST, base=source),
+        planned_destination=tmp_path.resolve() / "example.py",
     )
 
     assert (result.status, result.stop_reason, result.output_text) == (AgentRunStatus.FAILED, "WRITE_LINE_ENDINGS_MIXED", _REFUSAL_TEXT)

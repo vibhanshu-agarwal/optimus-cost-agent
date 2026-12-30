@@ -24,6 +24,7 @@ EDIT_FAILURE_CODES = frozenset(
         "EDIT_BLOCKS_OVERLAP",
         "WRITE_SOURCE_UNSEEN",
         "WRITE_TARGET_APPEARED",
+        "WRITE_DESTINATION_CHANGED",
     }
 )
 
@@ -55,6 +56,10 @@ _FAILURE_TEXT = {
     "WRITE_SOURCE_UNSEEN": (
         "the plan replaces the whole file, and the file had not been read in full when the plan was made",
         f"{_SAVE_AND_RETRY}, naming the file, or ask for a change to one part of it",
+    ),
+    "WRITE_DESTINATION_CHANGED": (
+        "the file path no longer leads to the approved destination",
+        "Check the path and send your request again to get a new plan",
     ),
     "WRITE_TARGET_APPEARED": (
         "the plan was to create it, and something is now at that path",
