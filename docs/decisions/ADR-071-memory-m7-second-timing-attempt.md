@@ -58,7 +58,7 @@ The first form that was built (code `3827ac9`) had a fault that these studies di
 | `3827ac9` | 2,450 | 208 | 158 ms | 4 |
 | As corrected | 3,450 | 50 | 37 ms | 0 |
 
-What is left falls mostly in the moment when the usual turns come back. This is the same mechanism under the same approved rules, so v4 stays as it is.
+Two earlier runs of `3827ac9` are not in the table, because their pauses ended at 45 ms: 286 of 3,000 took over 5 ms, with two such collections inside. What is left falls mostly in the moment when the usual turns come back. This is the same mechanism under the same approved rules, so v4 stays as it is.
 
 ## Operator selections
 
@@ -146,6 +146,8 @@ After the studies of v3's correction (recommended by Claude and Codex, who also 
 6. The first miss and the stopped trial stay on record. Both are named to the operator with the question whether to open the sealed questions.
 
 The 12.0-second limit, the 20 ms, the 30 ms between the two steps, the size of the long check, the number of trials, the memory and load limits and the order of the runs are agent-selected values. The operator accepted them with the plan, except the 30 ms, which Claude chose afterwards within its rules. They are not operator requirements.
+
+The plan also asks that both settings are seen set back in the longer pauses of the long check, and gives no number. Claude first read that as half of the pauses of 60 ms. In a try-out it was 77 of 122, so a busier computer could miss it without a fault in the map. Claude then changed it, before any run that counts, to 1,000 of the 4,615 pauses of 51 to 60 ms; the same try-out had 124 of 244. Fable 5.2 accepts this reading. A long check that misses it does not pass, and is not repeated.
 
 The approval covers the local work named above. Pushing, opening or merging a PR, opening the sealed questions, checkpoint 2, other services, acpx, Zed and keyring actions, paid calls and turning the map on each require separate approval.
 
