@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gc
 import json
 import os
@@ -13,7 +14,7 @@ import time
 import tracemalloc
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import Future, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -1975,6 +1976,138 @@ def test_threads_take_short_turns_while_the_map_reads_and_then_as_before(shop: t
     other.close()
     assert len(seen) > 2 and max(seen) < 0.001 and looked[0] < 0.001
     assert project.wait(30) and sys.getswitchinterval() == usual
+
+
+@pytest.fixture
+def collecting() -> Iterator[None]:
+    """Whatever a test leaves behind, the next one has Python collect cycles by itself."""
+    assert gc.isenabled()
+    yield
+    gc.enable()
+
+
+@pytest.mark.usefixtures("collecting")
+def test_no_collection_starts_by_itself_from_a_lookups_first_step_to_its_last(
+    shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One stops every thread, for up to 150 ms with a large map in memory, and a lookup keeps 50 for its page."""
+    folder, project = shop
+    seen: dict[str, bool] = {}
+    write = project_map._text
+    monkeypatch.setattr(project_map, "_text", lambda *args: (seen.update(page=gc.isenabled()), write(*args))[1])
+    folder.slow = lambda path: seen.update({path: gc.isenabled()})
+    assert project.lookup("src/shop/cart.py").state == "ready"
+    assert len(seen) > 2 and "page" in seen and not any(seen.values())
+    assert gc.isenabled()
+
+
+@pytest.mark.usefixtures("collecting")
+def test_a_scan_leaves_the_collection_on(shop: tuple[Folder, ProjectMap]) -> None:
+    """It takes minutes on a large project, and what it drops has to go."""
+    folder, project = shop
+    seen: list[bool] = []
+    folder.slow = lambda _path: seen.append(gc.isenabled())
+    with _map(folder):
+        assert len(seen) > 2 and all(seen)
+
+
+@pytest.mark.usefixtures("collecting")
+def test_the_collection_comes_back_with_the_last_of_the_lookups_that_overlap(shop: tuple[Folder, ProjectMap]) -> None:
+    """They may be of two maps, and the one that began first may be the first to end."""
+    folder, project = shop
+    second = Folder(folder.root)
+    with _map(second) as other:
+        begun = [threading.Event(), threading.Event()]
+        go = [threading.Event(), threading.Event()]
+
+        def hold(number: int) -> Callable[[str], None]:
+            def slow(_path: str) -> None:
+                begun[number].set()
+                assert go[number].wait(30)
+
+            return slow
+
+        folder.slow, second.slow = hold(0), hold(1)
+        with ThreadPoolExecutor(2) as pool:
+            try:
+                first = pool.submit(project.lookup, "src/shop/cart.py")
+                assert begun[0].wait(30)
+                last = pool.submit(other.lookup, "src/shop/cart.py")
+                assert begun[1].wait(30)
+                go[0].set()
+                assert first.result(30).state == "ready"
+                assert not gc.isenabled()
+            finally:
+                for one in go:
+                    one.set()
+            assert last.result(30).state == "ready"
+        assert gc.isenabled()
+
+
+def test_the_collection_comes_back_while_turns_are_still_short(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once they have their usual length again, any further step may cost the lookup one, which is 5 ms or more."""
+    _folder, project = shop
+    usual, turns = sys.getswitchinterval(), []
+    calls = SimpleNamespace(isenabled=lambda: True, disable=lambda: None, enable=lambda: turns.append(sys.getswitchinterval()))
+    monkeypatch.setattr(project_map, "gc", calls)
+    assert project.lookup("src/shop/cart.py").state == "ready"
+    assert len(turns) == 1 and turns[0] < usual == sys.getswitchinterval()
+
+
+@pytest.mark.usefixtures("collecting")
+@pytest.mark.parametrize("was_on", [True, False])
+@pytest.mark.parametrize("ends", ["with a page", "cancelled", "with an error"])
+def test_a_lookup_leaves_the_collection_as_it_was(shop: tuple[Folder, ProjectMap], was_on: bool, ends: str) -> None:
+    folder, project = shop
+    during: list[bool] = []
+
+    def cancelled() -> bool:
+        during.append(gc.isenabled())
+        if ends == "with an error":
+            raise RuntimeError("the caller's own")
+        return ends == "cancelled"
+
+    if not was_on:
+        gc.disable()
+    if ends == "with an error":
+        with pytest.raises(RuntimeError, match="the caller's own"):
+            project.lookup("src/shop/cart.py", cancelled=cancelled)
+    else:
+        assert project.lookup("src/shop/cart.py", cancelled=cancelled).state == ("ready" if ends == "with a page" else "cancelled")
+    assert during and not any(during)
+    assert gc.isenabled() is was_on
+
+
+@pytest.mark.usefixtures("collecting")
+def test_the_collection_stays_back_while_a_lookup_runs_on_that_nobody_waits_for(shop: tuple[Folder, ProjectMap]) -> None:
+    """A task that is cancelled gives up its wait; the thread that it waited for still reads."""
+    folder, project = shop
+    begun, go = threading.Event(), threading.Event()
+
+    def slow(_path: str) -> None:
+        begun.set()
+        assert go.wait(30)
+
+    folder.slow = slow
+
+    async def give_up() -> tuple[bool, Page]:
+        running: Future[Page] = pool.submit(project.lookup, "src/shop/cart.py")
+        waiter = asyncio.ensure_future(asyncio.shield(asyncio.wrap_future(running)))
+        assert await asyncio.to_thread(begun.wait, 30)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        still = not running.done() and not gc.isenabled()
+        go.set()
+        return still, await asyncio.to_thread(running.result, 30)
+
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            still, page = asyncio.run(give_up())
+        finally:
+            go.set()
+    assert still and page.state == "ready"
+    assert gc.isenabled()
 
 
 def test_a_lookups_first_read_ends_before_the_others_start(shop: tuple[Folder, ProjectMap]) -> None:

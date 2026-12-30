@@ -8,6 +8,7 @@ rules and inside a fixed time. What changed, is no longer admitted or was not ch
 from __future__ import annotations
 
 import functools
+import gc
 import hashlib
 import logging
 import os
@@ -419,6 +420,32 @@ class _ShortTurns:
 _SHORT_TURNS: Final = _ShortTurns()
 
 
+class _NoCollection:
+    """Entered by a lookup, from any thread: until the last one leaves, Python starts no collection of cycles by itself. One stops every
+    thread, for up to 150 ms with a large map in memory, and a lookup keeps 50 ms for its page."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held = 0
+        self._usual = False
+
+    def __enter__(self) -> None:
+        with self._lock:
+            if self._held == 0:
+                self._usual = gc.isenabled()
+                gc.disable()
+            self._held += 1
+
+    def __exit__(self, *_: object) -> None:
+        with self._lock:
+            self._held -= 1
+            if self._held == 0 and self._usual:
+                gc.enable()
+
+
+_NO_COLLECTION: Final = _NoCollection()
+
+
 class ProjectMap:
     """One project folder's map. Every method may be called from any thread; only `lookup` and `wait` take time."""
 
@@ -731,7 +758,8 @@ class ProjectMap:
     # --- a page
 
     def lookup(self, target: str, *, cancelled: Callable[[], bool] = lambda: False) -> Page:
-        with _SHORT_TURNS:
+        # In this order: once turns have their usual length again, any further step may cost one.
+        with _SHORT_TURNS, _NO_COLLECTION:
             return self._lookup(target, cancelled)
 
     def _lookup(self, target: str, cancelled: Callable[[], bool]) -> Page:
