@@ -396,7 +396,7 @@ def _records(files: Mapping[str, _File]) -> _Records:
 
 
 _GRACE: Final = 0.02  # seconds from the last lookup's end until threads take their usual turns again
-_MOMENT: Final = 0.03  # seconds from then until Python collects by itself again
+_MOMENT: Final = 0.2  # seconds from then until Python collects by itself again; a turn lost as a lookup began took up to 90 ms
 _SHORT: Final = 0.0001  # seconds of a short turn
 
 

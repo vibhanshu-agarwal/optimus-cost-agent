@@ -2086,6 +2086,7 @@ def test_the_moment_is_counted_from_the_last_lookup_and_once_for_all_of_them(mon
 
     monkeypatch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=gc.disable, enable=enable))
     monkeypatch.setattr(project_map, "_GRACE", 0.4)
+    monkeypatch.setattr(project_map, "_MOMENT", 0.0)  # or the wait between the two hides a grace that is too short
     quiet, begun = project_map._Quiet(), time.perf_counter()
     for pause in (0.25, *[0.0] * 50):
         with quiet:
@@ -2167,7 +2168,7 @@ def test_a_lookup_that_begins_while_one_of_the_two_goes_back_does_not_wait_for_i
     with quiet:
         pass
     assert entered.wait(30)
-    time.sleep(0.2)  # the waiting thread goes on to its end
+    time.sleep(project_map._MOMENT + 0.2)  # the waiting thread goes on to its end
     go.set()
     late[0].join(30)
     assert seen == [True, True] and _as_before()
@@ -2207,6 +2208,45 @@ def test_the_usual_turns_come_back_first_and_a_lookup_that_then_begins_keeps_the
     quiet.__exit__()
     assert _as_before()
     assert [one[0] for one in told] == ["turns", "turns", "collection"] and told[2][1] - told[1][1] > 0.35
+
+
+@pytest.mark.usefixtures("collecting")
+@pytest.mark.parametrize("stalled", [0.045, 0.199])
+def test_a_lookup_that_lost_its_turn_as_the_usual_ones_came_back_still_has_the_collection_off(
+    stalled: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It has begun, but it can say so only with its next turn. On Hadoop that took longer than 30 ms twice in 30,000 lookups, and the
+    collection came back inside both. The time here is what the waiting thread asks to sleep, so a busy computer changes nothing."""
+    told: list[str] = []
+    slept = [0.0]
+
+    def sleep(seconds: float) -> None:
+        slept[0] += seconds
+        if told == ["turns"] and slept[0] >= stalled:
+            quiet.__enter__()
+            told.append("lookup")
+        time.sleep(seconds)
+
+    def enable() -> None:
+        told.append("collection")
+        gc.enable()
+
+    def turn(length: float) -> None:
+        sys.setswitchinterval(length)
+        if length == _USUAL_TURN:
+            slept[0] = 0.0
+            told.append("turns")
+
+    monkeypatch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=gc.disable, enable=enable))
+    monkeypatch.setattr(project_map, "sys", SimpleNamespace(getswitchinterval=sys.getswitchinterval, setswitchinterval=turn))
+    monkeypatch.setattr(project_map, "time", SimpleNamespace(**{**vars(time), "sleep": sleep}))
+    quiet = project_map._Quiet()
+    with quiet:
+        pass
+    assert _soon(lambda: len(told) > 1) and told == ["turns", "lookup"]
+    quiet.__exit__()
+    assert _as_before() and told == ["turns", "lookup", "turns", "collection"]
+    assert project_map._GRACE + slept[0] < 1  # and an idle map gets it back within the second that the long check allows
 
 
 @pytest.mark.usefixtures("collecting")
