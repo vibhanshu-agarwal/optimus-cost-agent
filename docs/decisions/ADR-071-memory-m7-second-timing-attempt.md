@@ -51,6 +51,15 @@ Claude then measured prototypes that undo the hold-back on another thread, after
 
 The pause of a collection does not go away; it mostly comes after the answer. In the first row 277 of 500 lookups ran out of time for checking all their rows, in the second 50 of 1,000. Why is not established. The form that was built after these runs is not timed in them. So a trial can still miss.
 
+The first form that was built (code `3827ac9`) had a fault that these studies did not show and a try-out of the long check did, on 2026-12-30. A lookup that began just as the waiting thread undid both had to wait for that thread, or got the put-off collection inside it. The thread now undoes them one after the other, and without the lock that a lookup needs: the usual turns 20 ms after the last lookup, the collection 30 ms after that. A lookup's time also runs from its call again, as it did before v3, so one that begins late has less time left for its checks. Measured with the hold-back alone, without a map, beside a thread that parses, with pauses of 18 to 80 ms:
+
+| Code | Lookups | Took over 5 ms to begin | Slowest to begin | Collections over 20 ms inside one |
+|---|---|---|---|---|
+| `3827ac9` | 2,450 | 208 | 158 ms | 4 |
+| As corrected | 3,450 | 50 | 37 ms | 0 |
+
+What is left falls mostly in the moment when the usual turns come back. This is the same mechanism under the same approved rules, so v4 stays as it is.
+
 ## Operator selections
 
 The source is Claude's M7 planning chat (Claude Code session `22052453-2e58-4a5b-af84-e76ccf4330e2`). Claude wrote the question and both offered replies. The operator's words, verbatim, with UTC time:
@@ -136,7 +145,7 @@ After the studies of v3's correction (recommended by Claude and Codex, who also 
 5. The final timing comes last, on reviewed and frozen code that passed the full Windows suite, the live test and the practice comparison. If it misses, is invalid or does not finish, checkpoint 1 ends as evidence only.
 6. The first miss and the stopped trial stay on record. Both are named to the operator with the question whether to open the sealed questions.
 
-The 12.0-second limit, the 20 ms, the size of the long check, the number of trials, the memory and load limits and the order of the runs are agent-selected values that the operator accepted with the plan. They are not operator requirements.
+The 12.0-second limit, the 20 ms, the 30 ms between the two steps, the size of the long check, the number of trials, the memory and load limits and the order of the runs are agent-selected values. The operator accepted them with the plan, except the 30 ms, which Claude chose afterwards within its rules. They are not operator requirements.
 
 The approval covers the local work named above. Pushing, opening or merging a PR, opening the sealed questions, checkpoint 2, other services, acpx, Zed and keyring actions, paid calls and turning the map on each require separate approval.
 
