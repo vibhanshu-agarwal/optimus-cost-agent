@@ -2117,6 +2117,13 @@ def _held() -> bool:
     return not gc.isenabled() and sys.getswitchinterval() < 0.001
 
 
+def _soon(holds: Callable[[], object]) -> bool:
+    end = time.perf_counter() + 30
+    while not (well := bool(holds())) and time.perf_counter() < end:
+        time.sleep(0.001)
+    return well
+
+
 @pytest.mark.usefixtures("collecting")
 @pytest.mark.parametrize("what", ["the usual turns", "the collection"])
 @pytest.mark.parametrize("when", ["before", "after"])
@@ -2171,6 +2178,13 @@ def test_the_usual_turns_come_back_first_and_a_lookup_that_then_begins_keeps_the
     """One that had begun under short turns has yet to get its next turn. The collection comes back only after it could say so."""
     monkeypatch.setattr(project_map, "_MOMENT", 0.4)
     told: list[tuple[str, float]] = []
+    begun = threading.Event()
+
+    def sleep(seconds: float) -> None:
+        if seconds == project_map._MOMENT and not begun.is_set():
+            quiet.__enter__()
+            begun.set()
+        time.sleep(seconds)
 
     def enable() -> None:
         told.append(("collection", time.perf_counter()))
@@ -2183,15 +2197,14 @@ def test_the_usual_turns_come_back_first_and_a_lookup_that_then_begins_keeps_the
 
     monkeypatch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=gc.disable, enable=enable))
     monkeypatch.setattr(project_map, "sys", SimpleNamespace(getswitchinterval=sys.getswitchinterval, setswitchinterval=turn))
+    monkeypatch.setattr(project_map, "time", SimpleNamespace(**{**vars(time), "sleep": sleep}))
     quiet = project_map._Quiet()
     with quiet:
         pass
-    end = time.perf_counter() + 30
-    while not told and time.perf_counter() < end:
-        time.sleep(0.002)
-    with quiet:
-        time.sleep(0.6)
-        assert _held()
+    assert begun.wait(30)
+    time.sleep(0.6)
+    assert _held()
+    quiet.__exit__()
     assert _as_before()
     assert [one[0] for one in told] == ["turns", "turns", "collection"] and told[2][1] - told[1][1] > 0.35
 
@@ -2246,6 +2259,7 @@ def test_what_was_put_off_starts_in_the_waiting_thread_before_that_asks_for_the_
     """After a long one the thread loses its turn. With the lock it would keep the next lookup waiting. So would one that has used up most of
     a turn without losing it, and this one asks for the lock only with a whole turn before it."""
     told: list[tuple[str, str]] = []
+    asked = threading.Event()
 
     def tell(what: str) -> None:
         told.append((what, threading.current_thread().name))
@@ -2253,6 +2267,8 @@ def test_what_was_put_off_starts_in_the_waiting_thread_before_that_asks_for_the_
     class Condition(threading.Condition):
         def __enter__(self) -> bool:
             tell("the lock")
+            if ("on", "project-map-quiet") in told:
+                asked.set()
             return super().__enter__()
 
     def enable() -> None:
@@ -2277,7 +2293,7 @@ def test_what_was_put_off_starts_in_the_waiting_thread_before_that_asks_for_the_
     try:
         with quiet:
             kept = [[number] for number in range(50_000)]  # many times what starts a collection
-        time.sleep(0.5)
+        assert asked.wait(30)  # and makes nothing meanwhile, which could start the collection here
     finally:
         gc.callbacks.remove(note)
     since = told[told.index(("on", "project-map-quiet")) :]
@@ -2374,8 +2390,8 @@ def test_a_waiting_thread_that_fails_sets_both_back_and_says_so(monkeypatch: pyt
     monkeypatch.setattr(project_map, "threading", SimpleNamespace(**{**vars(threading), "Condition": Condition}))
     with project_map._Quiet():
         pass
+    assert _soon(lambda: "project map: the thread that ends a lookup's quiet has failed: MemoryError" in caplog.messages)
     assert _as_before()
-    assert "project map: the thread that ends a lookup's quiet has failed: MemoryError" in caplog.messages
 
 
 def _one(quiet: Any, held: Callable[[], bool]) -> None:
@@ -2397,7 +2413,7 @@ def _one_that_follows_and_goes_on(quiet: Any, held: Callable[[], bool]) -> None:
         pass
     with quiet:
         time.sleep(0.02)
-        assert held()
+        assert _soon(held)  # a call that is replaced lets threads change before it; the step after it sets both right
 
 
 def _one_beside_a_scan(quiet: Any, held: Callable[[], bool]) -> None:
@@ -2440,16 +2456,15 @@ def _one_with_the_collection_off_before(quiet: Any, held: Callable[[], bool]) ->
 )
 def test_any_one_call_may_fail_and_both_are_held_and_come_back(course: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
     """Every call to `gc`, `sys` and `Thread` and every wait fails once, before and after its effect, wherever the course makes it."""
-    calls, fails, failed = 0, (0, False), []
+    calls, fails, failed, waits = 0, ("", 0, False), 0, False
 
     def may_fail(name: str, does: Callable[..., Any]) -> Callable[..., Any]:
         def call(*args: Any, **kwargs: Any) -> Any:
-            nonlocal calls
-            calls += 1
-            mine = calls == fails[0]
-            if mine:
-                failed.append(name)
-            if mine and not fails[1]:
+            nonlocal calls, failed
+            calls += name == fails[0]
+            mine = name == fails[0] and calls == fails[1]
+            failed += mine
+            if mine and not fails[2]:
                 raise MemoryError
             got = does(*args, **kwargs)
             if mine:
@@ -2467,7 +2482,12 @@ def test_any_one_call_may_fail_and_both_are_held_and_come_back(course: Callable[
 
     class Condition(threading.Condition):
         def wait(self, timeout: float | None = None) -> bool:
-            return may_fail("wait", super().wait)(timeout)
+            nonlocal waits
+            waits = True
+            try:
+                return may_fail("wait", super().wait)(timeout)
+            finally:
+                waits = False
 
     def failing(module: ModuleType, *names: str) -> SimpleNamespace:
         return SimpleNamespace(**{**vars(module), **{name: may_fail(name, getattr(module, name)) for name in names}})
@@ -2483,30 +2503,30 @@ def test_any_one_call_may_fail_and_both_are_held_and_come_back(course: Callable[
         with quiet._changed:
             return quiet._scans, quiet._lookups, quiet._owed, quiet._turn, quiet._off
 
-    seen = set()
-    for number in range(1, 60):
-        before = len(failed)
-        for after in (False, True):
-            calls, fails = 0, (number, after)
-            made.clear()
-            quiet = project_map._Quiet()
-            course(quiet, _held)
-            assert _as_before(), (number, after, failed[-1:])
-            _one(quiet, _held)
-            assert _as_before(), (number, after, failed[-1:])
-            end = time.perf_counter() + 30
-            while state() != (0, 0, False, None, False) and time.perf_counter() < end:  # its last step may still run
-                time.sleep(0.001)
-            assert state() == (0, 0, False, None, False), (number, after, failed[-1:])
-            waiter = quiet._waiter
-            for thread in made:
-                if thread is not waiter and thread.ident is not None:
-                    thread.join(30)
-                    assert not thread.is_alive(), (number, after, failed[-1:])
-        seen.update(failed)
-        if len(failed) == before:
-            break
-    assert seen == {"isenabled", "enable", "disable", "getswitchinterval", "setswitchinterval", "Thread", "start", "wait"}
+    def at_rest() -> bool:
+        return waits or quiet._waiter is None
+
+    for name in ("isenabled", "enable", "disable", "getswitchinterval", "setswitchinterval", "Thread", "start", "wait"):
+        for number in range(1, 60):
+            before = failed
+            for after in (False, True):
+                calls, fails = 0, (name, number, after)
+                made.clear()
+                quiet = project_map._Quiet()
+                course(quiet, _held)
+                assert _as_before(), fails
+                _one(quiet, _held)
+                assert _as_before(), fails
+                assert _soon(lambda: state() == (0, 0, False, None, False)), (fails, state())  # its last step may still run
+                assert _soon(at_rest), fails  # and so may its way to the next wait
+                waiter = quiet._waiter
+                for thread in made:
+                    if thread is not waiter and thread.ident is not None:
+                        thread.join(30)
+                        assert not thread.is_alive(), fails
+            if failed == before:
+                break
+        assert number > 1, f"no call to {name} has failed"
 
 
 @pytest.mark.usefixtures("collecting")
