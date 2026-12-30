@@ -2197,6 +2197,31 @@ def test_the_usual_turns_come_back_first_and_a_lookup_that_then_begins_keeps_the
 
 
 @pytest.mark.usefixtures("collecting")
+def test_a_lookup_that_begins_and_ends_between_the_two_gets_a_moment_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The thread was about to set the collection back for the one before. The next may begin at once."""
+    monkeypatch.setattr(project_map, "_GRACE", 0.3)
+    ended, back = [0.0], []
+
+    def enable() -> None:
+        back.append(time.perf_counter() - ended[0])
+        gc.enable()
+
+    def sleep(seconds: float) -> None:
+        time.sleep(seconds)
+        if seconds == project_map._MOMENT and not ended[0]:
+            with quiet:
+                ended[0] = time.perf_counter()
+
+    monkeypatch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=gc.disable, enable=enable))
+    monkeypatch.setattr(project_map, "time", SimpleNamespace(**{**vars(time), "sleep": sleep}))
+    quiet = project_map._Quiet()
+    with quiet:
+        pass
+    assert _as_before()
+    assert len(back) == 1 and back[0] > 0.25
+
+
+@pytest.mark.usefixtures("collecting")
 def test_a_scan_keeps_its_short_turns_where_a_lookup_beside_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
     lengths: list[float] = []
 
@@ -2218,7 +2243,8 @@ def test_a_scan_keeps_its_short_turns_where_a_lookup_beside_it_ends(monkeypatch:
 
 @pytest.mark.usefixtures("collecting")
 def test_what_was_put_off_starts_in_the_waiting_thread_before_that_asks_for_the_lock(monkeypatch: pytest.MonkeyPatch) -> None:
-    """After a long one the thread loses its turn. With the lock it would keep the next lookup waiting."""
+    """After a long one the thread loses its turn. With the lock it would keep the next lookup waiting. So would one that has used up most of
+    a turn without losing it, and this one asks for the lock only with a whole turn before it."""
     told: list[tuple[str, str]] = []
 
     def tell(what: str) -> None:
@@ -2237,6 +2263,12 @@ def test_what_was_put_off_starts_in_the_waiting_thread_before_that_asks_for_the_
         if what == "start":
             tell("a collection")
 
+    def sleep(seconds: float) -> None:
+        if not seconds:
+            tell("a new turn")
+        time.sleep(seconds)
+
+    monkeypatch.setattr(project_map, "time", SimpleNamespace(**{**vars(time), "sleep": sleep}))
     monkeypatch.setattr(project_map, "threading", SimpleNamespace(**{**vars(threading), "Condition": Condition}))
     monkeypatch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=gc.disable, enable=enable))
     quiet = project_map._Quiet()
@@ -2250,7 +2282,7 @@ def test_what_was_put_off_starts_in_the_waiting_thread_before_that_asks_for_the_
         gc.callbacks.remove(note)
     since = told[told.index(("on", "project-map-quiet")) :]
     assert kept and [what for what, _ in told].index("a collection") > told.index(since[0])
-    assert since[1:3] == [("a collection", "project-map-quiet"), ("the lock", "project-map-quiet")]
+    assert since[1:4] == [(what, "project-map-quiet") for what in ("a collection", "a new turn", "the lock")]
 
 
 def test_a_lookups_time_runs_from_its_call(shop: tuple[Folder, ProjectMap], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2299,6 +2331,38 @@ def test_a_lookup_that_cannot_be_kept_quiet_fails_and_holds_nothing_for_good(
     with quiet:
         assert not gc.isenabled()
     assert _as_before()
+
+
+@pytest.mark.usefixtures("collecting")
+@pytest.mark.parametrize("when", ["before the thread has begun", "after it", "before that"])
+def test_a_lookup_that_is_interrupted_as_it_begins_holds_nothing_for_good(when: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl+C reaches the main thread wherever it is, and there it waits for the new thread to begin. Who asked may go on all the same."""
+    made: list[threading.Thread] = []
+
+    class Thread(threading.Thread):
+        def start(self) -> None:
+            made.append(self)
+            if when == "after it":
+                super().start()
+            raise KeyboardInterrupt
+
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    quiet = project_map._Quiet()
+    with monkeypatch.context() as patch:
+        if when == "before that":
+            patch.setattr(project_map, "gc", SimpleNamespace(isenabled=gc.isenabled, disable=interrupted, enable=gc.enable))
+        patch.setattr(project_map, "threading", SimpleNamespace(**{**vars(threading), "Thread": Thread}))
+        with pytest.raises(KeyboardInterrupt), quiet:
+            pytest.fail("it began")
+        assert _as_before()
+    with quiet:
+        assert _held()
+    assert _as_before()
+    for one in made[:1] if when == "after it" else ():
+        one.join(30)
+        assert not one.is_alive()
 
 
 @pytest.mark.usefixtures("collecting")

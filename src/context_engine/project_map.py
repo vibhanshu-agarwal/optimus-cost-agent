@@ -409,7 +409,7 @@ class _Quiet:
 
     A lookup that ends gives nothing back: what was put off could then begin inside it. A waiting thread does it a moment later, first the
     usual turns, then the collection. In between, a lookup that lost its turn just as it began gets one and says so. The thread does it
-    without the lock, which a lookup needs: one that gives up its turn while it has the lock keeps the lookup waiting. It gives back only
+    without the lock, which a lookup needs: one that loses its turn while it has the lock keeps the lookup waiting. It gives back only
     where nobody asks, and Python with its global lock changes threads after a call or a jump back, never between that look and the call.
 
     Both settings follow from who runs, and every step sets them anew, so one that failed leaves nothing wrong behind. The waiting thread
@@ -444,6 +444,7 @@ class _Quiet:
         if self._off and not (self._lookups or self._owed):
             gc.enable()
             _ = set()  # the first new object starts what was put off: here, and not in the next lookup
+        time.sleep(0)  # a whole turn is more than enough for the next lines, the rest of one may not be
         with self._changed:
             self._hold()
 
@@ -470,19 +471,21 @@ class _Quiet:
     def __enter__(self) -> None:
         with self._changed:
             self._lookups += 1
+        held = False
         try:
             with self._changed:
                 self._settle(self._hold)
                 if self._waiter is None:
                     try:
-                        self._waiter = threading.Thread(target=self._wait, name="project-map-quiet", daemon=True)
-                        self._waiter.start()
+                        waiter = threading.Thread(target=self._wait, name="project-map-quiet", daemon=True)
+                        waiter.start()
+                        self._waiter = waiter
                     except (RuntimeError, MemoryError) as exc:  # the last lookup ends it itself
                         _LOG.warning("project map: no thread to end a lookup's quiet: %s", type(exc).__name__)
-                        self._waiter = None
-        except RuntimeError, MemoryError:
-            self.__exit__()
-            raise
+            held = True
+        finally:
+            if not held:  # it failed, or Ctrl+C came while it waited for the thread to begin
+                self.__exit__()
 
     def __exit__(self, *_: object) -> None:
         with self._changed:

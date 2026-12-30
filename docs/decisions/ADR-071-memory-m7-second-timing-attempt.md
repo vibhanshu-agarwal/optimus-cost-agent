@@ -51,14 +51,14 @@ Claude then measured prototypes that undo the hold-back on another thread, after
 
 The pause of a collection does not go away; it mostly comes after the answer. In the first row 277 of 500 lookups ran out of time for checking all their rows, in the second 50 of 1,000. Why is not established. The form that was built after these runs is not timed in them. So a trial can still miss.
 
-The first form that was built (code `3827ac9`) had a fault that these studies did not show and a try-out of the long check did, on 2026-12-30. A lookup that began just as the waiting thread undid both had to wait for that thread, or got the put-off collection inside it. The thread now undoes them one after the other, and without the lock that a lookup needs: the usual turns 20 ms after the last lookup, the collection 30 ms after that. A lookup's time also runs from its call again, as it did before v3, so one that begins late has less time left for its checks. Measured with the hold-back alone, without a map, beside a thread that parses, with pauses of 18 to 80 ms:
+The first form that was built (code `3827ac9`) had a fault that these studies did not show and a try-out of the long check did, on 2026-12-30. A lookup that began just as the waiting thread undid both had to wait for that thread, or got the put-off collection inside it. The thread now undoes them one after the other, and without the lock that a lookup needs: the usual turns 20 ms after the last lookup, the collection 30 ms after that. It takes that lock afterwards only with a whole thread turn ahead of it. A lookup's time now also runs from its call. Before, it ran from the moment the lookup had its short turns, so one that begins late now has less time left for its checks. Measured with the hold-back alone, without a map, beside a thread that parses, with pauses of 18 to 80 ms:
 
 | Code | Lookups | Took over 5 ms to begin | Slowest to begin | Collections over 20 ms inside one |
 |---|---|---|---|---|
 | `3827ac9` | 2,450 | 208 | 158 ms | 4 |
-| As corrected | 3,450 | 50 | 37 ms | 0 |
+| As corrected | 3,450 | 67 | 64 ms | 0 |
 
-Two earlier runs of `3827ac9` are not in the table, because their pauses ended at 45 ms: 286 of 3,000 took over 5 ms, with two such collections inside. What is left falls mostly in the moment when the usual turns come back. This is the same mechanism under the same approved rules, so v4 stays as it is.
+Two earlier runs of `3827ac9` are not in the table, because their pauses ended at 45 ms: 286 of 3,000 took over 5 ms, with two such collections inside. Before the last step was added, the whole thread turn ahead of the lock, the corrected form gave 50 of 3,450 and 37 ms at worst; that step falls later than the slow starts and is not why they differ. What is left falls mostly in the moment when the usual turns come back. This is the same mechanism under the same approved rules, so v4 stays as it is.
 
 ## Operator selections
 
@@ -133,7 +133,7 @@ After the studies of v3's correction (recommended by Claude and Codex, who also 
 | Option | Trade-off and disposition |
 |---|---|
 | Undo the hold-back on a waiting thread, and check 30,000 lookups before the first trial | Goes at the measured cause and shows problems before a trial counts. More work, and only about 20 ms to spare. Recommended. Selected. |
-| Trials of v3's correction as it is | No further building. By the studies a trial would more likely miss, and that ends checkpoint 1. Offered as not recommended. Passed over. |
+| Trials of v3's correction as it is | No further building. The studies showed a real risk of a miss, and a miss ends checkpoint 1. Offered as not recommended. Passed over. |
 | Stop here | No further work. Checkpoint 1 ends without a pass. Offered as an alternative. Passed over. |
 
 ## Decision and authority
@@ -147,7 +147,7 @@ After the studies of v3's correction (recommended by Claude and Codex, who also 
 
 The 12.0-second limit, the 20 ms, the 30 ms between the two steps, the size of the long check, the number of trials, the memory and load limits and the order of the runs are agent-selected values. The operator accepted them with the plan, except the 30 ms, which Claude chose afterwards within its rules. They are not operator requirements.
 
-The plan also asks that both settings are seen set back in the longer pauses of the long check, and gives no number. Claude first read that as half of the pauses of 60 ms. In a try-out it was 77 of 122, so a busier computer could miss it without a fault in the map. Claude then changed it, before any run that counts, to 1,000 of the 4,615 pauses of 51 to 60 ms; the same try-out had 124 of 244. Fable 5.2 accepts this reading. A long check that misses it does not pass, and is not repeated.
+The plan also asks that both settings are seen set back in the longer pauses of the long check, and gives no number. Claude first read that as half of the pauses of 60 ms. In a try-out it was 77 of 122, so a busier computer could miss it without a fault in the map. Claude then changed it, before any run that counts, to 1,000 of the 4,614 pauses of 51 to 60 ms; the same try-out had 124 of 244. A long check that misses it does not pass, and is not repeated. A second reading of Claude's: a lookup that ends in time, but too late to check its own file, is counted in the long check and does not fail it, because v4 sets no mark on that there. Fable 5.2 and Codex accept the first reading, and Codex the second.
 
 The approval covers the local work named above. Pushing, opening or merging a PR, opening the sealed questions, checkpoint 2, other services, acpx, Zed and keyring actions, paid calls and turning the map on each require separate approval.
 

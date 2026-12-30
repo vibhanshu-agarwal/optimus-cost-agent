@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:f9402eee1a3d6dfec862c330eab53078f4adb908dbcf1101442287a9363a672f",
+  "source_sha256": "sha256:881a1096693f4d9a7f3a2de38f492b8d1074c0d193ce168bca73948f5d2759c0",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -33,7 +33,7 @@
       "path": "src/context_engine/project_map.py",
       "symbol": "context_engine.project_map.ProjectMap._work",
       "kind": "except",
-      "line": 595,
+      "line": 598,
       "column": 13,
       "fingerprint": "sha256:105664649408e1a1917851a9e2f966c63b0419d35019bec91ffa19decf533673",
       "occurrence": 1,
