@@ -18,6 +18,7 @@ class SensitiveValueSourceClass(StrEnum):
     ENVIRONMENT = "environment"
     CONFIG_FILE = "config_file"
     KEYRING = "keyring"
+    LAUNCH_HANDLE = "launch_handle"
     INJECTED_PII = "injected_pii"
 
 

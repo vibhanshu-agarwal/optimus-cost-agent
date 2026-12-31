@@ -248,6 +248,15 @@
     "tests/unit/tools/test_check_ruff_format.py"
    ]
   },
+  "tools/acpx_runner_cli.py::spawn": {
+   "launches": 1,
+   "verdict": "caller_program",
+   "reached_by": [
+    "tests/unit/tools/test_evidence_gather.py",
+    "tests/unit/tools/test_run_plan996_acpx_security_evidence.py",
+    "tests/unit/tools/test_run_redaction_gate_live_evidence.py"
+   ]
+  },
   "tools/acpx_runner_cli.py::acpx_version": {
    "launches": 1,
    "verdict": "non_python",

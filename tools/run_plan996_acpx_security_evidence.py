@@ -62,10 +62,28 @@ from optimus_security.sanitization import StreamingTextSanitizer
 
 try:
     from tools import process_tree
-    from tools.acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_command
+    from tools.acpx_runner_cli import (
+        AcpxClientError,
+        OneShotAcpxLaunch,
+        agent_config,
+        installed_agent_executable,
+        one_shot_acpx,
+        pinned_acpx_command,
+        pinned_acpx_version,
+        valid_launch_handle,
+    )
 except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
     import process_tree  # type: ignore[no-redef]
-    from acpx_runner_cli import AcpxClientError, agent_config, pinned_acpx_command  # type: ignore[no-redef]
+    from acpx_runner_cli import (  # type: ignore[no-redef]
+        AcpxClientError,
+        OneShotAcpxLaunch,
+        agent_config,
+        installed_agent_executable,
+        one_shot_acpx,
+        pinned_acpx_command,
+        pinned_acpx_version,
+        valid_launch_handle,
+    )
 
 AGENT_NAME = "optimus-plan996"
 
@@ -262,18 +280,19 @@ def authorize_capture(
         hmac_key=store.hmac_key,
         credential_keyring_backend=keyring_backend,
     )
+    if drive_session:
+        inherited = tuple(row.name for row in candidate.display_rows if row.source_class == "inherited")
+        if inherited:
+            raise LaunchGateError(
+                code="ACPX_CLIENT_ENV_NOT_CLEAN",
+                detail=f"classified inherited settings: {','.join(inherited)}",
+            )
     authorized = authorize_launch(
         candidate=candidate,
         store=store,
         approval_id=launch_approval_id,
         launch_session_id=launch_session_id,
     )
-    if drive_session and candidate.display_rows:
-        classified_names = ",".join(row.name for row in candidate.display_rows)
-        raise LaunchGateError(
-            code="ACPX_CLIENT_ENV_NOT_CLEAN",
-            detail=f"classified inherited settings: {classified_names}",
-        )
     if diagnostic_grant_id is not None:
         # Fail CLOSED: an invalid/expired/wrong-session grant must not silently
         # downgrade to ordinary. The serving process (__main__.py) downgrades
@@ -339,7 +358,13 @@ def append_authorized_audit(capture: CaptureLaunch) -> AuditedLaunch:
     return AuditedLaunch(capture=capture)
 
 
-def spawn_authorized_capture(audited: AuditedLaunch, *, command: Sequence[str], drive_session: bool = False) -> subprocess.Popen[str]:
+def spawn_authorized_capture(
+    audited: AuditedLaunch,
+    *,
+    command: Sequence[str],
+    drive_session: bool = False,
+    handoff: OneShotAcpxLaunch | None = None,
+) -> subprocess.Popen[str]:
     """Revalidate the workspace and start the authorized capture child."""
     if not command:
         raise ValueError("capture command must not be empty")
@@ -356,6 +381,22 @@ def spawn_authorized_capture(audited: AuditedLaunch, *, command: Sequence[str], 
         start = process_tree.popen
         if sys.platform == "win32":
             spawn_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    if handoff is not None:
+        try:
+            return handoff.spawn(
+                env=capture.acpx_client_environ,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                **spawn_kwargs,
+            )
+        except process_tree.ContainmentError as exc:
+            detail = "one-shot client containment failed" if exc.stopped else "one-shot client cleanup incomplete"
+            raise AcpxClientError(detail) from None
+        except OSError:
+            raise AcpxClientError("one-shot client failed to start") from None
     return start(
         list(command),
         cwd=candidate.workspace_identity.canonical_path,
@@ -607,74 +648,112 @@ def _capture_to_disk(
     output_dir: Path,
     drive_session: bool = False,
     wait_timeout_seconds: float | None = None,
+    handoff: OneShotAcpxLaunch | None = None,
+    diagnostic_handle: str | None = None,
 ) -> CaptureResult:
     output_dir.mkdir(parents=True, exist_ok=True)
-    process = spawn_authorized_capture(audited, command=command, drive_session=drive_session)
-    assert process.stdout is not None
-    assert process.stderr is not None
-    secrets = _known_secrets(audited.capture)
-    rule_counts: dict[str, int] = {}
-    counts_lock = threading.Lock()
-
-    def _merge_counts(counts: Mapping[str, int]) -> None:
-        with counts_lock:
-            for name, count in counts.items():
-                rule_counts[name] = rule_counts.get(name, 0) + count
-
-    worker_errors: list[BaseException] = []
-
-    def _pump(source: TextIO, destination: Path) -> None:
-        try:
-            _merge_counts(_stream_sanitized(source, destination, known_secrets=secrets))
-        except BaseException as exc:  # re-raised below (#622)
-            worker_errors.append(exc)
-
-    # Each transcript is written under a staging name and gets its promotable name only once both workers have
-    # finished cleanly: a failed or timed-out worker's partial file never sits where quarantine or signing look (#622).
-    finals = (output_dir / "transcript.stdout", output_dir / "transcript.stderr")
-    partials = tuple(path.with_name(path.name + ".partial") for path in finals)
-    # A previous run's evidence must not survive a failed re-run into the same directory and still verify (#622 round 3).
-    for name in (*_TRANSCRIPT_ARTIFACTS, _EVIDENCE_MANIFEST_FILENAME):
-        (output_dir / name).unlink(missing_ok=True)
-    for partial in partials:
-        partial.unlink(missing_ok=True)
-    workers = [
-        threading.Thread(target=_pump, args=(process.stdout, partials[0])),
-        threading.Thread(target=_pump, args=(process.stderr, partials[1])),
-    ]
-    for worker in workers:
-        worker.start()
-    timeout = wait_timeout_seconds or (_DRIVE_SESSION_WAIT_TIMEOUT_SECONDS if drive_session else _CAPTURE_WAIT_TIMEOUT_SECONDS)
-    deadline = time.monotonic() + timeout
-    timed_out = False
-    for worker in workers:
-        worker.join(timeout=max(0.0, deadline - time.monotonic()))
-        timed_out = timed_out or worker.is_alive()
+    spawn_options = {"handoff": handoff} if handoff is not None else {}
+    process = spawn_authorized_capture(audited, command=command, drive_session=drive_session, **spawn_options)
+    workers: list[threading.Thread] = []
+    tree_stopped = False
     try:
-        if timed_out:
-            raise subprocess.TimeoutExpired(command, timeout)
-        exit_code = process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if drive_session:
-            # The whole tree, including descendants no walk of parent pids reaches anymore.
-            process_tree.kill_tree(process)
-        else:
-            process.kill()
-        try:
-            process.wait(timeout=_TERMINATION_CLEANUP_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
-            pass
-        cleanup_deadline = time.monotonic() + _TERMINATION_CLEANUP_GRACE_SECONDS
+        assert process.stdout is not None
+        assert process.stderr is not None
+        secrets = _known_secrets(audited.capture)
+        if diagnostic_handle is not None:
+            secrets += (diagnostic_handle,)
+        rule_counts: dict[str, int] = {}
+        counts_lock = threading.Lock()
+
+        def _merge_counts(counts: Mapping[str, int]) -> None:
+            with counts_lock:
+                for name, count in counts.items():
+                    rule_counts[name] = rule_counts.get(name, 0) + count
+
+        worker_errors: list[BaseException] = []
+
+        def _pump(source: TextIO, destination: Path) -> None:
+            try:
+                _merge_counts(_stream_sanitized(source, destination, known_secrets=secrets))
+            except BaseException as exc:  # re-raised below (#622)
+                worker_errors.append(exc)
+
+        # Each transcript is written under a staging name and gets its promotable name only once both workers have
+        # finished cleanly: a failed or timed-out worker's partial file never sits where quarantine or signing look (#622).
+        finals = (output_dir / "transcript.stdout", output_dir / "transcript.stderr")
+        partials = tuple(path.with_name(path.name + ".partial") for path in finals)
+        # A previous run's evidence must not survive a failed re-run into the same directory and still verify (#622 round 3).
+        for name in (*_TRANSCRIPT_ARTIFACTS, _EVIDENCE_MANIFEST_FILENAME):
+            (output_dir / name).unlink(missing_ok=True)
+        for partial in partials:
+            partial.unlink(missing_ok=True)
+        workers.extend(
+            (
+                threading.Thread(target=_pump, args=(process.stdout, partials[0])),
+                threading.Thread(target=_pump, args=(process.stderr, partials[1])),
+            )
+        )
         for worker in workers:
-            worker.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
-        exit_code = process.returncode or 1
-    if worker_errors:
-        raise worker_errors[0]
-    if timed_out or any(worker.is_alive() for worker in workers):
-        return CaptureResult(exit_code=exit_code or 1, rule_counts=dict(rule_counts))
-    for partial, final in zip(partials, finals, strict=True):
-        partial.replace(final)
-    return CaptureResult(exit_code=exit_code, rule_counts=dict(rule_counts))
+            worker.start()
+        timeout = wait_timeout_seconds or (_DRIVE_SESSION_WAIT_TIMEOUT_SECONDS if drive_session else _CAPTURE_WAIT_TIMEOUT_SECONDS)
+        deadline = time.monotonic() + timeout
+        timed_out = False
+        if handoff is None:
+            for worker in workers:
+                worker.join(timeout=max(0.0, deadline - time.monotonic()))
+                timed_out = timed_out or worker.is_alive()
+        try:
+            if timed_out:
+                raise subprocess.TimeoutExpired(command, timeout)
+            exit_code = process.wait(timeout=timeout)
+            if handoff is not None:
+                if exit_code != 0:
+                    process_tree.stop_piped_process(process, workers, deadline=time.monotonic() + _TERMINATION_CLEANUP_GRACE_SECONDS)
+                    tree_stopped = True
+                else:
+                    timed_out = not process_tree.join_pipe_readers(workers, deadline=deadline)
+                    if timed_out:
+                        raise subprocess.TimeoutExpired("acpx", timeout)
+        except subprocess.TimeoutExpired:
+            if handoff is not None:
+                process_tree.stop_piped_process(process, workers, deadline=time.monotonic() + _TERMINATION_CLEANUP_GRACE_SECONDS)
+                tree_stopped = True
+                exit_code = process.returncode or 1
+                timed_out = True
+            elif drive_session:
+                # The whole tree, including descendants no walk of parent pids reaches anymore.
+                process_tree.kill_tree(process)
+            else:
+                process.kill()
+            if handoff is None:
+                try:
+                    process.wait(timeout=_TERMINATION_CLEANUP_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
+                cleanup_deadline = time.monotonic() + _TERMINATION_CLEANUP_GRACE_SECONDS
+                for worker in workers:
+                    worker.join(timeout=max(0.0, cleanup_deadline - time.monotonic()))
+                exit_code = process.returncode or 1
+        if worker_errors:
+            raise worker_errors[0]
+        if timed_out or any(worker.is_alive() for worker in workers):
+            return CaptureResult(exit_code=exit_code or 1, rule_counts=dict(rule_counts))
+        for partial, final in zip(partials, finals, strict=True):
+            partial.replace(final)
+        return CaptureResult(exit_code=exit_code, rule_counts=dict(rule_counts))
+    except process_tree.PipeCleanupError:
+        if handoff is None:
+            raise
+        raise AcpxClientError("one-shot client cleanup incomplete") from None
+    except BaseException as exc:
+        if handoff is not None and not tree_stopped:
+            # Setup can be interrupted before all readers have started. Only join threads that started.
+            started_readers = tuple(worker for worker in workers if worker.ident is not None)
+            try:
+                process_tree.stop_piped_process(process, started_readers, deadline=time.monotonic() + _TERMINATION_CLEANUP_GRACE_SECONDS)
+            except process_tree.PipeCleanupError:
+                exc.add_note("one-shot client cleanup incomplete")
+        raise
 
 
 def _compute_artifact_sha256(path: Path) -> str:
@@ -1155,13 +1234,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    if args.drive_session and args.diagnostic_grant_id is not None:
-        print(
-            "optimus-agent: --drive-session cannot carry --diagnostic-grant-id: the grant would go into the "
-            "workspace acpx config (tools.acpx_runner_cli.LAUNCH_HANDLE_FLAGS)",
-            file=sys.stderr,
-        )
-        return 2
     if args.mode == "ordinary" and args.diagnostic_grant_id is not None:
         print(
             "optimus-agent: --mode ordinary must not be combined with --diagnostic-grant-id",
@@ -1171,23 +1243,44 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.evidence_run_nonce is not None and _EVIDENCE_RUN_NONCE_RE.fullmatch(args.evidence_run_nonce) is None:
         print("optimus-agent: --evidence-run-nonce must match run_ followed by 24 lowercase hex characters", file=sys.stderr)
         return 2
+    diagnostic_handle = args.diagnostic_grant_id if args.drive_session else None
+    if diagnostic_handle is not None:
+        if not valid_launch_handle("--diagnostic-grant-id", diagnostic_handle) or not args.launch_session_id:
+            print("optimus-agent: elevated --drive-session requires a valid --diagnostic-grant-id and --launch-session-id", file=sys.stderr)
+            return 2
+        if args.agent_approval_id and args.agent_approval_id.startswith("p996_"):
+            print("optimus-agent: elevated --drive-session requires a durable agent approval", file=sys.stderr)
+            return 2
     launch_session_id = args.launch_session_id or f"sess_{secrets.token_hex(12)}"
     agent_argv: list[str] | None = None
-    if args.drive_session:
-        optimus_agent = shutil.which("optimus-agent")
-        if optimus_agent is None:
-            print("optimus-agent is required for --drive-session", file=sys.stderr)
-            return 2
-        if args.evidence_run_nonce is None:
-            print("optimus-agent: --drive-session requires --evidence-run-nonce", file=sys.stderr)
-            return 2
-        agent_argv = _build_agent_argv(
-            optimus_agent=optimus_agent,
-            workspace=args.workspace,
-            launch_session_id=launch_session_id,
-            diagnostic_grant_id=args.diagnostic_grant_id,
-        )
+    handoff: OneShotAcpxLaunch | None = None
+    handoff_version: str | None = None
     try:
+        if args.drive_session:
+            optimus_agent = shutil.which("optimus-agent") if diagnostic_handle is None else str(installed_agent_executable())
+            if optimus_agent is None:
+                print("optimus-agent is required for --drive-session", file=sys.stderr)
+                return 2
+            if args.evidence_run_nonce is None:
+                print("optimus-agent: --drive-session requires --evidence-run-nonce", file=sys.stderr)
+                return 2
+            agent_argv = _build_agent_argv(
+                optimus_agent=optimus_agent,
+                workspace=args.workspace,
+                launch_session_id=launch_session_id,
+                diagnostic_grant_id=None,
+            )
+            if diagnostic_handle is not None:
+                handoff_version = pinned_acpx_version()
+                handoff = one_shot_acpx(
+                    acpx=acpx,
+                    workspace=args.workspace,
+                    agent_argv=agent_argv,
+                    flag="--diagnostic-grant-id",
+                    handle=diagnostic_handle,
+                    prompt=SESSION_TASK,
+                    timeout_seconds=_DRIVE_SESSION_WAIT_TIMEOUT_SECONDS,
+                )
         capture = authorize_capture(
             workspace=args.workspace,
             environment=os.environ,
@@ -1204,7 +1297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             debug_offset = _current_log_size(runtime_root / "debug-acp.ndjson")
         # The run's agent config is created before the authorized launch is audited, so a refused config (an
         # existing .acpxrc.json) leaves no audit record of a launch that never happened.
-        with agent_config(args.workspace, AGENT_NAME, agent_argv) if agent_argv else nullcontext(None) as agent:
+        with agent_config(args.workspace, AGENT_NAME, agent_argv) if agent_argv and handoff is None else nullcontext(None) as agent:
             audited = append_authorized_audit(capture)
             # The gated smoke command is ``acpx --version``: it exits cleanly, ignores
             # stdin, and produces capturable output. Bare ``acpx`` reads a prompt from
@@ -1215,13 +1308,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             # vector (workspace relocated between authorize and spawn). Without this,
             # a workspace relocation would propagate as an uncaught traceback with
             # exit 1, same defect class as the NO_APPROVAL gap fixed in FIX 5.
-            command = _build_capture_command(
-                acpx=acpx,
-                workspace=args.workspace,
-                agent=agent,
-                drive_session=args.drive_session,
-            )
-            result = _capture_to_disk(audited, command=command, output_dir=args.output_dir, drive_session=args.drive_session)
+            if handoff is None:
+                command = _build_capture_command(
+                    acpx=acpx,
+                    workspace=args.workspace,
+                    agent=agent,
+                    drive_session=args.drive_session,
+                )
+                result = _capture_to_disk(audited, command=command, output_dir=args.output_dir, drive_session=args.drive_session)
+            else:
+                result = _capture_to_disk(
+                    audited,
+                    command=handoff.command,
+                    output_dir=args.output_dir,
+                    drive_session=True,
+                    handoff=handoff,
+                    diagnostic_handle=diagnostic_handle,
+                )
         if result.exit_code != 0:
             _quarantine_artifacts(args.output_dir)
             return result.exit_code
@@ -1229,6 +1332,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # join decoded transcript records and scan for exact known values plus
         # canaries/patterns. A hit quarantines the artifact.
         known = _known_secrets(capture)
+        if diagnostic_handle is not None:
+            known += (diagnostic_handle,)
         session_result: SessionResultEvidence | None = None
         external_evidence: ExternalSessionEvidence | None = None
         log_evidence: RunScopedLogEvidence | None = None
@@ -1328,7 +1433,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"optimus-agent: {exc}", file=sys.stderr)
         return 2
     transcript = args.output_dir / "transcript.stdout"
-    if transcript.is_file():
+    if handoff_version is not None:
+        print(f"acpx provenance: {handoff_version}", file=sys.stderr)
+    elif transcript.is_file():
         version = transcript.read_text(encoding="utf-8").strip()
         if version:
             print(f"acpx provenance: {version}", file=sys.stderr)

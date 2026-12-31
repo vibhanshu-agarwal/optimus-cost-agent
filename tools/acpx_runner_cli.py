@@ -15,10 +15,15 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator, Sequence
+import sys
+import sysconfig
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
+
+from optimus.runtime import process_tree
+from optimus_security.sanitization import StreamingTextSanitizer
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # The one acpx pin: the #748 scenario suite drives this same install through acpx/runtime. An upgrade bumps this
@@ -28,9 +33,9 @@ AGENT_CONFIG_NAME = ".acpxrc.json"
 _AGENT_NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")
 _EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
 # One-shot launch handles never go into a workspace file: a one-shot approval is consumed without checking the launch
-# session, and a diagnostic grant's session id travels in the same argv. Until a reviewed handoff exists, a run that
-# needs one is refused before anything is written (Codex, #748 step 6).
+# session, and a diagnostic grant's session id travels in the same argv. #772 uses a private pipe for these runs.
 LAUNCH_HANDLE_FLAGS = ("--launch-approval-id", "--diagnostic-grant-id")
+_HANDLE_PATTERNS = dict(zip(LAUNCH_HANDLE_FLAGS, (re.compile(r"p996_[A-Za-z0-9_-]{43}"), re.compile(r"diag_[0-9a-f]{24}")), strict=True))
 
 
 def launch_handle_options(argv: Sequence[str]) -> list[str]:
@@ -135,6 +140,107 @@ def agent_config(cwd: Path, name: str, argv: Sequence[str]) -> Iterator[list[str
                 path.unlink()
         except FileNotFoundError:
             pass
+
+
+def valid_launch_handle(flag: str, value: str) -> bool:
+    pattern = _HANDLE_PATTERNS.get(flag)
+    return pattern is not None and pattern.fullmatch(value) is not None
+
+
+def _native_executable(path: str) -> Path:
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        raise AcpxClientError("one-shot acpx requires absolute executable paths")
+    try:
+        resolved = candidate.resolve()
+    except OSError, RuntimeError:
+        raise AcpxClientError("one-shot executable path unavailable") from None
+    if not resolved.is_file() or (sys.platform == "win32" and resolved.suffix.lower() != ".exe"):
+        raise AcpxClientError("one-shot acpx requires native executables")
+    return resolved
+
+
+def installed_agent_executable() -> Path:
+    """Resolve the active environment's console entry without searching the workspace or PATH."""
+    name = "optimus-agent.exe" if sys.platform == "win32" else "optimus-agent"
+    return _native_executable(str(Path(sysconfig.get_path("scripts")) / name))
+
+
+class OneShotAcpxLaunch:
+    __slots__ = ("_handle", "command")
+
+    def __init__(self, command: tuple[str, ...], handle: str) -> None:
+        self.command = command
+        self._handle = handle
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        raise TypeError("one-shot launch data is process-local")
+
+    def stream_sanitizer(self) -> StreamingTextSanitizer:
+        return StreamingTextSanitizer(known_secrets=(self._handle,))
+
+    def spawn(self, *, env: Mapping[str, str], **options: Any) -> subprocess.Popen[str]:
+        """Prefill a small anonymous pipe, and give the reader only to the contained client."""
+        if any(self._handle in value for value in env.values()):
+            raise AcpxClientError("one-shot handle appears in the client environment")
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb") as reader:
+            with os.fdopen(write_fd, "wb", buffering=0) as writer:
+                # The validated handle fits in one pipe write. No prompt or unbounded input goes through it.
+                payload = self._handle.encode("ascii")
+                if writer.write(payload) != len(payload):
+                    raise AcpxClientError("one-shot pipe write incomplete")
+            return process_tree.popen(self.command, cwd=str(REPO_ROOT), env=dict(env), stdin=reader, shell=False, **options)
+
+
+def one_shot_runtime_path(acpx: Sequence[str]) -> Path:
+    """Resolve the runtime sibling of the checked acpx CLI entry for command and provenance."""
+    return Path(acpx[-1]).with_name("runtime.js").resolve()
+
+
+def one_shot_acpx(
+    *,
+    acpx: Sequence[str],
+    workspace: Path,
+    agent_argv: Sequence[str],
+    flag: str,
+    handle: str,
+    prompt: str,
+    timeout_seconds: float,
+) -> OneShotAcpxLaunch:
+    """Build the #772 launch from the checked pin without starting acpx or reading client config."""
+    if not valid_launch_handle(flag, handle) or launch_handle_options(agent_argv):
+        raise AcpxClientError("invalid one-shot launch arguments")
+    if len(acpx) != 2 or not agent_argv or not prompt or any(ch in prompt for ch in ("\r", "\n", "\x00")):
+        raise AcpxClientError("invalid one-shot session inputs")
+    if not 0.001 <= timeout_seconds <= 2_147_483:
+        raise AcpxClientError("invalid one-shot session timeout")
+    if any(handle in argument for argument in (*acpx, str(workspace), prompt, *agent_argv)):
+        raise AcpxClientError("one-shot handle appears in a client argument")
+    workspace = workspace.resolve()
+    node = _native_executable(acpx[0])
+    target = _native_executable(agent_argv[0])
+    if node.is_relative_to(workspace):
+        raise AcpxClientError("Node executable resolves inside the launch workspace")
+    if target.is_relative_to(workspace) and target != installed_agent_executable():
+        raise AcpxClientError("agent executable resolves inside the launch workspace")
+    runtime = one_shot_runtime_path(acpx)
+    if not runtime.is_relative_to(PINNED_ACPX_ROOT.resolve()) or not runtime.is_file():
+        raise AcpxClientError("pinned acpx runtime unavailable")
+    command = (
+        str(node),
+        str(REPO_ROOT / "tools" / "acpx_one_shot.mjs"),
+        str(runtime),
+        str(workspace),
+        flag,
+        str(int(timeout_seconds * 1000)),
+        prompt,
+        str(target),
+        *agent_argv[1:],
+    )
+    if any(handle in argument for argument in command):
+        raise AcpxClientError("one-shot handle appears in a client argument")
+    return OneShotAcpxLaunch(command, handle)
 
 
 def find_acpx() -> str | None:

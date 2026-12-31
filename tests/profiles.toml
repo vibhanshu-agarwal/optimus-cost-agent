@@ -671,6 +671,11 @@ why = "Maintained signal: imports tests.support.concurrency or tests.support.fau
 
 [[tags]]
 name = "concurrency"
+paths = ["tests/unit/tools/test_run_redaction_gate_live_evidence.py"]
+why = "#772 uses the shared fault and descendant observers to verify three one-shot runner process trees."
+
+[[tags]]
+name = "concurrency"
 nodes = ["tests/unit/acp/test_ndjson_subprocess_session.py::test_terminate_stops_inherited_pipe_holders"]
 why = "#273: real descendants can retain both captured pipes while the verifier stops the process tree."
 
@@ -1252,6 +1257,17 @@ nodes = [
   "tests/unit/file_lock/test_file_lock.py::test_a_waiter_takes_the_lock_as_soon_as_its_holder_releases",
 ]
 why = "#532: two lock handles contend on deadline and release timing, one released from a timer thread."
+
+[[rules]]
+tier = "proc"
+nodes = [
+  "tests/unit/tools/test_evidence_gather.py::test_collect_keeps_a_valid_one_shot_handle_on_the_private_route",
+  "tests/unit/tools/test_run_plan996_acpx_security_evidence.py::test_elevated_drive_grant_reaches_only_the_private_launch",
+  "tests/unit/tools/test_run_plan996_acpx_security_evidence.py::test_one_shot_capture_interrupt_stops_the_contained_tree",
+  "tests/unit/tools/test_run_redaction_gate_live_evidence.py::test_one_shot_redaction_captures_through_the_private_launch",
+  "tests/unit/tools/test_run_redaction_gate_live_evidence.py::test_one_shot_runners_stop_the_tree_on_failure",
+]
+why = "#772 runs inert processes through the real capture routes and observes process-tree cleanup on failure."
 
 [[rules]]
 tier = "gates"

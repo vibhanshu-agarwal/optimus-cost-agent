@@ -261,6 +261,180 @@ def test_a_one_shot_launch_handle_is_refused_before_anything_is_written(tmp_path
     assert not any(path.exists() for path in roots.values())
 
 
+def test_one_shot_redaction_launch_requires_parent_durable_approval(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from optimus.acp.launch_gate import LaunchGateError
+
+    runner = _load_runner()
+    _stub_drive(monkeypatch, tmp_path, runner, exit_code=0)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    calls: list[object] = []
+    synthetic_handle = "p996_" + "A" * 43
+
+    def deny_durable(**kwargs: object) -> None:
+        calls.append(kwargs["approval_id"])
+        raise LaunchGateError(code="NO_APPROVAL")
+
+    monkeypatch.setattr(runner, "authorize_launch", deny_durable)
+    monkeypatch.setattr(runner, "spawn_agent_process", pytest.fail)
+    with pytest.raises(LaunchGateError, match="NO_APPROVAL"):
+        runner._drive_acpx_into_gate(
+            acpx=["node", "C:/x/cli.js"],
+            workspace=workspace,
+            roots=SimpleNamespace(capture_root=tmp_path, output_root=tmp_path),
+            runtime=object(),
+            launch_approval_id=synthetic_handle,
+        )
+    assert calls == [None], "the parent must check the durable approval without consuming the child's handle"
+    assert list(workspace.iterdir()) == []
+
+
+def test_one_shot_redaction_captures_through_the_private_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from optimus_security.sensitive_values import SensitiveValueInventory
+    from tools.acpx_runner_cli import OneShotAcpxLaunch
+
+    runner = _load_runner()
+    seen = _stub_drive(monkeypatch, tmp_path, runner, exit_code=0)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config = workspace / ".acpxrc.json"
+    config.write_text("operator's client configuration", encoding="utf-8")
+    handle = "p996_" + "C" * 43
+    program = """
+import json, sys
+value = sys.stdin.read()
+assert value == "p996_" + "C" * 43
+print(json.dumps({"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn","unexpected":value}}))
+print(value, file=sys.stderr)
+"""
+    handoff = OneShotAcpxLaunch((sys.executable, "-I", "-c", program), handle)
+    runtime = SimpleNamespace(sensitive_values=SensitiveValueInventory())
+
+    def make_handoff(**kwargs):
+        assert kwargs["handle"] == handle
+        assert kwargs["flag"] == "--launch-approval-id"
+        assert handle not in kwargs["agent_argv"]
+        return handoff
+
+    def promote(**kwargs):
+        seen["promoted"].append(kwargs["artifact_role"])
+        source = kwargs["source_path"]
+        row = json.loads(source.read_text(encoding="utf-8"))
+        assert row["result"]["stopReason"] == "end_turn"
+        assert row["result"]["unexpected"] != handle
+        assert all(handle.encode() not in path.read_bytes() for path in tmp_path.glob("acpx-*"))
+        return "record"
+
+    monkeypatch.setattr(runner, "installed_agent_executable", lambda: Path(sys.executable))
+    monkeypatch.setattr(runner, "one_shot_acpx", make_handoff)
+    monkeypatch.setattr(runner, "_promote_and_record", promote)
+    monkeypatch.setattr(runner, "spawn_agent_process", pytest.fail)
+    assert (
+        runner._drive_acpx_into_gate(
+            acpx=["node", "C:/x/cli.js"],
+            workspace=workspace,
+            roots=SimpleNamespace(capture_root=tmp_path, output_root=tmp_path),
+            runtime=runtime,
+            launch_approval_id=handle,
+        )
+        == "record"
+    )
+    assert seen["promoted"] == ["acpx_session_stream"]
+    assert runtime.sensitive_values.secret_values_for_sanitizer() == (handle,)
+    assert config.read_text(encoding="utf-8") == "operator's client configuration"
+    assert not list(tmp_path.glob("acpx-*"))
+
+
+@pytest.mark.parametrize("runner_name", ["collector", "redaction", "plan996"])
+@pytest.mark.parametrize("outcome", ["timeout", "failed-shutdown"])
+def test_one_shot_runners_stop_the_tree_on_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner_name: str, outcome: str) -> None:
+    import time
+    from types import SimpleNamespace
+
+    from optimus.acp.trusted_paths import resolve_workspace_identity
+    from optimus.runtime import process_tree
+    from tests.support.concurrency import DescendantRecorder, assert_descendants_killed
+    from tests.support.fault_injection import descendant_tree
+    from tools import run_plan996_acpx_security_evidence as plan996
+    from tools.acpx_runner_cli import OneShotAcpxLaunch
+    from tools.evidence_gather_support.acp import spawn_acpx
+    from tools.evidence_gather_support.common import HostError
+
+    redaction = _load_runner()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    env = {key: redaction.os.environ[key] for key in redaction._SYSTEM_ENV_KEYS if key in redaction.os.environ}
+    timeout = 2 if outcome == "timeout" else 7
+    if outcome == "timeout":
+        program, roles = descendant_tree(tmp_path, "parent-alive", sleep_seconds=12)
+    else:
+        # The adapter's failed shutdown leaves an announced worker holding the capture streams.
+        rendezvous = f"""
+from pathlib import Path
+import time
+for _ in range(300):
+    if Path({str(tmp_path / "grandchild.pid")!r}).is_file():
+        raise SystemExit(2)
+    time.sleep(0.01)
+raise SystemExit(18)
+"""
+        program, roles = descendant_tree(tmp_path, "parent-exited", then=f"exec({rendezvous!r})", sleep_seconds=12)
+
+    class RecordingLaunch(OneShotAcpxLaunch):
+        process = None
+        ready_at = None
+
+        def spawn(self, **kwargs):
+            self.process = super().spawn(**kwargs)
+            assert recorder.wait_for(roles, timeout=8), "child and grandchild must start before the cleanup check"
+            self.ready_at = time.monotonic()
+            return self.process
+
+    handoff = RecordingLaunch((sys.executable, "-I", "-c", "import sys; sys.stdin.read(); " + program), "p996_" + "C" * 43)
+    with DescendantRecorder(tmp_path, roles) as recorder:
+        try:
+            if runner_name == "collector":
+                params = dict(command=handoff.command, cwd=workspace, env=env, timeout_seconds=timeout, handoff=handoff)
+                if outcome == "timeout":
+                    with pytest.raises(HostError, match="acpx_timeout"):
+                        spawn_acpx(**params)
+                else:
+                    assert spawn_acpx(**params) == 2
+            elif runner_name == "redaction":
+                monkeypatch.setattr(redaction, "_ACP_TIMEOUT_SECONDS", timeout)
+                params = dict(env=env, stdout_path=tmp_path / "out", stderr_path=tmp_path / "err")
+                if outcome == "timeout":
+                    with pytest.raises(redaction.LiveEvidenceError, match="acpx_timeout"):
+                        redaction._capture_one_shot(handoff, **params)
+                else:
+                    assert redaction._capture_one_shot(handoff, **params) == 2
+            else:
+                candidate = SimpleNamespace(workspace_identity=resolve_workspace_identity(workspace))
+                capture = SimpleNamespace(authorized=SimpleNamespace(candidate=candidate), acpx_client_environ=env)
+                monkeypatch.setattr(plan996, "_known_secrets", lambda _capture: ())
+                result = plan996._capture_to_disk(
+                    plan996.AuditedLaunch(capture=capture),
+                    command=handoff.command,
+                    output_dir=tmp_path / "out",
+                    drive_session=True,
+                    handoff=handoff,
+                    wait_timeout_seconds=timeout,
+                )
+                assert result.exit_code != 0 if outcome == "timeout" else result.exit_code == 2
+            assert handoff.ready_at is not None
+            cleanup_deadline = handoff.ready_at + (timeout + 6 if outcome == "timeout" else timeout - 1)
+            assert_descendants_killed(recorder, roles, deadline=cleanup_deadline, what=f"{runner_name} {outcome}")
+        finally:
+            if handoff.process is not None:
+                process_tree.kill_tree(handoff.process)
+                handoff.process.wait(timeout=5)
+
+
 def test_spawn_uses_shell_false(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     runner = _load_runner()
     seen: dict[str, object] = {}
