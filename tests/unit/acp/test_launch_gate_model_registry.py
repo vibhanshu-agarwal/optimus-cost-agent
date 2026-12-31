@@ -101,7 +101,7 @@ def test_an_untrustworthy_registry_blocks_launch(tmp_path: Path, monkeypatch: py
 # approval change rather than a silent one. The closure release changed it deliberately: the shipped
 # defaults are the previous defaults plus the attached Haiku 5.5 entry and its one summary receipt, so
 # the shipped hash is the attached profile's reviewed hash (previously ff836631...).
-SHIPPED_EFFECTIVE_HASH = "2b96b0f4807870f4777f3fa2bc219d74af824dfcd19fa5f3fb1cff8eab918997"  # pragma: allowlist secret - shipped registry identity, not a credential
+SHIPPED_EFFECTIVE_HASH = "d8e4fe09eab110e3f0f246e2c0fba97e860ef68a9079fcd62f4c197d4c0a0004"  # pragma: allowlist secret - shipped registry identity, not a credential
 
 
 def test_an_activated_launch_approves_exactly_the_shipped_registry(tmp_path: Path) -> None:

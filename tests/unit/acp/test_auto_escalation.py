@@ -22,7 +22,7 @@ from optimus.agent.planning_loop import EscalationGrant, EscalationRefusal, Plan
 from tests.unit.acp.test_auto_turn_routing import GEMINI, HAIKU, LUNA, _adapter, _outcome, _router
 from tests.unit.agent.test_route_binding import Notices
 
-OTHER = "z-ai/glm-5.3"
+OTHER = "z-ai/glm-5.4"
 
 
 @pytest.mark.parametrize("current", [LUNA, HAIKU])
