@@ -94,7 +94,7 @@ class IndexTools:
             f"{name} {outcome}" for name, outcome in sorted(result.channels.items()) if outcome.startswith(("refused", "unavailable"))
         ]
         missing = f" These searches did not answer, so they found nothing either way: {', '.join(silent)}." if silent else ""
-        return f"Scope: index generation {result.epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} files. Not finding something covers only this scope.{missing}"
+        return f"Scope: index generation {result.epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} eligible files. Not finding something covers only this scope.{missing}"
 
     def search(self, query: str) -> list[str]:
         text = query.strip()
@@ -220,7 +220,9 @@ class IndexTools:
             return ["The index could not answer, so this says nothing about the workspace. Use a quoted SEARCH."]
         coverage = current["coverage"]
         state = "complete" if coverage.get("complete") else "still building"
-        lines = [f"Scope: index generation {epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} files."]
+        lines = [
+            f"Scope: index generation {epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} eligible files."
+        ]
         seen: dict[str, str | None] = {}
         fresh = [hit for hit in hits if self._current(hit, seen)]
         unsaved = list(self._unsaved_symbols(name))

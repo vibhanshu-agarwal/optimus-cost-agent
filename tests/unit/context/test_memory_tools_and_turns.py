@@ -239,7 +239,7 @@ def test_search_shows_current_results_and_states_its_scope(workspace):
         "SEARCH", "parser"
     )
     assert "pkg/a.py:1-3 Parser: class Parser:" in text
-    assert "index generation 3, still building, 2 of 9 files" in text and "covers only this scope" in text
+    assert "index generation 3, still building, 2 of 9 eligible files" in text and "covers only this scope" in text
 
 
 def test_search_drops_a_record_whose_file_changed_and_never_shows_its_signature(workspace):
@@ -718,8 +718,14 @@ def test_an_already_indexed_dirty_file_does_not_start_a_pass_on_every_wake(works
 
 
 def test_status_is_one_content_free_line(workspace):
-    assert _session(workspace, _Storage(complete=False)).status() == "Context index: building, 2 of 9 files."
-    assert _session(workspace, _Storage()).status() == "Context index: ready, 2 of 2 files."
+    assert (
+        _session(workspace, _Storage(complete=False)).status()
+        == "Context index: building, 2 of 9 eligible files. Credential-like path exclusions: not measured."
+    )
+    assert (
+        _session(workspace, _Storage()).status()
+        == "Context index: ready, 2 of 2 eligible files. Credential-like path exclusions: not measured."
+    )
     assert "nothing published" in _session(workspace, _Storage(current=False)).status()
 
 
@@ -2380,3 +2386,90 @@ def test_agent_receives_both_sizes_when_required_files_only_overflow_together(wo
     assert len(gateway.inputs) == 1
     assert "one.txt: size 30 bytes" in gateway.inputs[0]
     assert "two.txt: size 30 bytes" in gateway.inputs[0]
+
+
+def test_secret_path_count_matches_only_its_completed_publication_and_branch(workspace):
+    pause_rebuild = threading.Event()
+    rebuilding = threading.Event()
+    resume_rebuild = threading.Event()
+
+    class Publishing(_Storage):
+        generation = 0
+        published: dict[str, Any] | None = None
+
+        def call(self, op, **fields):
+            if op == "generation":
+                if fields["action"] == "open" and pause_rebuild.is_set():
+                    rebuilding.set()
+                    assert resume_rebuild.wait(10)
+                if fields["action"] == "begin":
+                    self.generation += 1
+                    return {"epoch": self.generation}
+                if fields["action"] == "publish":
+                    self.published = {key: fields[key] for key in ("epoch", "revision", "coverage")}
+                return {"current": self.published}
+            if op == "lease":
+                return {"token": 1}
+            if op == "coverage":
+                return {"current": self.published}
+            return super().call(op, **fields)
+
+    storage = Publishing()
+    session = _session(workspace, storage)
+    session._embedder_for = lambda: SimpleNamespace(identity="unit", dimensions=1, embed=lambda texts: [bytes(4)] * len(texts))
+    assert "not measured" in session.status()
+    session.start()
+    try:
+        _until(lambda: "1 path contains a credential-like name" in session.status())
+        result = _assemble(session.turn())
+        assert "2 of 2 eligible files" in result.text
+        assert result.secret_path_exclusions == 1
+        assert "1 path contains a credential-like name" in result.text
+        assert ".env" not in result.text
+
+        ready_status = session.status()
+        pause_rebuild.set()
+        session.request_pass(("pkg/a.py",))
+        assert rebuilding.wait(10)
+        assert session.status() == ready_status, "the same published generation still has its measurement during a rebuild"
+    finally:
+        resume_rebuild.set()
+        session.close()
+
+    assert storage.published is not None
+    generation = dict(storage.published)
+    storage.published = {**generation, "epoch": generation["epoch"] + 1}
+    assert "not measured" in session.status()
+    storage.published = {**generation, "revision": "a" * 64}
+    assert "not measured" in session.status()
+    storage.published = {**generation, "coverage": {**generation["coverage"], "complete": False}}
+    assert "not measured" in session.status()
+    storage.published = generation
+    session._branch_of = lambda root: "other-branch"
+    assert "not measured" in session.status()
+
+
+def test_java_token_guarded_outline_uses_the_file_exception_but_list_keeps_the_directory_guard(workspace):
+    parent = "module/src/main/java/org/example"
+    java = f"{parent}/token/TokenFixture.java"
+    blocked = f"{parent}/token/PrivateNotes.md"
+    target = workspace / java
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"class TokenFixture {}\n")
+    (workspace / blocked).write_bytes(b"protected_body_fixture\n")
+    memory = _memory(_tools(workspace, _Storage()))
+    requests = (
+        IndexToolRequest("OUTLINE", java),
+        IndexToolRequest("LIST", parent),
+        IndexToolRequest("LIST", f"{parent}/token"),
+        IndexToolRequest("OUTLINE", blocked),
+    )
+
+    result = run_index_tools(requests, memory, _toolbox(workspace))
+
+    assert [call.authorization_outcome for call in result.calls] == ["ALLOW", "ALLOW", "BLOCK", "BLOCK"]
+    outline, parent_list, token_list, denied = (block.text for block in result.blocks)
+    assert "language java" in outline and "TokenFixture" in outline
+    assert "token/ (1 files)" in parent_list and "PrivateNotes.md" not in parent_list
+    assert "Refused:" in token_list and "TokenFixture" not in token_list
+    assert "Refused:" in denied and "protected_body_fixture" not in denied

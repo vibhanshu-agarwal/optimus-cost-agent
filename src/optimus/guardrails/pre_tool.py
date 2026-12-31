@@ -157,6 +157,7 @@ class PreToolGuard:
                 approval_granted=request.approval_granted,
                 first_time_tool=request.first_time_tool,
                 public_metadata_route=request.public_metadata_route,
+                file_workspace_root=None if request.target_unresolved else self._workspace_root,
             )
         )
         if permission.verdict is PermissionVerdict.DENY:
@@ -275,12 +276,18 @@ class PreToolGuard:
             return _pre_tool_result(validation.verdict, validation.rule_id, validation.reason)
         if request.tool_surface is ToolSurface.FILE_WRITE and request.target_path:
             validation = self._path_validator.validate_write(
-                request.target_path, requested_relative_path=request.requested_relative_path, target_unresolved=request.target_unresolved
+                request.target_path,
+                requested_relative_path=request.requested_relative_path,
+                target_unresolved=request.target_unresolved,
+                allow_java_token=True,
             )
             return _pre_tool_result(validation.verdict, validation.rule_id, validation.reason)
         if request.tool_surface is ToolSurface.FILE_READ and request.target_path:
             validation = self._path_validator.validate_read(
-                request.target_path, requested_relative_path=request.requested_relative_path, target_unresolved=request.target_unresolved
+                request.target_path,
+                requested_relative_path=request.requested_relative_path,
+                target_unresolved=request.target_unresolved,
+                allow_java_token=True,
             )
             return _pre_tool_result(validation.verdict, validation.rule_id, validation.reason)
         # #603: a target that was given is judged even when it is empty; only a request with no target is not.

@@ -36,11 +36,24 @@ def _stable(value):
     return value
 
 
+def _captured_context_text(text: str) -> str:
+    """Check #943's exact status wording before comparing the unchanged pack with the historical digest."""
+    context, separator, scope = text.rpartition(NL)
+    scope_count = "--- scope: index generation 3, complete, 2 of 2"
+    scope_end = ". Saying something is absent covers only this scope. ---"
+    current_start = f"{scope_count} eligible files; "
+    current_end = f"; Credential-like path exclusions: not measured{scope_end}"
+    assert scope.startswith(current_start), scope
+    assert scope.endswith(current_end), scope
+    details = scope[len(current_start) : -len(current_end)]
+    return f"{context}{separator}{scope_count} files; {details}{scope_end}"
+
+
 def _digest(workspace: Path, task: str, selection_text: str) -> str:
     turn = _session(workspace, _Storage()).turn()
     result = _assemble(turn, task=task, selection_text=selection_text)
     facts = {
-        "text": result.text.replace(str(workspace), "<root>"),
+        "text": _captured_context_text(result.text).replace(str(workspace), "<root>"),
         "required": list(result.prioritized_paths),
         "sha256s": dict(result.file_sha256s),
         "stop": result.blocking_stop_reason,
