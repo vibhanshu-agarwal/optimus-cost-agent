@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import tempfile
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -277,15 +279,41 @@ def test_the_runner_records_a_dispatch_only_when_it_actually_sends(tmp_path):
 # --- Contributor disclosure -------------------------------------------------------------------------
 
 CONTRIBUTOR = "meta/muse-spark-1.3-contributor"
-STANDARD = "deepseek/deepseek-v4.1-flash"
+STANDARD = "deepseek/deepseek-v4.1-flash-1214"
+# The shipped registry holds no Contributor model since Meta withdrew its two (2026-12-16). The disclosure mechanism
+# stays, so these tests add one the way an operator override would.
+CONTRIBUTOR_OVERRIDE = """\
+models:
+  meta/muse-spark-1.3-contributor:
+    origin: non-china
+    tier: cheap
+    prices: {input_usd_per_million: "0.10", output_usd_per_million: "0.20"}
+    data_use: {provider_may_train_on_inputs: "yes", disclosure: contributor}
+    capabilities: {native_tools: true, text_planning_grammar: true, structured_output: false, reasoning_levels: []}
+    default_reasoning: null
+    route:
+      estimator: unmeasured
+      endpoints:
+        - {provider: meta, quantization: null, context_window_tokens: 1000000, max_output_tokens: null, verified: false}
+    evidence: ["test fixture"]
+"""
+
+
+def _contributor_snapshot():
+    from optimus_model_policy import load_registry
+    from optimus_model_policy.binding import packaged_defaults
+
+    with tempfile.TemporaryDirectory() as directory:
+        override = Path(directory) / "model-registry.yaml"
+        override.write_text(CONTRIBUTOR_OVERRIDE, encoding="utf-8")
+        return load_registry(packaged_defaults(), operator=override)
 
 
 def _disclosure(*, delivered: bool = True):
     from optimus.gateway.disclosure import ContributorDisclosure
-    from optimus_model_policy import load_registry
-    from optimus_model_policy.binding import disclosure_key, packaged_defaults
+    from optimus_model_policy.binding import disclosure_key
 
-    snapshot = load_registry(packaged_defaults(), None)
+    snapshot = _contributor_snapshot()
     notices: list[str] = []
 
     def deliver(text: str) -> bool:
@@ -409,9 +437,9 @@ def test_the_production_summarizer_notices_a_contributor_route_before_it_sends()
     from optimus.context.maintenance import MaintenanceIdentity, SummarizerRoute, gateway_summarizer_factory
     from optimus.gateway.disclosure import CONTRIBUTOR_NOTICE
     from optimus.gateway.models import GatewayResponse, GatewayUsage
-    from optimus_model_policy import load_registry
-    from optimus_model_policy.binding import disclosure_key, packaged_defaults
+    from optimus_model_policy.binding import disclosure_key
 
+    snapshot = _contributor_snapshot()
     events: list[str] = []
 
     class Client:
@@ -422,13 +450,13 @@ def test_the_production_summarizer_notices_a_contributor_route_before_it_sends()
 
     route = SummarizerRoute(model_id=CONTRIBUTOR, role="summarizer", route=("meta",), reasoning=None, quantizations=(None,))
     factory = gateway_summarizer_factory(
-        gateway_client=Client(), route=route, snapshot=load_registry(packaged_defaults(), None),
+        gateway_client=Client(), route=route, snapshot=snapshot,
         disclosure_key=disclosure_key("launch-secret"),
     )  # fmt: skip
     identity = MaintenanceIdentity(
         session_id="s", turn_seq=1, model_id=CONTRIBUTOR, role="summarizer", route=("meta",), reasoning=None,
         quantizations=(None,), strategy="compaction", revision_digest="d" * 64,
-        registry_hash=load_registry(packaged_defaults(), None).effective_hash,
+        registry_hash=snapshot.effective_hash,
     )  # fmt: skip
 
     def deliver(text: str) -> bool:
@@ -447,10 +475,9 @@ def _contributor_attachment(client):
     import dataclasses
 
     from optimus.context.maintenance import SummarizerRoute, gateway_summarizer_factory
-    from optimus_model_policy import load_registry
-    from optimus_model_policy.binding import disclosure_key, packaged_defaults
+    from optimus_model_policy.binding import disclosure_key
 
-    snapshot = load_registry(packaged_defaults(), None)
+    snapshot = _contributor_snapshot()
     route = SummarizerRoute(model_id=CONTRIBUTOR, role="summarizer", route=("meta",), reasoning=None, quantizations=(None,))
     factory = gateway_summarizer_factory(
         gateway_client=client, route=route, snapshot=snapshot, disclosure_key=disclosure_key("launch-secret")

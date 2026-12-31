@@ -535,8 +535,8 @@ def test_the_shipped_defaults_keep_the_frozen_role_order() -> None:
     snapshot = _shipped()
     assert snapshot.policy.fixture is False
     assert ordered_assignments(snapshot, Role.MEDIUM) == (
-        "meta/muse-spark-1.3-contributor",
-        "deepseek/deepseek-v4.1-flash",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "meta/muse-ember-1.1",
         "meta/muse-spark-1.3",
         "google/gemini-helium",  # $1.50 / $7.50: now the dearest medium model
     )
@@ -581,7 +581,10 @@ def test_the_shipped_defaults_admit_only_haiku_for_easy_and_summarizer() -> None
     assert [issue for issue in validate_registry(snapshot) if issue.model_id == haiku[0]] == []
 
 
-def test_contributor_cannot_run_at_standard_only_max_reasoning() -> None:
-    contributor = _shipped().policy.models["meta/muse-spark-1.3-contributor"]
-    assert "max" not in contributor.capabilities.reasoning_levels
-    assert contributor.data_use.disclosure == "contributor"
+def test_the_shipped_medium_replacements_do_not_train_on_inputs() -> None:
+    """Operator, 2026-12-31: Meta withdrew the Contributor model, and DeepSeek runs on a host that does not train."""
+    models = _shipped().policy.models
+    assert not any(entry.data_use.disclosure == "contributor" for entry in models.values())
+    for model_id in ("deepseek/deepseek-v4.1-flash-1214", "meta/muse-ember-1.1"):
+        assert models[model_id].data_use.provider_may_train_on_inputs == "no", model_id
+    assert models["deepseek/deepseek-v4.1-flash-1214"].route.providers == ("pareto-inference/fp8",)
