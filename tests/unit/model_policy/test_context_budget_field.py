@@ -21,12 +21,12 @@ def _override(tmp_path: Path, value: str) -> Path:
 
 
 PRE_CANDIDATE_HASH = (
-    "4d2f637e822841c23ae617d352c81a6472d11771fd7cd7011b3052c12b506338"  # pragma: allowlist secret - registry identity, not a credential
+    "36b4186b6a34775a7b431a9997fb4781a8d84adbed97fe690f918293b5cf0d0c"  # pragma: allowlist secret - registry identity, not a credential
 )
 
 
 BEFORE_ADDED_ENTRIES_HASH = (
-    "25cf0daf93bbaa42bbd3dbefbdf4b9404f3e5944dafc8890bdebf612e9f32740"  # pragma: allowlist secret - registry identity, not a credential
+    "a47ce9feeddbe1e1e561d34ad4127008def045f5c007cd5dbf57b0e941b1ca5b"  # pragma: allowlist secret - registry identity, not a credential
 )
 
 
@@ -49,7 +49,7 @@ def test_the_one_entry_carries_its_target_and_the_added_entries_and_the_shipped_
     ids=["no budget", "no added entries"],
 )
 def test_taking_a_setting_out_again_restores_the_hash_from_before_it(tmp_path, kept, dumped, expected):
-    """Omission keeps the canonical form, so each step back is exactly the registry that shipped then (the rollback proof)."""
+    """Omission keeps the canonical form, so each step back hashes as this registry without the setting (the rollback proof)."""
     text = packaged_defaults().read_text(encoding="utf-8")
     shipped = '    context_budget: {input_target_usd: "0.012288", extra_signature_tokens: 8192}\n'
     assert text.count(shipped) == 1

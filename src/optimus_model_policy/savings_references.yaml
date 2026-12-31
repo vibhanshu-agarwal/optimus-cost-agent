@@ -7,17 +7,18 @@
 # USD per token; they are written here per million tokens. "prompt" is input, "completion" output, "input_cache_read"
 # cached_input; a "min_prompt_tokens" override is a tier. Reasoning tokens are billed as output on OpenRouter, as its
 # reasoning-tokens documentation states (each entry's reasoning_source, fetched 2026-11-01). Cache-write prices are not
-# carried: Optimus does not capture cache-write tokens, so the report states that portion is not included.
+# carried: Optimus does not capture cache-write tokens, so the report states that portion is not included. An entry
+# whose price_as_of is later than 2026-11-01 was read from the same list on that date.
 version: 1
 references:
-  - id: claude-sonnet-5.5
-    display: Claude Sonnet 5.5
+  - id: claude-sonnet-5.6
+    display: Claude Sonnet 5.6
     provider: Anthropic via OpenRouter
     unit: usd_per_million_tokens
     prices: {input: "2.00", output: "10.00", cached_input: "0.10"}
     reasoning_billed_as_output: true
     reasoning_source: {url: "https://openrouter.ai/docs/use-cases/reasoning-tokens", quote: "Reasoning tokens are considered output tokens and charged accordingly.", fetched_on: "2026-11-01"}
-    source: {url: "https://openrouter.ai/api/v1/models", revision: anthropic/claude-sonnet-5.5, price_as_of: "2026-11-01"}
+    source: {url: "https://openrouter.ai/api/v1/models", revision: anthropic/claude-sonnet-5.6, price_as_of: "2026-12-31"}
   - id: claude-opus-5.5
     display: Claude Opus 5.5
     provider: Anthropic via OpenRouter

@@ -274,7 +274,7 @@ def test_a_malformed_scenario_is_refused_never_raised(change, why) -> None:
     ("text", "label", "model"),
     [
         ("Auto: easy → openai/gpt-6-luna\n", "auto", "openai/gpt-6-luna"),
-        ("Auto: escalating to google/gemini-4-hydrogen: the model repeated", "escalated", "google/gemini-4-hydrogen"),
+        ("Auto: escalating to google/gemini-helium: the model repeated", "escalated", "google/gemini-helium"),
         ("Auto: escalating to vendor/model:variant: the model repeated", "escalated", "vendor/model:variant"),
         ("Auto: medium → anthropic/claude-haiku-5\\.5\n", "auto", "anthropic/claude-haiku-5.5"),
         ("no Auto line here", "escalated", None),
