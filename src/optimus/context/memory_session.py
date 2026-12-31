@@ -68,7 +68,7 @@ from optimus.context.memory_workspace import (
     index_scope,
 )
 from optimus.context.project_registry import ProjectRegistration, ProjectRegistry, ProjectRegistryError
-from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.guardrails.file_policy import FilePolicy, FilePurpose, secret_path_exclusion_notice
 from optimus.tools.mutation_tools import ABSENT
 from optimus_security.memory_index_config import MemoryIndexConfig
 
@@ -192,6 +192,13 @@ class _Scope:
     storage: IndexStorage
 
 
+@dataclass(frozen=True)
+class _IndexSecretPathMeasurement:
+    epoch: int
+    revision: str
+    count: int
+
+
 class _BranchPinned:
     """One pass's storage. Once the worktree has left the branch the pass belongs to, what it reads next is another branch's files, so it
     may not write them into this line."""
@@ -278,6 +285,7 @@ class MemorySession:
         self._thread: threading.Thread | None = None
         self._last_outcome: WorkerOutcome | None = None
         self._indexed_revision: tuple[str, bool] | None = None
+        self._secret_path_measurement: _IndexSecretPathMeasurement | None = None
         self._indexed_changes: tuple[tuple[str, int, int], ...] | None = None  # Git's changed files at the last complete pass
         self._branch_asks = 0
         self._branch_answered = 0
@@ -334,6 +342,7 @@ class MemorySession:
                     self._catalogue = _Cached()
                     self._map = None
                     self._indexed_revision = None
+                    self._secret_path_measurement = None
                     self._cancel.set()
                     self._wake.set()
             return self._scope
@@ -399,6 +408,15 @@ class MemorySession:
                     self._priority = []
                     if scope is self._scope:  # two branches at one commit read as one revision, so this must not vouch for the new line
                         self._indexed_revision, self._indexed_changes = worker.revision, changed
+                        if (
+                            outcome.epoch is not None
+                            and outcome.coverage is not None
+                            and not outcome.coverage.get("excluded")
+                            and (count := self._source.secret_path_exclusions) is not None
+                        ):
+                            self._secret_path_measurement = _IndexSecretPathMeasurement(outcome.epoch, worker.revision[0], count)
+                        else:
+                            self._secret_path_measurement = None
                 if outcome.epoch is not None:  # the next turn's suggestions, read now rather than when it asks
                     self._catalogue_for(scope, outcome.epoch, True)
             elif outcome.state in {"paused", "held", "refused"} and not self._stop.is_set():
@@ -416,25 +434,43 @@ class MemorySession:
 
     # --- what a turn sees ---------------------------------------------------------------------------------------------
 
+    def secret_path_exclusions(self, scope: _Scope, epoch: int | None, revision: str | None, *, complete: bool) -> int | None:
+        """Return a host-side walk measurement only for its own completed publication."""
+        with self._lock:
+            measured = self._secret_path_measurement
+            if scope is self._scope and complete and measured and (epoch, revision) == (measured.epoch, measured.revision):
+                return measured.count
+        return None
+
     def status(self) -> str:
         """One line for a person. Nothing here names a file or holds any content."""
+        unmeasured = secret_path_exclusion_notice(None)
         if self._unusable is not None:
-            return f"Context index: not updating ({self._unusable}). Turns use what is already indexed, or today's context if nothing is."
+            return (
+                f"Context index: not updating ({self._unusable}). Turns use what is already indexed, or today's context if nothing is. "
+                + unmeasured
+            )
         try:
-            current = self._current_scope().storage.call("coverage").get("current")
+            scope = self._current_scope()
+            current = scope.storage.call("coverage").get("current")
         except StorageRefusedError as exc:
             if str(exc) != "SCOPE_UNKNOWN":  # the route knows a scope from its first batch, so a new one is still building
                 _LOG.warning("context index: the route refused: %s", exc)
-                return "Context index: cannot be reached right now. This turn uses today's context."
+                return f"Context index: cannot be reached right now. This turn uses today's context. {unmeasured}"
             current = None
         except StorageUnavailableError as exc:
             _LOG.warning("context index: the route did not answer: %s (%s)", exc, type(exc.__cause__).__name__)
-            return "Context index: cannot be reached right now. This turn uses today's context."
+            return f"Context index: cannot be reached right now. This turn uses today's context. {unmeasured}"
         if not current:
-            return "Context index: building, nothing published yet. This turn uses today's context."
+            return f"Context index: building, nothing published yet. This turn uses today's context. {unmeasured}"
         coverage = current["coverage"]
-        state = "ready" if coverage.get("complete") else "building"
-        return f"Context index: {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} files."
+        complete = coverage.get("complete") is True
+        state = "ready" if complete else "building"
+        count = self.secret_path_exclusions(scope, current.get("epoch"), current.get("revision"), complete=complete)
+        return (
+            f"Context index: {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} eligible files. "
+            + secret_path_exclusion_notice(count)
+        )
 
     def _read(self, path: str) -> bytes | None:
         decision, data = self._policy.read(path, purpose=FilePurpose.AUTOMATIC)
@@ -941,7 +977,10 @@ class MemoryTurn:
         fallback_text: str | None,
     ) -> WorkspaceContextResult:
         """One pack as the turn's context: its text with its own scope line, the files it shows and leaves out, for lineage and /why."""
-        coverage_line = self._coverage_line(retrieval, pack)
+        count = self._session.secret_path_exclusions(
+            self._scope, retrieval.epoch, retrieval.revision, complete=retrieval.coverage.get("complete") is True and not pack.stale_paths
+        )
+        coverage_line = self._coverage_line(retrieval, pack, count)
         text = f"{pack.text}\n{coverage_line}" if pack.text else coverage_line
         omitted = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure == "omitted"))
         shown = tuple(dict.fromkeys(item.path for item in pack.selected if item.disclosure != "omitted"))  # Codex CP2 review 3, finding 3
@@ -956,6 +995,7 @@ class MemoryTurn:
             whole_paths=frozenset(item.path for item in pack.selected if item.disclosure == "required"),
             shown_paths=shown,
             policy_revision=policy.revision(),
+            secret_path_exclusions=count,
             fallback_text=fallback_text,
         )
 
@@ -1110,15 +1150,16 @@ class MemoryTurn:
         stop_reason, message = blocking_from_diagnostics(result)
         return self._blocked(result, stop_reason or "REQUIRED_WORKSPACE_FILE_TOO_LARGE", message)
 
-    def _coverage_line(self, retrieval: Retrieval, pack: Pack) -> str:
+    def _coverage_line(self, retrieval: Retrieval, pack: Pack, secret_path_exclusions: int | None) -> str:
         coverage = retrieval.coverage
         state = "complete" if coverage.get("complete") else "still building"
         over = sum(1 for item in pack.selected if item.reason == "over the budget")
         parts = [
-            f"--- scope: index generation {retrieval.epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} files; "
+            f"--- scope: index generation {retrieval.epoch}, {state}, {coverage.get('files_indexed', 0)} of {coverage.get('files_total', 0)} eligible files; "
             f"{coverage.get('unsupported', 0)} in languages only listed, not parsed; channels: "
             + ", ".join(f"{name} {outcome}" for name, outcome in sorted(retrieval.channels.items()))
         ]
+        parts.append(secret_path_exclusion_notice(secret_path_exclusions).removesuffix("."))
         if over:
             parts.append(f"{over} results left out by the budget")
         if pack.stale_paths:

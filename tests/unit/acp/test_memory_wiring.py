@@ -40,7 +40,7 @@ class FakeTurn:
 
 class FakeSession:
     def __init__(self) -> None:
-        self.state = "Context index: building, 1 of 9 files."
+        self.state = "Context index: building, 1 of 9 eligible files. Credential-like path exclusions: not measured."
         self.report = GroundingReport()
         self.started = 0
         self.stopped = 0
@@ -150,21 +150,23 @@ def test_a_turn_reaches_the_runner_with_its_index_and_cancel(tmp_path: Path) -> 
 def test_the_status_line_shows_only_when_the_state_changes(tmp_path: Path) -> None:
     async def scenario() -> None:
         session = FakeSession()
-        session.state = "Context index: building, nothing published yet. This turn uses today's context."
+        session.state = (
+            "Context index: building, nothing published yet. This turn uses today's context. Credential-like path exclusions: not measured."
+        )
         adapter, outbound = _adapter(tmp_path, lambda workspace: session)
         session_id = await new_session(adapter, tmp_path, mode="chat")
         await _chat(adapter, session_id, "p1")
-        session.state = "Context index: building, 1 of 9 files."  # found in real Zed: the first line kept saying today's context was in use
+        session.state = "Context index: building, 1 of 9 eligible files. Credential-like path exclusions: not measured."  # found in real Zed: the first line kept saying today's context was in use
         await _chat(adapter, session_id, "p2")
-        session.state = "Context index: building, 5 of 9 files."
+        session.state = "Context index: building, 5 of 9 eligible files. Credential-like path exclusions: not measured."
         await _chat(adapter, session_id, "p3")  # the same state with newer counts
-        session.state = "Context index: ready, 9 of 9 files."
+        session.state = "Context index: ready, 9 of 9 eligible files. Excluded by file policy: 0 paths contain a credential-like name."
         await _chat(adapter, session_id, "p4")
         shown = [text for text in _texts(outbound) if text.startswith("Context index")]
         assert shown == [
-            "Context index: building, nothing published yet. This turn uses today's context.\n\n",
-            "Context index: building, 1 of 9 files.\n\n",
-            "Context index: ready, 9 of 9 files.\n\n",
+            "Context index: building, nothing published yet. This turn uses today's context. Credential-like path exclusions: not measured.\n\n",
+            "Context index: building, 1 of 9 eligible files. Credential-like path exclusions: not measured.\n\n",
+            "Context index: ready, 9 of 9 eligible files. Excluded by file policy: 0 paths contain a credential-like name.\n\n",
         ]
 
     asyncio.run(scenario())
@@ -214,7 +216,7 @@ def test_a_blocked_index_never_holds_a_turn_and_its_late_answer_is_dropped(
         assert session.calls == 2 and runner.packers[2].memory is session.turns[-1]
         assert [text for text in _texts(outbound) if text.startswith("Context index")] == [
             spec.INDEX_NOT_ANSWERING_NOTICE + "\n\n",
-            "Context index: building, 1 of 9 files.\n\n",
+            "Context index: building, 1 of 9 eligible files. Credential-like path exclusions: not measured.\n\n",
         ]
 
     asyncio.run(scenario())

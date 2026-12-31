@@ -192,6 +192,7 @@ class WorkspaceContextResult:
     # Coverage: the file policy revision, and how many workspace files each rule excluded (never their content).
     policy_revision: str = ""
     excluded_counts: Mapping[str, int] = field(default_factory=dict)
+    secret_path_exclusions: int | None = None  # Count for the completed walk that built this selection, when measured.
     # Plan 12.15: the legacy pack's text when an index pack grew past it, tried once only if this text does not fit the route.
     fallback_text: str | None = None
     history_omissions: tuple[HistoryOmission, ...] = ()  # #555: for the person's notice and /why; never in the text
@@ -264,6 +265,7 @@ def assemble_workspace_context_for_prompt(
     for decision in decisions:
         if not decision.allowed:
             excluded_counts[decision.reason] = excluded_counts.get(decision.reason, 0) + 1
+    secret_path_exclusions = None if excluded_counts.get("excluded.unreadable") else excluded_counts.get("deny.secret", 0)
     index = _build_eligible_file_index([root / path for path in candidate_paths], root)
     if literal_search_skipped(index.by_relative):  # the text is read as before; the record says why (#701)
         excluded_counts[LITERAL_SEARCH_SKIPPED] = len(_unspellable(index.by_relative))
@@ -301,6 +303,7 @@ def assemble_workspace_context_for_prompt(
                 blocking_message=blocking_message,
                 policy_revision=policy.revision(),
                 excluded_counts=counts,
+                secret_path_exclusions=secret_path_exclusions,
             )
 
         file_sha256s: dict[str, str] = {}
@@ -334,6 +337,7 @@ def assemble_workspace_context_for_prompt(
                 blocking_message=blocking_message,
                 policy_revision=policy.revision(),
                 excluded_counts=counts,
+                secret_path_exclusions=secret_path_exclusions,
             )
         if pack_blocking:
             too_large_diagnostics = _mark_first_resolved_too_large(diagnostic_tuple, oversized)
@@ -352,6 +356,7 @@ def assemble_workspace_context_for_prompt(
                 blocking_message=blocking_message,
                 policy_revision=policy.revision(),
                 excluded_counts=counts,
+                secret_path_exclusions=secret_path_exclusions,
             )
         return WorkspaceContextResult(
             text=text,
@@ -364,6 +369,7 @@ def assemble_workspace_context_for_prompt(
             whole_paths=frozenset(whole),
             policy_revision=policy.revision(),
             excluded_counts=counts,
+            secret_path_exclusions=secret_path_exclusions,
         )
 
     first = attempt(rank_ambiguity(tuple(diagnostics), task if prompt is None else prompt, listed=index.by_relative), prioritized_paths)

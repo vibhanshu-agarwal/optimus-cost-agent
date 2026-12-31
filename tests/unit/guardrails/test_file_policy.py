@@ -1,19 +1,30 @@
 """Plan 12.6 Task 1: the one includable-files policy. Real files in temporary workspaces, a real Git for the ignore
 semantics comparison, and the real reader; denied content must never be opened."""
 
+import hashlib
 import os
 import shutil
 import stat
 import subprocess
 import sys
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from optimus.agent.planning_loop import PlanningReadRequest
+from optimus.agent.tools import AgentToolbox
 from optimus.guardrails import file_policy
 from optimus.guardrails.file_policy import FilePolicy, FilePurpose
+from optimus.guardrails.path_safety import PathSafetyValidator
+from optimus.guardrails.permissions import ToolSurface
+from optimus.guardrails.pre_tool import PreToolGuard, PreToolRequest, PreToolVerdict
+from optimus.loops.tools import GuardedLoopToolExecutor, LoopToolBlocked
+from optimus.runtime.modes import ExecutionMode
+from optimus.runtime.state import AgentState, RuntimeContext
+from optimus.tools.mutation_tools import ABSENT, WRITE_FOLDER_POLICY_REFUSAL
 
 SENTINEL = "DUMMY_PROOF_TOKEN=not-a-real-secret-0000"  # pragma: allowlist secret - a fake sentinel
 WINDOWS = sys.platform == "win32"
@@ -953,3 +964,254 @@ def test_a_listing_checks_before_it_asks_what_an_entry_is(tmp_path, monkeypatch)
     with pytest.raises(TimeoutError):
         FilePolicy(tmp_path).names(check)
     assert len(asked) == 1
+
+
+def test_a_java_token_package_is_eligible_for_each_file_purpose(tmp_path):
+    java = "hadoop-common/src/main/java/org/apache/hadoop/security/token/TokenFixture.java"
+    target = tmp_path / java
+    target.parent.mkdir(parents=True)
+    expected = b"class TokenFixture {}\n"
+    target.write_bytes(expected)
+    for purpose in FilePurpose:
+        decision, body = FilePolicy(tmp_path).read(java, purpose=purpose)
+        assert decision.allowed and body == expected
+
+    assert java in FilePolicy(tmp_path).names()[0]
+    assert FilePolicy(tmp_path).name_admitter()(java)
+    _write(tmp_path, ".optimusignore", java + "\n")
+    assert java not in FilePolicy(tmp_path).names()[0]
+    assert not FilePolicy(tmp_path).decide(java, purpose=FilePurpose.INDEX).allowed
+
+
+def test_java_token_does_not_admit_other_secret_paths(tmp_path):
+    for relative in (
+        "src/main/java/org/Token/App.java",
+        "src/main/java/org/token/example.py",
+        "src/test/java/org/token/readme.md",
+        "src/test/java/org/token/invalid-name.java",
+        "src/test/java/org/credentials/token/App.java",
+        "src/test/java/org/token/secrets/App.java",
+        "src/test/java/org/token/private.key",
+    ):
+        _write(tmp_path, relative)
+        assert FilePolicy(tmp_path).read(relative, purpose=AUTO)[1] is None
+
+
+def _toolbox(workspace: Path) -> AgentToolbox:
+    context = RuntimeContext(
+        execution_mode=ExecutionMode.AGENT, state=AgentState.EXECUTING, approval_granted=True, user_approval_id="approval-1"
+    )
+    return AgentToolbox.for_workspace(workspace_root=workspace, context=context, run_id="run-1")
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "hadoop-common/src/main/java/org/apache/hadoop/security/token/TokenFixture.java",
+        "hadoop-common/src/test/java/org/apache/hadoop/security/token/child/package-info.java",
+    ],
+)
+def test_java_token_packages_admit_workspace_reads_and_approved_edits(tmp_path, relative):
+    target = tmp_path / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"class Example {}\n")
+    guard = PreToolGuard.for_workspace(workspace_root=tmp_path, allowed_network_hosts=())
+    request = PreToolRequest(
+        run_id="run-1",
+        session_id=None,
+        execution_mode=ExecutionMode.AGENT,
+        tool_surface=ToolSurface.FILE_WRITE,
+        action="write_file",
+        target_path=str(target),
+        requested_relative_path=relative.replace("/", "\\"),
+    )
+    assert guard.check(request).verdict is PreToolVerdict.HOLD
+    assert guard.check(replace(request, approval_granted=True)).verdict is PreToolVerdict.ALLOW
+    assert guard.check(replace(request, tool_surface=ToolSurface.SHELL, approval_granted=True)).verdict is PreToolVerdict.BLOCK
+    assert PathSafetyValidator(workspace_root=tmp_path).validate_read(target).rule_id == "path.secret.read"
+
+    toolbox = _toolbox(tmp_path)
+    assert toolbox.read_file(target, requested=relative)[0] == "class Example {}\n"
+    existing = hashlib.sha256(target.read_bytes()).hexdigest()
+    toolbox.write_file(
+        target,
+        "class Edited {}\n",
+        requested=relative,
+        expected_sha256=existing,
+        expected_state=None,
+        expected_destination=target.resolve(),
+        newline="",
+    )
+    assert target.read_bytes() == b"class Edited {}\n"
+
+    toolbox.write_file(
+        target,
+        "class Rewritten {}\n",
+        requested=relative,
+        expected_state=hashlib.sha256(target.read_bytes()).hexdigest(),
+        expected_destination=target.resolve(),
+    )
+    assert target.read_bytes() == b"class Rewritten {}\n"
+
+
+@pytest.mark.parametrize(
+    "protected",
+    [
+        "src/main/java/org/example/Token/App.java",
+        "src/test/JAVA/org/example/token/App.java",
+        "src/test/java/org/example/token/App.JAVA",
+        "src/test/java/org/example/token/bad-class.java",
+        "src/test/java/org/bad-package/token/App.java",
+        "src/test/java/org/example/token/README.md",
+        "src/test/java/org/example/token/__init__.py",
+        "src/test/java/org/example/token",
+        "src/dev/java/org/example/token/App.java",
+        "token/src/main/java/org/example/token/App.java",
+        "secrets/src/main/java/org/example/token/App.java",
+        "src/test/java/org/example/credentials/token/App.java",
+        "src/test/java/org/example/token/.env.local",
+        "src/test/java/org/example/token/sub/../App.java",
+        "src/test/java/org/example/token/App.java:alternate",
+    ],
+)
+def test_lexical_protected_side_of_a_resolved_file_still_blocks_reads_and_writes(tmp_path, protected):
+    guard = PreToolGuard.for_workspace(workspace_root=tmp_path, allowed_network_hosts=())
+    request = PreToolRequest(
+        run_id="run-1",
+        session_id=None,
+        execution_mode=ExecutionMode.AGENT,
+        tool_surface=ToolSurface.FILE_READ,
+        action="read_file",
+        target_path=str(tmp_path / "safe" / "App.java"),
+        requested_relative_path=protected,
+        approval_granted=True,
+    )
+    assert guard.check(request).verdict is PreToolVerdict.BLOCK
+    assert guard.check(replace(request, tool_surface=ToolSurface.FILE_WRITE)).verdict is PreToolVerdict.BLOCK
+
+
+def test_a_java_token_path_does_not_exempt_an_outside_or_protected_target(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    guard = PreToolGuard.for_workspace(workspace_root=workspace, allowed_network_hosts=())
+    for target in (tmp_path / "src/main/java/token/App.java", workspace / "secrets/App.java"):
+        request = PreToolRequest(
+            run_id="run-1",
+            session_id=None,
+            execution_mode=ExecutionMode.AGENT,
+            tool_surface=ToolSurface.FILE_READ,
+            action="read_file",
+            target_path=str(target),
+            requested_relative_path="src/main/java/org/example/token/App.java",
+            approval_granted=True,
+        )
+        assert guard.check(request).verdict is PreToolVerdict.BLOCK
+        assert guard.check(replace(request, tool_surface=ToolSurface.FILE_WRITE)).verdict is PreToolVerdict.BLOCK
+
+
+def test_java_token_exception_uses_roots_below_the_workspace(tmp_path):
+    workspace = tmp_path / "src/main/java"
+    workspace.mkdir(parents=True)
+    validator = PathSafetyValidator(workspace_root=workspace)
+    candidate = workspace / "token/App.java"
+    assert validator.validate_read(candidate, requested_relative_path="token/App.java", allow_java_token=True).rule_id == "path.secret.read"
+    candidate = workspace / "token/module/src/main/java/token/App.java"
+    assert validator.validate_read(candidate, allow_java_token=True).rule_id == "path.secret.read"
+
+
+def test_java_token_package_aliases_check_the_name_and_the_real_target(tmp_path):
+    qualifying_path = "src/main/java/org/example/token/App.java"
+    ordinary = tmp_path / "ordinary"
+    approved = tmp_path / "src/main/java/org/example/token"
+    protected = tmp_path / "secrets"
+    for folder in (ordinary, approved, protected):
+        folder.mkdir(parents=True)
+        (folder / "App.java").write_bytes(b"class App {}\n")
+    aliases = (
+        (tmp_path / "unqualified/token", approved, False),
+        (tmp_path / "other/src/test/java/org/token", approved, True),
+        (tmp_path / "third/src/test/java/org/token", protected, False),
+        (tmp_path / "fourth/src/test/java/org/token", ordinary, True),
+    )
+    policy = FilePolicy(tmp_path)
+    toolbox = _toolbox(tmp_path)
+    assert policy.read(qualifying_path, purpose=FilePurpose.INDEX)[0].allowed
+    for alias, destination, allowed in aliases:
+        alias.parent.mkdir(parents=True)
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(destination), str(alias))
+        else:
+            alias.symlink_to(destination, target_is_directory=True)
+        try:
+            path = alias / "App.java"
+            relative = path.relative_to(tmp_path).as_posix()
+            decision, data = policy.read(relative, purpose=FilePurpose.INDEX)
+            assert decision.allowed == allowed
+            if allowed:
+                assert data == b"class App {}\n"
+                assert toolbox.read_file(path, requested=relative)[0] == "class App {}\n"
+            else:
+                assert data is None
+                with pytest.raises(PermissionError, match="secret"):
+                    toolbox.read_file(path, requested=relative)
+        finally:
+            if sys.platform == "win32":
+                os.rmdir(alias)
+            else:
+                alias.unlink()
+
+
+def test_ranged_read_admits_only_the_qualified_java_token_file(tmp_path):
+    java = "module/src/main/java/org/example/token/TokenFixture.java"
+    blocked = "module/src/main/java/org/example/token/PrivateNotes.md"
+    target = tmp_path / java
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"class TokenFixture {}\n")
+    (tmp_path / blocked).write_bytes(b"protected_body_fixture\n")
+    tools = GuardedLoopToolExecutor(guard=PreToolGuard.for_workspace(workspace_root=tmp_path, allowed_network_hosts=()))
+
+    def read(relative: str):
+        return tools.read_file_range(
+            workspace_root=tmp_path,
+            run_id="run-1",
+            session_id=None,
+            execution_mode=ExecutionMode.AGENT,
+            request=PlanningReadRequest(path=relative, start_byte=6, end_byte=18),
+        )
+
+    assert read(java).range_text == "TokenFixture"
+    with pytest.raises(LoopToolBlocked, match="secret"):
+        read(blocked)
+
+
+def test_an_approved_write_can_create_a_java_file_in_an_existing_token_package(tmp_path):
+    relative = "module/src/main/java/org/example/token/NewFixture.java"
+    target = tmp_path / relative
+    target.parent.mkdir(parents=True)
+    toolbox = _toolbox(tmp_path)
+
+    resolved, reason = toolbox.planned_write_target(relative, may_create_folders=True)
+    assert resolved == target.resolve() and not reason
+    assert not target.exists()
+    toolbox.write_file(target, "class NewFixture {}\n", requested=relative, expected_state=ABSENT, expected_destination=resolved)
+    assert target.read_bytes() == b"class NewFixture {}\n"
+
+
+@pytest.mark.parametrize("has_token_package", [False, True])
+def test_the_file_exception_does_not_authorize_creating_token_or_subpackage_directories(tmp_path, has_token_package):
+    token = tmp_path / "module/src/main/java/org/example/token"
+    if has_token_package:
+        token.mkdir(parents=True)
+    parent = token / "subpackage" if has_token_package else token
+    target = parent / "NewFixture.java"
+    relative = target.relative_to(tmp_path).as_posix()
+    toolbox = _toolbox(tmp_path)
+
+    assert toolbox.planned_write_target(relative, may_create_folders=True) == (None, WRITE_FOLDER_POLICY_REFUSAL)
+    with pytest.raises(PermissionError, match=WRITE_FOLDER_POLICY_REFUSAL):
+        toolbox.write_file(
+            target, "class NewFixture {}\n", requested=relative, expected_state=ABSENT, expected_destination=target.resolve()
+        )
+    assert not parent.exists() and token.exists() is has_token_package

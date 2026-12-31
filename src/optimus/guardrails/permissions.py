@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
-from optimus.guardrails.secret_paths import is_secret_path
+from optimus.guardrails.secret_paths import guarded_target_secret, is_secret_path
 from optimus.runtime.modes import ExecutionMode, GenerationScope
 from optimus_security.dependency_policy import is_closed_route
 
@@ -59,6 +60,7 @@ class PermissionRequest:
     metadata: dict[str, str] | None = None
     # Plan 12.17: (route, operation) for PUBLIC_METADATA, from the closed set in `optimus_security.dependency_policy`.
     public_metadata_route: tuple[str, str] | None = None
+    file_workspace_root: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -176,8 +178,13 @@ def _user_deny_decision(request: PermissionRequest) -> PermissionDecision | None
     text = " ".join((*request.command, request.action)).lower()
     if _is_force_push_to_protected_branch(request.command, text):
         return _deny("deny.git.force_push_main", "force-push to main is denied", PermissionLayer.USER_DENY)
-    if request.target_path and is_secret_path(request.target_path):
-        return _deny("deny.path.secret", "secret or credential path access is denied", PermissionLayer.USER_DENY)
+    if request.target_path:
+        if request.file_workspace_root is not None and request.tool_surface in {ToolSurface.FILE_READ, ToolSurface.FILE_WRITE}:
+            secret = guarded_target_secret(Path(request.target_path), request.file_workspace_root)
+        else:
+            secret = is_secret_path(request.target_path)
+        if secret:
+            return _deny("deny.path.secret", "secret or credential path access is denied", PermissionLayer.USER_DENY)
     if any(token in text for token in ("chmod 777", "icacls everyone:f", "set-acl")):
         return _deny("deny.permissions.world_writable", "broad permission changes are denied", PermissionLayer.USER_DENY)
     return None

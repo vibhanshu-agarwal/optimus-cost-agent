@@ -442,7 +442,7 @@ def test_a_summary_call_fails_the_rehearsal(tree):
 
 
 def test_masking_hides_only_the_emitted_scope_lines_index_generation():
-    line = "--- scope: index generation {}, complete, 2 of 2 files; ---"
+    line = "--- scope: index generation {}, complete, 2 of 2 eligible files; Credential-like path exclusions: not measured. ---"
 
     def request(pack: str, epoch: int) -> tuple[str, str]:
         context = f"{pack}\n{line.format(epoch)}"

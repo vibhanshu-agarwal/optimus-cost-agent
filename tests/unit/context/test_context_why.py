@@ -164,7 +164,7 @@ def test_an_index_turn_shows_its_choices_ranks_fit_and_grounding_but_no_bodies()
     assert "- pack budget: legacy or unknown (recorded before budget versions)" in text, "a v1 manifest reads as legacy or unknown"
     assert f"planning limits: observations {LIMITS[0]} bytes, new reads {LIMITS[1]} bytes" in text
     assert "planning reads: 2, returning 150 bytes" in text and "model requests sent: 2; planning rounds: 2" in text
-    assert "retrieval: ok; generation 3, 2 of 2 files; channels: dense ok" in text
+    assert "retrieval: ok; generation 3, 2 of 2 eligible files; channels: dense ok" in text
     assert "cited but not found: 1 symbol(s), not named here" in text and "gone.py" not in text
     assert "unsaved editor text: pkg/a.py" in text
     assert why.HISTORICAL in text
@@ -858,3 +858,16 @@ def test_a_fit_retry_says_the_legacy_pack_fitted_and_whose_allowance_is_shown():
         and "- index pack: 15000 of 19660 tokens" in later
     )
     assert "fit retry" not in _plain(_text(_snapshot(index="used", manifest={**manifest, "fit_retry": None})))
+
+
+def test_why_counts_credential_like_path_exclusions_without_disclosing_them(tmp_path):
+    from optimus.guardrails.file_policy import FilePolicy
+
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "Fixture.py").write_text(BODY_MARKER, encoding="utf-8")
+    result = assemble_workspace_context_for_prompt(tmp_path, task="Explain Fixture.py")
+    policy = FilePolicy(tmp_path)
+    text = _text(_snapshot(contexts=[result, result]), admits=policy.admitter(), admits_name=policy.name_admitter())
+    assert text.count("1 path contains a credential-like name") == 1
+    assert "Fixture.py: not found among eligible files" in text
+    assert BODY_MARKER not in text and "secrets/Fixture.py" not in text
