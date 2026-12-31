@@ -24,10 +24,10 @@ from optimus_model_policy.binding import BindingError, packaged_defaults, truste
 from optimus_model_policy.registry import SUMMARY_FIXTURE_DIGEST, SUMMARY_FORMAT, SUMMARY_PROMPT_DIGEST, SUMMARY_VALIDATOR, load_registry
 
 QUALIFICATION_HASH = (
-    "11d30bb88f0d4a9cc1e6f37f4324dca389cf760e89630930918ba6bc4c339550"  # pragma: allowlist secret - registry identity, not a credential
+    "8a2037d8f15e22ce7bb04030814522303aabc7382e3818404172748d1f57016b"  # pragma: allowlist secret - registry identity, not a credential
 )
 ATTACHED_HASH = (
-    "d8e4fe09eab110e3f0f246e2c0fba97e860ef68a9079fcd62f4c197d4c0a0004"  # pragma: allowlist secret - registry identity, not a credential
+    "7f65aa5981edddcb34187fe4df1112f0453667af1d2b8b0c5533422b1ee545f6"  # pragma: allowlist secret - registry identity, not a credential
 )
 HAIKU = "anthropic/claude-haiku-5.5"
 # The accepted Stage 2 artifacts (Codex acceptance, 2026-10-11): the receipt candidate's exact bytes and the
@@ -203,7 +203,7 @@ def test_a_malformed_override_is_refused_by_code(monkeypatch: pytest.MonkeyPatch
 
 
 EVALUATION_HASH = (
-    "9263480daacb7ed8b8797f6df37a83d820f7f60e1fdb91ed666dfd423f697414"  # pragma: allowlist secret - registry identity, not a credential
+    "6dd8bfbfcf8262a43262a05da7c5053c4ab7e681ba7371e9ee57da4954fa5661"  # pragma: allowlist secret - registry identity, not a credential
 )
 JEV = "typesafe/jev-1.14"
 
