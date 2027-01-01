@@ -2374,6 +2374,62 @@ def test_drive_session_timeout_kills_every_descendant_of_the_capture_child(
         )
 
 
+@pytest.mark.parametrize("phase", ["prepare", "wait"])
+def test_one_shot_capture_interrupt_stops_the_contained_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str) -> None:
+    from tools.acpx_runner_cli import OneShotAcpxLaunch
+
+    program, roles = descendant_tree(tmp_path, "parent-alive", sleep_seconds=16)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    candidate = SimpleNamespace(workspace_identity=resolve_workspace_identity(workspace))
+    capture = SimpleNamespace(authorized=SimpleNamespace(candidate=candidate), acpx_client_environ=_system_environment())
+    audited = capture_tool.AuditedLaunch(capture=capture)
+
+    class RecordingLaunch(OneShotAcpxLaunch):
+        process = None
+
+        def spawn(self, **kwargs):
+            self.process = super().spawn(**kwargs)
+            assert recorder.wait_for(roles, timeout=8), "child and grandchild must start before interruption"
+            if phase == "wait":
+                wait = self.process.wait
+
+                def interrupt_wait(*args, **kwargs):
+                    self.process.wait = wait
+                    raise KeyboardInterrupt
+
+                self.process.wait = interrupt_wait
+            return self.process
+
+    def known_secrets(_capture):
+        if phase == "prepare":
+            raise KeyboardInterrupt
+        return ()
+
+    monkeypatch.setattr(capture_tool, "_known_secrets", known_secrets)
+    handoff = RecordingLaunch((sys.executable, "-I", "-c", "import sys; sys.stdin.read(); " + program), "diag_" + "b" * 24)
+    with DescendantRecorder(tmp_path, roles) as recorder:
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                capture_tool._capture_to_disk(
+                    audited,
+                    command=handoff.command,
+                    output_dir=tmp_path / "output",
+                    drive_session=True,
+                    handoff=handoff,
+                )
+            assert_descendants_killed(
+                recorder,
+                roles,
+                deadline=time.monotonic() + 2,
+                what=f"one-shot capture interrupted during {phase}",
+            )
+        finally:
+            if handoff.process is not None:
+                capture_tool.process_tree.kill_tree(handoff.process)
+                handoff.process.wait(timeout=5)
+
+
 def test_agent_invocation_session_fixture_constants_are_pinned() -> None:
     """Task 3's fixed session task stays concrete and single-file scoped."""
     assert capture_tool._SESSION_FIXTURE_FILENAME == "plan998_fixture.py"
@@ -2572,10 +2628,10 @@ def test_evidence_run_nonce_is_rejected_before_authorize(
     assert "evidence-run-nonce" in capsys.readouterr().err
 
 
-def test_an_elevated_drive_session_is_refused_before_anything_happens(
+def test_bad_elevated_drive_grant_is_refused_before_anything_happens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The grant would have to go into the workspace .acpxrc.json, which a reviewed handoff must replace first."""
+    """A malformed grant cannot authorize a driven session."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     _patch_keyring(monkeypatch, FakeKeyring())
@@ -2603,9 +2659,81 @@ def test_an_elevated_drive_session_is_refused_before_anything_happens(
         )
         == 2
     )
-    assert "--drive-session cannot carry --diagnostic-grant-id" in capsys.readouterr().err
+    assert "--drive-session requires a valid --diagnostic-grant-id" in capsys.readouterr().err
     assert list(workspace.iterdir()) == []
     assert not (tmp_path / "output").exists()
+
+
+def test_elevated_drive_grant_reaches_only_the_private_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.acpx_runner_cli import OneShotAcpxLaunch
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config = workspace / ".acpxrc.json"
+    config.write_text("operator's client configuration", encoding="utf-8")
+    handle = "diag_" + "b" * 24
+    program = """
+import sys
+value = sys.stdin.read()
+assert value == "diag_" + "b" * 24
+print("inert stdout " + value)
+print("inert stderr " + value, file=sys.stderr)
+raise SystemExit(17)
+"""
+    handoff = OneShotAcpxLaunch((sys.executable, "-I", "-c", program), handle)
+    candidate = SimpleNamespace(workspace_identity=resolve_workspace_identity(workspace))
+    capture = SimpleNamespace(authorized=SimpleNamespace(candidate=candidate), acpx_client_environ=_system_environment())
+    audited = capture_tool.AuditedLaunch(capture=capture)
+    launch_session_id = "sess-grant-synthetic"
+
+    def authorize(**kwargs):
+        assert kwargs["diagnostic_grant_id"] is None
+        assert kwargs["launch_approval_id"] == "appr_" + "c" * 24
+        assert kwargs["launch_session_id"] == launch_session_id
+        return capture
+
+    def make_handoff(**kwargs):
+        assert kwargs["handle"] == handle
+        assert kwargs["flag"] == "--diagnostic-grant-id"
+        assert handle not in kwargs["agent_argv"]
+        assert launch_session_id in kwargs["agent_argv"]
+        return handoff
+
+    monkeypatch.setattr(capture_tool, "installed_agent_executable", lambda: Path(sys.executable))
+    monkeypatch.setattr(capture_tool, "one_shot_acpx", make_handoff)
+    monkeypatch.setattr(capture_tool, "authorize_capture", authorize)
+    monkeypatch.setattr(capture_tool, "append_authorized_audit", lambda authorized: audited if authorized is capture else None)
+    monkeypatch.setattr(capture_tool, "_known_secrets", lambda _capture: ())
+    assert (
+        main(
+            [
+                "capture",
+                "--workspace",
+                str(workspace),
+                "--output-dir",
+                str(tmp_path / "output"),
+                "--mode",
+                "elevated",
+                "--diagnostic-grant-id",
+                handle,
+                "--launch-session-id",
+                launch_session_id,
+                "--agent-approval-id",
+                "appr_" + "c" * 24,
+                "--drive-session",
+                "--evidence-run-nonce",
+                "run_0123456789abcdef01234567",
+            ]
+        )
+        == 17
+    )
+    assert config.read_text(encoding="utf-8") == "operator's client configuration"
+    output = tmp_path / "output"
+    for role in ("stdout", "stderr"):
+        content = (output / "quarantine" / f"transcript.{role}").read_text(encoding="utf-8")
+        assert f"inert {role}" in content
+        assert handle not in content
+    assert not (output / "sanitizer-manifest.json").exists()
 
 
 def test_main_maps_pinned_acpx_unavailable_to_exit_2_before_authorization(
@@ -2683,6 +2811,35 @@ def test_capture_launch_builds_system_only_acpx_client_environment(tmp_path: Pat
     assert dict(acpx_client_environ) == _system_environment()
     assert not any(name.startswith("OPTIMUS_") for name in acpx_client_environ)
     assert "OPTIMUS_API_KEY" not in acpx_client_environ
+
+
+def test_driven_capture_accepts_clean_client_env_with_resolved_display_rows(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    keyring = _keyring_with_credentials(
+        shared_secret="driven-clean-synthetic-value",  # pragma: allowlist secret - synthetic test fixture
+        provider_api_key="driven-clean-synthetic-provider",  # pragma: allowlist secret - synthetic test fixture
+    )
+    approval_runtime_root = tmp_path / "approval-runtime"
+    environment = _system_environment()
+    _write_durable_approval(
+        workspace=workspace,
+        environment=environment,
+        keyring=keyring,
+        approval_runtime_root=approval_runtime_root,
+    )
+    capture = authorize_capture(
+        workspace=workspace,
+        environment=environment,
+        keyring_backend=keyring,
+        approval_runtime_root=approval_runtime_root,
+        launch_session_id="sess_driven_clean",
+        drive_session=True,
+    )
+    assert capture.authorized.approval_mode == "durable"
+    assert capture.authorized.candidate.display_rows
+    assert all(row.source_class != "inherited" for row in capture.authorized.candidate.display_rows)
+    assert capture.acpx_client_environ == environment
 
 
 def test_launch_audit_adds_acpx_client_role_without_changing_agent_child_manifest(

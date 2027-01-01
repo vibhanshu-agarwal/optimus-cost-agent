@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TextIO
 
 from optimus.runtime import process_tree
-from tools.acpx_runner_cli import AcpxClientError, resolve_pinned_acpx
+from tools.acpx_runner_cli import AcpxClientError, OneShotAcpxLaunch, resolve_pinned_acpx
 
 from .common import HostError
 
@@ -107,6 +107,7 @@ def spawn_acpx(
     timeout_seconds: int,
     stdout_path: Path | None = None,
     stderr_path: Path | None = None,
+    handoff: OneShotAcpxLaunch | None = None,
 ) -> int:
     """Launch with ``shell=False`` and drain pipes while waiting.
 
@@ -117,21 +118,19 @@ def spawn_acpx(
     """
     if timeout_seconds <= 0:
         raise HostError("invalid_timeout")
+    capture_options = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
-        process = process_tree.popen(
-            command,
-            cwd=str(cwd.resolve()),
-            env=dict(env),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            shell=False,
-        )
+        if handoff is None:
+            process = process_tree.popen(command, cwd=str(cwd.resolve()), env=dict(env), shell=False, **capture_options)
+        else:
+            process = handoff.spawn(env=env, **capture_options)
     except process_tree.ContainmentError as exc:
         code = "acpx_containment_failed" if exc.stopped else "acpx_cleanup_incomplete"
         raise HostError(code) from None
+    except OSError:
+        if handoff is None:
+            raise
+        raise HostError("acpx_one_shot_launch_refused") from None
 
     deadline = time.monotonic() + timeout_seconds
     readers: list[threading.Thread] = []
@@ -143,6 +142,11 @@ def spawn_acpx(
                 reader.start()
                 readers.append(reader)
         returncode = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        if handoff is not None and returncode != 0:
+            try:
+                process_tree.kill_tree(process)
+            except OSError:
+                raise HostError("acpx_cleanup_incomplete") from None
         if not process_tree.join_pipe_readers(readers, deadline=deadline):
             raise subprocess.TimeoutExpired("acpx", timeout_seconds)
         if capture_failures:

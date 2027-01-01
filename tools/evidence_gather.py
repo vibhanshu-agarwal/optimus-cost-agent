@@ -27,7 +27,15 @@ from evidence_handoff.collector.classification import classify
 from evidence_handoff.collector.models import CapturedArtifact, CollectionBatch, Observation, RunContext
 from evidence_handoff.collector.scenarios import load_scenario, resolve_bindings, scenario_sha256
 
-from tools.acpx_runner_cli import AcpxClientError, agent_config
+from tools.acpx_runner_cli import (
+    AcpxClientError,
+    agent_config,
+    one_shot_acpx,
+    one_shot_runtime_path,
+    pinned_acpx_command,
+    pinned_acpx_version,
+    valid_launch_handle,
+)
 from tools.evidence_gather_support import acp as acp_mod
 from tools.evidence_gather_support import detectors as detectors_mod
 from tools.evidence_gather_support import ndjson as ndjson_mod
@@ -354,8 +362,9 @@ def _refuse_plan117_v5_on_legacy_route(scenario_path: Path) -> None:
 
 
 def _handle_collect(args: argparse.Namespace) -> int:
-    if args.launch_approval_id:
-        raise HostError("launch_approval_handle_unsupported")  # tools.acpx_runner_cli.LAUNCH_HANDLE_FLAGS
+    approval_id = args.launch_approval_id
+    if approval_id is not None and not valid_launch_handle("--launch-approval-id", approval_id):
+        raise HostError("launch_approval_handle_unsupported")
     scenario_path = require_existing_file(Path(args.scenario))
     _refuse_plan117_v5_on_legacy_route(scenario_path)
     capture_root = require_directory(Path(args.capture_root), create=False)
@@ -413,25 +422,46 @@ def _handle_collect(args: argparse.Namespace) -> int:
     if not ndjson_path.exists():
         ndjson_path.write_bytes(b"")
     snapshot = ndjson_mod.snapshot_source(ndjson_path)
-    acpx, acpx_version = acp_mod.resolve_acpx()
     launch_session_id = args.launch_session_id or f"evidence-{uuid.uuid4().hex}"
     agent_argv = acp_mod.build_agent_argv(
         workspace_root=workspace_root,
         agent_executable=agent_executable,
         launch_session_id=launch_session_id,
         no_auto_start=bool(args.no_auto_start),
-        launch_approval_id=args.launch_approval_id,
     )
+    client_env = acp_mod.host_process_env()
+    timeout_seconds = int(args.timeout_seconds)
     try:
-        with agent_config(workspace_root.resolve(), acp_mod.AGENT_NAME, agent_argv) as agent:
-            acp_mod.spawn_acpx(
-                command=acp_mod.build_acpx_command(acpx=acpx, workspace_root=workspace_root, agent=agent, prompt=args.prompt),
-                cwd=workspace_root,
-                env=acp_mod.host_process_env(),
-                timeout_seconds=int(args.timeout_seconds),
+        if approval_id is None:
+            acpx, acpx_version = acp_mod.resolve_acpx()
+            with agent_config(workspace_root, acp_mod.AGENT_NAME, agent_argv) as agent:
+                acp_mod.spawn_acpx(
+                    command=acp_mod.build_acpx_command(acpx=acpx, workspace_root=workspace_root, agent=agent, prompt=args.prompt),
+                    cwd=workspace_root,
+                    env=client_env,
+                    timeout_seconds=timeout_seconds,
+                )
+        else:
+            acpx = pinned_acpx_command()
+            acpx_version = pinned_acpx_version()
+            handoff = one_shot_acpx(
+                acpx=acpx,
+                workspace=workspace_root,
+                agent_argv=agent_argv,
+                flag="--launch-approval-id",
+                handle=approval_id,
+                prompt=args.prompt,
+                timeout_seconds=timeout_seconds,
             )
+            if (
+                acp_mod.spawn_acpx(
+                    command=handoff.command, cwd=workspace_root, env=client_env, timeout_seconds=timeout_seconds, handoff=handoff
+                )
+                != 0
+            ):
+                raise HostError("acpx_one_shot_exit_nonzero")
     except AcpxClientError:
-        raise HostError("acpx_agent_config_refused") from None
+        raise HostError("acpx_agent_config_refused" if approval_id is None else "acpx_one_shot_launch_refused") from None
     records = ndjson_mod.read_ordered_suffix(ndjson_path, snapshot)
     digest_hex = ndjson_mod.suffix_sha256(ndjson_path, snapshot)
     correlate_session_id = str(args.correlate_session_id)
@@ -474,6 +504,8 @@ def _handle_collect(args: argparse.Namespace) -> int:
     with ndjson_path.open("rb") as handle:
         handle.seek(snapshot.byte_offset)
         payload = handle.read()
+    if approval_id is not None and approval_id.encode("ascii") in payload:
+        raise HostError("launch_handle_in_evidence")
     artifact_path.write_bytes(payload)
     artifact = CapturedArtifact(
         role="acp_debug_suffix",
@@ -606,7 +638,9 @@ def _handle_collect(args: argparse.Namespace) -> int:
         "complete": True,
         "run_id": run_id,
         "acpx_version": acpx_version,
-        "acpx_path_digest": hashlib.sha256(acpx[-1].encode("utf-8")).hexdigest(),
+        "acpx_path_digest": hashlib.sha256(
+            (acpx[-1] if approval_id is None else str(one_shot_runtime_path(acpx))).encode("utf-8")
+        ).hexdigest(),
         "artifact_sha256": digest_hex,
         "completion_claim": claim.claim_kind.value,
         "completion_reason_code": claim.reason_code,

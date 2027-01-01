@@ -1341,6 +1341,105 @@ def test_collect_refuses_a_one_shot_launch_handle_before_anything_is_written(
     assert ndjson_path.read_text(encoding="utf-8") == ""
 
 
+@pytest.mark.parametrize("echo_to_trace", [False, True], ids=("success", "handle-in-evidence"))
+def test_collect_keeps_a_valid_one_shot_handle_on_the_private_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], echo_to_trace: bool
+) -> None:
+    import sys
+
+    from tools.acpx_runner_cli import OneShotAcpxLaunch
+    from tools.evidence_gather_support import acp as acp_mod
+
+    gather = _gather()
+    capture, workspace, agent, trace = _prepare_collect_workspace(tmp_path)
+    assert (
+        gather.main(["prepare", "--scenario", str(FIXTURE.resolve()), "--capture-root", str(capture), "--bind", "model=operator-supplied"])
+        == 0
+    )
+    config = workspace / ".acpxrc.json"
+    config.write_text("operator's client configuration", encoding="utf-8")
+    handle = "p996_" + "B" * 43
+    seen: list[object] = []
+    program = """
+import json, sys
+from pathlib import Path
+value = sys.stdin.read()
+assert value == "p996_" + "B" * 43
+rows = json.loads(sys.argv[2])
+if sys.argv[3] == "echo":
+    rows[0]["syntheticUnexpectedField"] = value
+with Path(sys.argv[1]).open("a", encoding="utf-8") as trace:
+    for row in rows:
+        print(json.dumps(row), file=trace)
+"""
+    handoff = OneShotAcpxLaunch(
+        (
+            sys.executable,
+            "-I",
+            "-c",
+            program,
+            str(trace),
+            json.dumps([_prompt_entry(), _exit_event()]),
+            "echo" if echo_to_trace else "normal",
+        ),
+        handle,
+    )
+
+    def prepare_handoff(**kwargs):
+        seen.append(kwargs["handle"])
+        assert handle not in kwargs["agent_argv"]
+        return handoff
+
+    monkeypatch.setattr(acp_mod, "resolve_acpx", pytest.fail)
+    cli_path = tmp_path / "pinned-client" / "dist" / "cli.js"
+    monkeypatch.setattr(gather, "pinned_acpx_command", lambda: ["node", str(cli_path)])
+    monkeypatch.setattr(gather, "pinned_acpx_version", lambda: "0.23.0")
+    monkeypatch.setattr(gather, "one_shot_acpx", prepare_handoff)
+    assert gather.main(
+        [
+            "collect",
+            "--scenario",
+            str(FIXTURE.resolve()),
+            "--capture-root",
+            str(capture),
+            "--bind",
+            "model=operator-supplied",
+            "--workspace-root",
+            str(workspace),
+            "--agent-executable",
+            str(agent),
+            "--prompt",
+            "ping",
+            "--timeout-seconds",
+            "30",
+            "--ndjson-path",
+            str(trace),
+            "--correlate-session-id",
+            "auto",
+            "--correlate-request-id",
+            "auto",
+            "--correlate-run-id",
+            "auto",
+            "--debug-session-id",
+            "auto",
+            "--launch-approval-id",
+            handle,
+        ]
+    ) == (2 if echo_to_trace else 0)
+    assert seen == [handle]
+    if echo_to_trace:
+        assert capsys.readouterr().err.strip().splitlines()[-1] == "launch_handle_in_evidence"
+        assert not list(capture.rglob("collect-result.json"))
+        assert not list(capture.rglob("acp-debug-suffix.ndjson"))
+        assert config.read_text(encoding="utf-8") == "operator's client configuration"
+        return
+    (result_path,) = capture.rglob("collect-result.json")
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result["acpx_path_digest"] == hashlib.sha256(str(cli_path.with_name("runtime.js")).encode("utf-8")).hexdigest()
+    assert config.read_text(encoding="utf-8") == "operator's client configuration"
+    assert all(handle.encode() not in item.read_bytes() for item in capture.rglob("*") if item.is_file())
+
+
 # --- Task 6: Zed crash-log collection ---
 
 

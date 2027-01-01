@@ -200,6 +200,20 @@ def test_the_files_only_resolution_starts_no_process(tmp_path: Path, monkeypatch
     assert cli.pinned_acpx_command() == ["node", str(root / "node_modules" / "acpx" / "dist" / "cli.js")]
 
 
+@pytest.mark.parametrize("prompt", ["", "line\nfeed", "carriage\rreturn", "nul\x00byte"], ids=("empty", "LF", "CR", "NUL"))
+def test_one_shot_rejects_invalid_prompt_before_executable_lookup(tmp_path: Path, prompt: str) -> None:
+    with pytest.raises(cli.AcpxClientError, match="invalid one-shot session inputs"):
+        cli.one_shot_acpx(
+            acpx=["node", "cli.js"],
+            workspace=tmp_path,
+            agent_argv=["agent"],
+            flag="--launch-approval-id",
+            handle="p996_" + "A" * 43,
+            prompt=prompt,
+            timeout_seconds=30,
+        )
+
+
 # Tools frozen with evidence recorded against the global acpx 0.12.0, which they must keep resolving from PATH: the FU-9
 # and FU-10 resolver (tools/acpx_runner_cli.py::resolve_acpx), Plan 12.10 M1 scale, the Plan 11.24 probe and the Plan
 # 9.87 / 9.88 capture runners. A new or maintained runner uses resolve_pinned_acpx.

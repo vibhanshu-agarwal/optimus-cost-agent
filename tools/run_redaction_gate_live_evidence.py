@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -46,14 +47,26 @@ from optimus.acp.launch_policy import LaunchEnvironmentSnapshot
 from optimus.acp.local_infra import _SYSTEM_ENV_KEYS
 from optimus.acp.operator_paths import resolve_authorized_operator_paths
 from optimus.acp.trusted_paths import resolve_trusted_operator_roots, resolve_workspace_identity
+from optimus.runtime import process_tree
 from optimus_security.sanitization import PathAliasRule, sanitize_for_persistence
-
-try:
-    from tools.acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx
-except ModuleNotFoundError:  # run as a script: tools/ itself is sys.path[0]
-    from acpx_runner_cli import AcpxClientError, agent_config, resolve_pinned_acpx  # type: ignore[no-redef]
+from optimus_security.sensitive_values import SensitiveValueSourceClass
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tools.acpx_runner_cli import (  # noqa: E402 - direct script uses the trusted checkout root
+    AcpxClientError,
+    OneShotAcpxLaunch,
+    agent_config,
+    installed_agent_executable,
+    one_shot_acpx,
+    one_shot_runtime_path,
+    pinned_acpx_command,
+    pinned_acpx_version,
+    resolve_pinned_acpx,
+    valid_launch_handle,
+)
 
 
 class _ApprovalKeyring:
@@ -197,10 +210,18 @@ def validate_evidence_roots(
     )
 
 
-def _refuse_launch_handle(launch_approval_id: str | None) -> None:
-    """A one-shot handle would have to go into the workspace acpx config (tools.acpx_runner_cli.LAUNCH_HANDLE_FLAGS)."""
-    if launch_approval_id:
+def _validate_launch_handle(launch_approval_id: str | None, *, drive_acp: bool) -> None:
+    if launch_approval_id is not None and (not drive_acp or not valid_launch_handle("--launch-approval-id", launch_approval_id)):
         raise LiveEvidenceError("launch_approval_handle_unsupported")
+
+
+def _resolve_client(launch_approval_id: str | None) -> tuple[list[str], str]:
+    if launch_approval_id is None:
+        return resolve_acpx()
+    try:
+        return pinned_acpx_command(), pinned_acpx_version()
+    except AcpxClientError:
+        raise LiveEvidenceError("acpx_pinned_unavailable") from None
 
 
 def resolve_acpx() -> tuple[list[str], str]:
@@ -266,7 +287,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     verify.add_argument(
         "--launch-approval-id",
         default=None,
-        help="Existing durable approval id for the spawned optimus-agent.",
+        help="One-shot approval handle for the spawned optimus-agent when driving ACP.",
     )
 
     drive = sub.add_parser(
@@ -281,7 +302,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     drive.add_argument(
         "--launch-approval-id",
         default=None,
-        help="Existing durable approval id for the spawned optimus-agent.",
+        help="One-shot approval handle for the spawned optimus-agent when driving ACP.",
     )
 
     inspect_cmd = sub.add_parser("inspect", help="Canary/provenance scan of output root.")
@@ -472,6 +493,61 @@ def _stream_process_to_capture(
         thread.join(timeout=_ACP_TIMEOUT_SECONDS)
 
 
+def _capture_one_shot(
+    handoff: OneShotAcpxLaunch,
+    *,
+    env: Mapping[str, str],
+    stdout_path: Path,
+    stderr_path: Path,
+) -> int:
+    try:
+        process = handoff.spawn(env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    except process_tree.ContainmentError as exc:
+        code = "acpx_containment_failed" if exc.stopped else "acpx_cleanup_incomplete"
+        raise LiveEvidenceError(code) from None
+    except OSError:
+        raise LiveEvidenceError("acpx_one_shot_launch_refused") from None
+
+    failures: list[Exception] = []
+    readers: list[threading.Thread] = []
+    deadline = time.monotonic() + _ACP_TIMEOUT_SECONDS
+
+    def _pump_one_shot(source: TextIO, destination: Path) -> None:
+        try:
+            sanitizer = handoff.stream_sanitizer()
+            with source, destination.open("x", encoding="utf-8", newline="") as output:
+                while chunk := source.read(_STREAM_READ_BYTES):
+                    output.write(sanitizer.feed(chunk))
+                output.write(sanitizer.finalize())
+        except Exception as exc:  # noqa: BLE001 - the runner reports a fixed capture error
+            failures.append(exc)
+
+    try:
+        assert process.stdout is not None and process.stderr is not None
+        for source, destination in ((process.stdout, stdout_path), (process.stderr, stderr_path)):
+            reader = threading.Thread(target=_pump_one_shot, args=(source, destination), daemon=True)
+            reader.start()
+            readers.append(reader)
+        exit_code = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        if exit_code != 0:
+            process_tree.stop_piped_process(process, readers, deadline=time.monotonic() + 5)
+        elif not process_tree.join_pipe_readers(readers, deadline=deadline):
+            raise subprocess.TimeoutExpired("acpx", _ACP_TIMEOUT_SECONDS)
+    except process_tree.PipeCleanupError:
+        raise LiveEvidenceError("acpx_cleanup_incomplete") from None
+    except BaseException as exc:
+        try:
+            process_tree.stop_piped_process(process, readers, deadline=time.monotonic() + 5)
+        except process_tree.PipeCleanupError:
+            raise LiveEvidenceError("acpx_cleanup_incomplete") from None
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise LiveEvidenceError("acpx_timeout") from None
+        raise
+    if failures:
+        raise LiveEvidenceError("acpx_capture_failed")
+    return exit_code
+
+
 def _drive_acpx_into_gate(
     *,
     acpx: Sequence[str],
@@ -480,10 +556,6 @@ def _drive_acpx_into_gate(
     runtime: RedactionRuntimeInputs,
     launch_approval_id: str | None = None,
 ) -> ArtifactRecord:
-    optimus_agent = shutil.which("optimus-agent")
-    if optimus_agent is None:
-        raise LiveEvidenceError("optimus_agent_not_on_path")
-
     # Match Plan 9.96 drive-session: authorize and spawn from a clean client
     # environment (system keys only). Durable approvals authored by
     # optimus-trust for keyring/.env.gateway-resolved credentials do NOT
@@ -519,13 +591,19 @@ def _drive_acpx_into_gate(
     if inherited_rows:
         raise LiveEvidenceError("acpx_client_env_not_clean")
     launch_session_id = f"redaction-acpx-{uuid.uuid4().hex}"
-    # Fail closed in the parent before spawn; the child still re-authorizes alone.
+    # Task 8 still requires a durable approval in the parent. The serving agent consumes the one-shot handle.
     authorize_launch(
         candidate=candidate,
         store=approval_store,
-        approval_id=launch_approval_id,
+        approval_id=None,
         launch_session_id=launch_session_id,
     )
+    try:
+        optimus_agent = shutil.which("optimus-agent") if launch_approval_id is None else str(installed_agent_executable())
+    except AcpxClientError:
+        raise LiveEvidenceError("optimus_agent_not_installed") from None
+    if optimus_agent is None:
+        raise LiveEvidenceError("optimus_agent_not_on_path")
     agent_args = [
         optimus_agent.replace("\\", "/"),
         "--workspace-root",
@@ -534,32 +612,32 @@ def _drive_acpx_into_gate(
         launch_session_id,
         "--debug-trace",
     ]
-    if launch_approval_id:
-        agent_args.extend(("--launch-approval-id", launch_approval_id))
     stdout_path = (roots.capture_root / f"acpx-stream-{uuid.uuid4().hex}.ndjson").resolve()
     stderr_path = (roots.capture_root / f"acpx-stderr-{uuid.uuid4().hex}.txt").resolve()
     try:
-        with agent_config(workspace, "optimus-redaction-gate", agent_args) as agent:
-            command = [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace), *agent, "exec", _SMOKE_PROMPT]
-            process = spawn_agent_process(
-                command=command,
-                cwd=workspace,
-                env=dict(clean_env),
+        if launch_approval_id is None:
+            with agent_config(workspace, "optimus-redaction-gate", agent_args) as agent:
+                command = [*acpx, "--format", "json", "--approve-all", "--cwd", str(workspace), *agent, "exec", _SMOKE_PROMPT]
+                process = spawn_agent_process(command=command, cwd=workspace, env=clean_env)
+                try:
+                    _stream_process_to_capture(process, stdout_path=stdout_path, stderr_path=stderr_path)
+                    exit_code = process.wait(timeout=_ACP_TIMEOUT_SECONDS)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+        else:
+            runtime.sensitive_values.add_secret(launch_approval_id, source_class=SensitiveValueSourceClass.LAUNCH_HANDLE)
+            handoff = one_shot_acpx(
+                acpx=acpx,
+                workspace=workspace,
+                agent_argv=agent_args,
+                flag="--launch-approval-id",
+                handle=launch_approval_id,
+                prompt=_SMOKE_PROMPT,
+                timeout_seconds=_ACP_TIMEOUT_SECONDS,
             )
-            try:
-                _stream_process_to_capture(
-                    process,
-                    stdout_path=stdout_path,
-                    stderr_path=stderr_path,
-                )
-                process.wait(timeout=_ACP_TIMEOUT_SECONDS)
-            finally:
-                if process.poll() is None:
-                    process.kill()
-    except AcpxClientError:
-        raise LiveEvidenceError("acpx_agent_config_refused") from None
-    try:
-        if process.returncode != 0:
+            exit_code = _capture_one_shot(handoff, env=clean_env, stdout_path=stdout_path, stderr_path=stderr_path)
+        if exit_code != 0:
             # Kept, through the gate, as failure output, never as session evidence.
             failure = stdout_path if stdout_path.is_file() and stdout_path.stat().st_size > 0 else stderr_path
             _promote_and_record(
@@ -585,6 +663,9 @@ def _drive_acpx_into_gate(
             artifact_role="acpx_session_stream",
             runtime=runtime,
         )
+    except AcpxClientError:
+        code = "acpx_agent_config_refused" if launch_approval_id is None else "acpx_one_shot_launch_refused"
+        raise LiveEvidenceError(code) from None
     finally:
         stdout_path.unlink(missing_ok=True)
         stderr_path.unlink(missing_ok=True)
@@ -601,7 +682,7 @@ def run_verify(
     drive_acp: bool = False,
     launch_approval_id: str | None = None,
 ) -> dict[str, Any]:
-    _refuse_launch_handle(launch_approval_id)
+    _validate_launch_handle(launch_approval_id, drive_acp=drive_acp)
     workspace = workspace_root.resolve()
     forbidden = (workspace, REPO_ROOT.resolve())
     roots = validate_evidence_roots(
@@ -619,7 +700,7 @@ def run_verify(
     ):
         root.mkdir(parents=True, exist_ok=True)
 
-    acpx, acpx_version = resolve_acpx()
+    acpx, acpx_version = _resolve_client(launch_approval_id)
     runtime, identities = _build_runtime(
         workspace=workspace,
         roots=roots,
@@ -760,7 +841,9 @@ def run_verify(
     summary = {
         "schema_version": "redaction-gate-live-summary-v1",
         "created_at": datetime.now(tz=UTC).isoformat(),
-        "acpx_path_digest": hashlib.sha256(acpx[-1].encode("utf-8")).hexdigest(),
+        "acpx_path_digest": hashlib.sha256(
+            (acpx[-1] if launch_approval_id is None else str(one_shot_runtime_path(acpx))).encode("utf-8")
+        ).hexdigest(),
         "acpx_version": acpx_version,
         "identities": identities,
         "artifacts": [record.__dict__ for record in records],
@@ -785,7 +868,7 @@ def run_drive_acp_only(
     launch_approval_id: str | None = None,
 ) -> dict[str, Any]:
     """Capture only the acpx→agent session through the gate (no fixture suite)."""
-    _refuse_launch_handle(launch_approval_id)
+    _validate_launch_handle(launch_approval_id, drive_acp=True)
     workspace = workspace_root.resolve()
     forbidden = (workspace, REPO_ROOT.resolve())
     roots = validate_evidence_roots(
@@ -803,7 +886,7 @@ def run_drive_acp_only(
     ):
         root.mkdir(parents=True, exist_ok=True)
 
-    acpx, acpx_version = resolve_acpx()
+    acpx, acpx_version = _resolve_client(launch_approval_id)
     runtime, identities = _build_runtime(
         workspace=workspace,
         roots=roots,
@@ -843,7 +926,9 @@ def run_drive_acp_only(
     summary = {
         "schema_version": "redaction-gate-live-summary-v1",
         "created_at": datetime.now(tz=UTC).isoformat(),
-        "acpx_path_digest": hashlib.sha256(acpx[-1].encode("utf-8")).hexdigest(),
+        "acpx_path_digest": hashlib.sha256(
+            (acpx[-1] if launch_approval_id is None else str(one_shot_runtime_path(acpx))).encode("utf-8")
+        ).hexdigest(),
         "acpx_version": acpx_version,
         "identities": identities,
         "artifacts": [*prior_artifacts, record.__dict__],
