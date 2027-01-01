@@ -7,7 +7,9 @@ import shutil
 import stat
 import subprocess
 import sys
-from contextlib import contextmanager, nullcontext
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -964,6 +966,381 @@ def test_a_listing_checks_before_it_asks_what_an_entry_is(tmp_path, monkeypatch)
     with pytest.raises(TimeoutError):
         FilePolicy(tmp_path).names(check)
     assert len(asked) == 1
+
+
+# --- Plan 12.23 v2: `names` works a folder's rules out once and keeps what a matcher answered; its results are the admitter's ---
+
+
+def _asked(policy: FilePolicy, monkeypatch) -> list[str]:
+    """The ignore files a policy looks for on the disk, in order."""
+    asked: list[str] = []
+    real = policy._read_ignore_file
+
+    def read(folder, name):
+        asked.append("/".join((*folder, name)))
+        return real(folder, name)
+
+    monkeypatch.setattr(policy, "_read_ignore_file", read)
+    return asked
+
+
+def _names_like_the_admitter(root: Path, monkeypatch) -> tuple[str, ...]:
+    """What `names` gives, after a policy of its own has asked the admitter for every listed file in the same order: the same names,
+    the same count of folders it could not list, the same ignore files looked for in the same order, and the same revision."""
+    fast, slow = FilePolicy(root), FilePolicy(root)
+    asked, expected = _asked(fast, monkeypatch), _asked(slow, monkeypatch)
+    entries = list(slow._listing(file_policy._extended(str(slow.root)), (), frozenset()))
+    admits = slow.admitter()
+    wanted = tuple("/".join(parts) for parts in sorted(parts for parts, listed in entries if listed) if admits("/".join(parts)))
+    names, unlisted = fast.names()
+    assert (names, unlisted) == (wanted, sum(1 for _parts, listed in entries if not listed))
+    assert asked == expected and fast.revision() == slow.revision()
+    return names
+
+
+@pytest.mark.parametrize(
+    ("ignores", "files", "kept"),
+    [
+        pytest.param(
+            {".gitignore": "*.log\n!keep.log\n"},
+            ("a.log", "keep.log", "d/b.log", "d/keep.log"),
+            ("d/keep.log", "keep.log"),
+            id="last-match",
+        ),
+        pytest.param({".gitignore": "*.log\n", "d/.gitignore": "!b.log\n"}, ("d/a.log", "d/b.log"), ("d/b.log",), id="deeper-overrides"),
+        pytest.param({".gitignore": "a.py\n", ".optimusignore": "!a.py\nb.py\n"}, ("a.py", "b.py"), ("a.py",), id="optimusignore-after"),
+        pytest.param({".gitignore": "out/\n"}, ("out/a.py", "d/out"), ("d/out",), id="folder-rule-spares-a-file"),
+        pytest.param({".gitignore": "/a.py\nd/*.py\n"}, ("a.py", "d/a.py", "e/a.py", "e/d/a.py"), ("e/a.py", "e/d/a.py"), id="anchored"),
+        pytest.param({"d/.gitignore": "/a.py\n"}, ("a.py", "d/a.py", "d/e/a.py"), ("a.py", "d/e/a.py"), id="anchored-below"),
+        pytest.param({".gitignore": "out/\n!out/a.py\n", "out/.gitignore": "!a.py\n"}, ("out/a.py",), (), id="nothing-back-from-excluded"),
+        pytest.param(
+            {"d/.gitignore": "x.py\n", "e/.gitignore": "y.py\n"},
+            ("d/x.py", "d/y.py", "e/x.py", "e/y.py"),
+            ("d/y.py", "e/x.py"),
+            id="siblings",
+        ),
+        pytest.param({"d/.gitignore": "x/\n", "e/.gitignore": "x/\n"}, ("d/x", "e/x/a.py"), ("d/x",), id="same-rules-file-then-folder"),
+        pytest.param({"d/.gitignore": "x/\n", "e/.gitignore": "x/\n"}, ("d/x/a.py", "e/x"), ("e/x",), id="same-rules-folder-then-file"),
+        pytest.param(
+            {"d/.gitignore": "a.py\n!A.PY\n", "e/.gitignore": "a.py\n!A.PY\n"},
+            ("d/A.py", "e/a.py"),
+            ("d/A.py",),
+            id="same-rules-two-spellings",
+        ),
+        pytest.param({".gitignore": "!.env\n", "d/.gitignore": "*\n"}, (".env", "node_modules/a.js", "d/key.pem"), (), id="denied-names"),
+    ],
+)
+def test_names_gives_what_the_admitter_gives(tmp_path, monkeypatch, ignores, files, kept):
+    for name, text in ignores.items():
+        _write(tmp_path, name, text)
+    for name in files:
+        _write(tmp_path, name)
+
+    names = _names_like_the_admitter(tmp_path, monkeypatch)
+
+    assert tuple(name for name in names if name.rsplit("/", 1)[-1] not in file_policy.IGNORE_FILE_NAMES) == kept
+
+
+@pytest.mark.parametrize("change", ["added", "changed", "deleted", "same length", "unreadable", "a folder"])
+def test_names_judges_afresh_when_an_ignore_file_changed_since_the_last_scan(tmp_path, monkeypatch, change):
+    rule = tmp_path / "d" / ".gitignore"
+    for name in ("d/a.py", "d/b.py", "d/e/a.py", "z.py"):
+        _write(tmp_path, name)
+    if change != "added":
+        _write(tmp_path, "d/.gitignore", "a.py\n")
+    before = _names_like_the_admitter(tmp_path, monkeypatch)
+    assert ("d/a.py" in before) is (change == "added")
+
+    if change in ("deleted", "a folder"):
+        rule.unlink()
+    if change == "a folder":
+        rule.mkdir()
+    if change in ("added", "changed", "same length"):
+        _write(tmp_path, "d/.gitignore", {"added": "a.py\n", "changed": "e/\nb.py\n", "same length": "b.py\n"}[change])
+    if change == "unreadable":
+        rule.write_bytes(b"#" * (file_policy._MAX_IGNORE_FILE_BYTES + 1))
+    after = _names_like_the_admitter(tmp_path, monkeypatch)
+
+    assert {name for name in after if not name.endswith("ignore")} == {
+        "added": {"d/b.py", "z.py"},
+        "changed": {"d/a.py", "z.py"},
+        "deleted": {"d/a.py", "d/b.py", "d/e/a.py", "z.py"},
+        "same length": {"d/a.py", "d/e/a.py", "z.py"},
+        "unreadable": {"z.py"},
+        "a folder": {"z.py"},
+    }[change]
+
+
+def test_names_sees_an_ignore_file_that_came_after_its_folder_was_listed(tmp_path, monkeypatch):
+    _write(tmp_path, "d/a.py", SENTINEL)
+    _write(tmp_path, "z.py")
+    policy = FilePolicy(tmp_path)
+    real = policy._listing
+
+    def listing(*args):
+        yield from real(*args)
+        _write(tmp_path, "d/.optimusignore", "a.py\n")
+
+    monkeypatch.setattr(policy, "_listing", listing)
+
+    assert policy.names() == (("z.py",), 0)
+    assert not policy.read("d/a.py", purpose=AUTO)[0].allowed, "a read by the same policy goes by the same rules"
+
+
+@pytest.mark.parametrize(
+    ("rule", "kept"), [("d/b.py\n", ("d/a.py", "z.py")), ("d/\n", ("d/a.py", "z.py")), ("z.py\n", ("d/a.py", "d/b.py"))]
+)
+def test_names_judges_what_is_left_by_the_new_rules_once_the_ignore_files_are_forgotten(tmp_path, rule, kept):
+    for name in ("d/a.py", "d/b.py", "z.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.log\n")
+    policy, changed = FilePolicy(tmp_path), []
+
+    def check():
+        if not changed and ("d",) in policy._ignore_files:  # d/a.py was judged, by the root's rules and its folder's
+            _write(tmp_path, ".gitignore", rule)
+            policy.forget_ignore_files()
+            changed.append(rule)
+
+    names = policy.names(check)[0]
+
+    fresh = FilePolicy(tmp_path)
+    fresh.names()
+    assert changed and names == (".gitignore", *kept) and policy.revision() == fresh.revision()
+
+
+@contextmanager
+def _another_thread_loading_the_root_rules(policy: FilePolicy, monkeypatch, *, held: str):
+    """Another thread that found no rules kept for the root and is held before or after it reads them, until the block lets it go on."""
+    waiting, go_on, real = threading.Event(), threading.Event(), policy._read_ignore_file
+
+    def read(folder, name):
+        mine = threading.current_thread() is thread and name == {"before": ".gitignore", "after": ".optimusignore"}[held]
+        if mine:
+            waiting.set()
+            assert go_on.wait(10)
+        return real(folder, name)
+
+    def finish():
+        go_on.set()
+        thread.join(10)
+        assert not thread.is_alive()
+
+    monkeypatch.setattr(policy, "_read_ignore_file", read)
+    thread = threading.Thread(target=policy._load, args=((),))
+    thread.start()
+    try:
+        assert waiting.wait(10)
+        yield finish
+    finally:
+        go_on.set()
+        thread.join(10)
+
+
+def test_names_and_every_later_look_go_by_the_same_rules_when_two_threads_load_them_at_once(tmp_path, monkeypatch):
+    for name in ("a.py", "b.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.log\n")
+    policy = FilePolicy(tmp_path)
+    with _another_thread_loading_the_root_rules(policy, monkeypatch, held="before") as finish:
+
+        def check():
+            if () in policy._ignore_files and "*.log" in (tmp_path / ".gitignore").read_text():
+                _write(tmp_path, ".gitignore", "b.py\n")
+                finish()  # it reads the new rules, after this thread kept the old ones
+
+        names = policy.names(check)[0]
+
+    assert (tmp_path / ".gitignore").read_text() == "b.py\n"
+    assert names == tuple(name for name in (".gitignore", "a.py", "b.py") if policy.decide(name, purpose=AUTO).allowed)
+    assert names == policy.names()[0]
+
+
+def test_rules_that_were_being_read_when_they_were_forgotten_are_not_kept(tmp_path, monkeypatch):
+    for name in ("a.py", "b.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.log\n")
+    policy = FilePolicy(tmp_path)
+    with _another_thread_loading_the_root_rules(policy, monkeypatch, held="after") as finish:
+        _write(tmp_path, ".gitignore", "b.py\n")
+        policy.forget_ignore_files()
+        finish()
+
+    assert policy.names()[0] == (".gitignore", "a.py")
+
+
+def test_names_never_looks_for_the_ignore_files_of_an_excluded_folder(tmp_path, monkeypatch):
+    for name in ("out/deep/a.py", "d/a.py", "key/server.pem"):
+        _write(tmp_path, name, SENTINEL)
+    _write(tmp_path, ".gitignore", "out/\n")
+    policy = FilePolicy(tmp_path)
+    asked = _asked(policy, monkeypatch)
+
+    assert policy.names()[0] == (".gitignore", "d/a.py")
+    assert asked == [".gitignore", ".optimusignore", "d/.gitignore", "d/.optimusignore"], "each once, outermost first"
+
+
+@pytest.mark.parametrize("target", ["inside", "with its own rules", "excluded", "skipped", "outside"])
+def test_names_judges_a_linked_folder_like_the_admitter(tmp_path, monkeypatch, target):
+    root = tmp_path / "root"
+    folder = {"excluded": root / "out", "skipped": root / "node_modules", "outside": tmp_path / "away"}.get(target, root / "real")
+    _write(folder, "a.py", SENTINEL)
+    _write(folder, "b.py", SENTINEL)
+    _write(root, "linked/a.py")
+    _write(root, ".gitignore", "out/\n")
+    if target == "with its own rules":
+        _write(folder, ".gitignore", "b.py\n")
+    assert "linked/a.py" in _names_like_the_admitter(root, monkeypatch), "an ordinary folder first"
+
+    shutil.rmtree(root / "linked")
+    _link_folder(root / "linked", folder)
+    try:
+        names = _names_like_the_admitter(root, monkeypatch)
+    finally:
+        _unlink_folder(root / "linked")
+
+    linked = {name for name in names if name.startswith("linked/") and name.endswith(".py")}
+    followed = {"inside": {"linked/a.py", "linked/b.py"}, "with its own rules": {"linked/a.py"}} if WINDOWS else {}
+    assert linked == followed.get(target, set()), "the listing follows a junction and no symbolic link"
+
+
+def test_names_takes_a_linked_ignore_name_for_one_that_cannot_be_evaluated(tmp_path, monkeypatch):
+    _write(tmp_path, "d/a.py", SENTINEL)
+    _write(tmp_path, "e/rules.txt")
+    _link_folder(tmp_path / "d" / ".gitignore", tmp_path / "e")
+    try:
+        names = _names_like_the_admitter(tmp_path, monkeypatch)
+    finally:
+        _unlink_folder(tmp_path / "d" / ".gitignore")
+
+    assert names == ("e/rules.txt",)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="NTFS compares names case-insensitively, as Git's core.ignorecase there")
+def test_names_goes_by_both_case_readings_like_the_admitter(tmp_path, monkeypatch):
+    for name in ("public.txt", "LOUD.TXT", "Out/a.py", "d/a.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.txt\n!PUBLIC.TXT\nout/\n")
+    _write(tmp_path, "d/.GITIGNORE", "a.py\n")  # Windows finds it by the other name
+
+    assert _names_like_the_admitter(tmp_path, monkeypatch) == (".gitignore", "d/.GITIGNORE")
+
+
+def _counted_matches(monkeypatch) -> list[str]:
+    matched: list[str] = []
+    real = file_policy.pathspec.GitIgnoreSpec.check_file
+
+    def check_file(spec, text, *args, **kwargs):
+        matched.append(text)
+        return real(spec, text, *args, **kwargs)
+
+    monkeypatch.setattr(file_policy.pathspec.GitIgnoreSpec, "check_file", check_file)
+    return matched
+
+
+def test_a_folders_rules_are_worked_out_once_in_a_scan(tmp_path, monkeypatch):
+    for name in ("a.py", "d/a.py", "d/b.py", "d/e/a.py", "d/e/b.py"):
+        _write(tmp_path, name)
+    policy, real, asked = FilePolicy(tmp_path), FilePolicy._load, []
+    monkeypatch.setattr(policy, "_load", lambda folder: asked.append(folder) or real(policy, folder))
+
+    assert len(policy.names()[0]) == 5
+    assert asked == [(), ("d",), ("d", "e")]
+
+    policy.forget_ignore_files()
+    asked.clear()
+    policy.names(lambda: policy.forget_ignore_files() if len(asked) == 2 else None)
+    assert asked == [(), ("d",), (), ("d",), ("d", "e")], "forgotten once, looked at again once"
+
+
+def test_a_second_scan_matches_only_what_no_scan_has_matched(tmp_path, monkeypatch):
+    monkeypatch.setattr(file_policy, "_ANSWERS", {})
+    for name in ("d/a.py", "d/b.py", "e/a.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "*.log\n")
+    matched = _counted_matches(monkeypatch)
+
+    first = FilePolicy(tmp_path).names()
+    modes = 2 if file_policy._CASE_INSENSITIVE else 1
+    assert sorted(matched) == sorted([".gitignore", "d/", "d/a.py", "d/b.py", "e/", "e/a.py"] * modes), "a folder once, not once per file"
+    matched.clear()
+    assert FilePolicy(tmp_path).names() == first and matched == []
+    _write(tmp_path, "e/c.py")
+    assert FilePolicy(tmp_path).names()[0] == (*first[0], "e/c.py") and matched == ["e/c.py"] * modes
+    matched.clear()
+    _write(tmp_path, ".gitignore", "*.tmp\n")
+    FilePolicy(tmp_path).names()
+    assert len(matched) == 7 * modes, "other rules, so everything is matched again"
+
+
+def test_an_answer_is_kept_for_its_rules_its_case_reading_and_its_whole_text_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(file_policy, "_ANSWERS", {})
+    one, two = tmp_path / "one", tmp_path / "two"
+    for root, rule in ((one, "a.py\n"), (two, "b.py\n")):
+        for name in ("a.py", "b.py"):
+            _write(root, name)
+        _write(root, ".gitignore", rule)
+    assert FilePolicy(one).names()[0] == (".gitignore", "b.py") and FilePolicy(two).names()[0] == (".gitignore", "a.py")
+
+    _write(tmp_path, "three/.gitignore", "X/\n!*.PY\n*.py\n!C.PY\n")
+    for name in ("three/x", "three/d/x/a.txt", "three/c.txt"):
+        _write(tmp_path, name)
+    three = tmp_path / "three"
+    kept = _names_like_the_admitter(three, monkeypatch)
+    assert "x" in kept and ("d/x/a.txt" in kept) is not file_policy._CASE_INSENSITIVE
+    assert {len(key) for key in file_policy._ANSWERS} == {3}
+
+
+def test_the_kept_answers_are_bounded_and_a_full_table_changes_nothing(tmp_path, monkeypatch):
+    for number in range(12):
+        _write(tmp_path, f"d{number % 3}/f{number}.py")
+    _write(tmp_path, ".gitignore", "f1*.py\n")
+    whole = _names_like_the_admitter(tmp_path, monkeypatch)
+    table: dict = {}
+    monkeypatch.setattr(file_policy, "_ANSWERS", table)
+    monkeypatch.setattr(file_policy, "_MAX_ANSWERS", 5)
+    sizes = []
+
+    names = FilePolicy(tmp_path).names(lambda: sizes.append(len(table)))[0]
+
+    assert names == whole and len(names) == 10
+    assert max(sizes) <= 5 and len(table) <= 5 and sizes.count(0) < len(sizes)
+
+
+def test_another_thread_may_empty_the_kept_answers_at_any_time(tmp_path, monkeypatch):
+    class Emptied(dict):
+        def __contains__(self, key):
+            if found := super().__contains__(key):
+                self.clear()  # `answer` reads in one step and never looks first; if it did, another thread could do this in between
+            return found
+
+    for name in ("d/a.py", "d/b.py"):
+        _write(tmp_path, name)
+    _write(tmp_path, ".gitignore", "b.py\n")
+    monkeypatch.setattr(file_policy, "_ANSWERS", Emptied())
+    for _scan in range(2):
+        assert FilePolicy(tmp_path).names()[0] == (".gitignore", "d/a.py")
+
+
+def test_two_threads_never_keep_more_answers_than_the_bound(tmp_path, monkeypatch):
+    both_looked = threading.Barrier(2)
+
+    class Slow(dict):
+        def __len__(self):
+            size = super().__len__()
+            with suppress(threading.BrokenBarrierError):
+                both_looked.wait(0.5)  # where both may look before either adds, both see room for one
+            return size
+
+    table = Slow({("", False, ""): None})
+    monkeypatch.setattr(file_policy, "_ANSWERS", table)
+    monkeypatch.setattr(file_policy, "_MAX_ANSWERS", 2)
+    _write(tmp_path, ".gitignore", "a.py\n")
+    (rules,) = FilePolicy(tmp_path)._load(())
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(lambda text: rules.answer(text, folded=False), ("a.py", "b.py"))) == [True, None]
+
+    assert dict.__len__(table) <= 2
 
 
 def test_a_java_token_package_is_eligible_for_each_file_purpose(tmp_path):

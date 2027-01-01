@@ -649,7 +649,11 @@ def no_network() -> Iterator[list[str]]:
 
 def digest(path: Path) -> str:
     """The prefix keeps a secret scan from reading a digest as a key, and a checkout may have changed the line endings."""
-    return "hex:" + _sha(path.read_bytes().replace(b"\r\n", b"\n"))
+    return digest_of(path.read_bytes())
+
+
+def digest_of(data: bytes) -> str:
+    return "hex:" + _sha(data.replace(b"\r\n", b"\n"))
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

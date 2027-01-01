@@ -1,6 +1,6 @@
 {
   "schema": "optimus-exception-site-disposition-v1",
-  "source_sha256": "sha256:e24eed0a478d9f91bf9b26adb1be0c2cfdc21354acf72306997e3df239b40087",
+  "source_sha256": "sha256:bd39d0f85abc4d9eb5ce997f187dd07b8c01204f2e20296a050eba15a9c3d5ab",
   "sites": [
     {
       "key": "sha256:12dc6cf0fd88164c89a3bef9b8ca106a6ecb2174b346ccd6e50e60cb04d52b77",
@@ -27,6 +27,32 @@
       "rationale": "On worker exit `run` invokes `_release` in its cleanup. A refused or unavailable release does not prevent attempting the other lease or clearing local tokens. The storage lease has a 60 s TTL and the heartbeat is stopped.",
       "evidence": "index_worker.py:163,179\u2013199",
       "disposition": "contain"
+    },
+    {
+      "key": "sha256:d2bf67bc02a34235bc79ca4b3a97d4eb9abcb41496396c606d458381dfbc9209",
+      "path": "src/context_engine/project_map.py",
+      "symbol": "context_engine.project_map.ProjectMap._work",
+      "kind": "except",
+      "line": 598,
+      "column": 13,
+      "fingerprint": "sha256:105664649408e1a1917851a9e2f966c63b0419d35019bec91ffa19decf533673",
+      "occurrence": 1,
+      "caught": "Exception",
+      "unresolved": false,
+      "lint": [
+        {
+          "code": "BLE001",
+          "effective": true
+        }
+      ],
+      "review_state": "source_reviewed",
+      "source_review_status": "source-reviewed",
+      "owning_issue": 959,
+      "behavior_owner": "Project map background scan",
+      "rationale": "The map is optional and in memory only. An unexpected failure while scanning ends that scan, not the thread's owner: it is logged by its type, error number and the functions it passed, lookups say there is no map, or go on from the last whole one, and the next request scans again.",
+      "evidence": "project_map.py `_work`; tests/unit/context_engine/test_project_map.py::test_a_reader_that_fails_ends_the_scan_with_a_reason",
+      "disposition": "report",
+      "test_scope": "The named test drives a failing reader through a real scan."
     },
     {
       "key": "sha256:5042791b09cc6cbbf639bb245d94da1f9d934ef6bb020ba96eca0cd39e601d90",

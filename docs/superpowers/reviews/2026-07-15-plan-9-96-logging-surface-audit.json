@@ -1,6 +1,78 @@
 {
   "surfaces": [
     {
+      "key": "context_engine.project_map:ProjectMap.__init__:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_page_with_nothing_says_where_it_looked",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap._work:exception_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence with counts and limits, or an exception's type name, error number and the functions and line numbers it passed; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_reader_that_fails_ends_the_scan_with_a_reason",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap._work:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence with counts and limits, or an exception's type name, error number and the functions and line numbers it passed; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_reader_that_fails_ends_the_scan_with_a_reason",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap._work:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_reader_that_fails_ends_the_scan_with_a_reason",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap.close:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_map_limits_a_cancelled_lookup_stops",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:ProjectMap.give_up:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): this is threading.Event.set, which the scan reads as a Redis write; the map is kept in memory only.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_git_tells_a_limit_from_a_failure",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:_Quiet.__enter__:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence and an exception's type name; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_the_last_lookup_sets_both_back_itself_when_no_thread_is_to_be_had",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:_Quiet._settle:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence and an exception's type name; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_lookup_that_cannot_be_kept_quiet_fails_and_holds_nothing_for_good",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "context_engine.project_map:_Quiet._wait:logger_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23): logs a fixed sentence and an exception's type name; never its text, a path or file contents.",
+      "sanitizer": "schema-limited functional path; no raw diagnostic retention",
+      "test_node": "tests/unit/context_engine/test_project_map.py::test_a_waiting_thread_that_fails_sets_both_back_and_says_so",
+      "evidence_tier": "unit"
+    },
+    {
       "key": "optimus.tools.regular_file:read_regular_file_bytes:file_open",
       "policy": "safe-by-construction",
       "rationale": "Opens an already selected workspace file read-only and returns its bytes for functional planning reads and hash verification; this site does not persist or export diagnostic bodies.",
@@ -9006,6 +9078,102 @@
       "rationale": "Inspection (Plan 12.22 evaluation): verdicts and counts, or what is wrong with an answer key, for the person running the tool.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
       "test_node": "tests/unit/tools/test_plan12_memory_m7_evaluate.py::test_the_opening_is_on_disk_before_a_sealed_question_is_read_and_happens_once",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_compare:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 free comparison): the verdict, the marks and counts by project and type, for the person running the tool; the rows of single questions are left out.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map_free.py::test_the_command_prints_the_verdict_without_the_questions_rows_and_ends_by_it",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_compare:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 free comparison): the verdict, the marks and counts by project and type, for the person running the tool; the rows of single questions are left out.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map_free.py::test_the_command_prints_the_verdict_without_the_questions_rows_and_ends_by_it",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_keys:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): set names, counts and digests, for whoever runs the tool; never a question, a target or an answer.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_prints_counts_and_never_a_question",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_keys:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): what is wrong with an answer key, by question id and place, written only to the file its custodian names.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_prints_counts_and_never_a_question",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:draw_sets:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): the drawn answer keys, as their authors wrote them, for the custodian's folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_draws_the_sealed_sets_and_prints_only_digests",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:draw_sets:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): the drawn answer keys, as their authors wrote them, written once to the custodian's folder.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_command_draws_the_sealed_sets_and_prints_only_digests",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_scale:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): times, counts, sizes, public Hadoop paths and what machine it is, for the run's own report and its parent process.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_puts_its_attempt_on_record_before_and_after",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map:_scale:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): the verdict and each mark, for the person running the tool.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_puts_its_attempt_on_record_before_and_after",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map_scale:Schedule.run:json_serialization",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): the times, counts and public Hadoop paths measured so far, after each step, for the parent process.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map_scale:Schedule.run:stdout_export",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): the times, counts and public Hadoop paths measured so far, after each step, for the parent process.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_schedule_measures_the_map_and_its_control_takes_the_same_steps",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map_scale:parsing:redis_hash_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 scale run): threading.Event.set tells the stand-in parsing thread to stop; nothing is written anywhere.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_stand_in_parses_until_it_is_told_to_stop",
+      "evidence_tier": "unit"
+    },
+    {
+      "key": "tools.plan12_memory.m7_map_keys:checkout:text_file_write",
+      "policy": "safe-by-construction",
+      "rationale": "Inspection (Plan 12.23 answer keys): the path of the Git object store a pinned checkout borrows, in Git's own file for that; no content.",
+      "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
+      "test_node": "tests/unit/tools/test_plan12_memory_m7_map.py::test_keys_are_checked_against_the_pinned_project_alone",
       "evidence_tier": "unit"
     },
     {

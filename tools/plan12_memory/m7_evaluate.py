@@ -26,7 +26,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -811,7 +811,9 @@ def _oldest_first(cases: Sequence[Case], repository: Path) -> list[Case]:
     return sorted(cases, key=lambda case: place[case.snapshot] if case.snapshot else 1)
 
 
-def may_confirm(manifest: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]], repository: Path) -> None:
+def may_confirm(
+    manifest: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]], repository: Path, *, name: str = "confirm", plan: str = PLAN
+) -> None:
     """The sealed questions open once, on the operator's release of exactly those bytes, for the plan, code and settings that were frozen.
     An attempt that failed before its opening read no question and does not count."""
     frozen = manifest.get("frozen")
@@ -819,14 +821,14 @@ def may_confirm(manifest: Mapping[str, Any], attempts: Sequence[Mapping[str, Any
         raise Refused("refused: nothing is frozen")
     if frozen.get("code") != code():
         raise Refused("refused: the code changed after it was frozen")
-    if not frozen["plan_sha256"] == manifest["plan_sha256"] == digest(doc_path(PLAN)):
+    if not frozen["plan_sha256"] == manifest["plan_sha256"] == digest(doc_path(plan)):
         raise Refused("refused: this is not the approved plan")
-    sealed = [entry["sha256"] for entry in manifest["keys"]["confirm"]]
-    if manifest.get("release") != {"confirm": sealed, "frozen": identity(frozen)}:
+    sealed = [entry["sha256"] for entry in manifest["keys"][name]]
+    if manifest.get("release") != {name: sealed, "frozen": identity(frozen)}:
         raise Refused("refused: these sealed questions are not released for what is frozen")
-    if any(attempt["phase"] == "confirm" and "opened" in attempt for attempt in attempts):
+    if any(attempt["phase"] == name and "opened" in attempt for attempt in attempts):
         raise Refused("refused: the sealed questions were already opened")
-    for entry in manifest["keys"]["confirm"]:
+    for entry in manifest["keys"][name]:
         _recorded(entry, repository)
 
 
@@ -917,6 +919,7 @@ def _lay_out(manifest: Mapping[str, Any], repo: str, snapshot: str, repository: 
 class Stack:
     """The released Redis, a real Gateway in front of it, and one index line per repository, moved from tree to tree as a branch moves."""
 
+    own = OWN  # a later plan's stack has its own prefix and trees
     product: Product  # only the delivery phase opens these two
     measured: Measured
 
@@ -925,7 +928,7 @@ class Stack:
         self._manifest, self._repository, self._config = manifest, repository, config
         self._work = repository / manifest["work_dir"]
         for name in (config["container"], config["volume"]):
-            if not name.startswith(OWN):
+            if not name.startswith(self.own):
                 raise Refused(f"refused: {name} is not one of this plan's own")
         for kind in ("volume", "container"):  # the last registered goes first
             cleanup.callback(
@@ -935,7 +938,7 @@ class Stack:
                 check=False,
             )
         root, memory, password, self._client, self._gateway, self._settings, shipped = m1_scale._provision(
-            {**config, "release_prefix": OWN}, repository, self._work, cleanup=cleanup
+            {**config, "release_prefix": self.own}, repository, self._work, cleanup=cleanup
         )
         self._root = root
         self._store = {
@@ -968,8 +971,11 @@ class Stack:
         session._embedder = embedder  # it is never started: no pass may move the index under a measurement
         return session
 
+    def _root_of(self, repo: str, snapshot: str) -> Path:
+        return _lay_out(self._manifest, repo, snapshot, self._repository, "trees")
+
     def _build(self, repo: str, snapshot: str, work: Callable[[MemorySession], object] | None = None) -> Tree:
-        root = _lay_out(self._manifest, repo, snapshot, self._repository, "trees")
+        root = self._root_of(repo, snapshot)
         embedder: Any = self._cached
         index = m1_scale._Index(root, self._settings, embedder, project=f"m7-{repo}", parser_version=PARSER)
         started, embedded = time.perf_counter(), self._cached.embedded
@@ -1053,7 +1059,10 @@ class Stack:
 
 
 def _report(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": f"plan12-memory-m7.{path.stem}.v1", "attempts": []}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:  # and nothing else: a report that cannot be read is not an empty one
+        return {"schema": f"plan12-memory-m7.{path.stem}.v1", "attempts": []}
 
 
 def _record(path: Path, attempt: Mapping[str, Any]) -> None:
@@ -1144,8 +1153,9 @@ def _redacted(error: BaseException) -> str:
     return f"{type(error).__name__} in {Path(last.filename).name}:{last.lineno}"
 
 
-def _save(path: Path, value: object) -> None:
-    """The whole file or none of it, on the disk before this returns: an opening must never be lost or half written."""
+def _save(path: Path, value: object, *, new: bool = False) -> None:
+    """The whole file or none of it, on the disk before this returns: an opening must never be lost or half written. A `new` one replaces none.
+    Once the file has its name nothing here fails any more, so an error means that it was not written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
     try:
@@ -1153,9 +1163,10 @@ def _save(path: Path, value: object) -> None:
             file.write(json.dumps(value, indent=1, sort_keys=True) + "\n")
             file.flush()
             os.fsync(file.fileno())
-        os.replace(partial, path)
+        (os.link if new else os.replace)(partial, path)
     finally:
-        partial.unlink(missing_ok=True)
+        with suppress(OSError):  # what stays of the partial file is read by nobody
+            partial.unlink(missing_ok=True)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

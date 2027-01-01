@@ -1,0 +1,142 @@
+{
+ "free": "reports/plan12-memory-m7-map/free.json",
+ "frozen": {
+  "code": {
+   "contracts.py": "hex:fb59534962722dd8c7259b0a905bc2f8580ba8d74ca42018dc0def312713c911",
+   "m1_evaluate.py": "hex:8bf97077605cb8daf296fbdda2ec7c602baeba6659ff52082c7a9dacd0d03ddd",
+   "m1_scale.py": "hex:06ed0f67c8936800d3a1cb5300b68f385572c95863d79746f6d11159d4291eab",
+   "m2b_evaluate.py": "hex:93b10c4138f4e0cfbc0fc821f2f6dffcec61875c08c8d0bc0267f14dc9207594",
+   "m2b_launch.py": "hex:1d2945800f31ac3930d32a013515771feea4b139dd6ef443f97539777e960b7a",
+   "m2b_paid.py": "hex:4763ccc1f7644405e5bf3ea64756814ca690776b8d1289413a66196d192160fe",
+   "m2b_score.py": "hex:b009f8ff43771bb57e0cb7b60d1e936e8af6cf9578f1cce02fc6cc1376a0d844",
+   "m5b_measure.py": "hex:3e5fa1112d3b739fb542ded76e0304cf9222204d22d4596c89d1c63519625d36",
+   "m5b_resolver.py": "hex:3495fe24e33f64c2c8e6c036c2eada7830e5b0a936b827158090578c7d997acb",
+   "m5b_score.py": "hex:a2eb7ab7c62759011e4da6cb4268552a6873ff3c7fe0f9185976bd86bbf7ab6f",
+   "m5b_tokens.py": "hex:a2d220ac2eede9e92e37e47e767008c61ad46f2b9e801d4daf745ff87ad7b9fa",
+   "m7_delivery.py": "hex:76fbd0a48d1b6c9f20a3771922b46ff0960285d9b45e2537cdab1fa2defb636a",
+   "m7_evaluate.py": "hex:3e137b98035de8f154de5c8e10660bc87737630866440309feb22780eb32505a",
+   "m7_map.py": "hex:4edbd0365d02cf6e798ae5358c50ba65b9445cf5d1bce5ffb146bdb43000ce60",
+   "m7_map_compare.py": "hex:60e34201e62c1dc5f7899c506e0e9490c3e9b01d998a7f7451f4d949e0a67970",
+   "m7_map_free.py": "hex:2501d37da87aed0c2fbe39f8360401bfd2492fed568312c5ca5433bd48f51070",
+   "m7_map_keys.py": "hex:9980a2a4dee944161af2026a22163fb0f330200f3dded3411d7dfb8693454dda",
+   "m7_map_scale.py": "hex:982059af99c4793be8de30cc112db1df8bcfece0f172f7acaad287ab2de0615c",
+   "m7_map_score.py": "hex:bf7c257defbdbfe43b18fd9261e88cf2c203ea2c949bbd1f6d10ac1bc2a36fcb",
+   "m7_map_shown.py": "hex:14b08d9c54f708f27c027de9ec7371a040e5c252cd5b7e86ec62d1b1b932499b",
+   "m7_map_workspace.py": "hex:dd0e2115cbc49bc1c5161f45de3cdaf64680bb52d59871e7bfef37393fb29ddf",
+   "m7_probe.py": "hex:32d9f36fbb9696974364df0c475eca3427ea633bd4fc206dc10db12be76cebfd",
+   "m7_search.py": "hex:f8807703bc8e11effc98908ad86390b0e9d33ea0935e3b9750cb76ca90bc2797",
+   "probes.py": "hex:65d8d53d3eb66a3abcdbb0db8b002e7244eec601467db0ff6b3003d4010ca203",
+   "src": "hex:733bb914d6c450492f5e007038f0fed9f55e264e"
+  },
+  "plan_sha256": "hex:b1300cb336010e3277dfcfa86d14a75c1cf53f5b75c3cc778d1bc5e4b253522b",
+  "settings": "hex:108c027eeb033c5a4b186970ff45fa67c114b51cf47542e3fc20b6789207f4ad"
+ },
+ "issue": 959,
+ "keys": {
+  "cp1": [
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/custody/cp1-optimus.json",
+    "repo": "optimus",
+    "sha256": "hex:d2b7bac240e86c2ca0affbfe4f83546d5d699596ec2d8590bee0735c120e4665"
+   },
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/custody/cp1-hadoop.json",
+    "repo": "hadoop",
+    "sha256": "hex:88b550cceab47ee1ff222e3d55ea054bf506789f263914a77d072673aa890f20"
+   }
+  ],
+  "cp3": [
+   {
+    "accepted": {
+     "optimus-s-d-05": 2,
+     "optimus-s-d-06": 2
+    },
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/custody/cp3-optimus.json",
+    "repo": "optimus",
+    "sha256": "hex:6ab14f3f5b179729779b14da9b849ebdc5423c8d425def2b6528bd8c8d2f5b1c"
+   },
+   {
+    "accepted": {
+     "hadoop-s-s-10": 1
+    },
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/custody/cp3-hadoop.json",
+    "repo": "hadoop",
+    "sha256": "hex:266eb6d4a7795085e49f7d2d61719e0b3daa333c067b52c7f5ce5c8276c6a5a6"
+   }
+  ],
+  "practice": [
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/practice/optimus-checked.json",
+    "repo": "optimus",
+    "sha256": "hex:b407bea6c8a0eb68907c217101d70cc3ededeb4dd760208b29eada3792db76b9"
+   },
+   {
+    "path": "../optimus-handoff/sandbox-review-kit/plan12-codex-cli/round-189-p1223-cp1/practice/hadoop-checked.json",
+    "repo": "hadoop",
+    "sha256": "hex:aa478cad5e737e59b25d0ace3ed7b84d8856e7ad9ebfcc1ca5e58b26ad2814d9"
+   }
+  ]
+ },
+ "plan_sha256": "hex:b1300cb336010e3277dfcfa86d14a75c1cf53f5b75c3cc778d1bc5e4b253522b",
+ "release": {
+  "cp1": [
+   "hex:d2b7bac240e86c2ca0affbfe4f83546d5d699596ec2d8590bee0735c120e4665",
+   "hex:88b550cceab47ee1ff222e3d55ea054bf506789f263914a77d072673aa890f20"
+  ],
+  "frozen": "hex:634f8586e629c247dcfb4365990b9ff9ae251e21ef382138a40f040389ef31c8"
+ },
+ "scale": {
+  "revision": "git:9d50c6884666e794e45102260a4017bb31802e1b",
+  "root": "tmp/plan12-m7-map/scale/hadoop"
+ },
+ "scale_seen": [
+  "2026-12-29T16:16:47.012908+00:00 56512"
+ ],
+ "schema": "plan12-memory-m7-map.manifest.v1",
+ "sources": {
+  "hadoop": {
+   "paths": [
+    "/hadoop-common-project/hadoop-common/",
+    "/pom.xml",
+    "/hadoop-project/pom.xml",
+    "/hadoop-project-dist/pom.xml",
+    "/hadoop-common-project/pom.xml"
+   ],
+   "repository": "../optimus-cost-agent-wt-claude-m7/tmp/plan12-m7/hadoop",
+   "revision": "git:9d50c6884666e794e45102260a4017bb31802e1b",
+   "since": "2022-02-12",
+   "source": [
+    "hadoop-common-project/hadoop-common/src/main/java/",
+    ".java"
+   ],
+   "tests": [
+    "hadoop-common-project/hadoop-common/src/test/java/",
+    ".java"
+   ]
+  },
+  "optimus": {
+   "paths": [],
+   "repository": ".",
+   "revision": "git:cead47700cde05d120599885a14171b60f5a9ff1",
+   "since": null,
+   "source": [
+    "src/",
+    ".py"
+   ],
+   "tests": [
+    "tests/",
+    ".py"
+   ]
+  }
+ },
+ "stack": {
+  "artifact_cache": "../optimus-cost-agent-wt-claude-m1plan/tmp/plan12-m1-models/models--Qdrant--bge-small-en-v1.5-onnx-Q/snapshots",
+  "container": "p1223-index-test-redis",
+  "embedding_threads": 2,
+  "gateway_port": 8783,
+  "maxmemory_mb": 4096,
+  "port": 6403,
+  "volume": "p1223-index-test-data"
+ },
+ "work_dir": "tmp/plan12-m7-map"
+}

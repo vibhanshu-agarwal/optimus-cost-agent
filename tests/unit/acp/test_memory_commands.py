@@ -1068,7 +1068,7 @@ def test_a_binding_switch_keeps_the_served_memory_and_the_objective(tmp_path: Pa
     the same memory, cite it the same way, and continue the same objective."""
     import time
 
-    from tests.unit.acp.test_auto_turn_routing import GEMINI, LUNA, Classifier, _router
+    from tests.unit.acp.test_auto_turn_routing import KIMI, LUNA, Classifier, _router
 
     async def scenario() -> None:
         store = _adapter(purge_store(tmp_path)[0])
@@ -1085,7 +1085,7 @@ def test_a_binding_switch_keeps_the_served_memory_and_the_objective(tmp_path: Pa
         await rpc(adapter, prompt_request(session_id, "/remember Never push to main.", "p-1"))
         await rpc(adapter, prompt_request(session_id, "Refactor the billing module into two separate services.", "p-2"))
         await rpc(adapter, prompt_request(session_id, "Now split the invoice tests the same way as well.", "p-3"))
-        assert [kwargs["turn_model"] for kwargs in runner.kwargs] == [LUNA, GEMINI]  # two distinct bindings
+        assert [kwargs["turn_model"] for kwargs in runner.kwargs] == [LUNA, KIMI]  # two distinct bindings
         first, second = runner.requests
         assert first.memory_context and first.memory_context == second.memory_context
         deadline = time.monotonic() + 5
