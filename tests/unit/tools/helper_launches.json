@@ -17,6 +17,20 @@
   "wrapper": "Forwards a launch that another function makes and starts no process of its own; the launch it forwards is classified where it is made. The guard needs the reason."
  },
  "functions": {
+  "src/context_engine/project_map.py::_git": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
+  "src/context_engine/project_map.py::_working_git": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
   "src/evidence_handoff_runtime/process.py::run": {
    "launches": 1,
    "verdict": "caller_program"
@@ -804,6 +818,20 @@
    ]
   },
   "tools/plan12_memory/m7_evaluate.py::_git_out": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
+  "tools/plan12_memory/m7_map_keys.py::git": {
+   "launches": 1,
+   "verdict": "non_python",
+   "tools": [
+    "git"
+   ]
+  },
+  "tools/plan12_memory/m7_map_scale.py::history_child": {
    "launches": 1,
    "verdict": "non_python",
    "tools": [

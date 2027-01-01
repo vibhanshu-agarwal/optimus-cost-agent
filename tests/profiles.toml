@@ -719,6 +719,7 @@ paths = [
   "tests/unit/context/test_memory_import.py",
   "tests/unit/context/test_memory_recovery.py",
   "tests/unit/context/test_memory_workspace.py",
+  "tests/unit/context_engine/test_project_map.py",
   "tests/unit/evidence/test_private_files.py",
   "tests/unit/file_lock/test_file_lock.py",
   "tests/unit/guardrails/test_ci_parity.py",
@@ -742,6 +743,7 @@ paths = [
   "tests/unit/tools/test_mutation_tools.py",
   "tests/unit/tools/test_plan117_current_client_collector.py",
   "tests/unit/tools/test_plan117_custody_relay.py",
+  "tests/unit/tools/test_plan12_memory_m7_map.py",
   "tests/unit/tools/test_plan12_memory_m7_probe.py",
   "tests/unit/tools/test_plan12_stage_c_launch_rehearsal.py",
   "tests/unit/tools/test_probe_p11_zed_session_load.py",
@@ -1244,6 +1246,11 @@ why = "#529: two setup threads are made to meet at keyring's shared-slot write, 
 tier = "proc"
 nodes = ["tests/unit/file_lock/test_file_lock.py::test_another_process_holds_it_until_it_releases_or_dies"]
 why = "#532: a real child process holds the lock until it releases it or is killed; serial, never on xdist workers."
+
+[[rules]]
+tier = "proc"
+nodes = ["tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_times_a_small_project_in_its_two_real_processes"]
+why = "Plan 12.23: the scale command runs in a process of its own, which starts its two real timing processes; serial, never on xdist workers."
 
 [[tags]]
 name = "concurrency"

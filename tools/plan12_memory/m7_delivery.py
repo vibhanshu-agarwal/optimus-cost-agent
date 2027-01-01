@@ -231,8 +231,9 @@ def measured_product(source: Path) -> Measured:
 
 def differences(measured: Prepared, sent: Prepared) -> list[str]:
     """What is not the same, by name: the whole request, the rows with their file hashes, the size, the index, the ranking, a retry, or what
-    an edit is checked against."""
-    return [each.name for each in fields(Prepared) if each.name != "total_ms" and getattr(measured, each.name) != getattr(sent, each.name)]
+    an edit is checked against. The store's whole answer is left out: its index and its ranking are looked at by themselves."""
+    names = [each.name for each in fields(Prepared) if each.name not in ("total_ms", "search")]
+    return [name for name in names if getattr(measured, name) != getattr(sent, name)]
 
 
 def notes(count: int = 400) -> DependencyTurn:

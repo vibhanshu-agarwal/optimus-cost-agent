@@ -1275,6 +1275,15 @@
    "keyring": {
     "verdict": "fail_backend_in_child_env"
    }
+  },
+  "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_times_a_small_project_in_its_two_real_processes#1": {
+   "mechanism": "python:inline_script",
+   "disposition": "tripwire_at_site",
+   "proof": "tests/unit/tools/test_plan12_memory_m7_map.py::test_the_scale_command_times_a_small_project_in_its_two_real_processes",
+   "basis": "The program starts with the child tripwire prelude; the test asserts zero real-adapter calls. The two timing processes that the command starts inherit its environment.",
+   "keyring": {
+    "verdict": "fail_backend_in_child_env"
+   }
   }
  },
  "keyring_verdicts": {

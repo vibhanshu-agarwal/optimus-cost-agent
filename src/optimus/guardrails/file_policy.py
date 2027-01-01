@@ -27,6 +27,7 @@ import hashlib
 import os
 import stat
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
@@ -47,6 +48,11 @@ _MAX_IGNORE_FILE_BYTES = 1024 * 1024
 # NTFS and APFS treat names case-insensitively, and Git's core.ignorecase there depends on the repository. A file is
 # ignored if either the exact or the case-folded rules ignore it, so neither reading can make more files eligible.
 _CASE_INSENSITIVE = sys.platform in ("win32", "darwin")
+# What an ignore file's rules said of a text: the file's SHA-256, whether the case-folded rules were asked, and the whole text, with the
+# slash that marks a folder. Nothing else goes into such an answer, so it is as good for the next scan. It is never a decision on a file.
+_ANSWERS: dict[tuple[str, bool, str], bool | None] = {}
+_MAX_ANSWERS = 131_072  # some 36 MiB by estimate; a full table is emptied
+_ANSWERS_ADDED = threading.Lock()
 _WINDOWS_PATH_ROOM: Final = 240  # below MAX_PATH, and below the shorter limit on folders
 _EXTENDED: Final = "\\\\?\\"
 _WINDOWS_DEVICES: Final = frozenset(
@@ -97,6 +103,34 @@ class _IgnoreFile:
     spec: pathspec.GitIgnoreSpec
     folded_spec: pathspec.GitIgnoreSpec
     sha256: str
+
+    def answer(self, text: str, *, folded: bool) -> bool | None:
+        """True where its last matching rule excludes ``text``, False where it includes it, None where no rule matches."""
+        key = (self.sha256, folded, text)
+        try:
+            return _ANSWERS[key]  # one step: another thread may empty the table at any time
+        except KeyError:
+            found = (self.folded_spec if folded else self.spec).check_file(text.casefold() if folded else text).include
+        with _ANSWERS_ADDED:  # or two threads could both find room for one more
+            if len(_ANSWERS) >= _MAX_ANSWERS:
+                _ANSWERS.clear()
+            _ANSWERS[key] = found
+        return found
+
+
+_Rules = tuple[tuple[int, _IgnoreFile], ...]  # each with how many folders deep it lies
+
+
+def _excluded(rules: _Rules, parts: tuple[str, ...], *, is_dir: bool) -> bool:
+    """Whether the last matching rule excludes ``parts``, in either case reading."""
+    for folded in (False, True) if _CASE_INSENSITIVE else (False,):
+        excluded = False
+        for depth, item in rules:
+            found = item.answer("/".join(parts[depth:]) + ("/" if is_dir else ""), folded=folded)
+            excluded = excluded if found is None else found
+        if excluded:
+            return True
+    return False
 
 
 class FilePolicy:
@@ -173,14 +207,16 @@ class FilePolicy:
     def names(self, check: Callable[[], None] = lambda: None) -> tuple[tuple[str, ...], int]:
         """Every file an `admitter` admits, and how many folders could not be listed. A full `walk` reads every file, which takes most of a
         minute on a large repository; this is for what must look at the tree during a person's turn. A path with no link on the way cannot
-        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate. ``check`` runs for every entry and
-        may raise to stop."""
+        resolve anywhere else, so only one with a link needs resolving, and it gets the whole gate. The ignore files of a
+        folder are looked at once, when the first file below it is judged, and again once they were forgotten. ``check`` runs for every
+        entry and may raise to stop."""
         links: set[tuple[str, ...]] = set()
         entries = []
         for found in self._listing(_extended(str(self._root)), (), frozenset(), links, check):
             check()
             entries.append(found)
-        folders: dict[tuple[tuple[str, ...], bool], str | None] = {}
+        rules: dict[tuple[str, ...], _Rules | None] = {}
+        judged_by = self._ignore_files
         admits = self.admitter()
         kept: list[str] = []
         for parts in sorted(parts for parts, listed in entries if listed):
@@ -188,9 +224,13 @@ class FilePolicy:
             if links and any(parts[:end] in links for end in range(1, len(parts) + 1)):
                 admitted = admits("/".join(parts))
             else:
-                admitted = (
-                    _relative_parts("/".join(parts)) == parts and _parts_denial(parts) is None and self._ignored(parts, folders) is None
-                )
+                admitted = _relative_parts("/".join(parts)) == parts and _parts_denial(parts) is None
+                if admitted:
+                    held = self._ignore_files
+                    if held is not judged_by:  # `forget_ignore_files` was called meanwhile
+                        rules, judged_by = {}, held
+                    judging = self._rules(parts[:-1], rules)
+                    admitted = judging is not None and not _excluded(judging, parts, is_dir=False)
             if admitted:
                 kept.append("/".join(parts))
         return tuple(kept), sum(1 for _parts, listed in entries if not listed)
@@ -353,6 +393,15 @@ class FilePolicy:
                 return verdict
         return None
 
+    def _rules(self, folder: tuple[str, ...], known: dict[tuple[str, ...], _Rules | None]) -> _Rules | None:
+        """What judges the files directly in ``folder``, outermost first, or None where none of them is admitted: it lies in an excluded
+        folder, or an ignore file on the way cannot be evaluated. The order is `_ignored`'s, so an excluded folder's own are never opened."""
+        if folder not in known:
+            above = self._rules(folder[:-1], known) if folder else ()
+            own = None if above is None or (folder and _excluded(above, folder, is_dir=True)) else self._load(folder)
+            known[folder] = None if above is None or own is None else (*above, *((len(folder), item) for item in own))
+        return known[folder]
+
     def _match(self, parts: tuple[str, ...], *, is_dir: bool, folded: bool) -> str | None:
         verdict: str | None = None
         for depth in range(len(parts)):  # the root's ignore files first, so deeper ones override them
@@ -365,9 +414,11 @@ class FilePolicy:
         return verdict
 
     def _load(self, folder: tuple[str, ...]) -> tuple[_IgnoreFile, ...] | None:
-        """The folder's ignore files, or None when one exists but cannot be evaluated safely."""
-        if folder in self._ignore_files:
-            return self._ignore_files[folder]
+        """The folder's ignore files, or None when one exists but cannot be evaluated safely. Threads may share a policy: what is loaded goes
+        into the table that was looked in, never into one that replaced it, and the first to be kept stays until they are forgotten."""
+        held = self._ignore_files
+        if folder in held:
+            return held[folder]
         loaded: list[_IgnoreFile] | None = []
         for name in IGNORE_FILE_NAMES:
             state, data = self._read_ignore_file(folder, name)
@@ -385,8 +436,7 @@ class FilePolicy:
                     sha256=hashlib.sha256(data).hexdigest(),
                 )
             )
-        self._ignore_files[folder] = None if loaded is None else tuple(loaded)
-        return self._ignore_files[folder]
+        return held.setdefault(folder, None if loaded is None else tuple(loaded))
 
     def _read_ignore_file(self, folder: tuple[str, ...], name: str) -> tuple[str, bytes | None]:
         """("absent", None), ("present", bytes), or ("unavailable", None) when it exists but cannot be evaluated: an
