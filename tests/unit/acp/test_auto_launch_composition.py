@@ -43,7 +43,7 @@ from tests.unit.acp.test_local_infra_model_registry import _spawned_args
 from tests.unit.acp.test_operator_registry_override import LUNA_OVERRIDE, _run_gateway, _write_override
 from tests.unit.optimus_gateway.test_main_model_registry import _manifest, started  # noqa: F401 - fixture
 
-AUTO_HASH = "05bec5d695ce34b84d5bdbac7666ae04813d94b7b3e250b0cc62b2581759d75d"  # pragma: allowlist secret - registry identity (CA2), not a credential
+AUTO_HASH = "35493b72319b8725118eb2b652944171de1a13785221ffb44e10995acd8efb44"  # pragma: allowlist secret - registry identity (CA2), not a credential
 _BASE = {
     "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
     "OPTIMUS_API_KEY": "test-key",  # pragma: allowlist secret - synthetic test fixture
@@ -113,7 +113,7 @@ def test_the_host_recomposes_only_the_approved_auto_composition() -> None:
     literal = approval_literal(auto_snapshot())
     composition = compose_auto_composition(approved_literal=literal, composition=AUTO_COMPOSITION)
     assert composition.snapshot.effective_hash == AUTO_HASH
-    assert composition.default_model() == "google/gemini-4-hydrogen"  # ADR-023's default planner, computed here
+    assert composition.default_model() == "google/gemini-helium"  # ADR-023's default planner, computed here
     for approved, name in ((literal, None), (trusted_approval_literal(), AUTO_COMPOSITION), (None, AUTO_COMPOSITION)):
         with pytest.raises(BindingError) as caught:
             compose_auto_composition(approved_literal=approved, composition=name)
@@ -222,7 +222,7 @@ def test_the_auto_probe_uses_the_default_planner_bound_against_the_auto_registry
     monkeypatch.setattr("optimus.gateway.client.GatewayClient", _Client)
     preflight._require_gateway_auth(_AUTO_ENV)
     [(model, binding)] = sent
-    assert model == "google/gemini-4-hydrogen" != "auto"
+    assert model == "google/gemini-helium" != "auto"
     assert binding is not None and binding.registry_hash == AUTO_HASH
 
 

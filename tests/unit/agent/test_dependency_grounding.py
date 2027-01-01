@@ -4,8 +4,11 @@ planning turn was sent; the approved digest, or absence, is what the write is ch
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -15,11 +18,13 @@ from typing import Any
 
 import pytest
 
+from optimus.acp import debug_trace
 from optimus.agent.directives import AgentDirectiveParseError, bind_write_base, parse_agent_plan
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunResult, AgentRunStatus
 from optimus.agent.planning_loop import PlanningReadEvidence, whole_files
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import InMemoryAgentStateStore
+from optimus.agent.tools import AgentToolbox
 from optimus.gateway.models import GatewayResponse, GatewayUsage
 from optimus.runtime.modes import ExecutionMode
 from optimus.tools import mutation_tools
@@ -66,9 +71,10 @@ class _Run:
     def _request(self, **extra: Any) -> AgentRunRequest:
         return AgentRunRequest(run_id="run-1", task=self.task, execution_mode=ExecutionMode.AGENT, workspace_root=self.root, **extra)
 
-    def apply(self) -> AgentRunResult:
+    def apply(self, *, destination_id: str | None = None) -> AgentRunResult:
         assert self.planned.status is AgentRunStatus.AWAITING_APPROVAL, self.planned.output_text
-        return self.runner.run(self._request(approval=AgentApproval(approved=True, approval_id="a", plan_hash=self.planned.plan_hash)))
+        approval = AgentApproval(approved=True, approval_id="a", plan_hash=self.planned.plan_hash, destination_id=destination_id)
+        return self.runner.run(self._request(approval=approval))
 
 
 def refused(result: AgentRunResult, code: str) -> bool:
@@ -271,6 +277,184 @@ def test_a_file_that_appears_at_a_planned_new_path_is_kept(root: Path) -> None:
     run = _Run(root, "WRITE b.py\nx = 1\n")
     (root / "b.py").write_bytes(b"theirs\n")
     assert refused(run.apply(), "WRITE_TARGET_APPEARED") and (root / "b.py").read_bytes() == b"theirs\n"
+
+
+def _directory_alias(alias: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(alias), str(target)], check=True, capture_output=True, timeout=30)
+        assert alias.is_junction()
+    else:
+        alias.symlink_to(target, target_is_directory=True)
+        assert alias.is_symlink()
+    assert alias.resolve() == target
+
+
+def _block_destination_opens(patch: pytest.MonkeyPatch, root: Path, blocked: Callable[[], bool]) -> None:
+    def guard(open_file: Callable[..., Any]) -> Callable[..., Any]:
+        def checked(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if blocked() and isinstance(path, (str, Path)):
+                file = Path(path)
+                if file.is_relative_to(root) and (file.name == "example.py" or file.name.startswith(".optimus-write-")):
+                    raise AssertionError("destination drift must be refused before opening a fixture file")
+            return open_file(path, *args, **kwargs)
+
+        return checked
+
+    patch.setattr(os, "open", guard(os.open))
+    patch.setattr(io, "open", guard(io.open))
+
+
+@pytest.mark.parametrize(
+    ("operation", "explicit_read"),
+    [
+        pytest.param("create", False, id="create"),
+        pytest.param("overwrite", False, id="overwrite"),
+        pytest.param("edit", False, id="edit"),
+        pytest.param("overwrite", True, id="explicit-read"),
+    ],
+)
+def test_approval_refuses_a_retargeted_destination_without_opening_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str, explicit_read: bool
+) -> None:
+    root = tmp_path.resolve()
+    parent = root / "module"
+    other = root / "other"
+    parent.mkdir()
+    other.mkdir()
+    requested = "module/example.py"
+    if operation != "create":
+        (root / requested).write_bytes(OLD)
+        (other / "example.py").write_bytes(OLD)
+    if operation == "edit":
+        change = f"EDIT {requested}\n<<<<<<< OLD\nVALUE = 1\n======= NEW\nVALUE = 2\n>>>>>>> END\n"
+    else:
+        change = f"WRITE {requested}\nVALUE = 2\n"
+    if explicit_read:
+        change = f"READ {requested}\n{change}"
+    change += "TEST pytest -q\n"
+    replies = [change] if operation == "create" else [f"OBSERVE: read the file\nREAD: {requested}#bytes=0:{len(OLD)}\n", change]
+    run = _Run(root, *replies, task=f"Set VALUE in {requested}")
+    assert run.planned.status is AgentRunStatus.AWAITING_APPROVAL, run.planned.output_text
+    assert run.store.load_plan(run_id="run-1", plan_hash=run.planned.plan_hash).resolved_destination == requested
+
+    original = root / "original"
+    parent.rename(original)
+    _directory_alias(parent, other)
+
+    def unexpected_test(command: list[str]) -> Any:
+        pytest.fail(f"destination drift must suppress TEST: {command}")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run.runner, "_shell_runner", unexpected_test)
+        _block_destination_opens(patch, root, lambda: True)
+        result = run.apply()
+    assert refused(result, "WRITE_DESTINATION_CHANGED")
+    assert result.mutation_count == 0 and not result.tool_calls
+    for target in (original / "example.py", other / "example.py"):
+        if operation == "create":
+            assert not target.exists()
+        else:
+            assert target.read_bytes() == OLD
+
+
+def test_edit_checks_the_approved_destination_again_after_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path.resolve()
+    parent, other, original = (root / name for name in ("module", "other", "original"))
+    parent.mkdir()
+    other.mkdir()
+    for folder in (parent, other):
+        (folder / "example.py").write_bytes(OLD)
+    requested = "module/example.py"
+    run = _Run(
+        root,
+        f"OBSERVE: read the file\nREAD: {requested}#bytes=0:{len(OLD)}\n",
+        f"EDIT {requested}\n<<<<<<< OLD\nVALUE = 1\n======= NEW\nVALUE = 2\n>>>>>>> END\n",
+        task=f"Set VALUE in {requested}",
+    )
+    retargeted = False
+    read_file = AgentToolbox.read_file
+
+    def retarget_after_read(toolbox: AgentToolbox, path: Path, **kwargs: Any):
+        nonlocal retargeted
+        read = read_file(toolbox, path, **kwargs)
+        if path == root / requested:
+            assert read[0] == OLD.decode()
+            parent.rename(original)
+            _directory_alias(parent, other)
+            retargeted = True
+        return read
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AgentToolbox, "read_file", retarget_after_read)
+        _block_destination_opens(patch, root, lambda: retargeted)
+        result = run.apply()
+
+    assert retargeted
+    assert refused(result, "WRITE_DESTINATION_CHANGED")
+    assert result.mutation_count == 0
+    assert [call.tool_name for call in result.tool_calls] == ["file_reader"]
+    assert (original / "example.py").read_bytes() == (other / "example.py").read_bytes() == OLD
+
+
+@pytest.mark.parametrize(
+    ("plan", "damage", "reason"),
+    [
+        pytest.param(NEW, {"record_version": 5, "resolved_destination": None}, "destination.binding_missing", id="legacy"),
+        pytest.param(NEW, {"resolved_destination": None}, "destination.binding_missing", id="missing"),
+        pytest.param(NEW, {"resolved_destination": "../private-marker/a.py"}, "destination.binding_invalid", id="invalid"),
+        pytest.param(NEW, {"resolved_destination": "private-marker/a.py"}, "destination.identity_mismatch", id="mismatch"),
+        pytest.param("READ a.py\n", {"resolved_destination": "private-marker/a.py"}, "destination.binding_unexpected", id="unexpected"),
+        pytest.param("READ a.py\n", {"record_version": 6}, "destination.binding_unexpected", id="unexpected-version"),
+    ],
+)
+def test_replay_logs_only_a_fixed_cause_for_rejected_destination_metadata(
+    root: Path, monkeypatch: pytest.MonkeyPatch, plan: str, damage: dict[str, Any], reason: str
+) -> None:
+    run = _Run(root, plan)
+    record = run.store.load_plan(run_id="run-1", plan_hash=run.planned.plan_hash)
+    run.store.save_plan(record.model_copy(update=damage))
+    logged: list[dict[str, Any]] = []
+
+    def capture_log(**event: Any) -> None:
+        if event.get("hypothesis_id") == "P906-DESTINATION-BINDING":
+            logged.append({**event, "data": event["data"]()})
+
+    monkeypatch.setattr(debug_trace, "acp_debug_log", capture_log)
+    result = run.apply()
+
+    assert result.stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED"
+    assert result.output_text == "Plan approval expired or was not found. Re-run planning and approve the new plan."
+    assert not result.tool_calls and (root / "a.py").read_bytes() == OLD
+    assert logged == [
+        {
+            "location": "runner.py:destination_binding_refusal",
+            "message": "approved plan destination binding refused",
+            "data": {"reason": reason},
+            "hypothesis_id": "P906-DESTINATION-BINDING",
+            "run_id": "run-1",
+            "level": debug_trace.DiagnosticLevel.WARNING,
+        }
+    ]
+
+
+def test_an_unchanged_alias_needs_the_destination_held_for_approval(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    other = root / "other"
+    other.mkdir()
+    _directory_alias(root / "alias", other)
+    run = _Run(root, "WRITE alias/example.py\nVALUE = 2\n")
+
+    record = run.store.load_plan(run_id="run-1", plan_hash=run.planned.plan_hash)
+    assert record.resolved_destination == "other/example.py"
+    assert run.planned.plan_hash == sha(record.plan_text.encode())
+    assert run.apply().stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED"
+    assert run.apply(destination_id="0" * 64).stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED"
+    run.store.save_plan(record.model_copy(update={"resolved_destination": "elsewhere/example.py"}))
+    assert run.apply(destination_id=run.planned.destination_id).stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED"
+    assert not (other / "example.py").exists()
+    run.store.save_plan(record)
+    assert run.apply(destination_id=run.planned.destination_id).status is AgentRunStatus.COMPLETED
+    assert (other / "example.py").read_bytes() == b"VALUE = 2\n"
 
 
 @pytest.mark.parametrize(

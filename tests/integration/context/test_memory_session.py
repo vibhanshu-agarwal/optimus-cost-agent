@@ -127,7 +127,9 @@ def test_a_scope_the_route_has_not_met_reads_as_building(sessions: _Sessions, ro
     """Found by the first real launch: a person's first turn on a new project said the index could not be reached."""
     seen: list[str] = []
     sessions.open(root, prepare=lambda session: seen.append(session.status()))
-    assert seen == ["Context index: building, nothing published yet. This turn uses today's context."]
+    assert seen == [
+        "Context index: building, nothing published yet. This turn uses today's context. Credential-like path exclusions: not measured."
+    ]
 
 
 def _assemble(turn: Any, task: str, *, run_id: str = "run-1", usable: int = 40_000) -> Any:
@@ -139,8 +141,41 @@ def test_a_session_builds_and_a_turn_gets_verified_excerpts_with_its_scope(root:
     _ready(session)
     result = _assemble(session.turn(), "how does first_function work")
     assert _BODY_CANARY in result.text
-    assert "complete, 3 of 3 files" in result.text and "covers only this scope" in result.text
+    assert "complete, 3 of 3 eligible files" in result.text and "covers only this scope" in result.text
     assert "lexical 0 results" not in result.text and "refused" not in result.text and "unavailable" not in result.text
+
+
+def test_java_token_package_and_credential_like_omissions_in_a_published_generation(root: Path, sessions: _Sessions) -> None:
+    java = "module/src/main/java/org/example/token/TokenFixture.java"
+    protected = (
+        "credentials/CredentialFixture.java",
+        "module/src/main/java/org/example/secrets/PrivateFixture.java",
+        "module/src/main/java/org/example/token/PrivateNotes.md",
+    )
+    for relative in (java, *protected):
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fixture = (
+            'class TokenFixture { String marker() { return "source_body_fixture"; } }' if relative == java else "protected_body_fixture"
+        )
+        target.write_bytes((fixture + "\n").encode())
+
+    session = sessions.open(root)
+    notice = "3 paths contain a credential-like name"
+    status = _until(lambda: line if notice in (line := session.status()) else None)
+    assert "Context index: ready, 4 of 4 eligible files." in status
+    assert all(path not in status for path in protected)
+    turn = session.turn()
+    result = _assemble(turn, f"Explain {java}")
+    assert result.prioritized_paths == (java,)
+    assert result.secret_path_exclusions == 3
+    assert "source_body_fixture" in result.text and notice in result.text
+    assert "protected_body_fixture" not in result.text
+    assert all(path not in result.text for path in protected)
+    assert "TokenFixture" in turn.tools.run("OUTLINE", java)
+    coverage = session._current_scope().storage.call("coverage")["current"]["coverage"]
+    assert coverage["files_indexed"] == coverage["files_total"] == 4
+    assert coverage["excluded"] == 0 and "secret_path_exclusions" not in coverage
 
 
 def test_a_turn_writes_no_body_to_its_manifest_or_the_store(root: Path, sessions: _Sessions, client: redis.Redis) -> None:
@@ -158,7 +193,9 @@ def test_each_tool_answers_through_the_real_route(root: Path, sessions: _Session
     session = sessions.open(root)
     _ready(session)
     tools = session.turn().tools
-    assert "first.py:" in tools.run("SEARCH", "first_function") and "complete, 3 of 3 files" in tools.run("SEARCH", "first_function")
+    assert "first.py:" in tools.run("SEARCH", "first_function") and "complete, 3 of 3 eligible files" in tools.run(
+        "SEARCH", "first_function"
+    )
     assert f"first.py:2: return '{_BODY_CANARY}'" in tools.run("SEARCH", f'"{_BODY_CANARY}"')
     assert "SecondThing.method_two" in tools.run("OUTLINE", "second.py")
     assert "second.py:" in tools.run("SYMBOLS", "SecondThing")
@@ -219,7 +256,7 @@ def test_a_partial_build_is_usable_and_says_so_and_a_turn_does_not_wait_for_the_
         status = _until(
             lambda: (line := session.status()) if "building, " in (line := session.status()) and "nothing" not in line else None
         )
-        assert " of 43 files" in status
+        assert " of 43 eligible files" in status
         started = time.monotonic()
         result = _assemble(session.turn(), "where is partial_1")
         assert time.monotonic() - started < 10
@@ -585,7 +622,7 @@ def test_the_host_drives_a_real_session_through_a_turn(root: Path, sessions: _Se
     updates = asyncio.run(scenario())
     assert _BODY_CANARY in seen["context"].text
     assert [call.authorization_outcome for call in seen["ran"].calls] == ["ALLOW", "ALLOW"]
-    assert any("Context index: ready, 3 of 3 files." in str(update) for update in updates)
+    assert any("Context index: ready, 3 of 3 eligible files." in str(update) for update in updates)
     titles = [
         (update["sessionUpdate"], update["title"], update["status"])
         for update in updates

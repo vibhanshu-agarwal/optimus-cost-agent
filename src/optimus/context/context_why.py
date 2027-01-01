@@ -17,6 +17,7 @@ from typing import Any, Final, cast
 
 from optimus.acp.memory_notices import escape_text
 from optimus.agent.workspace_context import HistoryOmission, RankedCandidate, WorkspaceReferenceStatus
+from optimus.guardrails.file_policy import secret_path_exclusion_notice
 
 _HISTORY_WORDS: Final = {
     "not_readable": "cannot be read safely",
@@ -78,6 +79,7 @@ class ContextFacts:
     references: tuple[tuple[str, str], ...]  # (reference, what became of it) for those that did not resolve
     ranked: tuple[tuple[str, tuple[RankedCandidate, ...]], ...]  # an ambiguous reference and its ranked candidates
     history: tuple[HistoryOmission, ...] = ()  # #555: made only by earlier messages and left out of this turn
+    secret_path_exclusions: int | None = None
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,16 @@ class Snapshot:
 
 
 def _facts(result: Any) -> ContextFacts:
-    references = tuple((item.reference, _REFERENCE_WORDS[item.status]) for item in result.diagnostics if item.status in _REFERENCE_WORDS)
+    references = tuple(
+        (
+            item.reference,
+            "not found among eligible files"
+            if item.status is WorkspaceReferenceStatus.NOT_FOUND and "/" not in item.reference.replace("\\", "/")
+            else _REFERENCE_WORDS[item.status],
+        )
+        for item in result.diagnostics
+        if item.status in _REFERENCE_WORDS
+    )
     ranked = tuple(
         (item.reference, tuple(item.ranked) or tuple(RankedCandidate(path) for path in item.candidates))
         for item in result.diagnostics
@@ -144,6 +155,7 @@ def _facts(result: Any) -> ContextFacts:
         references,
         ranked,
         tuple(getattr(result, "history_omissions", ())),
+        getattr(result, "secret_path_exclusions", None),
     )
 
 
@@ -377,9 +389,14 @@ def _entries(snapshot: Snapshot, show: Callable[[Any], str], path: Callable[[str
         lines.append(
             f"- retrieval: {show(retrieval.get('state'))}"
             + (f"; generation {show(retrieval['generation'])}" if "generation" in retrieval else "")
-            + (f", {show(coverage.get('files_indexed', 0))} of {show(coverage.get('files_total', 0))} files" if coverage else "")
+            + (f", {show(coverage.get('files_indexed', 0))} of {show(coverage.get('files_total', 0))} eligible files" if coverage else "")
             + (f"; channels: {channels}" if channels else "")
         )
+    counts = tuple(facts.secret_path_exclusions for facts in snapshot.contexts or ()) or (None,)
+    if len(set(counts)) == 1:
+        lines.append(f"- {secret_path_exclusion_notice(counts[0])}")
+    else:
+        lines += [f"- preparation {number}: {secret_path_exclusion_notice(count)}" for number, count in enumerate(counts, 1)]
     for facts in snapshot.contexts or ():
         lines += [f"- {name(reference)}: {state}" for reference, state in facts.references]
     grounding = (manifest or {}).get("grounding")

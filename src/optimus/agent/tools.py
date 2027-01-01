@@ -25,7 +25,9 @@ from optimus.runtime.state import RuntimeContext
 from optimus.tools.mutation_tools import (
     DEFAULT_TEST_DEADLINE_SECONDS,
     WRITE_FOLDER_POLICY_REFUSAL,
+    WriteDestinationChanged,
     WriteSourceChanged,
+    assert_write_destination,
     permitted_missing_write_folders,
     shell_exec,
 )
@@ -106,7 +108,9 @@ class AgentToolbox:
             native_checks=native_checks,
         )
 
-    def read_file(self, path: str | Path, *, requested: str | None = None, newline: str | None = None) -> tuple[str, AgentToolCall]:
+    def read_file(
+        self, path: str | Path, *, requested: str | None = None, newline: str | None = None, expected_destination: Path | None = None
+    ) -> tuple[str, AgentToolCall]:
         """Read one file after the guard allows it. ``requested`` is the model's workspace-relative path as given, so the
         guard judges it beside the resolved target; an unresolvable target is denied through the guard, never read.
         ``newline=""`` returns the text with its line endings untranslated (an EDIT's base, #407)."""
@@ -129,6 +133,7 @@ class AgentToolbox:
         if result.verdict is not PreToolVerdict.ALLOW or resolved is None:
             raise GuardDenied(result.reason)
         target = resolved
+        assert_write_destination(Path(path), target, expected_destination)
         # A file can become a FIFO after the runner's path check. Open without waiting and inspect
         # the opened object, rather than trusting a separate stat of the path.
         fd = os.open(target, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
@@ -237,8 +242,8 @@ class AgentToolbox:
             result.reason,
         )
 
-    def planned_write_refusal(self, requested: str, *, may_create_folders: bool) -> str | None:
-        """The fixed refusal reason, if any, without granting approval or opening the file."""
+    def planned_write_target(self, requested: str, *, may_create_folders: bool) -> tuple[Path | None, str]:
+        """The admitted resolved target, or a fixed refusal reason, without granting approval or opening the file."""
         path = self._workspace_root / requested
         resolved = resolve_target(path)
         result = self._guard.check(
@@ -255,12 +260,14 @@ class AgentToolbox:
             )
         )
         if result.verdict is PreToolVerdict.BLOCK:
-            return result.reason
+            return None, result.reason
         if resolved is None:
-            return "an unresolvable write target is denied"
+            return None, "an unresolvable write target is denied"
+        if not resolved.is_relative_to(self._workspace_root):
+            return None, "the write target is outside the workspace"
         if may_create_folders and permitted_missing_write_folders(resolved.parent, self._workspace_root) is None:
-            return WRITE_FOLDER_POLICY_REFUSAL
-        return None
+            return None, WRITE_FOLDER_POLICY_REFUSAL
+        return resolved, ""
 
     def write_file(
         self,
@@ -271,6 +278,7 @@ class AgentToolbox:
         newline: str | None = None,
         expected_sha256: str | None = None,
         expected_state: str | None,  # required, so no WRITE path forgets it (#258); an EDIT passes None
+        expected_destination: Path | None = None,
     ) -> AgentToolCall:
         """Write one file after the guard allows it, judging ``requested`` beside the resolved target (Plan 12.2 W).
 
@@ -293,6 +301,7 @@ class AgentToolbox:
                     workspace_root=self._workspace_root,  # #689: a WRITE may need new folders; an EDIT's file exists
                     expected_state=expected_state,
                     named=Path(path),  # a link that appeared at a path approved as absent is never followed (#258)
+                    expected_destination=expected_destination,
                 )
             else:
                 exact_write_file(
@@ -304,8 +313,10 @@ class AgentToolbox:
                     target_unresolved=resolved is None,
                     newline=newline,
                     expected_sha256=expected_sha256,
+                    expected_destination=expected_destination,
+                    named=Path(path),
                 )
-        except WriteSourceChanged:
+        except WriteSourceChanged, WriteDestinationChanged:
             raise
         except MutationForbidden as exc:
             raise GuardDenied(str(exc)) from exc

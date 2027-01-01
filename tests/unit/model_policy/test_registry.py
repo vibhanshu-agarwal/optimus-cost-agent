@@ -535,30 +535,31 @@ def test_the_shipped_defaults_keep_the_frozen_role_order() -> None:
     snapshot = _shipped()
     assert snapshot.policy.fixture is False
     assert ordered_assignments(snapshot, Role.MEDIUM) == (
-        "meta/muse-spark-1.3-contributor",
-        "deepseek/deepseek-v4.1-flash",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "meta/muse-ember-1.1",
         "meta/muse-spark-1.3",
-        "google/gemini-4-hydrogen",  # $1.50 / $7.50: now the dearest medium model
+        "google/gemini-helium",  # $1.50 / $7.50: now the dearest medium model
     )
-    # GLM 5.3 ($1.40 / $4.40) is cheaper per token than Gemini 4 Hydrogen ($1.50 / $7.50), so it orders first.
-    assert ordered_assignments(snapshot, Role.COMPLEX) == ("z-ai/glm-5.3", "google/gemini-4-hydrogen")
-    assert ordered_assignments(snapshot, Role.ESCALATION) == ("z-ai/glm-5.3", "google/gemini-4-hydrogen")
+    # Kimi K3.2 Flash ($0.30 / $1.20) is cheaper per token than Gemini Helium ($1.50 / $7.50), so it orders first.
+    assert ordered_assignments(snapshot, Role.COMPLEX) == ("moonshotai/kimi-k3.2-flash", "google/gemini-helium")
+    assert ordered_assignments(snapshot, Role.ESCALATION) == ("moonshotai/kimi-k3.2-flash", "google/gemini-helium")
     # Closure plan v3: Haiku 5.5 is the shipped easy and summarizer model (the attached profile's roles).
     assert ordered_assignments(snapshot, Role.EASY) == ("anthropic/claude-haiku-5.5",)
     assert ordered_assignments(snapshot, Role.SUMMARIZER) == ("anthropic/claude-haiku-5.5",)
-    # Terra is cheapest; Kimi K3.1 Pro and Sonnet 5.5 tie at $2 / $10, and a tie prefers the China origin.
+    # Terra is cheapest; Kimi K3.1 Pro and Sonnet 5.6 tie at $2 / $10, and a tie prefers the China origin.
     assert ordered_assignments(snapshot, Role.REVIEWER) == (
         "openai/gpt-6.1-terra",
         "moonshotai/kimi-k3.1-pro",
-        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-sonnet-5.6",
     )
 
 
 def test_the_shipped_defaults_list_without_granting_roles() -> None:
     snapshot = _shipped()
     assigned = {model for models in snapshot.policy.roles.values() for model in models}
-    assert "z-ai/glm-5.3-flash" in snapshot.policy.models, "GLM 5.3 Flash stays listed for re-enabling"
-    assert "z-ai/glm-5.3-flash" not in assigned, "GLM 5.3 Flash has no role"
+    for listed in ("z-ai/glm-5.3-flash", "z-ai/glm-5.4"):
+        assert listed in snapshot.policy.models, f"{listed} stays listed for re-enabling"
+        assert listed not in assigned, f"{listed} has no role"
     coding = {Role.EASY, Role.MEDIUM, Role.COMPLEX, Role.ESCALATION}
     assert all("qwen/qwen3.7-flash" not in snapshot.policy.roles.get(role, ()) for role in coding)
     # ADR-003 removed Haiku 4.5 (the old `claude-haiku` default); Haiku 5.5 is the only Haiku, and it is not medium.
@@ -580,7 +581,10 @@ def test_the_shipped_defaults_admit_only_haiku_for_easy_and_summarizer() -> None
     assert [issue for issue in validate_registry(snapshot) if issue.model_id == haiku[0]] == []
 
 
-def test_contributor_cannot_run_at_standard_only_max_reasoning() -> None:
-    contributor = _shipped().policy.models["meta/muse-spark-1.3-contributor"]
-    assert "max" not in contributor.capabilities.reasoning_levels
-    assert contributor.data_use.disclosure == "contributor"
+def test_the_shipped_medium_replacements_do_not_train_on_inputs() -> None:
+    """Operator, 2026-12-31: Meta withdrew the Contributor model, and DeepSeek runs on a host that does not train."""
+    models = _shipped().policy.models
+    assert not any(entry.data_use.disclosure == "contributor" for entry in models.values())
+    for model_id in ("deepseek/deepseek-v4.1-flash-1214", "meta/muse-ember-1.1"):
+        assert models[model_id].data_use.provider_may_train_on_inputs == "no", model_id
+    assert models["deepseek/deepseek-v4.1-flash-1214"].route.providers == ("pareto-inference/fp8",)

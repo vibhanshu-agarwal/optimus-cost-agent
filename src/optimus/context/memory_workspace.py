@@ -154,15 +154,21 @@ class WorkspaceIndexSource(IndexSource):
         self._policy = policy
         self._unreachable = 0
         self._too_large = 0
+        self.secret_path_exclusions: int | None = None
 
     def files(self) -> Iterable[SourceFile]:
-        unreachable = 0
+        self.secret_path_exclusions = None
+        secret_paths = unreachable = 0
         for decision in self._policy.walk(purpose=FilePurpose.INDEX):
             if decision.allowed:
                 yield SourceFile(decision.relative_path, self.modified(decision.relative_path))
             elif decision.reason == "excluded.unreadable":
                 unreachable += 1
+            elif decision.reason == "deny.secret":
+                secret_paths += 1
         self._unreachable = unreachable
+        if not unreachable:
+            self.secret_path_exclusions = secret_paths
 
     def unreachable(self) -> int:
         return self._unreachable

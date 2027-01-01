@@ -114,7 +114,7 @@ def test_active_gateway_refuses_a_manifest_for_no_or_another_registry(started: l
 def test_the_shipped_gateway_enforces_the_shipped_registry(started: list) -> None:
     literal = trusted_approval_literal()
     assert (
-        literal == "optimus-model-registry-v1:2b96b0f4807870f4777f3fa2bc219d74af824dfcd19fa5f3fb1cff8eab918997"
+        literal == "optimus-model-registry-v1:7f65aa5981edddcb34187fe4df1112f0453667af1d2b8b0c5533422b1ee545f6"
     )  # pragma: allowlist secret - registry identity
     assert _run(_manifest(literal)) == 0
     policy = started[0].model_policy

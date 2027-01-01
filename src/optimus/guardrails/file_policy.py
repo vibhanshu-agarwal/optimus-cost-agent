@@ -39,7 +39,7 @@ import pathspec
 from optimus.guardrails.runtime_tree import has_runtime_component, is_staging_name, resolve_target, target_reserved
 from optimus.guardrails.secret_paths import is_secret_path, target_secret
 
-POLICY_VERSION = "file-policy-v1"
+POLICY_VERSION = "file-policy-v2"
 DEFAULT_MAX_INDEX_FILE_BYTES = 1024 * 1024
 IGNORE_FILE_NAMES = (".gitignore", ".optimusignore")
 SKIP_DIR_NAMES = frozenset({".git", "__pycache__", ".venv", "node_modules", ".idea"})
@@ -489,6 +489,13 @@ def describe(reason: str) -> str:
     return REASON_TEXT.get(reason, reason)
 
 
+def secret_path_exclusion_notice(count: int | None) -> str:
+    if count is None:
+        return "Credential-like path exclusions: not measured."
+    noun = "path contains" if count == 1 else "paths contain"
+    return f"Excluded by file policy: {count} {noun} a credential-like name."
+
+
 def windows_special_name(name: str) -> bool:
     """A name Windows would change or read as a device through an ordinary path, but which the extended form takes literally."""
     return name != name.rstrip(" .") or name.split(".", 1)[0].rstrip(" ").casefold() in _WINDOWS_DEVICES
@@ -504,7 +511,7 @@ def _parts_denial(parts: tuple[str, ...]) -> str | None:
         return "deny.runtime_tree"
     if is_staging_name(parts[-1]):  # #691: a WRITE's leftover staging file
         return "deny.staging_file"
-    if is_secret_path("/".join(parts)):
+    if is_secret_path("/".join(parts), allow_java_token=True):
         return "deny.secret"
     return None
 

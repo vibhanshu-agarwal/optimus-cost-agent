@@ -808,7 +808,7 @@ def test_optimusignore_and_gitignore_keep_files_out_of_automatic_context(tmp_pat
 
     assert SECRET_SENTINEL not in result.text and "--- app.py ---" in result.text
     assert result.excluded_counts == {"ignored.gitignore": 1, "ignored.optimusignore": 1}
-    assert result.policy_revision.startswith("file-policy-v1:")
+    assert result.policy_revision.startswith("file-policy-v2:")
 
 
 def test_a_named_ignored_file_is_refused_with_the_rule_that_excluded_it(tmp_path):
@@ -1452,3 +1452,15 @@ def test_the_only_file_vanishing_before_packing_leaves_an_empty_context(tmp_path
 
     assert result.text == "" and result.blocking_stop_reason is None
     assert result.excluded_counts.get("excluded.not_found") == 1
+
+
+def test_an_explicit_java_token_reference_reaches_automatic_context(tmp_path):
+    path = "module/src/test/java/org/example/token/TokenFixture.java"
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"class TokenFixture {}\n")
+    result = assemble_workspace_context_for_prompt(tmp_path, task=f"Explain {path}")
+    assert result.blocking_stop_reason is None
+    assert result.prioritized_paths == (path,)
+    assert "class TokenFixture {}" in result.text
+    assert result.secret_path_exclusions == 0

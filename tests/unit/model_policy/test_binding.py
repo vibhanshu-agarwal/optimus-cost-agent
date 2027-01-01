@@ -62,7 +62,7 @@ def test_the_shipped_haiku_route_caches_the_prefix_the_paid_pair_ran_on() -> Non
     assert snapshot is not None
     assert snapshot.policy.models["anthropic/claude-haiku-5.5"].route.prompt_cache == "prefix"
     assert snapshot.effective_hash == (
-        "2b96b0f4807870f4777f3fa2bc219d74af824dfcd19fa5f3fb1cff8eab918997"  # pragma: allowlist secret - registry identity, not a credential
+        "7f65aa5981edddcb34187fe4df1112f0453667af1d2b8b0c5533422b1ee545f6"  # pragma: allowlist secret - registry identity, not a credential
     )
 
 

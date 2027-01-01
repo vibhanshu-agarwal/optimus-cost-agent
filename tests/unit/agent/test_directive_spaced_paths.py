@@ -252,6 +252,7 @@ def _stored(tmp_path, plan_text: str, version: int):
         "record_version": version,
         "dependency_bound": None,
         "dependency_receipt": None,
+        "resolved_destination": None,
     }
     store.save_plan(record.model_copy(update=update))
     return runner, gateway, AgentApproval(approved=True, approval_id="approval-1", plan_hash=plan_hash)
@@ -259,8 +260,8 @@ def _stored(tmp_path, plan_text: str, version: int):
 
 def test_a_new_record_is_at_least_version_three(tmp_path):
     _, _, store, _, planned = _plan(tmp_path)
-    # Plan 12.17 Task 4 and #258: new records are version 5, which keeps quoted paths
-    assert store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash).record_version == 5 > QUOTED_PATHS_RECORD_VERSION
+    # The destination-binding version also keeps quoted paths.
+    assert store.load_plan(run_id="session-1:3", plan_hash=planned.plan_hash).record_version == 6 > QUOTED_PATHS_RECORD_VERSION
 
 
 def test_a_legacy_record_whose_meaning_changed_asks_for_a_new_plan(tmp_path):

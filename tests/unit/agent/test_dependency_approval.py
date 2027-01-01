@@ -17,8 +17,8 @@ import pytest
 from optimus.agent.models import AgentApproval, AgentRunRequest, AgentRunStatus
 from optimus.agent.runner import AgentRunner
 from optimus.agent.state_store import (
-    DEPENDENCY_RECEIPT_RECORD_VERSION,
     NO_DEPENDENCY_RECEIPT,
+    RESOLVED_DESTINATION_RECORD_VERSION,
     InMemoryAgentStateStore,
     _record_from_mapping,
     _record_to_mapping,
@@ -94,11 +94,12 @@ def online() -> Iterator[World]:
     yield from world(controls())
 
 
-def test_a_bound_plan_is_stored_as_version_5_with_its_receipt_and_final_digest(online: World, root: Path) -> None:
+def test_a_bound_plan_is_stored_with_its_destination_receipt_and_final_digest(online: World, root: Path) -> None:
     planned = _Planned(online, root, ["DEPS: why org.x:a", PLAN])
     assert planned.result.status is AgentRunStatus.AWAITING_APPROVAL
     record = planned.record()
-    assert record.record_version == DEPENDENCY_RECEIPT_RECORD_VERSION and record.dependency_bound is True
+    assert record.record_version == RESOLVED_DESTINATION_RECORD_VERSION and record.dependency_bound is True
+    assert _record_from_mapping(_record_to_mapping(record)).resolved_destination == "pkg/b.py"
     receipt = json.loads(record.dependency_receipt)
     assert [entry["operation"] for entry in receipt["blocks"].values()] == ["why"]
     assert record.context_digest == planned.result.context_digest != CONTEXT
@@ -151,10 +152,14 @@ def test_a_lookup_plan_is_refused_when_a_workspace_name_file_changes(online: Wor
     assert planned.apply().stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
 
 
-def test_a_plan_with_no_dependency_evidence_is_version_5_unbound_and_applies(online: World, root: Path) -> None:
+def test_a_plan_with_no_dependency_evidence_still_binds_its_destination(online: World, root: Path) -> None:
     planned = _Planned(online, root, [PLAN], task="Set VALUE in pkg/a.py")
     record = planned.record()
-    assert (record.record_version, record.dependency_bound, record.dependency_receipt) == (5, False, NO_DEPENDENCY_RECEIPT)
+    assert (record.record_version, record.dependency_bound, record.dependency_receipt) == (
+        RESOLVED_DESTINATION_RECORD_VERSION,
+        False,
+        NO_DEPENDENCY_RECEIPT,
+    )
     assert planned.result.dependency_receipt_id is None and planned.result.context_digest == CONTEXT
     assert online.sent() == []
     assert planned.apply().status is AgentRunStatus.COMPLETED and planned.written()
@@ -232,7 +237,14 @@ def test_a_legacy_plan_still_applies(online: World, root: Path) -> None:
     text = "READ pkg/a.py\n"
     digest = hashlib.sha256(text.encode()).hexdigest()
     legacy = planned.record().model_copy(
-        update={"plan_text": text, "plan_hash": digest, "record_version": 3, "dependency_bound": None, "dependency_receipt": None}
+        update={
+            "plan_text": text,
+            "plan_hash": digest,
+            "record_version": 3,
+            "dependency_bound": None,
+            "dependency_receipt": None,
+            "resolved_destination": None,
+        }
     )
     planned.store.save_plan(legacy)
     mapping = _record_to_mapping(legacy)
@@ -373,14 +385,19 @@ def test_a_check_that_runs_out_of_time_is_not_called_a_change(online: World, roo
     assert result.stop_reason == "DEPENDENCY_EVIDENCE_CHANGED" and not planned.written()
 
 
-def test_a_legacy_edit_is_still_checked_by_its_own_base(online: World, root: Path) -> None:
-    """Codex Task 6 review 2, minor: the version gate for a based WRITE leaves a legacy EDIT to the EDIT checks."""
+def test_an_edit_approved_without_a_destination_must_be_replanned(online: World, root: Path) -> None:
     read = "OBSERVE: the file\nREAD: pkg/a.py#bytes=0:10\n"
     edit = "EDIT pkg/a.py\n<<<<<<< OLD\nVALUE = 1\n======= NEW\nVALUE = 2\n>>>>>>> END\n"
     planned = _Planned(online, root, [read, edit], task="Set VALUE in pkg/a.py")
-    assert " base_sha256=" in planned.record().plan_text
-    planned.store.save_plan(planned.record().model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None}))
-    assert planned.apply(record_version=None).status is AgentRunStatus.COMPLETED
+    current = planned.record()
+    assert " base_sha256=" in current.plan_text
+    planned.store.save_plan(
+        current.model_copy(update={"record_version": 3, "dependency_bound": None, "dependency_receipt": None, "resolved_destination": None})
+    )
+    assert planned.apply(record_version=None).stop_reason == "PLAN_NOT_FOUND_OR_EXPIRED"
+    assert (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    planned.store.save_plan(current)
+    assert planned.apply().status is AgentRunStatus.COMPLETED
     assert (root / "pkg" / "a.py").read_text(encoding="utf-8") == "VALUE = 2\n"
 
 

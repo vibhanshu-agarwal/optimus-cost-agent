@@ -1,3 +1,5 @@
+import pytest
+
 from optimus.agent.prompts import (
     AGENT_PLANNER_PROMPT_VERSION,
     WORKSPACE_FILES_FOOTER,
@@ -81,9 +83,35 @@ def test_build_agent_planner_input_omits_workspace_section_when_empty():
     assert "Task: Add a docstring" in prompt
 
 
+@pytest.mark.parametrize(
+    ("repo_map", "version_line"),
+    [
+        pytest.param(None, "MULTI_TURN_PLANNER_PROMPT_VERSION:2026-12-30-p409-p665-observe-before-read", id="unindexed"),
+        pytest.param(
+            "src/a.py", "INDEXED_PLANNER_PROMPT_VERSION:2026-12-30-p1217-deps-p258-p1218-native-p665-observe-before-read", id="indexed"
+        ),
+    ],
+)
+def test_first_planning_prompt_requires_observe_before_ranged_reads(repo_map: str | None, version_line: str) -> None:
+    from optimus.agent.prompts import build_multi_turn_planner_input
+
+    prompt = build_multi_turn_planner_input(
+        "Update src/a.py",
+        planning_turn=1,
+        max_planning_turns=3,
+        remaining_wall_clock_minutes=30,
+        repo_map=repo_map,
+    )
+
+    grammar = prompt.split("Intermediate turn (request more guarded evidence):\n", 1)[1].split("\n\n", 1)[0]
+    assert "exactly one OBSERVE: line before any ranged READ: lines, including on planning turn 1" in grammar
+    assert "emit a bare OBSERVE: line, then one or more ranged READ: lines. Never invent evidence." in grammar
+    assert prompt.splitlines()[0] == version_line
+
+
 def test_multi_turn_prompt_marks_initial_context_ephemeral_and_requires_complete_reread():
 
-    from optimus.agent.prompts import MULTI_TURN_PLANNER_PROMPT_VERSION, build_multi_turn_planner_input
+    from optimus.agent.prompts import build_multi_turn_planner_input
 
     prompt = build_multi_turn_planner_input(
         "Update target.py",
@@ -92,7 +120,6 @@ def test_multi_turn_prompt_marks_initial_context_ephemeral_and_requires_complete
         remaining_wall_clock_minutes=30,
         initial_workspace_context="--- target.py ---\noriginal\n",
     )
-    assert MULTI_TURN_PLANNER_PROMPT_VERSION.endswith("2026-12-26-p409-in-file-search")
     assert "available on planning turn 1 only" in prompt
     assert "will not be carried to planning turn 2" in prompt
     assert "request every raw byte range" in prompt
@@ -173,7 +200,7 @@ def test_a_correction_notice_gets_its_own_section_and_its_absence_changes_nothin
 
 def test_both_grammars_state_the_write_line_ending_rule():
     """#410 (design v3, R8): the model is told how its WRITE body maps to the file's bytes."""
-    from optimus.agent.prompts import AGENT_PLANNER_PROMPT_VERSION, MULTI_TURN_PLANNER_PROMPT_VERSION, build_multi_turn_planner_input
+    from optimus.agent.prompts import build_multi_turn_planner_input
 
     single = build_agent_planner_input("Update a.py")
     multi = build_multi_turn_planner_input("Update a.py", planning_turn=1, max_planning_turns=3, remaining_wall_clock_minutes=30)
@@ -185,7 +212,6 @@ def test_both_grammars_state_the_write_line_ending_rule():
         assert "One empty line directly before the next directive separates it from the body" in prompt
     assert "apart from line endings, as described above" in single
     assert AGENT_PLANNER_PROMPT_VERSION.endswith("2026-12-22-p258-whole-file-overwrite")  # #258 bumped it after #721, #711 and #410
-    assert MULTI_TURN_PLANNER_PROMPT_VERSION.endswith("2026-12-26-p409-in-file-search")
 
 
 def test_a_read_block_names_the_files_line_endings():

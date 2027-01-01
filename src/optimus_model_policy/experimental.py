@@ -44,10 +44,10 @@ __all__ = [
 EMPIRICAL_ESTIMATOR_METHOD: Final = "utf8-bytes-ratio-empirical"
 
 HAIKU_QUALIFICATION_HASH: Final = (
-    "50eb41d4cf8fbe5d65560c8d98532abe4d4ab04ed21c24d17ad90fb11b257173"  # pragma: allowlist secret - registry identity, not a credential
+    "8a2037d8f15e22ce7bb04030814522303aabc7382e3818404172748d1f57016b"  # pragma: allowlist secret - registry identity, not a credential
 )
 HAIKU_ATTACHED_HASH: Final = (
-    "2b96b0f4807870f4777f3fa2bc219d74af824dfcd19fa5f3fb1cff8eab918997"  # pragma: allowlist secret - registry identity, not a credential
+    "7f65aa5981edddcb34187fe4df1112f0453667af1d2b8b0c5533422b1ee545f6"  # pragma: allowlist secret - registry identity, not a credential
 )
 SHIPPED_DEFAULTS_HASH: Final = HAIKU_ATTACHED_HASH
 """The packaged defaults' reviewed effective hash: the attached profile's (closure plan v3)."""

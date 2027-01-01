@@ -126,6 +126,7 @@ _NEXT_STEPS = {
         "Save any unsaved changes to the file, then send your request again, naming the file, or ask for a change to one part of it."
     ),
     "WRITE_TARGET_APPEARED": "Save any unsaved changes to the file, then send your request again so the file is read as it is now.",
+    "WRITE_DESTINATION_CHANGED": "Check the path and send your request again to get a new plan.",
 }
 _REASONS = {
     "EDIT_TARGET_MISSING": "no file could be found at that path",
@@ -137,6 +138,7 @@ _REASONS = {
     "EDIT_BLOCKS_OVERLAP": "two parts of the planned change replace the same lines",
     "WRITE_SOURCE_UNSEEN": "the plan replaces the whole file, and the file had not been read in full when the plan was made",
     "WRITE_TARGET_APPEARED": "the plan was to create it, and something is now at that path",
+    "WRITE_DESTINATION_CHANGED": "the file path no longer leads to the approved destination",
 }
 
 

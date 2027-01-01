@@ -334,3 +334,15 @@ def test_a_git_call_that_fails_or_times_out_answers_unknown(tmp_path: Path, monk
     monkeypatch.setattr(memory_workspace.subprocess, "run", run)
 
     assert memory_workspace._git(tmp_path, "status") is None
+
+
+def test_index_source_only_measures_secret_paths_in_a_finished_reachable_walk(tmp_path):
+    (tmp_path / ".env").write_text("synthetic fixture\n", encoding="utf-8")
+    (tmp_path / "App.java").write_text("class App {}\n", encoding="utf-8")
+    source = _source(tmp_path)
+    assert source.secret_path_exclusions is None
+    walk = iter(source.files())
+    assert next(walk).path == "App.java"
+    assert source.secret_path_exclusions is None
+    assert list(walk) == []
+    assert source.secret_path_exclusions == 1

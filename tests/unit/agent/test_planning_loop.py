@@ -78,6 +78,14 @@ def test_parse_planning_turn_accepts_single_ranged_read():
     assert decision.failure_signature == "src/example.py#bytes=0:128"
 
 
+def test_parse_planning_turn_accepts_bare_observe_before_ranged_read() -> None:
+    decision = parse_planning_turn("OBSERVE:\nREAD: src/example.py#bytes=0:128\n")
+
+    assert decision.kind is PlanningTurnKind.READ_MORE
+    assert decision.observation_text == ""
+    assert decision.read_requests == (PlanningReadRequest(path="src/example.py", start_byte=0, end_byte=128),)
+
+
 def test_parse_planning_turn_normalizes_failure_signature_for_multiple_reads():
     decision = parse_planning_turn("OBSERVE: Need both definitions.\nREAD: src/b.py#bytes=0:128\nREAD: src/a.py#bytes=128:256\n")
     assert decision.kind is PlanningTurnKind.READ_MORE
