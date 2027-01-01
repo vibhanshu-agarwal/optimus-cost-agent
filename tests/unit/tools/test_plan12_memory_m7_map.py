@@ -1797,7 +1797,8 @@ def test_what_holds_up_the_loop_counts_only_while_a_scan_runs(
     else:
         monkeypatch.setattr(owner, name, holding(getattr(owner, name)))
     schedule.change("save", *next(corpus.changes("save")))
-    least, most = (max(end) for end in zip(*(one["worst_ms"] for one in schedule.told()["wake"]["refresh"].values()), strict=True))
+    told = schedule.told()["wake"]["refresh"].values()  # none where a scan that nothing holds up is over before a wake is due
+    least, most = (max((one["worst_ms"][end] for one in told), default=0.0) for end in (0, 1))
     assert (least > held[0] / 2, most > held[0] / 2) == (least_counts, most_counts), (least, most, held)
     schedule._close()
 
