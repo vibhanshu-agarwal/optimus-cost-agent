@@ -35,6 +35,8 @@ alerts:
 
 models:
   anthropic/claude-haiku-5.5:
+    # 2026-12-31: OpenRouter lists $0.10 / $0.50 below 100,000 prompt tokens and $0.50 / $2.50 from there. The upper
+    # tier stays, so a long prompt is never under-reserved. A comment: evidence here would split the attached profile's hash.
     origin: non-china
     tier: ultra-cheap
     prices: {input_usd_per_million: "0.50", output_usd_per_million: "2.50"}
@@ -101,8 +103,8 @@ models:
     route:
       estimator: unmeasured
       endpoints:
-        - {provider: alibaba, quantization: null, context_window_tokens: 1000000, max_output_tokens: 65536, verified: false, observed_on: "2026-09-30"}
-    evidence: ["2026-09-30 catalog snapshot, section C; summarizer only (ADR-004 item 7)"]
+        - {provider: alibaba, quantization: null, context_window_tokens: 1000000, max_output_tokens: 131072, verified: false, observed_on: "2026-12-31"}
+    evidence: ["2026-09-30 catalog snapshot, section C; summarizer only (ADR-004 item 7)", "2026-12-31 free OpenRouter catalogue read: max output 131,072; the price above is the tier below 32,000 prompt tokens"]
 
   openai/gpt-6-luna:
     origin: non-china
@@ -117,18 +119,23 @@ models:
         - {provider: openai, quantization: null, context_window_tokens: 1050000, max_output_tokens: 128000, verified: false, observed_on: "2026-09-30"}
     evidence: ["2026-09-30 catalog snapshot, section C"]
 
-  deepseek/deepseek-v4.1-flash:
+  deepseek/deepseek-v4.1-flash-1214:
     origin: china
     tier: cheap
-    prices: {input_usd_per_million: "0.15", output_usd_per_million: "0.60"}
-    data_use: {provider_may_train_on_inputs: unverified, disclosure: none}
+    prices: {input_usd_per_million: "0.0549", output_usd_per_million: "0.2196"}
+    data_use: {provider_may_train_on_inputs: "no", disclosure: none}
     capabilities: {native_tools: true, text_planning_grammar: true, structured_output: true, reasoning_levels: []}
     default_reasoning: null
     route:
       estimator: unmeasured
       endpoints:
-        - {provider: deepseek, quantization: null, context_window_tokens: 1048576, max_output_tokens: 943718, verified: false, observed_on: "2026-09-30"}
-    evidence: ["2026-09-30 catalog snapshot, section C; first-party DeepSeek route, not the cheaper fp4 builds"]
+        - {provider: pareto-inference/fp8, quantization: fp8, context_window_tokens: 1048576, max_output_tokens: 943718, verified: false, observed_on: "2026-12-31"}
+    evidence:
+      - "Operator, 2026-12-31: DeepSeek V4.1 Flash 1214, on a host that does not train on inputs where one exists; the first-party deepseek route does"
+      - "Agent-selected host, 2026-12-31: the cheapest listed fp8 route that does not train and whose slug names one endpoint"
+      - "data use: 2026-12-31 reads of OpenRouter's Pareto Inference data policy (no training, prompts not retained) and paretoinference.com/privacy (effective 2026-11-06)"
+      - "Cognition FrontierCode 2.0 (read 2026-12-31): 30.0% at max effort, for the model, not this host"
+      - "text_planning_grammar is carried over from the predecessor's entry, not re-checked"
 
   z-ai/glm-5.3-flash:
     origin: china
@@ -140,7 +147,7 @@ models:
     route:
       estimator: unmeasured
       endpoints:
-        - {provider: z-ai, quantization: fp8, context_window_tokens: 1048575, max_output_tokens: 943717, verified: false, observed_on: "2026-09-30"}
+        - {provider: z-ai, quantization: fp8, context_window_tokens: 1048576, max_output_tokens: 131072, verified: false, observed_on: "2026-12-31"}
     evidence: ["Listed without a role so the operator can re-enable it (ADR-004 item 5)"]
 
   moonshotai/kimi-k3.2-flash:
@@ -195,18 +202,23 @@ models:
       - "Operator, 2026-12-31: listed without a role; Kimi K3.2 Flash holds complex and escalation"
       - "text_planning_grammar is carried over from the predecessor's entry, not re-checked"
 
-  meta/muse-spark-1.3-contributor:
+  meta/muse-ember-1.1:
     origin: non-china
     tier: cheap
-    prices: {input_usd_per_million: "0.10", output_usd_per_million: "0.20"}
-    data_use: {provider_may_train_on_inputs: "yes", disclosure: contributor}
-    capabilities: {native_tools: true, text_planning_grammar: true, structured_output: false, reasoning_levels: [low, medium, high, xhigh]}
+    prices: {input_usd_per_million: "0.07", output_usd_per_million: "0.35"}
+    data_use: {provider_may_train_on_inputs: "no", disclosure: none}
+    capabilities: {native_tools: true, text_planning_grammar: false, structured_output: true, reasoning_levels: [minimal, low, medium, high, xhigh, max]}
     default_reasoning: null
     route:
       estimator: unmeasured
       endpoints:
-        - {provider: meta, quantization: null, context_window_tokens: 1000000, max_output_tokens: null, verified: false, observed_on: "2026-09-30"}
-    evidence: ["Operator's medium default with a warning (ADR-004 decision 7); max reasoning is Standard-only"]
+        - {provider: meta, quantization: unknown, context_window_tokens: 1048576, max_output_tokens: 943718, verified: false, observed_on: "2026-12-31"}
+    evidence:
+      - "Operator, 2026-12-31: replaces Muse Spark 1.3 Contributor, which Meta removed on 2026-12-16"
+      - "2026-12-31 free OpenRouter catalogue read: first-party meta route; reasoning is mandatory and defaults to effort max. Meta's docs (dev.meta.ai/docs/muse-ember) give a smaller max output, 524,288"
+      - "data use: 2026-12-31 reads of OpenRouter's Meta provider panel (prompt training No, retention unknown, not ZDR) and Meta Model API terms s5.1 (Standard Services content not used to train)"
+      - "Artificial Analysis FrontierCode, read through benchleader.com on 2026-12-31: 29.7 at max effort; no DeepSWE result found"
+      - "The route is not verified and the text planning grammar is not checked, so the entry is not eligible yet"
 
   meta/muse-spark-1.3:
     origin: non-china
@@ -218,8 +230,8 @@ models:
     route:
       estimator: unmeasured
       endpoints:
-        - {provider: meta, quantization: null, context_window_tokens: null, max_output_tokens: null, verified: false}
-    evidence: ["ADR-004 decision 8; window and max output not yet recorded"]
+        - {provider: meta, quantization: null, context_window_tokens: 1048576, max_output_tokens: 943718, verified: false, observed_on: "2026-12-31"}
+    evidence: ["ADR-004 decision 8", "2026-12-31 free OpenRouter catalogue read: window and max output"]
 
   anthropic/claude-sonnet-5.6:
     origin: non-china
@@ -265,7 +277,7 @@ models:
       - "No code-review benchmark result yet; coding scores are the publisher's own (model card)"
 
 roles:
-  medium: [meta/muse-spark-1.3-contributor, deepseek/deepseek-v4.1-flash, google/gemini-helium, meta/muse-spark-1.3]
+  medium: [deepseek/deepseek-v4.1-flash-1214, meta/muse-ember-1.1, google/gemini-helium, meta/muse-spark-1.3]
   complex: [google/gemini-helium, moonshotai/kimi-k3.2-flash]
   escalation: [google/gemini-helium, moonshotai/kimi-k3.2-flash]
   easy: [anthropic/claude-haiku-5.5]

@@ -21,12 +21,12 @@ def _override(tmp_path: Path, value: str) -> Path:
 
 
 PRE_CANDIDATE_HASH = (
-    "36b4186b6a34775a7b431a9997fb4781a8d84adbed97fe690f918293b5cf0d0c"  # pragma: allowlist secret - registry identity, not a credential
+    "26699b2fe8957e5b294c369321e9e7cc741859ed9eb162b5a97f44aa73211638"  # pragma: allowlist secret - registry identity, not a credential
 )
 
 
 BEFORE_ADDED_ENTRIES_HASH = (
-    "a47ce9feeddbe1e1e561d34ad4127008def045f5c007cd5dbf57b0e941b1ca5b"  # pragma: allowlist secret - registry identity, not a credential
+    "1fe414a013e1499ad520d4ebfcd737e4862870e46a6be88dc72160952cf38b0a"  # pragma: allowlist secret - registry identity, not a credential
 )
 
 

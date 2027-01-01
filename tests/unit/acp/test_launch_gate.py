@@ -1810,7 +1810,7 @@ class TestEffectiveCredentialDisplayRows:
 _GOLDEN_DISPLAY_DIGEST = (
     "f7af89af0acce664b27825e5af9823c25b11579490bccc73e8f82d4ec316f248"  # pragma: allowlist secret - synthetic test fixture
 )
-_GOLDEN_SHIPPED_DISPLAY_DIGEST = "e25380ed1b1606896d0607a2d0a1fbebac146d89857da6e1100fb6bd466c1228"  # 2026-12-31 model swap: new registry hash  # pragma: allowlist secret - synthetic test fixture
+_GOLDEN_SHIPPED_DISPLAY_DIGEST = "80aac78c34eea7b649d6c0bf0f3516191046bfdd18783fa9e29dc65d25f75d9b"  # 2026-12-31 catalogue drift refresh: new registry hash  # pragma: allowlist secret - synthetic test fixture
 _GOLDEN_ENV = {
     "OPTIMUS_GATEWAY_URL": "http://127.0.0.1:8765",
     "OPTIMUS_API_KEY": "agent-key",  # pragma: allowlist secret - synthetic test fixture
