@@ -44,6 +44,7 @@ from tests.unit.agent.test_route_binding import InProcessGateway
 from tests.unit.optimus_gateway.model_policy_support import SHARED_SECRET
 
 LUNA, HAIKU, GEMINI, JEV = "openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "google/gemini-helium", "typesafe/jev-1.14"
+KIMI = "moonshotai/kimi-k3.2-flash"
 PLAN = "WRITE a.py\nCODE_NAME = 'TANGERINE-47'\n"
 STORE_NOTICE = "Memory: unavailable (the container is stopped). This session runs without memory."
 
@@ -62,7 +63,7 @@ class Provider:
         text = SUMMARY if model == HAIKU else self.answers.pop(0)
         return ProviderMessageResult(
             message_id=f"gen-{len(self.messages)}", output_text=text, input_tokens=10, output_tokens=5, total_tokens=15,
-            billing_units=15, cost_usd=Decimal("0.0002"), provider="openrouter", resolved_provider="Anthropic" if model == HAIKU else "Other",
+            billing_units=15, cost_usd=Decimal("0.0002"), provider="openrouter", resolved_provider={HAIKU: "Anthropic", KIMI: "Moonshot AI"}.get(model, "Other"),
             requested_model=model, resolved_model=model, model_version=None, cache_hit=False, finish_reason="stop",
             router_attempt=1, router_pipeline=(),
         )  # fmt: skip
@@ -187,13 +188,13 @@ async def test_auto_turns_route_plan_compact_and_settle_through_the_real_launch_
     assert str(writer.messages).count(STORE_NOTICE) == 1  # #726: the launch's reason reaches the panel, once a session
 
     # Each turn went to its own tier's model; Jev decided each; the Agent turn planned on its model.
-    assert provider.messages[:2] == [LUNA, GEMINI] and provider.messages[-1] == LUNA and provider.decisions == 3
+    assert provider.messages[:2] == [LUNA, KIMI] and provider.messages[-1] == LUNA and provider.decisions == 3
     sent = [payload["model"] for payload in gateway.payloads]
     assert sent.count(JEV) == 3 and sent[-1] == LUNA
     routed = [event.payload for event in events if event.kind is TelemetryEventKind.AUTO_ROUTING]
     assert [(r["disposition"], r["tier"], r["model_id"], r["answered_by"], r["classifier_attempt"]) for r in routed] == [
         ("routed", "easy", LUNA, "classifier", "completed"),
-        ("routed", "complex", GEMINI, "classifier", "completed"),
+        ("routed", "complex", KIMI, "classifier", "completed"),
         ("routed", "easy", LUNA, "classifier", "completed"),
     ]
     assert (tmp_path / "a.py").read_text(encoding="utf-8") == "CODE_NAME = 'TANGERINE-47'\n"

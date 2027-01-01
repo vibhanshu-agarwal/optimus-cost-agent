@@ -2,8 +2,8 @@
 
 One edge, read from configuration: a struggling Auto turn moves to the ``escalation`` role's first routable model, unless
 the turn already runs it or its usable input is smaller. The role's later models are fallbacks for a stopped first one,
-never further steps. Built from the real approved Auto composition: escalation is Gemini, so only easy-tier turns (Luna,
-Haiku) have a step. No network or paid call is made.
+never further steps. Built from the real approved Auto composition: escalation is Gemini, so easy-tier turns (Luna,
+Haiku) and complex-tier turns (Kimi) have a step. No network or paid call is made.
 """
 
 from __future__ import annotations
@@ -19,14 +19,14 @@ from optimus.acp import spec as spec_module
 from optimus.acp.lifecycle import TurnControl
 from optimus.acp.spec import AcpPromptTurn, RecordingOutboundChannel
 from optimus.agent.planning_loop import EscalationGrant, EscalationRefusal, PlanningEscalation
-from tests.unit.acp.test_auto_turn_routing import GEMINI, HAIKU, LUNA, _adapter, _outcome, _router
+from tests.unit.acp.test_auto_turn_routing import GEMINI, HAIKU, KIMI, LUNA, _adapter, _outcome, _router
 from tests.unit.agent.test_route_binding import Notices
 
 OTHER = "z-ai/glm-5.4"
 
 
-@pytest.mark.parametrize("current", [LUNA, HAIKU])
-def test_an_easy_tier_model_steps_to_the_escalation_roles_model(current: str) -> None:
+@pytest.mark.parametrize("current", [LUNA, HAIKU, KIMI])
+def test_an_easy_or_complex_tier_model_steps_to_the_escalation_roles_model(current: str) -> None:
     assert _router().escalation_target(current) == GEMINI
 
 
