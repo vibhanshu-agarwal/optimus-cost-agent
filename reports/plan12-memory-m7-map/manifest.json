@@ -78,6 +78,13 @@
   ]
  },
  "plan_sha256": "hex:b1300cb336010e3277dfcfa86d14a75c1cf53f5b75c3cc778d1bc5e4b253522b",
+ "release": {
+  "cp1": [
+   "hex:d2b7bac240e86c2ca0affbfe4f83546d5d699596ec2d8590bee0735c120e4665",
+   "hex:88b550cceab47ee1ff222e3d55ea054bf506789f263914a77d072673aa890f20"
+  ],
+  "frozen": "hex:634f8586e629c247dcfb4365990b9ff9ae251e21ef382138a40f040389ef31c8"
+ },
  "scale": {
   "revision": "git:9d50c6884666e794e45102260a4017bb31802e1b",
   "root": "tmp/plan12-m7-map/scale/hadoop"
