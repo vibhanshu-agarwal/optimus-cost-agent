@@ -2,7 +2,7 @@
 
 **Status.** Accepted-with-open-items. Effective as a repository record on operator-approved merge.
 
-**Date.** 2026-12-29 (the second attempt) and 2026-12-30 (both corrections).
+**Date.** 2026-12-29 (the second attempt), 2026-12-30 (both corrections) and 2027-01-01 (the opening of the sealed questions).
 
 **Decider.** The operator.
 
@@ -150,6 +150,19 @@ It then said what the yes covers:
 > - **This evening, on your word:** the two trials, the full Windows test run, the live test, the practice run and the final timing.
 > - **Not covered:** opening the 80 sealed questions, pushing, or a pull request.
 
+After every run before the opening had passed:
+
+- To “May I open the 80 sealed questions, once, and score them?” (asked 2027-01-01T01:01:12Z), offered with “Open them” and “Not yet”: “Open them” (2027-01-01T05:06:29Z)
+
+Claude's message with the question named the earlier failures, as item 6 of the decision below asks:
+
+> - **29 Dec, timing:** it missed its limit, with a map update taking 16.4 s of 15. It now takes 9.7 s.
+> - **29 Dec, first trial:** stopped by one look-up of 253.4 ms against the 250 ms limit.
+> - **30 Dec, first long check:** failed, because memory clean-ups ran during look-ups. That was repaired.
+> - **30 Dec, second long check:** 94 slow look-ups while the computer was in use. The quiet repeat had none.
+
+It also said that Fable 5.2, as custodian, opens the questions, what counts as a pass, that there is no second try, and that pushing and a PR would be asked separately. An answer of the same words on 2026-12-29 was for a full Windows suite that then failed; nothing was opened on it.
+
 ## Options and trade-offs
 
 | Option | Trade-off and disposition |
@@ -202,7 +215,13 @@ v4 gave neither the time between the two steps nor the number of pauses. Claude 
 
 The approval covers the local work named above. Pushing, opening or merging a PR, opening the sealed questions, checkpoint 2, other services, acpx, Zed and keyring actions, paid calls and turning the map on each require separate approval.
 
+## Outcome
+
+Every run named above passed in the night to 2027-01-01: the new long check at its one repeat on a quiet computer, both trials, the full Windows suite, the live test, the practice comparison and the final timing. Then the sealed comparison ran once, on `06718ca`, and passed: 122 of 221 needed facts were shown with the map and 46 with today's search, a gain of 30.9 points averaged over the questions, where 5 are asked. The figures are in [free.json](../../reports/plan12-memory-m7-map/free.json) and [scale.json](../../reports/plan12-memory-m7-map/scale.json), the report in #959.
+
+One thing was done otherwise than the message with the question said. Fable 5.2 made the last checks and gave the go, but the process belonged to Claude's session, so that it could not end with Fable's turn. What it printed went to a folder that only Fable reads. The operator was told this at 05:14:32Z, after the run had started at 05:14:14Z and before the questions were opened at 05:19:02Z.
+
 ## Open items
 
 1. **Session export.** Extend ADR-070's owed Claude export to 2026-12-30, verify the words quoted here, and register the shared turn reference and archive SHA-256 in the decision index ([#894](https://github.com/vibhanshu-agarwal/optimus-cost-agent/issues/894)).
-2. **Outcome.** The result of the second attempt and the operator's decision on it are recorded in #959.
+2. **What follows.** Checkpoint 1 passed. Checkpoint 2 is a separate decision of the operator, recorded in #959.
