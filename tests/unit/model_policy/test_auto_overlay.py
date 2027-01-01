@@ -1,8 +1,8 @@
 """Plan 12.4 v7 Design 2: the Auto overlay's first inputs, as data.
 
-Composed over the shipped defaults by the ``auto`` composition only (A5(a)). Gemini Helium fills medium, complex
-and escalation; Luna leads easy on price, with Haiku next; Haiku stays the summarizer. Both route to one exact
-endpoint from the free 2026-10-25 catalogue read, on the conservative empirical estimator.
+Composed over the shipped defaults by the ``auto`` composition only (A5(a)). Gemini Helium fills medium; Kimi K3.2
+Flash leads complex on price, with Gemini next; Gemini alone escalates; Luna leads easy, with Haiku next; Haiku stays
+the summarizer. Each routes to one endpoint from a free catalogue read, on the conservative empirical estimator.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from optimus_model_policy.registry import RegistrySnapshot, load_registry
 
 GEMINI, LUNA, HAIKU = "google/gemini-helium", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5"
 JEV = "typesafe/jev-1.14"
+KIMI = "moonshotai/kimi-k3.2-flash"
 
 
 def _auto() -> RegistrySnapshot:
@@ -27,10 +28,11 @@ def _auto() -> RegistrySnapshot:
 def test_each_tier_gets_its_first_inputs() -> None:
     snapshot = _auto()
     assert select_eligible_models(snapshot, Role.EASY) == (LUNA, HAIKU)
-    for role in (Role.MEDIUM, Role.COMPLEX, Role.ESCALATION):
-        assert select_eligible_models(snapshot, role) == (GEMINI,)
+    assert select_eligible_models(snapshot, Role.MEDIUM) == (GEMINI,)
+    assert select_eligible_models(snapshot, Role.COMPLEX) == (KIMI, GEMINI)
+    assert select_eligible_models(snapshot, Role.ESCALATION) == (GEMINI,)  # not Kimi: the cheapest would lead
     assert select_eligible_models(snapshot, Role.SUMMARIZER) == (HAIKU,)
-    assert [issue for issue in validate_registry(snapshot) if issue.model_id in (GEMINI, LUNA)] == []
+    assert [issue for issue in validate_registry(snapshot) if issue.model_id in (GEMINI, LUNA, KIMI)] == []
 
 
 def test_both_inputs_route_to_one_exact_endpoint_on_the_conservative_estimate() -> None:
@@ -41,6 +43,17 @@ def test_both_inputs_route_to_one_exact_endpoint_on_the_conservative_estimate() 
         assert entry.default_reasoning == "low"
         route = experimental_route(snapshot, model)
         assert route is not None and route.empirical_estimate and route.provider_family is None
+
+
+def test_kimi_routes_to_moonshot_with_low_reasoning() -> None:
+    """Kimi's own default effort is max, which shares the output cap, so the request names one."""
+    snapshot = _auto()
+    entry = snapshot.policy.models[KIMI]
+    assert entry.route.providers == ("moonshotai",) and entry.route.estimator == "conservative-utf8"
+    assert entry.default_reasoning == "low"
+    route = experimental_route(snapshot, KIMI)
+    assert route is not None and route.empirical_estimate
+    assert (route.provider_family, route.provider_name) == ("moonshotai", "Moonshot AI")
 
 
 def test_without_the_overlay_ordinary_launches_are_unchanged() -> None:

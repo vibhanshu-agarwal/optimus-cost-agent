@@ -13,7 +13,10 @@
 #   be dearer), context 1,050,000, max completion 128,000, quantization "unknown", reasoning controls. openai/fast is
 #   the exact variant Plan 12.2's qualification contract named; the base "openai" slug could reach the flex or fast
 #   variants at other prices.
-# Neither publisher documents a tokenizer the registry can use, so both name the conservative empirical estimator.
+# - Kimi K3.2 Flash on moonshotai (free catalogue read of 2027-01-01): $0.30 / $1.20 per M, context 1,048,576, max
+#   completion 943,718, quantization "unknown". Its reasoning is mandatory, defaults to effort max and shares the
+#   output cap, so the request names "low". "moonshotai" is a base slug, admitted by name (provider_family).
+# None of these publishers documents a tokenizer the registry can use, so each names the conservative empirical estimator.
 #
 # The classifier (Plan 12.4 Checkpoint A, ADR-028 (filed as ADR-027), source S13): Jev 1.14, arm H's model, with its entry as reviewed for
 # the evaluation profile (the same catalogue facts and admission evidence). Jev answers on the System One decisions
@@ -44,6 +47,37 @@ models:
       - "2026-12-31 free OpenRouter catalogue read (models/google/gemini-helium/endpoints): google-vertex/global, standard tier"
       - "Operator, 2026-12-31: successor in the medium, complex and escalation places"
       - "text_planning_grammar is carried over from the predecessor's entry, not re-checked"
+
+  moonshotai/kimi-k3.2-flash:
+    capabilities: {native_tools: true, text_planning_grammar: true, structured_output: true, reasoning_levels: [low, medium, high, xhigh, max]}
+    default_reasoning: low
+    route:
+      estimator: conservative-utf8
+      endpoints:
+        - {provider: moonshotai, quantization: unknown, context_window_tokens: 1048576, max_output_tokens: 943718, verified: true, observed_on: "2027-01-01"}
+    admission:
+      empirical_estimate:
+        evidence:
+          - "2027-01-01 free OpenRouter catalogue read: tokenizer listed as Other; no usable tokenizer in the sources read"
+        assumptions:
+          - "text-only input"
+          - "one token per UTF-8 byte of message and tool text, plus 16 per message and 256 fixed, covers tokenization and framing"
+        limitations:
+          - "passing calls show only that the tested requests fitted, not a universal token bound"
+          - "a first call can exceed its estimate, or be charged, before the per-reply check stops later calls"
+          - "the router pipeline check accepts one unflagged guardrail stage (#400 option b1, ADR-026); that does not prove the request or reply unchanged, or how the guardrail handled the data"
+      provider_family:
+        provider: moonshotai
+        provider_name: Moonshot AI
+        evidence:
+          - "2027-01-01 free OpenRouter catalogue read: endpoint tag moonshotai (a base slug), provider name Moonshot AI"
+        limitations:
+          - "the base slug can reach any Moonshot variant; the reply check identifies the provider, not a variant"
+    evidence:
+      - "2027-01-01 free OpenRouter catalogue read (models/moonshotai/kimi-k3.2-flash/endpoints): moonshotai, first party"
+      - "data use: 2026-12-31 read of the Moonshot AI provider panel on openrouter.ai: prompt training No, retention unknown, not ZDR"
+      - "Operator, 2027-01-01: enable from free checks only, for complex work; Gemini Helium alone escalates"
+      - "text_planning_grammar is the operator's configuration (ADR-004), not checked by any call"
 
   openai/gpt-6-luna:
     prices: {input_usd_per_million: "0.20", output_usd_per_million: "1.00"}
@@ -105,4 +139,7 @@ models:
 
 roles:
   easy: [anthropic/claude-haiku-5.5, openai/gpt-6-luna]
+  # Escalation takes the role's first model by price. Kimi would lead it while scoring below Gemini Helium (OpenRouter's
+  # Artificial Analysis intelligence index, read 2027-01-01: 44 against 55), so a stuck turn would step down.
+  escalation: [google/gemini-helium]
   classifier: [typesafe/jev-1.14]
