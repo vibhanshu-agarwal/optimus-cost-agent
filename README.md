@@ -370,7 +370,8 @@ out of planning steps ([ADR-024](docs/decisions/ADR-024-accepts-adr-009-loop-con
     its own approval.
   - **Stop** ends the turn with the actual cause.
 - **Escalation (Auto mode only, #397).** Before that check-in, an Auto turn whose note did not help is moved once to
-  the registry's escalation model, which is Gemini Helium today, so only easy-tier turns have a step. The move
+  the registry's escalation model, which is Gemini Helium today, so easy-tier turns and complex-tier turns (which run
+  on Kimi K3.2 Flash) have a step. The move
   comes with a live line that gives the price change, for example
   `Auto: escalating to google/gemini-helium: ... Price per million tokens: $1.50 in / $7.50 out (was $0.20 in / $1.00 out).`
   The stronger model gets 3 steps, and then the check-in follows as usual. A turn already on the escalation model,

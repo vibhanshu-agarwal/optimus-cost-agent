@@ -32,15 +32,16 @@ from optimus.agent.models import AgentRunResult, AgentRunStatus
 from optimus.agent.runner import AgentRunner
 from optimus.context.shipped_policy import attachment_limits
 from optimus.gateway.attempts import AttemptIntegrityError
-from optimus.gateway.route_binding import RouteIdentityError
+from optimus.gateway.route_binding import RouteIdentityError, RoutePolicy
 from optimus.runtime.modes import ExecutionMode
-from optimus_model_policy.binding import auto_snapshot
+from optimus_model_policy.binding import auto_snapshot, disclosure_key
 from tests.support.contract_doubles import checked_agent_runner
 from tests.unit.acp.test_context_engine_admission import Runner, new_session, prompt, prompt_request, rpc, session_of, texts
 from tests.unit.agent.test_route_binding import STANDARD, InProcessGateway, Notices, ScriptedUpstream, _client, _policy, _request
 from tests.unit.optimus_gateway.model_policy_support import verified_snapshot
 
 LUNA, HAIKU, GEMINI = "openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "google/gemini-helium"
+KIMI = "moonshotai/kimi-k3.2-flash"
 SECRET = "s" * 32
 
 
@@ -59,7 +60,7 @@ def _outcome(tier: Any, **extra: Any) -> ClassifierOutcome:
 # --- The resolver ----------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("tier", "model"), [("easy", LUNA), ("medium", GEMINI), ("complex", GEMINI)])
+@pytest.mark.parametrize(("tier", "model"), [("easy", LUNA), ("medium", GEMINI), ("complex", KIMI)])
 def test_each_tier_routes_to_the_cheapest_model_in_its_role(tier: str, model: str) -> None:
     decision = _router().resolve(_outcome(tier))
     assert (decision.tier, decision.role, decision.model_id, decision.escalations, decision.default_fallback) == (
@@ -80,7 +81,7 @@ def test_a_classifier_failure_counts_as_a_medium_abstention_routed_up_to_complex
     router = _router()
     assert router.resolve(ClassifierOutcome(tier=None, confidence_band="none")).failure_kind == "abstention"
     decision = router.resolve(ClassifierOutcome(tier=None, confidence_band="none", failure_kind="timeout"))
-    assert (decision.classifier_tier, decision.tier, decision.model_id, decision.failure_kind) == (None, "complex", GEMINI, "timeout")
+    assert (decision.classifier_tier, decision.tier, decision.model_id, decision.failure_kind) == (None, "complex", KIMI, "timeout")
 
 
 def test_a_stopped_model_falls_through_its_role_and_a_fully_stopped_role_routes_up() -> None:
@@ -104,6 +105,7 @@ def test_an_empty_role_routes_up_and_the_unstopped_default_planner_is_the_last_f
 def test_with_no_routable_tier_and_a_stopped_default_the_turn_is_refused() -> None:
     router = _router()
     router.stops.add(GEMINI)
+    router.stops.add(KIMI)
     with pytest.raises(AutoTurnRefused) as refused:
         router.resolve(_outcome("medium"))
     assert refused.value.code == "AUTO_NO_ROUTABLE_MODEL"
@@ -113,11 +115,11 @@ def test_every_routable_model_has_its_own_route_policy_and_context_limits_and_th
     router = _router()
     assert router.base_attachment is not None
     assert sorted(router.route_policies) == sorted(
-        {(LUNA, "easy"), (HAIKU, "easy"), (GEMINI, "medium"), (GEMINI, "complex"), (GEMINI, "escalation")}
+        {(LUNA, "easy"), (HAIKU, "easy"), (GEMINI, "medium"), (GEMINI, "complex"), (GEMINI, "escalation"), (KIMI, "complex")}
     )
     for (model_id, role), policy in router.route_policies.items():
         assert (policy.identity.model_id, policy.identity.role) == (model_id, role)
-    for model_id in (LUNA, HAIKU, GEMINI):
+    for model_id in (LUNA, HAIKU, GEMINI, KIMI):
         limits, attachment = attachment_limits(router.snapshot, model_id), router.attachments[model_id]
         assert (attachment.model_id, attachment.usable_input_tokens, attachment.parameters) == (
             model_id,
@@ -178,13 +180,13 @@ async def test_successive_turns_route_to_different_models_each_bound_for_its_who
     for n in (1, 2):
         assert (await prompt(adapter, outbound, session_id, f"Question {n}?", f"q{n}"))["result"]["stopReason"] == "end_turn"
 
-    assert [_bound(kwargs) for kwargs in runner.kwargs] == [(LUNA, LUNA, LUNA), (GEMINI, GEMINI, GEMINI)]
+    assert [_bound(kwargs) for kwargs in runner.kwargs] == [(LUNA, LUNA, LUNA), (KIMI, KIMI, KIMI)]
     assert [kwargs["route_binder"].identity.role for kwargs in runner.kwargs] == ["easy", "complex"]
     assert classifier.on_loop_thread == [False, False], "classification runs in the turn's worker"
     assert [c.previous_tier for c in classifier.contracts] == [None, "easy"]
     assert [c.mode for c in classifier.contracts] == ["CHAT", "CHAT"]
     routes = session_of(adapter, session_id).auto_routes
-    assert [(seq, d.tier, d.model_id) for seq, d in sorted(routes.items())] == [(1, "easy", LUNA), (2, "complex", GEMINI)]
+    assert [(seq, d.tier, d.model_id) for seq, d in sorted(routes.items())] == [(1, "easy", LUNA), (2, "complex", KIMI)]
     assert len(session_of(adapter, session_id).conversation.records) == 2
 
 
@@ -217,6 +219,7 @@ def test_an_auto_launch_installs_h_for_the_compositions_classifier_model() -> No
 async def test_an_integrity_failure_or_no_routable_model_refuses_without_dispatch(tmp_path, answer: Any, text: str) -> None:
     router = _router(Classifier([answer]))
     router.stops.add(GEMINI)
+    router.stops.add(KIMI)
     adapter, outbound, runner = _adapter(tmp_path, router)
     session_id = await new_session(adapter, tmp_path, mode="chat")
 
@@ -348,7 +351,7 @@ async def test_an_unmapped_classifier_failure_takes_the_failure_rule_to_complex(
 
     await prompt(adapter, outbound, session_id, "Hello?", "q1")
 
-    assert [kwargs["turn_model"] for kwargs in runner.kwargs] == [GEMINI]
+    assert [kwargs["turn_model"] for kwargs in runner.kwargs] == [KIMI]
     decision = session_of(adapter, session_id).auto_routes[1]
     assert (decision.classifier_tier, decision.tier, decision.failure_kind) == (None, "complex", "error")
 
@@ -421,7 +424,7 @@ async def test_two_concurrent_sessions_route_independently(tmp_path) -> None:
     await asyncio.gather(prompt(adapter, outbound, first, "easy one", "a"), prompt(adapter, outbound, second, "hard one", "b"))
 
     sent = {request.session_id: kwargs["turn_model"] for request, kwargs in zip(runner.requests, runner.kwargs, strict=True)}
-    assert sent == {first: LUNA, second: GEMINI}
+    assert sent == {first: LUNA, second: KIMI}
 
 
 # --- The runner's identity check -------------------------------------------------------------------------------------
@@ -456,3 +459,33 @@ def test_a_binder_or_packer_for_another_model_than_the_turns_is_refused_before_a
     with pytest.raises(RouteIdentityError):
         runner.run(_request(tmp_path, ExecutionMode.CHAT), route_binder=binder, turn_model=STANDARD, context_packer=Packer())
     assert gateway.payloads == []
+
+
+class _RecordingUpstream(ScriptedUpstream):
+    """Keeps the controls each call was sent with, and answers as the named provider."""
+
+    def __init__(self, provider_name: str) -> None:
+        super().__init__()
+        self.provider_name, self.controls = provider_name, []
+
+    def create_message_once(self, **call: Any) -> Any:
+        self.controls.append(dict(call["provider_controls"]))
+        reply = super().create_message_once(**call)
+        return replace(reply, resolved_provider=self.provider_name, router_attempt=1, router_pipeline=())
+
+
+@pytest.mark.parametrize(("provider_name", "accepted"), [("Moonshot AI", True), ("Fireworks", False)])
+def test_a_kimi_request_pins_moonshot_names_low_reasoning_and_checks_who_answered(tmp_path, provider_name: str, accepted: bool) -> None:
+    snapshot = auto_snapshot()
+    upstream = _RecordingUpstream(provider_name)
+    policy = RoutePolicy(snapshot=snapshot, disclosure_key=disclosure_key(SECRET), model_id=KIMI, role="complex", output_cap=32768)
+    gateway = InProcessGateway(snapshot, upstream)
+    runner = AgentRunner(gateway_client=_client(gateway), model=KIMI)
+    binder = policy.capture(session_id="s", turn_seq=1, deliver_notice=Notices())
+
+    runner.run(_request(tmp_path, ExecutionMode.CHAT), stage_receipts=[].append, route_binder=binder)
+
+    [controls], [call] = upstream.controls, upstream.calls
+    assert (controls["only"], controls["allow_fallbacks"], call["model"]) == (["moonshotai"], False, KIMI)
+    assert "low" in str(call["reasoning"])
+    assert [status == 200 for status, _ in gateway.replies] == [accepted]

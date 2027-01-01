@@ -24,7 +24,7 @@ from optimus.acp.spec import AcpDuplexAdapter, InMemoryAcpSpecSessionStore, Reco
 from optimus.telemetry.events import TelemetryEventKind
 from optimus.usage.turn_settlement import StageReceipt
 from tests.support.contract_doubles import checked_agent_runner
-from tests.unit.acp.test_auto_turn_routing import GEMINI, LUNA, Classifier, _router
+from tests.unit.acp.test_auto_turn_routing import GEMINI, KIMI, LUNA, Classifier, _router
 from tests.unit.acp.test_context_engine_admission import Runner, new_session, prompt, prompt_request, rpc, session_of, texts
 
 RECORD_KEYS = {
@@ -145,6 +145,7 @@ async def test_an_unconfirmed_notice_still_runs_the_turn_and_is_recorded_undeliv
 async def test_a_refused_turn_records_its_reason_and_shows_no_notice(tmp_path) -> None:
     adapter, outbound, runner, events, router = _adapter(tmp_path, Classifier(["complex"]))
     router.stops.add(GEMINI)
+    router.stops.add(KIMI)
     session_id = await new_session(adapter, tmp_path, mode="chat")
 
     await prompt(adapter, outbound, session_id, "Hello?", "q1")
@@ -260,6 +261,7 @@ async def test_a_cancel_after_the_record_is_written_adds_no_second_record(tmp_pa
 
     adapter, outbound, runner, events, router = _adapter(tmp_path, Classifier(["complex"]), outbound=StallsText())
     router.stops.add(GEMINI)
+    router.stops.add(KIMI)
     session_id = await new_session(adapter, tmp_path, mode="chat")
     task = asyncio.create_task(rpc(adapter, prompt_request(session_id, "Hello?", "q1")))
     for _ in range(200):
