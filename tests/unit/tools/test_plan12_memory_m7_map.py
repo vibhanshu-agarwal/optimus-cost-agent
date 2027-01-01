@@ -15,7 +15,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import fields, replace
 from itertools import batched, count, cycle, pairwise, product
 from pathlib import Path
@@ -2949,6 +2949,7 @@ def test_both_sides_say_which_files_they_went_through(tmp_path: Path, monkeypatc
     assert (other["files"], other["lines"]) == (first["files"], first["lines"]) and other != first
 
 
+@pytest.mark.usefixtures("history_git")
 def test_the_timing_run_remembers_every_commit_that_it_read_a_history_of(tmp_path: Path) -> None:
     _java(tmp_path)
     _committed(tmp_path)
@@ -2976,6 +2977,154 @@ def test_a_side_hands_on_the_commits_whose_history_it_read(tmp_path: Path, monke
     assert [m7_map_scale.side(tmp_path, 1, with_map=on)["heads"] for on in (True, False)] == [[head], []]
 
 
+def _reported_windows_git(git: Path) -> Path:
+    """Identify the installation's native program without letting an inherited override vouch for it."""
+    if git.name.casefold() != "git.exe":
+        raise OSError(f"No verified Git executable at {git}")
+    reported = subprocess.run(
+        ["git.exe", "--exec-path"],
+        executable=git,
+        env={key: value for key, value in os.environ.items() if key != "GIT_EXEC_PATH"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=10,
+        check=True,
+    )
+    directory = Path(reported.stdout.strip())
+    native = directory / "git.exe"
+    if not directory.is_absolute() or not native.is_file():
+        raise OSError(f"No verified Git program in the executable directory reported by {git}")
+    return native
+
+
+def _verified_windows_git_launcher(native: Path) -> Path:
+    message = f"No verified Git launcher for {native}"
+    if len(native.parents) < 4:
+        raise OSError(message)
+    # Git for Windows places git-core under <install>/<toolchain>/libexec.
+    launcher = native.parents[3] / "cmd" / "git.exe"
+    try:
+        if launcher.is_file() and not launcher.samefile(native) and _reported_windows_git(launcher).samefile(native):
+            return launcher
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OSError(message) from exc
+    raise OSError(message)
+
+
+@contextmanager
+def _history_git_environment() -> Iterator[None]:
+    """Give the frozen timing harness its ordinary Git for Windows launcher and native child."""
+    if sys.platform != "win32":
+        yield
+        return
+
+    project_map._working_git.cache_clear()
+    try:
+        with pytest.MonkeyPatch.context() as environment:
+            found = shutil.which("git")
+            if found is None:
+                raise OSError("No verified Git program on PATH")
+            git = Path(found)
+            native = _reported_windows_git(git)
+            if git.samefile(native):
+                inherited = os.environ.get("GIT_EXEC_PATH")
+                # Session startup can remove GIT_EXEC_PATH while the native program remains first among Git candidates.
+                if inherited and not Path(inherited).samefile(native.parent):
+                    raise OSError("No verified Git executable directory for the inherited GIT_EXEC_PATH")
+                launcher = _verified_windows_git_launcher(native)
+                environment.setenv("PATH", str(launcher.parent), prepend=os.pathsep)
+                environment.delenv("GIT_EXEC_PATH", raising=False)
+                if not (found := shutil.which("git")) or not Path(found).samefile(launcher):
+                    raise OSError(f"No verified Git launcher on PATH for {native}")
+
+            selected = project_map.git_command("", "--version")
+            if not selected or not Path(selected[0]).samefile(native):
+                raise OSError(f"No verified Git program selected for {native}")
+            yield
+    finally:
+        project_map._working_git.cache_clear()
+
+
+@pytest.fixture
+def history_git() -> Iterator[None]:
+    with _history_git_environment():
+        yield
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    ("ordinary", "hook", "hook-scrubbed", "hook-venv-prefix", "missing", "override", "launcher-missing", "launcher-mismatched")
+    if sys.platform == "win32"
+    else ("ordinary",),
+)
+def test_history_measurement_git_lookup_is_scoped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str) -> None:
+    monkeypatch.delenv("GIT_EXEC_PATH", raising=False)
+    if sys.platform == "win32":
+        native = Path(_git(tmp_path, "--exec-path")) / "git.exe"
+        launcher = native.parents[3] / "cmd" / "git.exe"
+        if lookup.startswith("launcher-"):
+            install = native.parents[3]
+            isolated = tmp_path / "isolated-git"
+            copied = isolated / native.relative_to(install)
+            copied.parent.mkdir(parents=True)
+            shutil.copyfile(native, copied)
+            if lookup == "launcher-mismatched":
+                wrong = isolated / launcher.relative_to(install)
+                wrong.parent.mkdir()
+                shutil.copyfile(native, wrong)
+            # Keep the real installation’s DLLs reachable behind the isolated native program.
+            path = [copied.parent, native.parents[2] / "bin"]
+        else:
+            path = {
+                "ordinary": [launcher.parent],
+                "hook": [native.parent, launcher.parent],
+                "hook-scrubbed": [native.parent, launcher.parent],
+                "hook-venv-prefix": [Path(sys.executable).parent, native.parent, launcher.parent],
+                "missing": [tmp_path],
+                "override": [launcher.parent],
+            }[lookup]
+        monkeypatch.setenv("PATH", os.pathsep.join(map(str, path)))
+        if lookup == "hook":
+            monkeypatch.setenv("GIT_EXEC_PATH", str(native.parent))
+        if lookup == "override":
+            shutil.copyfile(launcher, tmp_path / "git.exe")
+            monkeypatch.setenv("GIT_EXEC_PATH", str(tmp_path))
+
+    original = (os.environ["PATH"], os.environ.get("GIT_EXEC_PATH"))
+    project_map._working_git.cache_clear()
+    try:
+        before = project_map.git_command(str(tmp_path), "--version")
+        if lookup in {"missing", "override", "launcher-missing", "launcher-mismatched"}:
+            expected = "verified Git"
+            if lookup.startswith("launcher-"):
+                assert before and Path(before[0]).samefile(copied)
+                expected = "No verified Git launcher"
+            with pytest.raises(OSError, match=expected), _history_git_environment():
+                pytest.fail("Git lookup must be refused before measuring history")
+        else:
+            with _history_git_environment():
+                first = shutil.which("git")
+                chosen = project_map.git_command(str(tmp_path), "--version")[0]
+                if sys.platform == "win32":
+                    assert first is not None and Path(first).samefile(launcher)
+                    assert Path(chosen).samefile(native)
+                else:
+                    assert first == chosen
+                if lookup == "ordinary":
+                    assert (os.environ["PATH"], os.environ.get("GIT_EXEC_PATH")) == original
+                else:
+                    assert os.environ["PATH"] == os.pathsep.join((str(launcher.parent), original[0]))
+                    assert "GIT_EXEC_PATH" not in os.environ
+        assert (os.environ["PATH"], os.environ.get("GIT_EXEC_PATH")) == original
+        if sys.platform == "win32":
+            assert project_map._working_git.cache_info().currsize == 0
+        assert project_map.git_command(str(tmp_path), "--version") == before
+    finally:
+        project_map._working_git.cache_clear()
+
+
+@pytest.mark.usefixtures("history_git")
 def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> None:
     _scale_repository(tmp_path)
     found = m7_map_scale.history_child(SavedFolder(tmp_path))
@@ -2984,6 +3133,7 @@ def test_the_history_command_is_run_whole_and_its_peak_read(tmp_path: Path) -> N
     assert (found["peak_commit_bytes"] or 0) < (m7_map_scale.peak_commit() or 1)  # Git's, not this process's
 
 
+@pytest.mark.usefixtures("history_git")
 def test_what_a_process_did_is_kept_where_its_peak_cannot_be_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = _java(tmp_path)
     _committed(tmp_path)
@@ -3006,10 +3156,17 @@ def test_a_history_command_that_does_not_end_is_ended(tmp_path: Path, monkeypatc
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only there one program starts Git's own")
+@pytest.mark.usefixtures("history_git")
 def test_the_peak_of_a_program_that_starts_git_is_not_taken_for_gits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m7_map_scale, "git_command", lambda *_: [shutil.which("git"), "--version"])
-    with pytest.raises(OSError, match="not Git's"):
-        m7_map_scale.history_child(SavedFolder(tmp_path))
+    native = Path(project_map.git_command(str(tmp_path), "--version")[0])
+    launcher = _verified_windows_git_launcher(native)
+    with monkeypatch.context() as environment:
+        environment.setenv("PATH", str(launcher.parent), prepend=os.pathsep)
+        selected = shutil.which("git")
+        assert selected is not None and Path(selected).samefile(launcher)
+        environment.setattr(m7_map_scale, "git_command", lambda *_: [selected, "--version"])
+        with pytest.raises(OSError, match="not Git's"):
+            m7_map_scale.history_child(SavedFolder(tmp_path))
 
 
 def _sides(
@@ -3249,6 +3406,7 @@ def test_a_file_that_is_saved_while_a_timing_run_is_prepared_leaves_no_result(
     assert attempt["result"]["verdict"] == "INVALID" and "not one code" in attempt["result"]
 
 
+@pytest.mark.usefixtures("history_git")
 def test_the_scale_command_times_a_small_project_in_its_two_real_processes(tmp_path: Path) -> None:
     """Too small for a verdict, but each process and Git's command come to their end, and all of them read one code."""
     arguments, tree = _scale_repository(tmp_path), tmp_path / "tree"
