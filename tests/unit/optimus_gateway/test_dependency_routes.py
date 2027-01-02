@@ -944,7 +944,67 @@ def test_a_pypi_publication_returns_only_versions_and_their_state(rig: Rig) -> N
             "dropped": 1,
         }
         assert "pythonhosted" not in json.dumps(answer) and "secret why" not in json.dumps(answer)
-    assert len(rig.transport.calls) == 1  # the second is the `pypi` cache kind
+    assert len(rig.transport.calls) == 1  # the second is the `pypi-summary` cache kind
+
+
+def test_pypi_caches_only_the_validated_summary_and_keeps_its_observation_time(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = pypi_page(**{"2_32_3": [pypi_file()]})
+    page = raw.ljust(16 * 1024 * 1024, b" ")
+    query = b"/pypi/requests/json"
+    cache = rig.routes.cache
+    cache.record_observation("pypi", query, pypi_page(**{"0_1": [pypi_file()]}), rig.clock[0])
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)], label="pypi")
+    assert rig.open()[0] == 200
+    observed_ms = rig.clock[0]
+    parsed_pages = []
+    parse = dr._json_object
+
+    def count_pages(data: bytes):
+        if data == page:
+            parsed_pages.append(len(data))
+        return parse(data)
+
+    monkeypatch.setattr(dr, "_json_object", count_pages)
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(observed_ms + 5_000), "name": "requests"}
+    summary = {"name": "requests", "versions": {"2.32.3": "available"}, "dropped": 0}
+    cold_status, cold = rig.post(PYPI_ROUTE, body)
+    assert cold_status == 200 and cold["source"] == "upstream" and cold["sends"] == 1
+    assert json.loads(base64.b64decode(cold["body_b64"])) == summary
+    stored = cache.observation("pypi-summary", query)
+    assert stored is not None and stored[0] == observed_ms and json.loads(stored[1]) == summary
+    rig.clock[0] += 1_000
+    warm_status, warm = rig.post(PYPI_ROUTE, body)
+    assert warm_status == 200 and warm["source"] == "cache" and warm["sends"] == 0
+    assert warm["observed_utc"] == cold["observed_utc"] == dr.format_utc(observed_ms)
+    assert warm["body_b64"] == cold["body_b64"]
+    assert parsed_pages == [len(page)]
+
+
+@pytest.mark.parametrize(
+    "poisoned",
+    [
+        b'{"name":"another-project","versions":{"1.0":"available"},"dropped":0}',
+        b'{"name":"requests","versions":{"1.0":"https://untrusted.invalid/"},"dropped":0}',
+        b'{"name":"requests","versions":{"not-a-version":"available"},"dropped":0}',
+        b'{"name":"requests","versions":{"1.0":[]},"dropped":0}',
+        b'{"name":"requests","versions":{"1.0":' + b"[" * 50000 + b"]" * 50000 + b'},"dropped":0}',
+        b'{"name":"requests","versions":{},"dropped":true}',
+        b'{"name":"requests","versions":{},"dropped":5001}',
+        b'{"name":"requests","versions":{},"dropped":0,"extra":"unexpected"}',
+        b'{"name":"requests","versions":{},"dropped":0}'.ljust(512 * 1024, b" "),
+    ],
+    ids=["wrong-name", "bad-state", "bad-version", "unhashable-state", "nested", "bool-count", "too-many", "extra-key", "too-large"],
+)
+def test_pypi_does_not_serve_an_invalid_cached_summary(rig: Rig, poisoned: bytes) -> None:
+    query = b"/pypi/requests/json"
+    rig.routes.cache.record_observation("pypi-summary", query, poisoned, rig.clock[0])
+    raw = pypi_page(**{"2_32_3": [pypi_file()]})
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, raw)], label="pypi")
+    assert rig.open()[0] == 200
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "name": "requests"}
+    status, answer = rig.post(PYPI_ROUTE, body)
+    assert status == 200 and answer["source"] == "upstream" and answer["sends"] == 1
+    assert json.loads(base64.b64decode(answer["body_b64"]))["versions"] == {"2.32.3": "available"}
 
 
 @pytest.mark.parametrize(
@@ -953,7 +1013,9 @@ def test_a_pypi_publication_returns_only_versions_and_their_state(rig: Rig) -> N
         pypi_page("urllib3", **{"1_0": [pypi_file()]}),  # another project's page
         b'{"info": {"name": "requests"}, "releases": []}',
         b"<html>not json</html>",
+        b'{"info":{"name":"requests"},"releases":' + b"[" * 50000 + b"]" * 50000 + b"}",
     ],
+    ids=["wrong-name", "wrong-shape", "not-json", "nested"],
 )
 def test_a_pypi_page_that_is_not_this_projects_is_unknown_and_never_cached(rig: Rig, page: bytes) -> None:
     rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)] * 2, label="pypi")
@@ -963,6 +1025,42 @@ def test_a_pypi_page_that_is_not_this_projects_is_unknown_and_never_cached(rig: 
         status, answer = rig.post(PYPI_ROUTE, body)
         assert (status, answer["status"], answer["reason"]) == (200, "unknown", "invalid_reply")
     assert len(rig.transport.calls) == 2
+
+
+@pytest.mark.parametrize("mode", ["expired", "future", "out-of-range"])
+def test_pypi_ignores_a_summary_with_an_expired_or_invalid_observation_time(rig: Rig, mode: str) -> None:
+    query = b"/pypi/requests/json"
+    old = b'{"dropped":0,"name":"requests","versions":{"0.1":"available"}}'
+    now = rig.clock[0]
+    observed_time = {"expired": now, "future": now + 1, "out-of-range": 10**40}[mode]
+    rig.routes.cache.record_observation("pypi-summary", query, old, observed_time)
+    if mode == "expired":
+        rig.clock[0] += 24 * 3_600_000
+    page = pypi_page(**{"2_32_3": [pypi_file()]})
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)], label="pypi")
+    assert rig.open()[0] == 200
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "name": "requests"}
+    status, answer = rig.post(PYPI_ROUTE, body)
+    assert status == 200 and answer["source"] == "upstream" and answer["sends"] == 1
+    assert json.loads(base64.b64decode(answer["body_b64"]))["versions"] == {"2.32.3": "available"}
+
+
+def test_a_pypi_decoder_recursion_failure_is_unknown_and_uncached(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = b'{"info":{"name":"requests"},"releases":{}}'
+    loads = dr.json.loads
+
+    def decode(data: str | bytes):
+        if data == page:
+            raise RecursionError("decoder reached its nesting limit")
+        return loads(data)
+
+    monkeypatch.setattr(dr.json, "loads", decode)
+    rig.transport.inner = FixtureTransport.controls([("GET", "https://pypi.org/pypi/requests/json", None, 200, page)] * 2, label="pypi")
+    assert rig.open()[0] == 200
+    body = {"action": "pypi_publication", "run_id": "a" * 32, "deadline_utc": dr.format_utc(rig.clock[0] + 5_000), "name": "requests"}
+    for _ in range(2):
+        status, answer = rig.post(PYPI_ROUTE, body)
+        assert (status, answer["status"], answer["reason"], answer["sends"]) == (200, "unknown", "invalid_reply", 1)
 
 
 def test_a_pypi_publication_repeats_the_name_grammar_and_the_per_name_deny(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

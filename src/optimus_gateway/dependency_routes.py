@@ -52,7 +52,9 @@ from optimus_gateway.dependency_cache import CEILINGS_MS, DependencyCache
 from optimus_gateway.dependency_fetch import (
     MAX_ARCHIVE_BYTES,
     MAX_DOCUMENT_BYTES,
+    MAX_PYPI_PROJECT_BYTES,
     MAX_SIDECAR_BYTES,
+    PYPI,
     DependencyTransport,
     FetchStop,
     HttpsTransport,
@@ -74,8 +76,10 @@ MAX_OSV_BATCH = 24
 CENTRAL = "repo1.maven.org"
 INITIALIZR = "start.spring.io"
 OSV = "api.osv.dev"
-PYPI = "pypi.org"
 MAX_PYPI_VERSIONS = 5_000
+MAX_PYPI_SUMMARY_BYTES = 384 * 1024  # covers 5,000 version keys of at most 48 ASCII bytes with their labels
+_PYPI_SUMMARY_CACHE = "pypi-summary"
+_PYPI_STATES = ("available", "yanked", "no_files")
 INITIALIZR_JSON = "application/vnd.initializr.v2.2+json"
 _TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _OSV_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
@@ -432,23 +436,64 @@ def _pypi_publication(run: _Run, body: dict[str, Any]) -> dict[str, Any]:
     run.check()
     run.charge()
     path = f"/pypi/{name}/json"
-    observed = _observed(
-        run,
-        "pypi",
-        path.encode("ascii"),
-        lambda: run.fetch(method="GET", host=PYPI, path=path, accept="application/json"),
-        lambda data: _pypi_summary(data, name) is not None,
+    query = path.encode("ascii")
+    cache = run.routes.cache
+    hit = cache.observation(_PYPI_SUMMARY_CACHE, query, max_body_bytes=MAX_PYPI_SUMMARY_BYTES)
+    if hit is not None and _valid_pypi_summary(hit[1], name):
+        observed_ms, body_bytes = hit
+        source = "cache"
+    else:
+        reply = run.fetch(method="GET", host=PYPI, path=path, accept="application/json", limit=MAX_PYPI_PROJECT_BYTES)
+        if reply.status != 200:
+            return {"status": "unknown", "reason": f"http_{reply.status}"}
+        summary = _pypi_summary(reply.body, name)
+        if summary is None:
+            return {"status": "unknown", "reason": "invalid_reply"}
+        body_bytes = _pypi_summary_bytes(summary)
+        if len(body_bytes) > MAX_PYPI_SUMMARY_BYTES:
+            return {"status": "unknown", "reason": "invalid_reply"}
+        observed_ms = reply.observed_ms if reply.observed_ms is not None else run.routes.state.now_ms()
+        cache.record_observation(_PYPI_SUMMARY_CACHE, query, body_bytes, observed_ms)
+        source = "upstream"
+    result: dict[str, Any] = {
+        "status": "observed",
+        "source": source,
+        "observed_utc": format_utc(observed_ms),
+        "body_b64": base64.b64encode(body_bytes).decode("ascii"),
+    }
+    if run.routes.state.now_ms() - observed_ms >= CEILINGS_MS[_PYPI_SUMMARY_CACHE]:
+        result["stale"] = True
+    return result
+
+
+def _pypi_summary_bytes(summary: dict[str, Any]) -> bytes:
+    return json.dumps(summary, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def _pypi_version(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 48 and _PYPI_VERSION.fullmatch(value) is not None
+
+
+def _valid_pypi_summary(data: bytes, name: str) -> bool:
+    summary = _json_object(data)
+    if summary is None or summary.keys() != {"name", "versions", "dropped"} or summary["name"] != name:
+        return False
+    versions, dropped = summary["versions"], summary["dropped"]
+    return (
+        isinstance(versions, dict)
+        and type(dropped) is int
+        and 0 <= dropped <= MAX_PYPI_VERSIONS - len(versions)
+        and all(_pypi_version(version) and state in _PYPI_STATES for version, state in versions.items())
+        and data == _pypi_summary_bytes(summary)
     )
-    if observed["status"] == "observed":
-        summary = _pypi_summary(base64.b64decode(observed["body_b64"]), name)
-        observed["body_b64"] = base64.b64encode(json.dumps(summary, sort_keys=True, separators=(",", ":")).encode()).decode()
-    return observed
 
 
 def _pypi_summary(data: bytes, name: str) -> dict[str, Any] | None:
     """`{name, versions: {version: available|yanked|no_files}, dropped}` from a PyPI JSON page naming exactly ``name``, or
     None. A version is yanked only when it has files and every one is yanked; a version outside the canonical grammar is
     counted, never shown."""
+    if len(data) > MAX_PYPI_PROJECT_BYTES:
+        return None
     parsed = _json_object(data)
     info = parsed.get("info") if parsed else None
     releases = parsed.get("releases") if parsed else None
@@ -461,7 +506,7 @@ def _pypi_summary(data: bytes, name: str) -> dict[str, Any] | None:
     for version, files in releases.items():
         if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
             return None
-        if not isinstance(version, str) or len(version) > 48 or not _PYPI_VERSION.fullmatch(version):
+        if not _pypi_version(version):
             dropped += 1
             continue
         if not files:
@@ -483,7 +528,7 @@ def _maven_metadata(data: bytes, group: str, artifact: str) -> bool:
 def _json_object(data: bytes) -> dict[str, Any] | None:
     try:
         parsed = json.loads(data)
-    except ValueError, UnicodeDecodeError:
+    except ValueError, RecursionError:
         return None
     return parsed if isinstance(parsed, dict) else None
 

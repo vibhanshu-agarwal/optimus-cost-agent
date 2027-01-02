@@ -16,11 +16,12 @@ import pytest
 from optimus_gateway import dependency_fetch as df
 from optimus_security.dependency_policy import CLOSED_HOSTS
 
-ALLOWED = frozenset({"repo1.maven.org", "api.osv.dev"})
+ALLOWED = frozenset({"repo1.maven.org", "api.osv.dev", "pypi.org"})
 
 
 def _get(host: str = "repo1.maven.org", path: str = "/maven2/a/b/1/b-1.pom", limit: int = df.MAX_DOCUMENT_BYTES) -> df.Destination:
-    return df.destination(method="GET", host=host, path=path, allowed_hosts=ALLOWED, accept="application/xml", limit=limit)
+    accept = "application/json" if host == "pypi.org" else "application/xml"
+    return df.destination(method="GET", host=host, path=path, allowed_hosts=ALLOWED, accept=accept, limit=limit)
 
 
 @pytest.mark.parametrize(
@@ -482,6 +483,25 @@ def test_only_a_central_jar_may_ask_for_the_archive_limit() -> None:
             df.destination(host="repo1.maven.org", path=JAR, allowed_hosts=ALLOWED, accept="*/*", limit=df.MAX_ARCHIVE_BYTES, **extra)  # type: ignore[arg-type]
 
 
+def test_only_fixed_pypi_project_json_may_use_the_pypi_limit() -> None:
+    limit = 16 * 1024 * 1024
+    path = "/pypi/pydantic-core/json"
+    target = _get("pypi.org", path, limit)
+    assert target.attempt_seconds == 3.0
+    for host, other in (
+        ("repo1.maven.org", path),
+        ("pypi.org", "/pypi/pydantic-core/1.0/json"),
+        ("pypi.org", "/simple/pydantic-core/"),
+        ("pypi.org", "/pypi/Pydantic_Core/json"),
+        ("pypi.org", "/pypi/pydantic--core/json"),
+    ):
+        with pytest.raises(df.FetchStop, match="destination_refused"):
+            _get(host, other, limit)
+    for extra in ({"method": "POST", "body": b"{}"}, {"method": "GET", "query": (("a", "b"),)}):
+        with pytest.raises(df.FetchStop, match="destination_refused"):
+            df.destination(host="pypi.org", path=path, allowed_hosts=ALLOWED, accept="application/json", limit=limit, **extra)  # type: ignore[arg-type]
+
+
 def test_each_attempt_gets_its_destinations_own_time_inside_the_deadline() -> None:
     seen: list[float] = []
 
@@ -490,10 +510,10 @@ def test_each_attempt_gets_its_destinations_own_time_inside_the_deadline() -> No
             seen.append(deadline)
             raise df.FetchStop("deadline", transient=True)
 
-    for target in (_get(), _get(path=JAR, limit=df.MAX_ARCHIVE_BYTES)):
+    for target in (_get(), _get("pypi.org", "/pypi/pydantic-core/json", 16 * 1024 * 1024), _get(path=JAR, limit=df.MAX_ARCHIVE_BYTES)):
         with pytest.raises(df.FetchStop):
             df.fetch(Slow(), target, deadline=1_000.0, reserve=lambda: None, clock=lambda: 0.0)
-    assert seen == [3.0] * 3 + [df.ARCHIVE_ATTEMPT_SECONDS]  # the same link would not carry the JAR the next time
+    assert seen == [3.0] * 6 + [df.ARCHIVE_ATTEMPT_SECONDS]  # the same link would not carry the JAR the next time
 
 
 def test_a_jar_over_one_mebibyte_arrives_whole(server) -> None:
