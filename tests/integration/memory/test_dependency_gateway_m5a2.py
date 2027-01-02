@@ -68,7 +68,7 @@ BOOT = "org.springframework.boot"
 LIB = (BOOT, "spring-boot-test", "4.0.0")
 STARTER = (BOOT, "spring-boot-starter-web", "4.0.0")
 SUCCESSOR = (BOOT, "spring-boot-starter-webmvc", "4.0.0")
-PUBLISHED = ("zope-event", "5.0")  # displayed as zope.event; its page is well under the route's 1 MiB cap
+PUBLISHED = ("zope-event", "5.0")  # displayed as zope.event; its page is well under the PyPI project's 16 MiB response cap
 # (display name, normalized name, version): the second pair has old advisories, so the comparison cannot pass on two empty answers
 ADVISED = (("zope.interface", "zope-interface", "5.0.0"), ("Products.PluggableAuthService", "products-pluggableauthservice", "2.4"))
 

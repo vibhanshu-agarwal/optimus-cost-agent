@@ -9,8 +9,8 @@ point, after destination authorization and before any socket opens.
 
 Each attempt is reserved first (`reserve`), at the socket-start seam, so cancellation, deadlines and the send cap are
 checked for every POM, sidecar, retry and OSV request. At most three attempts, each at most three seconds inside the
-operation deadline; a denial or an integrity failure is never retried. A Central JAR alone may ask for 32 MiB and the longer
-attempt time (Plan 12.18 Task 5).
+operation deadline. A denial or an integrity failure is never retried. A Central JAR may ask for 32 MiB and the longer
+attempt time (Plan 12.18 Task 5). A PyPI project JSON request may ask for 16 MiB with the standard attempt time (#878).
 """
 
 from __future__ import annotations
@@ -26,12 +26,14 @@ from collections.abc import Buffer, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
 
-from optimus_security.dependency_policy import CLOSED_HOSTS
+from optimus_security.dependency_policy import CLOSED_HOSTS, CoordinateRejected, check_pypi_name
 
 # spring.io and docs.spring.io serve the Task 1 probe only; no route ever fetches them (design N12).
 FETCH_HOSTS = CLOSED_HOSTS - {"spring.io", "docs.spring.io"}
 
 MAX_DOCUMENT_BYTES = 1024 * 1024
+MAX_PYPI_PROJECT_BYTES = 16 * 1024 * 1024
+PYPI = "pypi.org"
 MAX_SIDECAR_BYTES = 4096
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_ATTEMPTS = 3
@@ -104,7 +106,15 @@ def destination(
     if "/../" in path + "/" or "/./" in path + "/":
         raise FetchStop("destination_refused")
     archive = method == "GET" and host == "repo1.maven.org" and path.endswith(".jar") and not query
-    if limit not in {MAX_DOCUMENT_BYTES, MAX_SIDECAR_BYTES} and not (limit == MAX_ARCHIVE_BYTES and archive):
+    if limit == MAX_PYPI_PROJECT_BYTES and method == "GET" and host == PYPI and accept == "application/json" and not query:
+        name = path.removeprefix("/pypi/").removesuffix("/json")
+        try:
+            check_pypi_name(name)
+        except CoordinateRejected:
+            raise FetchStop("destination_refused") from None
+        if path != f"/pypi/{name}/json":
+            raise FetchStop("destination_refused")
+    elif limit not in {MAX_DOCUMENT_BYTES, MAX_SIDECAR_BYTES} and not (limit == MAX_ARCHIVE_BYTES and archive):
         raise FetchStop("destination_refused")
     suffix = "?" + "&".join(f"{name}={value}" for name, value in query) if query else ""
     return Destination(method=method, host=host, path=path + suffix, body=body, accept=accept, limit=limit)

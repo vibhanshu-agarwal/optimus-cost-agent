@@ -1749,11 +1749,10 @@ def test_a_pypi_lookup_never_sends_a_denied_local_or_unlocked_name(pypi_online: 
 
 
 def test_a_pypi_page_over_the_cap_is_unknown_never_unpublished(tmp_path: Path) -> None:
-    """Fable M5: the plan keeps 1 MiB; a larger page (most binary-wheel projects) is unknown, never "not published"."""
+    """#878: a page larger than the PyPI-specific cap is unknown, never unpublished."""
     from tests.unit.optimus_gateway.test_dependency_routes import pypi_file, pypi_page
 
-    page = pypi_page(**{f"1_{i}": [pypi_file()] * 40 for i in range(300)})
-    assert len(page) > 1024 * 1024
+    page = pypi_page(**{"1_0": [pypi_file()]}).ljust(16 * 1024 * 1024 + 1, b" ")
     for live in pypi_lookup_world(page):
         result = live.session(workspace(tmp_path, PYPI_FILES)).lookup("pypi", "requests", phase="explicit")
         assert result.status == "failed" and result.reason.startswith("publication unknown (") and "too_large" in result.reason
@@ -2647,6 +2646,23 @@ PINNED_BY_ROOT = {  # the root is no project, and its source says where the memb
 }
 
 
+@pytest.mark.parametrize("member_source", [False, True], ids=["root-source", "unverified-member-index"])
+def test_an_unverified_member_preserves_root_sources_without_new_index_inheritance(tmp_path: Path, member_source: bool) -> None:
+    files = PINNED_BY_ROOT.copy()
+    files["pyproject.toml"] = files["pyproject.toml"].replace(b'members = ["app"]', b'members = ["**/app"]')
+    source = b'[tool.uv.sources]\nrequests = { index = "mine" }\n'
+    if member_source:
+        files["pyproject.toml"] = files["pyproject.toml"].replace(source, b"")
+        files["app/pyproject.toml"] += b"\n" + source
+    for live in pypi_world(("urllib3", "2.2.2"), slots={"results": [{}]}):
+        session = live.session(workspace(tmp_path, files))
+        result = session.advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
+        assert not any(line.startswith("lock stale:") for line in result.frontier), result.frontier
+        assert any("workspace_members" in line for line in result.frontier)
+        assert any("conditional_sources" in line for line in result.frontier) is member_source
+        assert live.sent() == []
+
+
 @pytest.mark.parametrize(
     ("path", "was", "now"),
     [
@@ -2685,6 +2701,51 @@ def test_a_member_that_gives_the_roots_index_another_address_sends_nothing(
         result = live.session(workspace(tmp_path, files)).advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
         assert [line.partition(";")[0] for line in result.frontier if line.startswith("lock ")] == said
         assert len(live.sent()) == (0 if said else 1)
+
+
+@pytest.mark.parametrize(
+    "variant", ["inherited", "same index", "conflicting index", "undefined", "conditional", "stale address", "not a member"]
+)
+def test_workspace_member_named_index_fallback_preserves_source_and_advisory_boundaries(tmp_path: Path, variant: str) -> None:
+    address = b"https://packages.example.invalid/simple"
+    root = b'[tool.uv.workspace]\nmembers = ["app"]\n' + NAMED_INDEX % (b"mine", address)
+    source = b'requests = { index = "mine" }'
+    member_index = b""
+    lock = (
+        PINNED_BY_ROOT["uv.lock"]
+        .replace(
+            b'specifier = ">=2", index = "https://pypi.org/simple"',
+            b'specifier = ">=2", index = "' + address + b'"',
+        )
+        .replace(
+            b'name = "requests"\nversion = "2.32.3"\nsource = { registry = "https://pypi.org/simple" }',
+            b'name = "requests"\nversion = "2.32.3"\nsource = { registry = "' + address + b'" }',
+        )
+    )
+    if variant == "same index":
+        member_index = NAMED_INDEX % (b"mine", address)
+    elif variant == "conflicting index":
+        member_index = NAMED_INDEX % (b"mine", address + b"/shadow")
+    elif variant == "undefined":
+        source = source.replace(b"mine", b"missing")
+    elif variant == "conditional":
+        source = b"""requests = [{ index = "mine", marker = "sys_platform == 'linux'" }]"""
+    elif variant == "stale address":
+        root = root.replace(address, address + b"/new")
+    elif variant == "not a member":
+        root = root.replace(b'["app"]', b"[]")
+    files = {
+        "pyproject.toml": root,
+        "app/pyproject.toml": UV_PYPROJECT + b"\n[tool.uv.sources]\n" + source + b"\n" + member_index,
+        "uv.lock": lock,
+    }
+    for live in pypi_world(("urllib3", "2.2.2"), slots={"results": [{}]}):
+        session = live.session(workspace(tmp_path, files))
+        result = session.advisories("uv:app,python=3.12.4,platform=linux", phase="explicit")
+        expected_checked = variant in {"inherited", "same index"}
+        assert any(line.startswith("lock ") for line in result.frontier) is not expected_checked, result.frontier
+        assert _row(result, "requests==2.32.3") == "requests==2.32.3: not_queried dependency.uv_source_not_pypi [basis: lock]"
+        assert live.sent() == (["https://api.osv.dev/v1/querybatch"] if expected_checked else [])
 
 
 def test_a_lock_for_chosen_platforms_sends_nothing(pypi_online: World, tmp_path: Path) -> None:

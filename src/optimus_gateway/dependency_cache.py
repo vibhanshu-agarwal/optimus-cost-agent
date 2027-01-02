@@ -12,7 +12,8 @@ digest in a pointer never changes. Facts that no longer hash to it are a miss an
 another digest quarantines the coordinate for a day, during which nothing is fetched for it.
 
 Refreshable facts (publication lists, Initializr replies, OSV answers) are keyed by kind and the SHA-256 of the exact
-query, keep the time they were actually observed, and expire at their ceiling measured from that time: a hit or a
+query. PyPI stores only validated publication summaries, under a different kind from the old raw pages. Observations keep
+the time they were actually observed and expire at their ceiling measured from that time. A hit or a
 replay never restarts freshness. Only complete, successful observations are recorded; a failure is never a negative
 entry. Indexed and unindexed paths read the same records. The ``oidx:`` and ``omem:`` namespaces are untouched.
 """
@@ -32,7 +33,13 @@ from typing import Any, Protocol
 from optimus_gateway.tool_state import _fail_closed
 
 PREFIX = "odeps:v1:"
-CEILINGS_MS = {"publication": 24 * 3_600_000, "pypi": 24 * 3_600_000, "spring": 24 * 3_600_000, "osv": 6 * 3_600_000}
+CEILINGS_MS = {
+    "publication": 24 * 3_600_000,
+    "pypi": 24 * 3_600_000,  # old raw-page records expire under their original lifetime
+    "pypi-summary": 24 * 3_600_000,
+    "spring": 24 * 3_600_000,
+    "osv": 6 * 3_600_000,
+}
 QUARANTINE_MS = 24 * 3_600_000
 _ARCHIVE_POINTER = re.compile(r"([0-9a-f]{64}):([0-9a-f]{64})")
 
@@ -151,18 +158,24 @@ class DependencyCache:
             raise ValueError("unknown observation kind")
         return f"{PREFIX}obs:{kind}:{hashlib.sha256(query).hexdigest()}"
 
-    def observation(self, kind: str, query: bytes) -> tuple[int, bytes] | None:
+    def observation(self, kind: str, query: bytes, *, max_body_bytes: int | None = None) -> tuple[int, bytes] | None:
         """``(observed_ms, body)`` while still within its ceiling, or None."""
         with _fail_closed():
-            stored = _text(self._client.get(self._observation_key(kind, query)))
-        if stored is None:
+            stored = self._client.get(self._observation_key(kind, query))
+        if not isinstance(stored, bytes | str):
+            return None
+        # Check the base64 envelope before decoding and parsing an oversized cache value.
+        if max_body_bytes is not None and len(stored) > 4 * ((max_body_bytes + 2) // 3) + 128:
             return None
         try:
             record = json.loads(stored)
             observed, body = record["observed_ms"], base64.b64decode(record["body"], validate=True)
-        except ValueError, KeyError, TypeError, binascii.Error:
+        except ValueError, KeyError, TypeError, RecursionError, binascii.Error:
             return None
-        if not isinstance(observed, int) or isinstance(observed, bool) or self._wall_ms() - observed >= CEILINGS_MS[kind]:
+        now = self._wall_ms()
+        if not isinstance(observed, int) or isinstance(observed, bool) or now - observed >= CEILINGS_MS[kind]:
+            return None
+        if max_body_bytes is not None and (len(body) > max_body_bytes or observed > now):
             return None
         return observed, body
 

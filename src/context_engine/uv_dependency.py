@@ -178,13 +178,23 @@ class UvProject:
     loose: bool = False  # uv may stop at a setting that is compared in the workspace root alone
     aliases: frozenset[str] = frozenset()  # its name in Poetry's own table, which an older Poetry builds it under
     bare: bool = False  # it holds nothing that uv might not read: only then is it known to say its folder is no package
+    unresolved_indexes: Mapping[str, str] = field(default_factory=dict)  # unconditional source name -> index name missing here
 
-    def under(self, root: UvProject) -> UvProject:
-        """This member with its workspace root's sources, its own first. uv looks a root source's index up in the member's table
-        first, so a name that both give another address is said (Fable on the fifth review's fixes)."""
+    def under(self, root: UvProject, *, inherit_indexes: bool = False) -> UvProject:
+        """Apply the workspace root's sources to the lock's member. Verified members can also inherit named indexes.
+        A member's own source and index definition come first. Differing addresses for one index name are still unchecked."""
         moved = any(root.addresses.get(name, address) != address for name, address in self.addresses.items())
-        unread = (*self.unread, *["resolution_settings"] * moved, *["workspace_members"] * (self.heads and self is not root))
-        return replace(self, sources={**root.sources, **self.sources}, unread=unread)
+        indexes = root.addresses if inherit_indexes else {}
+        inherited = {name: indexes[index] for name, index in self.unresolved_indexes.items() if index in indexes}
+        own_sources = {**self.sources, **inherited}
+        unread = tuple(reason for reason in self.unread if reason != "conditional_sources" or _CONDITIONAL in own_sources.values())
+        unread = (*unread, *["resolution_settings"] * moved, *["workspace_members"] * (self.heads and self is not root))
+        return replace(
+            self,
+            sources={**root.sources, **own_sources},
+            others=frozenset((name, source) for name, source in own_sources.items() if name != self.name),
+            unread=unread,
+        )
 
     @property
     def local_names(self) -> frozenset[str]:
@@ -309,7 +319,18 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
     dynamic = unnamed or any(key in late for key in ("dependencies", "optional-dependencies"))
     dynamic = dynamic or (shaped and "poetry" in tables and "dependencies" not in project)  # uv then asks the build backend for them
     addresses, indexes, plain = _indexes(tool)
-    named = {key: _source_reference(entry, addresses, folder) for key, entry in _table(tool.get("sources", {})).items()}
+    source_entries = _table(tool.get("sources", {}))
+    named = {key: _source_reference(entry, addresses, folder) for key, entry in source_entries.items()}
+    unresolved_indexes = {
+        key: index
+        for key, entry in source_entries.items()
+        if named[key] == _CONDITIONAL
+        and isinstance(entry, dict)
+        and entry.keys() == {"index"}
+        and isinstance(index := entry["index"], str)
+        and _INDEX_NAME.fullmatch(index)
+        and index not in addresses
+    }
     dependencies = _requirements(project.get("dependencies", []))
     constraints = {word: _requirements(tool.get(key, [])) for key, word in _CONSTRAINTS.items()}
     if [item.name for item in constraints["excludes"]] != tool.get("exclude-dependencies", []):  # uv takes bare names there
@@ -355,6 +376,7 @@ def _parse_pyproject(data: bytes, names_only: bool, folder: str) -> UvProject:
         loose,
         aliases,
         not unread and not tool.keys() - {"package"} and "poetry" not in tables and _is_bare(document),
+        unresolved_indexes,
     )
 
 

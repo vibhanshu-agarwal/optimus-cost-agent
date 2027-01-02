@@ -8449,11 +8449,11 @@
       "evidence_tier": "unit"
     },
     {
-      "key": "optimus_gateway.dependency_routes:_pypi_publication:json_serialization",
+      "key": "optimus_gateway.dependency_routes:_pypi_summary_bytes:json_serialization",
       "policy": "safe-by-construction",
-      "rationale": "Inspection: serializes only the typed PyPI summary (a checked normalized name, canonical versions and fixed state words) returned to the host; no URL, file name or yank reason is kept, and nothing is persisted from it.",
+      "rationale": "Inspection: serializes only a validated and bounded PyPI publication summary for the Gateway response and the expiring summary cache. Its schema contains the normalized public project name, canonical versions, fixed version state labels, and a dropped-version count.",
       "sanitizer": "schema-limited functional path or AST overmatch; no raw diagnostic retention",
-      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_a_pypi_publication_returns_only_versions_and_their_state",
+      "test_node": "tests/unit/optimus_gateway/test_dependency_routes.py::test_pypi_caches_only_the_validated_summary_and_keeps_its_observation_time",
       "evidence_tier": "unit"
     },
     {

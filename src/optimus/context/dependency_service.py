@@ -809,8 +809,14 @@ class DependencySession:
                 above = posixpath.dirname(above)
             check()
             locked = {path for path, package in packages.items() if package.name in lock.members}
-            if base is not None:  # its sources apply to the members of its workspace
-                projects |= {path: projects[path].under(base) for path in locked & projects.keys()}
+            if base is not None:
+                # Keep the root sources for comparing the lock's declared members. Only current, verified members can
+                # use a workspace index to resolve an otherwise unknown source.
+                verified = locked & declared if declared is not None else set()
+                projects |= {
+                    path: projects[path].under(base, inherit_indexes=path in verified and projects[path].name == packages[path].name)
+                    for path in locked & projects.keys()
+                }
             asking = [projects[path] for path in {project_path, *packages} & projects.keys()]
             targets = (normalize_selector(posixpath.join(folder, path)) for path in open_paths(base or projects[project_path], asking))
             take(posixpath.join(path, UV_PROJECT) for path in targets if path is not None)
