@@ -143,6 +143,7 @@ _INDEX_LISTINGS = {
     "tests/unit/context_engine/test_project_map.py": "names the listing only to make the project map's own call to it fail; the map's tests list repositories they made under tmp_path, never the repository being committed",
     "tools/evidence_gather_support/plan117_current_client_collector.py": "real_host_actions source_facts lists the requested acquisition checkout's untracked files for evidence custody, never a verdict about the commit; real actions refuse under pytest and unit tests replace subprocess.run with an inert fake",
     "tests/unit/tools/test_plan117_current_client_collector.py": "holds that listing's command tuple only as a key of the inert subprocess.run fake; it never runs the listing against the checkout being committed",
+    "tests/support/acpx_conformance.py": "the opt-in #767 gate checks a dedicated upstream checkout's index flags and records untracked Optimus files to diagnose source drift, outside the commit hook; unit tests exercise upstream checks in a temporary repository",
     "tests/support/acp_suite_slot.py": "lists the ACP scenario suite slot's own workspace repository (#748; its private .git is verified first and every GIT_* variable is removed) to refuse a reset that would delete a tracked .optimus; never the repository being committed",
 }
 

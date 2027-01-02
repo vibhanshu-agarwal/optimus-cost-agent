@@ -152,6 +152,38 @@ With an approved one-shot handle ([ADR-072](../decisions/ADR-072-one-shot-launch
 
 The global install on `PATH` stays at acpx 0.12.0, and nothing maintained uses it. Tools frozen with evidence recorded against it keep resolving it from `PATH`: FU-9, FU-10, Plan 12.10 M1 scale, the Plan 11.24 probe, the Plan 9.87 / 9.88 capture runners and the stage C runbook. Do not upgrade it. If it is lost, `npm install -g acpx@0.12.0` restores the version. Whether that reproduces the file hashes a frozen check pins is unverified.
 
+### Windows upstream ACP conformance baseline (#767)
+
+The #748 scenario suite has an opt-in Windows test for upstream acpx's `acp-core-v1` profile. It runs 14 protocol cases against the real Optimus process and its loopback Gateway. The Gateway's fixture upstream only returns HTTP 500, so the result covers protocol interoperability under provider refusal. No provider account or paid call is needed.
+
+Prepare a dedicated acpx clone. The `v0.23.0` pin uses Node.js 22.13.0 or later and pnpm 11.28.12. Start with a clean checkout and retain the successful dependency install command, version and output with the raw run evidence.
+
+```powershell
+$upstream = Join-Path $PWD 'tmp/acpx-conformance'
+$patch = (Resolve-Path 'tests/fixtures/acp_scenarios/acpx-v0.23.0-windows-budgets.patch').Path
+git clone -c core.autocrlf=false --no-checkout https://github.com/openclaw/acpx.git $upstream
+git -C $upstream checkout --detach 24efec9bd23d63bcbe675a35a92cdc1d6c67c51c
+git -C $upstream status --short --untracked-files=all
+git -C $upstream apply --check $patch
+git -C $upstream apply $patch
+pnpm --version
+pnpm --dir $upstream install --frozen-lockfile --ignore-scripts
+```
+
+The approved patch raises the process snapshot budget from 1 to 5 seconds and the adapter cleanup budget from 8 to 30 seconds. It preserves the upstream 10-second startup limit and the process ownership checks. The test verifies the pinned commit, both Git blob IDs, the exact working-tree status and the installed lockfile before and after the run. The regular npm-installed scenario client and this conformance runner have independent installs.
+
+Start from a clean, committed Optimus checkout. Use the worktree's locked `.venv`, a trusted native `node.exe` on `PATH`, the local `optimus-redis` container and one operator-approved plain #748 slot with an empty Redis database and free Gateway and stub ports. The slot's pinned `PATH` must resolve the local Docker CLI. For a stale approval or launcher, regenerate the slot scripts with `.venv/Scripts/python.exe -m tests.support.acp_suite_slot scripts <slot-folder>` and have the operator approve the existing slot from an interactive terminal.
+
+```powershell
+$env:TEST_ACPX_CONFORMANCE_CHECKOUT = (Resolve-Path $upstream).Path
+$env:TEST_ACP_SUITE_SLOT = '<approved plain slot folder>'
+& .venv/Scripts/python.exe -m pytest -o addopts= -q -s tests/e2e/acp/test_acpx_conformance.py::test_acp_core_v1_on_approved_plain_slot
+```
+
+The test holds the slot lease through teardown and records one attempt under the slot's `runs/conformance-*` directory. Its summary records the report SHA-256, source identities, containment and Redis cleanup, stub request count, case durations and estimated time to `initialize` arrival. The estimate uses the report start and prior case durations. The upstream runner remains the authority on its startup limit. A passing attempt needs runner exit 0, all 14 unique cases passing, only HTTP 500 stub traffic, both process jobs empty, released ports, an empty slot database, a validated session in the Optimus trace and unchanged source and install provenance. The gate refuses a dirty Optimus checkout before launch.
+
+Keep `report.json`, raw logs and traces in approved private storage. Use the sanitized `summary.json` facts and digests for the repository-visible record. This baseline qualifies the approved Windows patch and the named ACP profile under provider refusal.
+
 External `acpx` cost-observability capture (independent-client tier; a separate consolidated-launcher exercise that opts into Phoenix itself):
 
 ```powershell

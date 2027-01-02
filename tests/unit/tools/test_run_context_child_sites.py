@@ -756,9 +756,11 @@ def test_wrapper_and_direct_launches_share_one_position_sequence(tmp_path: Path)
 
 
 def test_the_repository_wrapper_sites_are_inventoried() -> None:
-    """The ten direct test call sites of tools.process_tree.popen on this tree are found, no more, no fewer."""
+    """Every direct test call site of tools.process_tree.popen on this tree is found."""
     wrapper_sites = sorted(site["key"] for site in launch_sites(_ROOT) if site["wrapper"])
     assert wrapper_sites == [
+        "tests/e2e/acp/test_acpx_conformance.py::_run#2",
+        "tests/e2e/acp/test_acpx_conformance.py::_run#3",
         "tests/unit/guardrails/test_ci_parity.py::_run#1",
         "tests/unit/guardrails/test_ci_parity.py::test_terminate_tree_reaps_even_when_tree_kill_fails#1",
         "tests/unit/tools/test_process_tree.py::test_a_child_that_cannot_be_contained_never_runs_and_the_error_is_raised#1",

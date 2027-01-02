@@ -1,0 +1,14 @@
+diff --git a/conformance/runner/adapter-lifetime.ts b/conformance/runner/adapter-lifetime.ts
+index 19692b2..2a84b54 100644
+--- a/conformance/runner/adapter-lifetime.ts
++++ b/conformance/runner/adapter-lifetime.ts
+@@ -4,7 +4,7 @@ import { isChildProcessRunning, waitForChildExit } from "../../src/acp/client-pr
+ import { ProcessDescendants } from "../../src/acp/process-descendants.js";
+ import { withTimeout } from "../../src/async-control.js";
+
+-const CLEANUP_BUDGET_MS = 8_000;
+-const SNAPSHOT_BUDGET_MS = 1_000;
++const CLEANUP_BUDGET_MS = 30_000; // spike patch (#748 step 5): Windows PowerShell snapshots take ~0.9 s
++const SNAPSHOT_BUDGET_MS = 5_000; // spike patch (#748 step 5)
+
+ export class AdapterRetirementError extends Error {}
