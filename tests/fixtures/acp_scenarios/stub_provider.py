@@ -1,7 +1,7 @@
 """Agent-run ACP scenario suite (#748): a sequenced, scripted OpenAI-compatible provider that stands in for the Gateway's
 upstream. Zero paid: it never forwards, proxies or falls back; usage is synthetic. Standard library only.
 
-Usage: python -I stub_provider.py <evidence-dir> <scenario.json> [port=18839] [lifetime_seconds=3600]
+Usage: python -I stub_provider.py <evidence-dir> <scenario.json|--reject-all> [port=18839] [lifetime_seconds=3600]
 
 The scenario's "stub" object scripts every reply: per case, an ordered list of System One decisions ("systemone") and chat
 replies ("chat"). Each request takes the next reply of its kind for its case, so a turn can plan in several calls, fail, or
@@ -111,6 +111,7 @@ def check_script(script: object) -> None:
                 need(type(delay) in (int, float) and 0 <= delay <= 600, f"{case}.{kind}: bad delay {delay!r}")
 
 
+REJECT_ALL = False
 SCRIPT: dict = {}
 LOG = Path()
 lock = threading.RLock()  # guards the log and the script positions: a reply is taken and logged in one step
@@ -180,12 +181,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _reject(self) -> None:
+        self.close_connection = True
+        try:
+            self._send(500, {"error": {"message": "stub: conformance fixture rejects every call", "code": 500}})
+        except OSError:
+            record({"status": 500, "outcome": "delivery_failed"})
+            raise
+        record({"status": 500, "outcome": "unexpected_case"})
+
     def do_GET(self) -> None:
+        if REJECT_ALL:
+            return self._reject()
         record({"path": self.path, "method": "GET", "outcome": "unexpected_method"})
         self._send(404, {"error": {"message": "stub: unexpected method", "code": 404}})
 
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+        if REJECT_ALL:
+            return self._reject()
         entry: dict = {"path": self.path, "input_bytes": len(raw), "input_sha256": hashlib.sha256(raw).hexdigest()}
         kind = PATHS.get(self.path)
         if kind is None:
@@ -275,12 +289,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global SCRIPT, LOG
+    global SCRIPT, LOG, REJECT_ALL
     out = Path(sys.argv[1]).resolve()
-    SCRIPT = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["stub"]
+    REJECT_ALL = sys.argv[2] == "--reject-all"
+    SCRIPT = {} if REJECT_ALL else json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["stub"]
     port = int(sys.argv[3]) if len(sys.argv) > 3 else 18839
     lifetime = float(sys.argv[4]) if len(sys.argv) > 4 else 3600.0
-    check_script(SCRIPT)
+    if not REJECT_ALL:
+        check_script(SCRIPT)
     out.mkdir(parents=True, exist_ok=True)
     LOG = out / "stub-requests.ndjson"
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
